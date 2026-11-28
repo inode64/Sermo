@@ -10,12 +10,12 @@ import (
 )
 
 func TestXMLConfigValidation(t *testing.T) {
-	for _, data := range []string{`<?xml version="1.0"?><Server><Service name="a&amp;b"/></Server>`, `<a xmlns:p="urn:test"><p:b p:x="1"/></a>`, `<a><!-- comment --><![CDATA[<text>]]></a>`} {
+	for _, data := range []string{`<?xml version="1.0"?><Server><Service name="a&amp;b"/></Server>`, `<a xmlns:p="urn:test"><p:b p:x="1"/></a>`, `<a><!-- comment --><![CDATA[<text>]]></a>`, "\ufeff<?xml version=\"1.0\"?><a/>", "\ufeff<a/>"} {
 		if err := validateXML(t.Context(), []byte(data)); err != nil {
 			t.Errorf("%s: %v", data, err)
 		}
 	}
-	for _, data := range []string{"", `<a/><?xml version="1.0"?>`, `<?XML version="1.0"?><a/>`, `<a/><b/>`, `<a></b>`, `<a>`, `text<a/>`, `<a/>&amp;`, `<p:a/>`, `<a p:x="1"/>`, `<a x="1" x="2"/>`, `<a xmlns:p="urn:t" xmlns:q="urn:t" p:x="1" q:x="2"/>`, `<a xmlns:xml="wrong"/>`, `<a xmlns:p=""/>`, `<!DOCTYPE a SYSTEM "file:///etc/passwd"><a/>`, `<a>&unknown;</a>`, strings.Repeat("<a>", configXMLMaxDepth+1)} {
+	for _, data := range []string{"", `<a/><?xml version="1.0"?>`, `<?XML version="1.0"?><a/>`, `<a/><b/>`, `<a></b>`, `<a>`, `text<a/>`, `<a/>&amp;`, `<p:a/>`, `<a p:x="1"/>`, `<a x="1" x="2"/>`, `<a xmlns:p="urn:t" xmlns:q="urn:t" p:x="1" q:x="2"/>`, `<a xmlns:xml="wrong"/>`, `<a xmlns:p=""/>`, `<!DOCTYPE a SYSTEM "file:///etc/passwd"><a/>`, `<a>&unknown;</a>`, strings.Repeat("<a>", configXMLMaxDepth+1), "\ufeff\ufeff<a/>", " \ufeff<?xml version=\"1.0\"?><a/>"} {
 		if err := validateXML(t.Context(), []byte(data)); !errors.Is(err, errConfigSyntax) {
 			t.Errorf("%s: got %v, want syntax error", data, err)
 		}
