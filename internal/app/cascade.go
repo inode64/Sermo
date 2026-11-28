@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"sermo/internal/operation"
@@ -72,6 +73,8 @@ func RunCascade(ctx context.Context, root, action string, cfg CascadeConfig) (op
 // cooldown, max_actions and backoff. They are reported as skipped instead. A
 // stop operates the additionals before the primary, so its refusal cannot hold
 // them back; stopping an already stopped service again relaunches nothing.
+// A cancelled context ends the cascade the same way: the services still to come
+// are reported as skipped, the primary among them on a stop.
 func (c cascader) run(ctx context.Context, root, action string) (operation.Result, error) {
 	visited := map[string]bool{}
 	seq := orderedGroup(root, action, c.config.Lookup, visited, 0)
@@ -82,7 +85,12 @@ func (c cascader) run(ctx context.Context, root, action string) (operation.Resul
 	var halted string
 	for _, svc := range seq {
 		if halted != "" {
-			c.report(root, operation.Result{Service: svc, Action: action, Status: operation.ResultSkipped, Message: halted}, nil)
+			res := operation.Result{Service: svc, Action: action, Status: operation.ResultSkipped, Message: halted}
+			if svc == root {
+				primary = res
+			} else {
+				c.report(root, res, nil)
+			}
 			continue
 		}
 		if svc != root && c.config.Simulated != nil && c.config.Simulated(root, svc, action) {
@@ -91,10 +99,15 @@ func (c cascader) run(ctx context.Context, root, action string) (operation.Resul
 		res, err := c.operate(ctx, svc, action)
 		ran := primaryRan(res, err)
 		res = cascadeResult(svc, action, res, err)
+		if ctx.Err() != nil {
+			// Whatever comes next would only fail on the cancelled context and
+			// read as an operation that ran.
+			halted = "not operated: cascade cancelled"
+		}
 		if svc == root {
 			primary = res
 			primaryErr = err
-			if !ran {
+			if !ran && halted == "" {
 				halted = fmt.Sprintf("not operated: %s %s %s", root, action, res.Status)
 			}
 			continue
@@ -169,21 +182,24 @@ func downgradePrimaryOnCascadeFailure(primary operation.Result, cascadeFailed bo
 func (c cascader) operate(ctx context.Context, svc, action string) (operation.Result, error) {
 	res, err := c.config.Operate(ctx, svc, action)
 	if err == nil && res.Status == operation.ResultBlocked {
-		if err := c.backoff(ctx); err != nil {
-			return res, err
+		if cut := c.backoff(ctx); cut != "" {
+			// The retry never ran: the service stays blocked, not failed, and
+			// nothing was done that a remediation could record.
+			res.Message = strings.TrimPrefix(res.Message+"; "+cut, "; ")
+			return res, nil
 		}
 		res, err = c.config.Operate(ctx, svc, action)
 	}
 	return res, err
 }
 
-// backoff waits cascadeBlockedRetryDelay before a single blocked-lock retry,
-// returning early when ctx ends.
-func (c cascader) backoff(ctx context.Context) error {
+// backoff waits cascadeBlockedRetryDelay before a single blocked-lock retry. It
+// says why the wait was cut short when ctx ended, and nothing otherwise.
+func (c cascader) backoff(ctx context.Context) string {
 	if err := process.Wait(ctx, c.sleep, cascadeBlockedRetryDelay); err != nil {
-		return fmt.Errorf("cascade retry wait: %w", err)
+		return "cascade retry wait: " + err.Error()
 	}
-	return nil
+	return ""
 }
 
 // cascadeBudget is the longest a synchronous RunCascade over root's also_apply
