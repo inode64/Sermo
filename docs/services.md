@@ -2611,7 +2611,9 @@ Clone copies the source **before** variable expansion, so overriding the `port`
 variable alone is enough — every check that references `${port}` resolves to the
 new value. The redis catalog service lists its pidfiles directly rather than
 through a variable, so the clone overrides `pidfile` itself. Clone chains
-resolve transitively; cycles are rejected.
+resolve transitively; cycles are rejected. A clone does not inherit the
+source's top-level `enabled`: a disabled service can still serve as the source
+of an enabled clone, and only the clone's own `enabled: false` disables it.
 
 ## Multiple instances of one application
 

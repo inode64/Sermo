@@ -1755,6 +1755,9 @@ func (c *Config) mergedService(name string, chain []string) (map[string]any, err
 		if err != nil {
 			return nil, err
 		}
+		// enabled switches one document's worker on or off; the daemon reads it
+		// from that document, so a disabled source must not disable its clones.
+		delete(src, keyEnabled)
 		merged = src
 	} else {
 		merged = c.defaultsPerService()

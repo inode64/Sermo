@@ -161,6 +161,33 @@ variables:
 	}, "redis-cache", "ping", "port", "6380")
 }
 
+// The daemon builds workers from the documents' own `enabled`, so the resolved
+// tree the CLI reads must not take the clone source's switch either.
+func TestCloneDoesNotInheritEnabled(t *testing.T) {
+	cfg, err := loadConfig(t, writeConfig(t, map[string]string{
+		"sermo.yml":              baseGlobal,
+		"services/base.yml":      "name: base\nservice: base\nenabled: false\n",
+		"services/instance.yml":  "name: instance\nclone: base\nservice: instance\n",
+		"services/chained.yml":   "name: chained\nclone: instance\nservice: chained\n",
+		"services/off-clone.yml": "name: off-clone\nclone: chained\nservice: off-clone\nenabled: false\n",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got, want := cfg.EnabledServiceNames(), []string{"chained", "instance"}; !slices.Equal(got, want) {
+		t.Fatalf("EnabledServiceNames() = %v, want %v", got, want)
+	}
+	for name, disabled := range map[string]bool{"base": true, "instance": false, "chained": false, "off-clone": true} {
+		resolved, errs := cfg.Resolve(name)
+		if len(errs) != 0 {
+			t.Fatalf("Resolve(%s) errors = %v", name, errs)
+		}
+		if got := cfgval.Disabled(resolved.Tree); got != disabled {
+			t.Fatalf("Resolve(%s) disabled = %t, want %t (tree %v)", name, got, disabled, resolved.Tree)
+		}
+	}
+}
+
 func TestMultiInstanceServiceOverridesPerInstance(t *testing.T) {
 	// Two services share one catalog service (same binary, checks and rules) but each
 	// overrides only the variables that make an instance unique: listen port,
