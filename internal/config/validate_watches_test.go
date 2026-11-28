@@ -631,12 +631,24 @@ func TestValidateProcessWatchErrors(t *testing.T) {
 				"check": map[string]any{"type": "process", "name": "x", "cpu": map[string]any{"op": "=>", "value": "lots"}},
 				"then":  map[string]any{"hook": map[string]any{"command": []any{"/x.sh"}}},
 			},
+			// A scalar predicate beside a valid for must not leave for alone to
+			// authorize the kill.
+			"scalar-cpu": map[string]any{
+				"check": map[string]any{"type": "process", "name": "/usr/bin/php", "user": "www-data", "for": "5m", "cpu": 90},
+				"then":  map[string]any{"kill": map[string]any{"signal": "KILL"}},
+			},
+			"typo-memory": map[string]any{
+				"check": map[string]any{"type": "process", "name": "/usr/bin/php", "user": "www-data", "for": "5m", "mem": map[string]any{"op": ">", "value": 1}},
+				"then":  map[string]any{"kill": map[string]any{"signal": "TERM"}},
+			},
 		},
 	},
 		"watches.no-name.check requires name or cmd for a process check",
 		"watches.no-cond.check requires at least one of for, cpu, memory, io",
 		"watches.bad-for.check.for \"soon\" must be a valid positive duration",
-		"watches.bad-cpu.check.cpu requires {op, value} with a numeric value")
+		"watches.bad-cpu.check.cpu requires {op, value} with a numeric value",
+		"watches.scalar-cpu.check.cpu requires {op, value} with a numeric value",
+		"watches.typo-memory.check.mem is not supported")
 }
 
 func TestValidateProcessWatchKillGood(t *testing.T) {

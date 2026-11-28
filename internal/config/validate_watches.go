@@ -977,6 +977,11 @@ func validateProcessWatch(name string, check, entry map[string]any, defaultNotif
 		return
 	}
 	validateStatefulWatchEntry(name, checks.CheckTypeProcess, entry, add)
+	// The conditions are ANDed, so a misspelt predicate would silently widen
+	// what the watch fires on and may kill.
+	for key := range unknownBlockKeys(check, processWatchCheckKeys) {
+		add(validationNotSupportedFormat, watchCheckFieldPath(name, key))
+	}
 	_, hasCmd, err := checks.ProcessCommandPattern(check)
 	if err != nil {
 		add("%s.%s", watchCheckPath(name), err.Error())
@@ -992,11 +997,12 @@ func validateProcessWatch(name string, check, entry map[string]any, defaultNotif
 		}
 	}
 	for _, attr := range checks.ProcessWatchPredFields {
-		m, ok := check[attr].(map[string]any)
-		if !ok {
+		raw, present := check[attr]
+		if !present {
 			continue
 		}
 		conds++
+		m, _ := raw.(map[string]any)
 		_, numeric := cfgval.Float(cfgval.String(m[checks.CheckKeyValue]))
 		if !cfgval.IsCompareOp(cfgval.String(m[checks.CheckKeyOp])) || !numeric {
 			add("%s requires {op, value} with a numeric value", watchCheckFieldPath(name, attr))
@@ -1142,6 +1148,14 @@ func validateWatchKillOnlyIf(prefix string, then map[string]any, add addFunc) {
 		}
 	}
 }
+
+// processWatchCheckKeys are a per-PID process watch's check keys: the selector,
+// its conditions and the fields every watch check accepts. skip_when_idle is
+// listed because validateWatchSkipWhenIdle already rejects it with a reason.
+var processWatchCheckKeys = set(slices.Concat([]string{checks.CheckKeyType, checks.CheckKeyName, checks.CheckKeyCmd,
+	checks.CheckKeyUser, checks.CheckKeyFor, checks.CheckKeyGone, checks.CheckKeySummary, checks.CheckKeySeverity,
+	checks.CheckKeyLevels, checks.CheckKeyBands, checks.CheckKeySLA, checks.CheckKeySkipWhenIdle},
+	checks.ProcessWatchPredFields)...)
 
 var watchActionKeys = set(rules.RuleFieldAction, rules.RuleFieldMessage, rules.RuleFieldBlocks, rules.RuleFieldNotify)
 
