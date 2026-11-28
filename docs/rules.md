@@ -4114,7 +4114,11 @@ time and graphed** in the service detail so gradual degradation is visible.
   readings report the fullest pool. Result readings
   include `health`, `volume_group`, `logical_volume`, `lvm_reasons`,
   `vg_free_bytes`, `vg_size_bytes`, `vg_used_bytes` and the configured
-  percentage fields.
+  percentage fields. `lvs` runs with `LC_ALL=C`, so its percentages parse the
+  same on every host locale. When `lvs` exits non-zero and the target is not in
+  its report (a locked or unreadable volume group), the result is unavailable
+  with the first line of its stderr, not `absent`; rows it did print for the
+  target are still judged when another group fails.
 
   ```yaml
   watches:
