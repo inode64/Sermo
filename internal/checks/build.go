@@ -317,11 +317,11 @@ var builtinCheckSpecs = []checkSpec{
 	{info: serviceConditionTypeInfo(CheckTypePrivateTmp), build: func(in checkBuildInput) (Check, string) { return buildPrivateTmpCheck(in.base, in.deps) }},
 	// Health: failing means an operation on this service would be refused.
 	{info: TypeInfo{Name: CheckTypeProcessIdentity, DefaultReports: ReportsHealth, ServiceScoped: true}, build: func(in checkBuildInput) (Check, string) { return buildProcessIdentityCheck(in.base, in.deps) }},
-	{info: TypeInfo{Name: CheckTypeStaleLibraries, DefaultReports: ReportsState}, build: func(in checkBuildInput) (Check, string) { return buildStaleLibrariesCheck(in.base, in.entry, in.deps) }},
+	{info: TypeInfo{Name: CheckTypeStaleLibraries, DefaultReports: ReportsState}, minTimeout: staleLibrariesTimeout, build: func(in checkBuildInput) (Check, string) { return buildStaleLibrariesCheck(in.base, in.entry, in.deps) }},
 	// Condition too, and for the same reason: OK means the service's control group
 	// holds nothing Sermo cannot account for.
 	{info: serviceConditionTypeInfo(CheckTypeStrays), build: func(in checkBuildInput) (Check, string) { return buildStraysCheck(in.base, in.entry, in.deps) }},
-	{info: healthTypeInfo(CheckTypeTerminalOutput), build: func(in checkBuildInput) (Check, string) { return buildTerminalOutputCheck(in.base, in.entry, in.deps) }},
+	{info: healthTypeInfo(CheckTypeTerminalOutput), minTimeout: terminalOutputTimeout, build: func(in checkBuildInput) (Check, string) { return buildTerminalOutputCheck(in.base, in.entry, in.deps) }},
 	{info: serviceConditionTypeInfo(CheckTypeMetric), build: func(in checkBuildInput) (Check, string) { return buildMetricCheck(in.base, in.entry, in.deps) }},
 	{info: healthTypeInfo(CheckTypeLibraries), readsPaths: true, build: func(in checkBuildInput) (Check, string) { return buildLibrariesCheck(in.base, in.entry) }},
 	{info: conditionTypeInfo(CheckTypeCount), readsPaths: true, build: func(in checkBuildInput) (Check, string) { return buildCountCheck(in.base, in.entry) }},
