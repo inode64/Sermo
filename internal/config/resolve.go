@@ -1116,11 +1116,21 @@ func appVariablePrefix(name string) string {
 
 // ResolveWatches returns the global `watches` section with ${var} expanded
 // against the custom global variables and the host-level builtins, and with
-// every watch whose `enable_if` gate fails on this host dropped. Watches have
-// no per-watch builtins (name/port/pidfile).
+// watches excluded by `enable_if` or `runtime_environment` dropped. Watches
+// have no per-watch builtins (name/port/pidfile).
 // nil when no watches are configured.
 func (c *Config) ResolveWatches() (map[string]any, []string) {
-	return c.resolveWatches(true)
+	watches, errs := c.resolveWatches(true)
+	env := c.Global.RuntimeEnvironment()
+	if env.IsContainer() {
+		for name, raw := range watches {
+			entry, _ := raw.(map[string]any)
+			if env.skipHostWatch(entry) {
+				delete(watches, name)
+			}
+		}
+	}
+	return watches, errs
 }
 
 // resolveWatches expands the global watches. pruneOptional=false keeps gated

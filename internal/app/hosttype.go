@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"sermo/internal/config"
 	"sermo/internal/hostfs"
 	"sermo/internal/web"
 )
@@ -67,17 +68,17 @@ const (
 	hostTypePlatformApple      = "apple_virtualization"
 	hostTypePlatformBhyve      = "bhyve"
 	hostTypePlatformDigital    = "digitalocean"
-	hostTypePlatformDocker     = "docker"
+	hostTypePlatformDocker     = string(config.RuntimeDocker)
 	hostTypePlatformGCE        = "gce"
 	hostTypePlatformHyperV     = "hyperv"
 	hostTypePlatformKVM        = "kvm"
-	hostTypePlatformLXC        = "lxc"
+	hostTypePlatformLXC        = string(config.RuntimeLXC)
 	hostTypePlatformLXCLibvirt = "lxc-libvirt"
-	hostTypePlatformNspawn     = "systemd-nspawn"
+	hostTypePlatformNspawn     = string(config.RuntimeNspawn)
 	hostTypePlatformOpenStack  = "openstack"
 	hostTypePlatformOracle     = "oracle_cloud"
 	hostTypePlatformParallels  = "parallels"
-	hostTypePlatformPodman     = "podman"
+	hostTypePlatformPodman     = string(config.RuntimePodman)
 	hostTypePlatformQEMU       = "qemu"
 	hostTypePlatformTencent    = "tencent_cloud"
 	hostTypePlatformVirtual    = "virtualized"
@@ -91,7 +92,17 @@ type hostTypeFact struct {
 	value string
 }
 
-func hostTypeInfo() *web.HostTypeInfo {
+func hostTypeInfo(env config.RuntimeEnvironment) *web.HostTypeInfo {
+	const configured = "configured runtime environment"
+	switch {
+	case env.IsContainer():
+		info := containerHostType(string(env), configured)
+		return &info
+	case env == config.RuntimeNative:
+		return &web.HostTypeInfo{Kind: hostTypeKindBareMetal, Label: hostTypeLabelBareMetal, Detail: configured}
+	case env == config.RuntimeVM:
+		return &web.HostTypeInfo{Kind: hostTypeKindVirtualMachine, Label: hostTypeLabelVirtual, Detail: configured}
+	}
 	info := detectHostType(hostfs.ReadFile)
 	return &info
 }

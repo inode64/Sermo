@@ -9,6 +9,9 @@
 # and use examples/sermo-dev.yml; this file intentionally points at installed
 # /etc/sermo and /usr/share/sermo locations.
 
+# Uncomment to declare where Sermo runs and skip host hardware watches in containers.
+# runtime_environment: native  # native | vm | docker | podman | lxc | systemd-nspawn | container
+
 engine:
   # Volatile runtime data (locks, operation markers) on tmpfs; wiped on reboot.
   runtime: /run/sermo

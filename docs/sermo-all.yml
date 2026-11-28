@@ -26,6 +26,8 @@
 # 1. Global configuration (sermo.yml)
 # ---------------------------------------------------------------------------
 
+runtime_environment: native  # native | vm | docker | podman | lxc | systemd-nspawn | container
+
 engine:
   runtime: /run/sermo  # volatile: locks (tmpfs)
   state: /var/lib/sermo  # persistent: monitor state, SLA, measurements, runtime metrics

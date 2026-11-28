@@ -87,6 +87,7 @@ var validDefaultsKeys = set(append(slices.Clone(perServiceDefaults), sectionVari
 // rejected so a misspelled section (`securty:`) cannot silently drop the
 // settings it was meant to carry.
 var validGlobalKeys = set(
+	keyRuntimeEnvironment,
 	SectionEngine,
 	sectionPaths,
 	sectionDefaults,
@@ -195,6 +196,7 @@ func validateGlobal(cfg *Config) []Issue {
 	for key := range unknownBlockKeys(raw, validGlobalKeys) {
 		add(validationNotSupportedFormat, key)
 	}
+	validateRuntimeEnvironment(cfg.Global, add)
 	validateEnableIfTree(raw, add)
 	validateGlobalEngine(cfg, raw, add)
 	validateGlobalPaths(cfg, raw, add)

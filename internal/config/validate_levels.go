@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 
@@ -86,12 +87,8 @@ func validateMetricLevels(prefix, typ, key string, entry, metric map[string]any,
 }
 
 // Warnings returns the advisory findings of a configuration that Validate
-// accepts: configuration that loads and runs, but not the way its author
-// likely meant. Today that is a `levels:` tier Sermo ignores because it is not
-// stricter than the threshold below it, or not above the check's own severity
-// — typically a catalog tier left behind when an operator raised the base
-// threshold. The daemon logs these and `sermoctl config validate` prints them;
-// neither refuses the configuration.
+// accepts. It reports ignored levels and watches excluded by the configured
+// runtime environment. The daemon logs these and config validate prints them.
 func Warnings(cfg *Config) []Issue {
 	var issues []Issue
 	warn := func(scope, path, typ string, entry map[string]any, declared severity.Level) {
@@ -101,9 +98,14 @@ func Warnings(cfg *Config) []Issue {
 	}
 	// Pruned, like the daemon: a watch gated off on this host grades nothing.
 	watches, _ := cfg.resolveWatches(true)
+	env := cfg.Global.RuntimeEnvironment()
 	for _, name := range slices.Sorted(maps.Keys(watches)) {
 		entry, ok := watches[name].(map[string]any)
 		if !ok || cfgval.Disabled(entry) {
+			continue
+		}
+		if env.skipHostWatch(entry) {
+			issues = append(issues, Issue{Scope: globalScope, Msg: fmt.Sprintf("%s skipped for %s: %s", watchPath(name), keyRuntimeEnvironment, env)})
 			continue
 		}
 		watchLevelWarnings(name, entry, func(path, typ string, check map[string]any, declared severity.Level) {
