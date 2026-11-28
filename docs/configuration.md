@@ -1973,7 +1973,8 @@ resolution](#stored-history-resolution)).
 
 When a resolved service declares `preflight.config`, Sermo also injects a
 periodic service check named `configuration`. It reuses that exact command,
-user, timeout and analyzer, defaults to a `15m` interval, and has
+user, timeout and analyzer (but not `requires`, which names other preflight
+entries), defaults to a `15m` interval, and has
 `severity: error`: while it fails, the required preflight refuses every start,
 restart, reload and resume, so Sermo can no longer recover the service by
 itself. The incident therefore reaches notifiers that take `error`; declare
