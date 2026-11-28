@@ -65,36 +65,67 @@ func RunCascade(ctx context.Context, root, action string, cfg CascadeConfig) (op
 // drives the caller's bookkeeping; additionals are reported as `cascade` events.
 // When an additional target fails, a successful primary is downgraded to failed
 // so callers do not treat the cascade as fully successful.
+//
+// A start or restart whose primary the engine refused operates none of the
+// additionals: they come up after what they depend on, and a refused primary
+// records no remediation, so every retry would act on them outside the root's
+// cooldown, max_actions and backoff. They are reported as skipped instead. A
+// stop operates the additionals before the primary, so its refusal cannot hold
+// them back; stopping an already stopped service again relaunches nothing.
 func (c cascader) run(ctx context.Context, root, action string) (operation.Result, error) {
 	visited := map[string]bool{}
 	seq := orderedGroup(root, action, c.config.Lookup, visited, 0)
 	var primary operation.Result
 	var primaryErr error
 	var cascadeFailed bool
+	// halted, once set, is why the services still to come are not operated.
+	var halted string
 	for _, svc := range seq {
+		if halted != "" {
+			c.report(root, operation.Result{Service: svc, Action: action, Status: operation.ResultSkipped, Message: halted}, nil)
+			continue
+		}
 		if svc != root && c.config.Simulated != nil && c.config.Simulated(root, svc, action) {
 			continue
 		}
 		res, err := c.operate(ctx, svc, action)
+		ran := primaryRan(res, err)
 		res = cascadeResult(svc, action, res, err)
 		if svc == root {
 			primary = res
 			primaryErr = err
+			if !ran {
+				halted = fmt.Sprintf("not operated: %s %s %s", root, action, res.Status)
+			}
 			continue
 		}
 		if err != nil || cascadeTargetFailed(res) {
 			cascadeFailed = true
 		}
-		if c.config.Target != nil {
-			c.config.Target(svc, res, err)
-		}
-		emitSafe(c.config.Emit, cascadeEvent(root, res))
+		c.report(root, res, err)
 	}
 	final := downgradePrimaryOnCascadeFailure(primary, cascadeFailed)
 	if final.Status != primary.Status && c.config.Downgraded != nil {
 		c.config.Downgraded(final)
 	}
 	return final, primaryErr
+}
+
+// report hands an additional target's final outcome to the caller and records
+// its cascade event.
+func (c cascader) report(root string, res operation.Result, err error) {
+	if c.config.Target != nil {
+		c.config.Target(res.Service, res, err)
+	}
+	emitSafe(c.config.Emit, cascadeEvent(root, res))
+}
+
+// primaryRan reports whether the engine went far enough with the primary to
+// carry its action to the additionals: it ran the action, or skipped it as
+// written (a conditional action on a stopped service). An error leaves unknown
+// whether anything ran, so it carries nothing either.
+func primaryRan(res operation.Result, err error) bool {
+	return err == nil && (res.RecordsRemediation() || res.Status == operation.ResultSkipped)
 }
 
 func cascadeResult(service, action string, result operation.Result, err error) operation.Result {

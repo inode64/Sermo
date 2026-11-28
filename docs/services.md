@@ -1378,6 +1378,16 @@ also_apply: [nginx, varnish]
   success event, so its dashboard buttons show the cascade failed. Cycles are
   cut by a visited set. These ordering, retry and result rules are identical
   for remediation, CLI and Web UI actions.
+- **A refused primary carries nothing**: on `start`/`restart`, when the engine
+  refuses the primary (still `blocked` after its retry, or `preflight_failed`)
+  or its operation ends in an error, no additional is operated. Each one is
+  reported by a `cascade` event with status `skipped`, and the cascade result is
+  the primary's own. A refused remediation counts nothing against the primary's
+  cooldown, `max_actions` or backoff, so operating the additionals anyway would
+  restart them on every retry. A primary that ran, even into a failure, or that
+  skipped a conditional action, still carries the action. On `stop` the
+  additionals act first, so a primary refused afterwards cannot hold them back:
+  they stay stopped, and a retry that stops them again relaunches nothing.
 - Entries must be configured services and must not include the service itself.
 - `sermoctl start|stop|restart <svc> --no-cascade` acts on exactly one service.
   Without it, text output adds one `cascade <target>: <action> <status>` line
