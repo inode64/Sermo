@@ -37,27 +37,39 @@ type (
 	byteWindow    = growthWindow[int64]
 )
 
-// advance records one sample and reports the rise since the oldest sample still
-// inside window, plus the span that covers. The growth is raw: a value that fell
-// yields a negative number, and each caller decides what that means — a directory
-// that shrank is not growth, and a stray count that fell was cleaned up.
+// advance records one sample and reports the rise since the window start, plus
+// the span that covers. The baseline is the stored sample nearest to
+// now - window: the newest one at or before it, unless the oldest one after it
+// is at least as near. The growth is raw: a value that fell yields a negative
+// number, and each caller decides what that means — a directory that shrank is
+// not growth, and a stray count that fell was cleaned up.
 //
 // A first sample reports zero growth over a zero span: there is nothing to compare
 // against yet, so the cycle is a baseline rather than a verdict.
 //
-// When every earlier sample has slid out of window, the newest of them stays as
-// the baseline. A window no longer than the sampling interval (within: 30s on
-// the default 30s tick, which lands a few ms late) would otherwise baseline on
-// the current sample every cycle and report +0 forever.
+// Taking the nearest sample, rather than the oldest one inside the window, is
+// what makes ticks that land a few ms late harmless: the sample taken one window
+// ago stays the baseline instead of sliding out and shortening the measured span
+// by a whole interval. It also never stretches the span by more than half an
+// interval, so a window close to the interval does not double-count growth. A
+// window no longer than the sampling interval (within: 30s on the default 30s
+// tick) baselines on the previous sample instead of the current one, which would
+// report +0 forever.
 func (w *growthWindow[T]) advance(now time.Time, value T, window time.Duration) (growth T, span time.Duration) {
 	cutoff := now.Add(-window)
-	// Samples are appended in time order, so a stale newest one means every
-	// earlier sample is stale too.
-	if last := len(w.samples) - 1; last >= 0 && w.samples[last].at.Before(cutoff) {
-		w.samples = w.samples[last:]
-	} else {
-		w.samples = slices.DeleteFunc(w.samples, func(s growthSample[T]) bool { return s.at.Before(cutoff) })
+	// Samples are appended in time order; before is the newest at or before cutoff.
+	before := -1
+	for i, s := range w.samples {
+		if s.at.After(cutoff) {
+			break
+		}
+		before = i
 	}
+	if next := before + 1; before >= 0 && next < len(w.samples) &&
+		w.samples[next].at.Sub(cutoff) <= cutoff.Sub(w.samples[before].at) {
+		before = next
+	}
+	w.samples = slices.Delete(w.samples, 0, max(before, 0))
 	w.samples = append(w.samples, growthSample[T]{at: now, value: value})
 	baseline := w.samples[0]
 	return value - baseline.value, now.Sub(baseline.at)

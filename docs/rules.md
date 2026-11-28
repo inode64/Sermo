@@ -3108,8 +3108,9 @@ directory is never read as "nothing there". A match that vanishes between the
 glob and its stat — a log rotated away — is skipped, as a directory entry that
 vanishes during the walk is.
 
-Each cycle it samples the total, keeps the samples seen in the last `within`,
-and compares the current size against the oldest one still in the window.
+Each cycle it samples the total and compares it against the sample nearest to
+the start of the window, `within` ago (see **Growth bound** for how that sample
+is chosen).
 `max` trips when `current > max`, from the very first cycle: it is an absolute
 limit and needs no baseline. The growth window trips when
 `current − baseline ≥ grow_by`; its first cycle only baselines (no alert).
@@ -3220,7 +3221,7 @@ checks:
 `max_increase` maps a result field (for a `command`, a [JSON path](#json-paths)
 into its stdout; see **JSON output** under Checks) to the largest
 rise allowed inside the sliding `within` window; the check fails while the rise
-since the oldest sample in the window exceeds it. A bound of `0` fails on any
+since the start of the window exceeds it. A bound of `0` fails on any
 rise, which turns a since-start counter into an event: the check fails for one
 `within` after the counter moves, then recovers. Both keys are required
 together. It is evaluated after `expect`, so one check can hold a level and a
@@ -3242,9 +3243,12 @@ checks:
 ```
 
 The first cycle only baselines, a falling value is not growth, and a field that
-is missing or not a number makes the check unavailable. When no earlier sample
-is left inside the window (a `within` no longer than the check's interval), the
-previous sample is the baseline. The samples live in the check instance, so a
+is missing or not a number makes the check unavailable. The baseline is the
+stored sample nearest to `within` ago, preferring the later one on a tie: a cycle
+that runs a few ms late still measures from the sample one window back instead
+of losing a whole interval, the measured span stays within half an interval of
+`within`, and a `within` no longer than the check's interval baselines on the
+previous sample. The samples live in the check instance, so a
 config reload or daemon restart re-baselines. Result data carries
 `<field>_increase` (the path as written for a `command`, e.g.
 `counters["MGT.child_panic"].value_increase`) and `window`. A growth bound
@@ -4201,12 +4205,12 @@ checks:
   exposed in the check's result data as `count`.
 - The threshold is the `count: {op, value}` predicate, the `{op, value}` form
   the other checks use; a top-level `op`/`value` is rejected.
-- **`delta` + `within`** is stateful. Each cycle samples the count, keeps samples
-  in the last `within`, and compares the current count against the oldest sample
-  still in the window. When no earlier sample is left in the window (a `within`
-  no longer than the check's interval), the previous sample is the baseline, so
+- **`delta` + `within`** is stateful. Each cycle samples the count and compares
+  it against the sample nearest to `within` ago, as the growth bound does (see
+  **Growth bound** under the connection-protocol checks). With a `within` no
+  longer than the check's interval the previous sample is the baseline, so
   growth is measured cycle to cycle instead of reading `+0` forever; the message
-  then shows the real, slightly longer span. The first cycle only
+  shows the real span. The first cycle only
   baselines (no alert), and only
   increases can trip the check; steady or shrinking directories pass. Result data
   carries `count`, `baseline_count`, `growth_count`, `window` and `value` (the
