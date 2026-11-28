@@ -37,6 +37,12 @@ type Worker struct {
 	Policy    rules.Policy
 	State     *rules.RemediationState
 	CheckDeps checks.Deps
+	// CycleStatus is the unit status the cycle's declared checks read: an
+	// inactive unit waiting for its socket, timer or path unit reads idle.
+	// Inline service leaves of rules and guards read it too, so they agree
+	// with the declared check. CheckDeps.Status stays the live query that
+	// judges an operation. Nil reads CheckDeps.Status.
+	CycleStatus func(context.Context) (servicemgr.Status, error)
 
 	reloadOnUpgrade bool
 
@@ -366,6 +372,9 @@ func (w *Worker) prepareCycle(ctx context.Context, settleKey string, now func() 
 
 func (w *Worker) runChecks(ctx context.Context) (checks.Deps, map[string]checks.Result) {
 	deps := w.CheckDeps
+	if w.CycleStatus != nil {
+		deps.Status = w.CycleStatus
+	}
 	if w.LiveSample != nil {
 		w.LiveSample(ctx) // live CPU gauge for the web; runs every monitored cycle
 	}

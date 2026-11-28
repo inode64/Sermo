@@ -457,6 +457,9 @@ config:
   missing processes. `virtlogd` on a host with no running guest is the usual case.
   A `control: libvirt-network` service reads `idle` the same way while the daemon
   named by its `control.skip_when_idle` waits for its socket.
+  The inline `service:` and `failed: {service: …}` leaves of the service's rules
+  read the same state, so `service: {state: inactive}` does not hold for an idle
+  unit and a start rule leaves it to its activation unit.
   Operations are unaffected: `sermoctl stop` and `start` still see it inactive.
 
 `on_change.notify` follows the usual notify precedence (omit to inherit the global

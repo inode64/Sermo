@@ -2768,3 +2768,29 @@ func (h *workerHarness) ruleRecoveries(rule string) int {
 	}
 	return count
 }
+
+// A socket-activated unit waiting for its socket reads idle for the declared
+// service check, and an inline service leaf must read it the same way: a rule
+// that starts an inactive service would otherwise start a unit that its
+// activation unit starts on demand.
+func TestInlineServiceLeavesReadTheIdleStatus(t *testing.T) {
+	for name, cond := range map[string]map[string]any{
+		"service leaf": {"service": map[string]any{"state": "inactive"}},
+		"failed leaf":  {"failed": map[string]any{"service": map[string]any{"expect": "active"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &workerHarness{cache: map[string]checks.Result{}, opResult: operation.Result{Status: operation.ResultOK}}
+			w := h.worker(map[string]any{"rules": map[string]any{
+				"start-if-down": map[string]any{"type": "remediation", "if": cond, "then": map[string]any{"action": "start"}},
+			}}, rules.Policy{Cooldown: time.Minute}, nil)
+			w.CheckDeps.Status = func(context.Context) (servicemgr.Status, error) { return servicemgr.StatusInactive, nil }
+			w.CycleStatus = func(context.Context) (servicemgr.Status, error) { return servicemgr.StatusIdle, nil }
+
+			w.RunCycle(t.Context())
+
+			if len(h.ops) != 0 || len(h.events) != 0 {
+				t.Fatalf("ops = %v, events = %+v; want an idle unit left to its activation unit", h.ops, h.events)
+			}
+		})
+	}
+}

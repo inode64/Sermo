@@ -708,6 +708,7 @@ func buildWorker(ctx context.Context, name, unit string, tree map[string]any, de
 		Remediation:          deps.Remediation,
 		RuleWindows:          deps.RuleWindows,
 		CheckDeps:            checkDeps,
+		CycleStatus:          cycleDeps.Status,
 		Interval:             cfgval.Duration(tree[config.EntryKeyInterval]),
 		Gates:                parseCheckGates(tree),
 		Sample:               sampleMetrics,
