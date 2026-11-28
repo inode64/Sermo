@@ -533,3 +533,32 @@ func TestValidateGeneratedEntriesDoNotHideMalformedSections(t *testing.T) {
 		}
 	}
 }
+
+// A probe parameter the probe would reject on every cycle is a configuration
+// error, not a recurring outage.
+func TestValidateProbeParameters(t *testing.T) {
+	issues := validateService(t, `
+name: svc
+service: svc
+policy: { cooldown: 5m }
+checks:
+  broker: { type: mqtt, host: 127.0.0.1, password: secret }
+  leases: { type: dhcp, interface: eth0, mac: "aa:bb:cc:dd:ee:ff:00:11" }
+  resolver: { type: dns, host: 127.0.0.1, query: example..com }
+`)
+	mustHave(t, issues, "checks.broker mqtt password requires a user")
+	mustHave(t, issues, "checks.leases mac")
+	mustHave(t, issues, "checks.resolver query")
+	good := validateService(t, `
+name: svc
+service: svc
+policy: { cooldown: 5m }
+checks:
+  broker: { type: mqtt, host: 127.0.0.1, user: sermo, password: secret }
+  leases: { type: dhcp, interface: eth0, mac: "aa:bb:cc:dd:ee:ff" }
+  resolver: { type: dns, host: 127.0.0.1, query: example.com }
+`)
+	if len(good) > 0 {
+		t.Fatalf("valid probe parameters: %v", good)
+	}
+}

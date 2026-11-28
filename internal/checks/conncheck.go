@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"regexp"
 	"strconv"
 	"strings"
@@ -447,6 +446,10 @@ func configureConnProtocol(cfg *conn.Config, protoName string, entry map[string]
 		return configureDNS(cfg, entry)
 	case conn.ProtocolNameDHCP:
 		return configureDHCP(cfg, entry)
+	case conn.ProtocolNameMQTT:
+		if err := conn.ValidateMQTTCredentials(cfg.User, cfg.Password); err != nil {
+			return fmt.Errorf("mqtt check: %w", err)
+		}
 	case conn.ProtocolNameDHClient:
 		setConnQuery(cfg, entry, CheckKeyLeaseFile)
 	case conn.ProtocolNameOpenVPN:
@@ -558,6 +561,9 @@ func DBusTargetFromEntry(entry map[string]any) conn.DBusTarget {
 }
 
 func configureDNS(cfg *conn.Config, entry map[string]any) error {
+	if err := conn.ValidateDNSQuery(cfg.Query); err != nil {
+		return fmt.Errorf("dns check: %w", err)
+	}
 	if qtype := cfgval.AsString(entry[CheckKeyQType]); qtype != "" {
 		_, name, err := conn.ParseDNSQType(qtype)
 		if err != nil {
@@ -577,11 +583,8 @@ func configureDNS(cfg *conn.Config, entry map[string]any) error {
 
 func configureDHCP(cfg *conn.Config, entry map[string]any) error {
 	mac := cfgval.AsString(entry[CheckKeyMAC])
-	if mac == "" {
-		return nil
-	}
-	if _, err := net.ParseMAC(mac); err != nil {
-		return fmt.Errorf("dhcp check: invalid mac %q", mac)
+	if err := conn.ValidateDHCPMAC(mac); err != nil {
+		return fmt.Errorf("dhcp check: %w", err)
 	}
 	setConnParam(cfg, conn.ParamKeyMAC, mac)
 	return nil

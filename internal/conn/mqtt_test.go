@@ -74,3 +74,14 @@ func TestBuildMQTTConnectRejectsPasswordWithoutUser(t *testing.T) {
 		t.Fatal("a password without a user must be rejected before it reaches the broker")
 	}
 }
+
+func TestValidateMQTTCredentials(t *testing.T) {
+	for _, tc := range []struct{ user, password string }{{"", ""}, {"u", ""}, {"u", "p"}} {
+		if err := ValidateMQTTCredentials(tc.user, tc.password); err != nil {
+			t.Errorf("user %q password %q: %v", tc.user, tc.password, err)
+		}
+	}
+	if err := ValidateMQTTCredentials("", "p"); err == nil {
+		t.Fatal("a password without a user must be rejected")
+	}
+}

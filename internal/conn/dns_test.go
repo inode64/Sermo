@@ -373,3 +373,16 @@ func TestDNSProbeQTypeAndHeaderFlags(t *testing.T) {
 		t.Fatal("an unsupported qtype must fail before sending")
 	}
 }
+
+func TestValidateDNSQuery(t *testing.T) {
+	for _, name := range []string{"", "example.com", "example.com.", "."} {
+		if err := ValidateDNSQuery(name); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"example..com", strings.Repeat("a", 64) + ".com", strings.Repeat("abcdefg.", 40)} {
+		if err := ValidateDNSQuery(name); err == nil {
+			t.Errorf("%q must be rejected", name)
+		}
+	}
+}

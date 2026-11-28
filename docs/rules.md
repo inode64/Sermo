@@ -1872,8 +1872,10 @@ Protocols, in the order of the table above:
   `max_active_processes`, `max_children_reached`, `slow_requests`,
   `accepted_conn` and `uptime_seconds`.
 - `dns` — default port 53 (UDP). No auth. Sends a query for `query` (default
-  `localhost`) of type `qtype` (default `A`; also `AAAA`, `CNAME`, `MX`, `NS`,
-  `PTR`, `SOA`, `SRV`, `TXT`) and verifies the answer: `NOERROR`/`NXDOMAIN` pass
+  `localhost`; configuration validation rejects a name that cannot be sent,
+  such as an empty label in `example..com` or a label over 63 bytes) of type
+  `qtype` (default `A`; also `AAAA`, `CNAME`, `MX`, `NS`, `PTR`, `SOA`, `SRV`,
+  `TXT`) and verifies the answer: `NOERROR`/`NXDOMAIN` pass
   (the server is up and speaking DNS). `SERVFAIL`, `REFUSED` and the other error
   rcodes are a **protocol verdict**: the server answered and rejected the lookup,
   so the check **fails** (firing, then recovered once the server answers again)
@@ -1984,8 +1986,9 @@ Protocols, in the order of the table above:
   consumed**. Two modes: set `interface` to **broadcast** the DISCOVER out that
   link and discover any server (`255.255.255.255`); omit it to **unicast** to
   `host` (a known server or relay). The client hardware address is a random,
-  anonymous locally-administered MAC by default; set `mac` to use a fixed address
-  (e.g. a server that only answers reserved clients). Result data: the offered IP,
+  anonymous locally-administered MAC by default; set `mac` to a fixed 6-byte
+  Ethernet address (e.g. for a server that only answers reserved clients);
+  configuration validation rejects any other form. Result data: the offered IP,
   server id, subnet mask and lease time. **Requires elevated privileges** to bind
   the DHCP client port 68, like the `icmp` check; the host should not run a
   competing DHCP client on that interface. RFC 2131.
@@ -2399,7 +2402,7 @@ Protocols, in the order of the table above:
   MQTT 3.1.1 `CONNECT` handshake and verifies the broker answers `CONNACK`
   accepting the connection (return code 0). With no credentials it is an anonymous
   connect; `user`/`password` authenticate (MQTT 3.1.1 allows no `password`
-  without a `user`; the check fails before connecting). Return code 3
+  without a `user`, so configuration validation rejects one). Return code 3
   (`server-unavailable`) is [busy](#busy-servers); any other refused CONNACK
   (e.g. `not-authorized`, `bad-username-or-password`) fails the check with the
   reason; result data: the `connack` status.

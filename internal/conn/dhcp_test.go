@@ -170,3 +170,17 @@ func TestDHCPFromInterface(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateDHCPMAC(t *testing.T) {
+	for _, mac := range []string{"", "aa:bb:cc:dd:ee:ff"} {
+		if err := ValidateDHCPMAC(mac); err != nil {
+			t.Errorf("%q: %v", mac, err)
+		}
+	}
+	// net.ParseMAC accepts EUI-64 and InfiniBand addresses; chaddr is Ethernet.
+	for _, mac := range []string{"not-a-mac", "aa:bb:cc:dd:ee:ff:00:11", "00:00:00:00:fe:80:00:00:00:00:00:00:02:00:5e:10:00:00:00:01"} {
+		if err := ValidateDHCPMAC(mac); err == nil {
+			t.Errorf("%q must be rejected", mac)
+		}
+	}
+}
