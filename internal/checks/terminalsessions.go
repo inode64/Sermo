@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -372,9 +373,15 @@ func parseTmuxSessions(config TerminalSessionConfig, output string) ([]TerminalS
 		if err != nil || created <= 0 {
 			return nil, fmt.Errorf("parse tmux session creation time %q", parts[tmuxSessionCreatedField])
 		}
-		pid, err := strconv.Atoi(strings.TrimSpace(parts[tmuxSessionPIDField]))
-		if err != nil || pid <= 0 {
-			return nil, fmt.Errorf("parse tmux session pane pid %q", parts[tmuxSessionPIDField])
+		// A dead pane kept by remain-on-exit reports an empty pane_pid: it is a
+		// pane with no process, not an unreadable listing.
+		var pids []int
+		if raw := strings.TrimSpace(parts[tmuxSessionPIDField]); raw != "" {
+			pid, err := strconv.Atoi(raw)
+			if err != nil || pid <= 0 {
+				return nil, fmt.Errorf("parse tmux session pane pid %q", parts[tmuxSessionPIDField])
+			}
+			pids = []int{pid}
 		}
 		sessionID := strings.TrimSpace(parts[tmuxSessionIDField])
 		if sessionID == "" {
@@ -387,7 +394,7 @@ func parseTmuxSessions(config TerminalSessionConfig, output string) ([]TerminalS
 		sessions = append(sessions, TerminalSession{
 			Multiplexer: TerminalMultiplexerTmux, Name: strings.TrimSpace(parts[tmuxSessionNameField]), User: config.User,
 			State: state, Windows: windows, ActivityUnix: activity, Identity: sessionID + ":" + strconv.FormatInt(created, 10),
-			PIDs: []int{pid}, TTY: strings.TrimSpace(parts[tmuxSessionTTYField]),
+			PIDs: pids, TTY: strings.TrimSpace(parts[tmuxSessionTTYField]),
 		})
 	}
 	return sortedTerminalSessions(mergeTmuxPanes(sessions)), nil
@@ -400,6 +407,7 @@ func mergeTmuxPanes(panes []TerminalSession) []TerminalSession {
 	for _, pane := range panes {
 		if i, ok := byIdentity[pane.Identity]; ok {
 			sessions[i].PIDs = append(sessions[i].PIDs, pane.PIDs...)
+			sessions[i].TTY = cmp.Or(sessions[i].TTY, pane.TTY)
 			continue
 		}
 		byIdentity[pane.Identity] = len(sessions)

@@ -527,6 +527,27 @@ func TestTmuxRetainedDeadPaneHasNoTTY(t *testing.T) {
 	}
 }
 
+// A dead pane can report no pane_pid at all. It is a pane without a process:
+// rejecting the whole listing would make every tmux session unavailable and
+// block its close, while the live panes still carry the process evidence.
+func TestTmuxDeadPaneWithoutPIDIsAPaneWithoutProcess(t *testing.T) {
+	rows := "main\t0\t2\t100\t$0\t90\t\t\nmain\t0\t2\t100\t$0\t90\t202\t/dev/pts/2\nfinished\t0\t1\t100\t$1\t91\t\t\n"
+	sessions, err := parseTmuxSessions(TerminalSessionConfig{User: "root"}, rows)
+	if err != nil || len(sessions) != 2 {
+		t.Fatalf("sessions=%+v err=%v, want both sessions listed", sessions, err)
+	}
+	byName := map[string]TerminalSession{sessions[0].Name: sessions[0], sessions[1].Name: sessions[1]}
+	if main := byName["main"]; !reflect.DeepEqual(main.PIDs, []int{202}) || main.TTY != "/dev/pts/2" || main.Identity != "$0:90" {
+		t.Errorf("main = %+v, want the live pane's pid and tty", main)
+	}
+	if finished := byName["finished"]; len(finished.PIDs) != 0 || finished.Identity != "$1:91" {
+		t.Errorf("finished = %+v, want a closable identity with no pids", finished)
+	}
+	if _, err := parseTmuxSessions(TerminalSessionConfig{User: "root"}, "main\t0\t1\t100\t$0\t90\tabc\t/dev/pts/1\n"); err == nil {
+		t.Error("a malformed pane_pid must still reject the listing")
+	}
+}
+
 func TestTmuxEmptyPaneListRequiresIndependentEmptySessionList(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
