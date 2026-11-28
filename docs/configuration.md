@@ -406,6 +406,12 @@ the storage watch name, or by the escaped path for a path with no storage
 watch, so two different mounts never share a counter or a lock. A counter file
 that records a different path is refused rather than reused.
 
+An automount point (`x-systemd.automount` in `/etc/fstab`, or an autofs direct
+map) is mounted only while the real filesystem sits over its autofs trigger.
+The trigger alone reads as not mounted: `mount` runs `mount <path>`, and
+`umount` reports the path already unmounted instead of unmounting the
+automount point itself.
+
 Normal unmount is conservative: Sermo first runs `umount <path>`. If the mount
 is still busy, `sermoctl umount --force` or the Web UI `force` checkbox permits
 `umount -f <path>`. `--kill-blockers` or the Web UI `kill blockers` checkbox

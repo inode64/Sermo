@@ -731,3 +731,43 @@ func TestWithLockReportsReclaimedStaleLock(t *testing.T) {
 		t.Fatalf("reclaims = %v", reclaimed)
 	}
 }
+
+// An automount point (x-systemd.automount or an autofs direct map) keeps its
+// autofs trigger in the mount table while the real filesystem is absent.
+func TestAutofsTriggerAloneIsNotMounted(t *testing.T) {
+	mounted := false
+	runner := &fakeRunner{mounted: &mounted}
+	c := testController(t, &mounted, runner)
+	c.Mounts = func() ([]checks.Mount, error) {
+		table := []checks.Mount{{MountPoint: "/mnt/backup", FSType: checks.FSTypeAutofs}}
+		if mounted {
+			table = append(table, checks.Mount{MountPoint: "/mnt/backup", FSType: "nfs4"})
+		}
+		return table, nil
+	}
+	spec := EphemeralSpec("/mnt/backup")
+
+	status, err := c.ReadStatus(spec)
+	if err != nil || status.Mounted || status.State != mountStateInactive {
+		t.Fatalf("ReadStatus = %+v, %v; want inactive with only the autofs trigger", status, err)
+	}
+	if res, err := c.ReleaseWithOptions(context.Background(), spec, ReleaseOptions{}); err != nil || res.Message != mountMessageAlreadyUnmounted {
+		t.Fatalf("Release = %+v, %v; want already unmounted", res, err)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("commands = %q, want no umount of the automount point", runner.calls)
+	}
+
+	if res, err := c.Acquire(context.Background(), spec); err != nil || !res.Mounted {
+		t.Fatalf("Acquire = %+v, %v; want mounted", res, err)
+	}
+	if status, err := c.ReadStatus(spec); err != nil || !status.Mounted {
+		t.Fatalf("ReadStatus after mount = %+v, %v; want mounted over the trigger", status, err)
+	}
+	if _, err := c.ReleaseWithOptions(context.Background(), spec, ReleaseOptions{}); err != nil {
+		t.Fatalf("Release after mount: %v", err)
+	}
+	if got := strings.Join(runner.calls, "|"); got != "mount /mnt/backup|umount /mnt/backup" {
+		t.Fatalf("commands = %q, want one mount and one umount of the real filesystem", got)
+	}
+}

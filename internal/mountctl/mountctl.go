@@ -425,7 +425,7 @@ func (c Controller) ReadStatuses(specs []Spec) ([]Status, []error) {
 }
 
 func statusFromMounts(spec Spec, state State, entries []checks.Mount) Status {
-	mounted := pathMatchesAny(spec.Path, entries, func(m checks.Mount) string { return m.MountPoint })
+	mounted := realMountAt(entries, spec.Path)
 	st := mountStateInactive
 	if mounted {
 		st = mountStateActive
@@ -714,25 +714,15 @@ func (c Controller) run(ctx context.Context, name string, args ...string) error 
 	return nil
 }
 
-// pathMatchesAny reports whether path (cleaned) equals the cleaned mountpoint of
-// any entry, the comparison shared by isMounted and pathInFstab over their
-// different entry types.
-func pathMatchesAny[T any](path string, entries []T, mountpoint func(T) string) bool {
-	cleanPath := filepath.Clean(path)
-	for _, entry := range entries {
-		if filepath.Clean(mountpoint(entry)) == cleanPath {
-			return true
-		}
-	}
-	return false
-}
-
+// isMounted reports a real filesystem at path. An autofs trigger alone is not
+// one: counting it would answer a mount without running mount(8) and send
+// umount(8) at the automount point itself.
 func (c Controller) isMounted(path string) (bool, error) {
 	entries, err := c.sampleMounts()
 	if err != nil {
 		return false, err
 	}
-	return pathMatchesAny(path, entries, func(m checks.Mount) string { return m.MountPoint }), nil
+	return realMountAt(entries, path), nil
 }
 
 func (c Controller) sampleMounts() ([]checks.Mount, error) {
@@ -830,7 +820,8 @@ func pathInFstab(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return pathMatchesAny(path, entries, func(e FstabEntry) string { return e.Path }), nil
+	cleanPath := filepath.Clean(path)
+	return slices.ContainsFunc(entries, func(e FstabEntry) bool { return e.Path == cleanPath }), nil
 }
 
 // usersWithLookup is the context-aware scan: it walks /proc and stops early if
