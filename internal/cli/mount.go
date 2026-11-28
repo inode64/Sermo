@@ -148,8 +148,15 @@ func (a App) runMountList(opts options) int {
 
 func (a App) mountSpec(opts options, cfg *config.Config, target string) (mountctl.Spec, int) {
 	if filepath.IsAbs(target) {
-		if name := cfg.StorageNameByPath(target); name != "" {
+		name, errs := cfg.StorageNameByPath(target)
+		if name != "" {
 			return a.configuredMountSpec(opts, cfg, name)
+		}
+		// A watch that did not expand may own target; an ephemeral spec would
+		// keep a second refcount and lock for a configured mount.
+		if len(errs) > 0 {
+			a.printIssues(opts, scopedIssues("mount "+target, errs))
+			return mountctl.Spec{}, exitConfigInvalid
 		}
 		return mountctl.EphemeralSpec(target), exitSuccess
 	}

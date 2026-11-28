@@ -27,8 +27,15 @@ func (a App) writeWizardMounts(p *assist.Prompt, opts options, globalPath string
 		if path == "." || path == "" {
 			return a.fail(opts, "mount "+name+" has no path; not writing")
 		}
-		if existing := cfg.StorageNameByPath(path); existing != "" {
+		existing, errs := cfg.StorageNameByPath(path)
+		if existing != "" {
 			return a.fail(opts, fmt.Sprintf("storage path %s is already configured by watch %s; not overwriting", path, existing))
+		}
+		// A watch that did not expand may already own path.
+		if len(errs) > 0 {
+			a.reportError(opts, fmt.Sprintf("cannot tell whether storage path %s is already configured; not writing", path))
+			a.printIssues(opts, scopedIssues("watches", errs))
+			return exitConfigInvalid
 		}
 		if prev := paths[path]; prev != "" {
 			return a.fail(opts, fmt.Sprintf("mount path %s selected more than once (%s and %s)", path, prev, name))

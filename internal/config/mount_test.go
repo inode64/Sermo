@@ -39,8 +39,8 @@ mount:
 	if got := storageMountNames(cfg); len(got) != 1 || got[0] != "mount-backup" {
 		t.Fatalf("mount-backup not loaded: %v", got)
 	}
-	if got := cfg.StorageNameByPath("/mnt/backup"); got != "mount-backup" {
-		t.Fatalf("StorageNameByPath = %q, want mount-backup", got)
+	if got, errs := cfg.StorageNameByPath("/mnt/backup"); got != "mount-backup" || len(errs) != 0 {
+		t.Fatalf("StorageNameByPath = %q, %v, want mount-backup and no errors", got, errs)
 	}
 	if issues := Validate(cfg); len(issues) != 0 {
 		t.Fatalf("Validate issues: %v", issues)
@@ -88,6 +88,35 @@ check: { type: load, load5: { op: ">", value: 3 } }
 	}
 	if _, ok := storages[0].Tree[StorageKeyMount].(map[string]any); !ok {
 		t.Fatalf("a-backup tree = %+v, want resolved mount block", storages[0].Tree)
+	}
+}
+
+// A watch that does not expand must not turn a configured path into an
+// unconfigured one: the owner is still found, and an unmatched path carries the
+// errors so the caller cannot treat it as ephemeral.
+func TestStorageNameByPathReportsWatchesThatDoNotExpand(t *testing.T) {
+	global := writeConfig(t, map[string]string{
+		"sermo.yml": mountGlobal,
+		"mounts/backup.yml": `
+name: mount-backup
+check: { type: storage, path: /mnt/backup, mounted: true }
+mount: {}
+`,
+		"mounts/broken.yml": `
+name: broken
+check: { type: storage, path: "${missing}/data", mounted: true }
+mount: {}
+`,
+	})
+	cfg, err := loadConfig(t, global)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got, errs := cfg.StorageNameByPath("/mnt/backup/"); got != "mount-backup" || len(errs) == 0 {
+		t.Fatalf("StorageNameByPath(/mnt/backup/) = %q, %v, want mount-backup with the expansion error", got, errs)
+	}
+	if got, errs := cfg.StorageNameByPath("/mnt/data"); got != "" || len(errs) == 0 {
+		t.Fatalf("StorageNameByPath(/mnt/data) = %q, %v, want no owner and the expansion error", got, errs)
 	}
 }
 
