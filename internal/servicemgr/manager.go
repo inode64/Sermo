@@ -334,11 +334,14 @@ func (m systemdManager) StopTimeout(ctx context.Context, service string) (time.D
 }
 
 // SupportsReload queries systemd's CanReload property, which is true exactly when
-// the unit defines an ExecReload (so `systemctl reload` is applicable).
+// the unit defines an ExecReload (so `systemctl reload` is applicable). A query
+// that failed without printing the property (no D-Bus, systemctl exiting 1) is
+// an error, not "no reload": a reload would otherwise fall back or be refused on
+// evidence nobody read.
 func (m systemdManager) SupportsReload(ctx context.Context, service string) (bool, error) {
 	unit := systemdUnit(service)
 	result, err := runSystemctlShow(ctx, m.runner, 0, systemctlPropertyCanReload, unit)
-	if result.ExitCode < 0 && strings.TrimSpace(result.Stdout) == "" {
+	if (err != nil || result.ExitCode != execx.ExitCodeSuccess) && strings.TrimSpace(result.Stdout) == "" {
 		return false, fmt.Errorf("query CanReload for %s: %s", unit, execx.OperatorFailure(err, result, execx.NoTimeout))
 	}
 	return strings.EqualFold(strings.TrimSpace(result.Stdout), systemdValueYes), nil
