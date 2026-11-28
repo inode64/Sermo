@@ -602,8 +602,8 @@ their normal preflight checks directly.
 An installed app whose binary, version or health probe fails fires on the App
 dimension. It is an `error` when an active service declares the app in
 `apps:` — the service runs a broken program — and a `warning` otherwise. A
-service counts as active while its `service`-type check is healthy, and until
-one has been observed. The message states the probe's cause and names the
+service counts as active while its `service`-type check is healthy (any of
+them, when it declares several), and until one has been observed. The message states the probe's cause and names the
 services, for example `error: exit 127 (want 0): php: error while loading shared
 libraries: libicuuc.so.74 (used by active service php-fpm8.4)`.
 

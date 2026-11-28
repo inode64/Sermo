@@ -225,14 +225,21 @@ func appActiveUsers(users map[string][]string, snapshots *Snapshots) func(app st
 
 // serviceActive reads a service's init state from its published check
 // snapshots: active while its service-type check is healthy, and assumed
-// active until one says otherwise.
+// active until one says otherwise. A service with several (its own unit and
+// units it names) is active while any of them is healthy: the snapshots do not
+// say which one is its own, and the answer must not depend on map order.
 func serviceActive(snapshots map[string]CheckSnapshot) bool {
+	observed := false
 	for _, snapshot := range snapshots {
-		if snapshot.CheckType == checks.CheckTypeService {
-			return snapshot.healthy()
+		if snapshot.CheckType != checks.CheckTypeService {
+			continue
 		}
+		if snapshot.healthy() {
+			return true
+		}
+		observed = true
 	}
-	return true
+	return !observed
 }
 
 func storeLibrarySample(samples *ArtifactSamples, _ string, report appinspect.Report) {
