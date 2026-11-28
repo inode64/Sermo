@@ -185,6 +185,57 @@ func TestWatchSilencePreservesActionsAndConfirmedWindows(t *testing.T) {
 	}
 }
 
+// One cycle without a reading is not news: until the unavailability is
+// confirmed the alarm keeps what it showed, so a silence survives it and a
+// healthy watch raises nothing.
+func TestWatchAlarmKeepsSilenceUntilUnavailabilityConfirmed(t *testing.T) {
+	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	w := &Watch{Name: "dns", FireOnFail: true, Alarms: alarms}
+	unread := checks.Result{Unavailable: true, Message: "timeout"}
+	w.observeResult(t.Context(), checks.Result{OK: true}, false)
+	w.observeResult(t.Context(), unread, false)
+	if alarms.status(w.Name).Active {
+		t.Fatal("one unconfirmed unavailable cycle raised the alarm")
+	}
+	w.observeResult(t.Context(), checks.Result{Message: "refused"}, false)
+	revision := silenceAlarm(t, alarms, w.Name)
+	w.observeResult(t.Context(), unread, false)
+	if view := alarms.status(w.Name); !view.Silenced || view.Revision != revision {
+		t.Fatalf("one unconfirmed unavailable cycle rearmed the silence: %+v", view)
+	}
+	w.observeResult(t.Context(), unread, false)
+	if alarms.status(w.Name).Silenced {
+		t.Fatal("confirmed unavailability did not rearm")
+	}
+}
+
+// The process list failing to read once leaves the alarm as it was; a second
+// failure in a row shows the watch unavailable.
+func TestProcessWatchAlarmKeepsSilenceUntilUnreadListConfirmed(t *testing.T) {
+	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	h := &procHarness{}
+	pw := h.watcher(procCond{memOp: ">", memValue: 1}, &fakeProcSampler{
+		cycles:     [][]ProcInfo{{}, {}, {{PID: 1, RSS: 10}}, {}, {}},
+		failCycles: []bool{false, true, false, true, true},
+	})
+	w := &Watch{Name: pw.name, Alarms: alarms, Cycle: pw.runCycle}
+	w.RunCycle(t.Context())
+	w.RunCycle(t.Context())
+	if alarms.status(pw.name).Active {
+		t.Fatal("one unread process list raised the alarm")
+	}
+	w.RunCycle(t.Context())
+	revision := silenceAlarm(t, alarms, pw.name)
+	w.RunCycle(t.Context())
+	if view := alarms.status(pw.name); !view.Silenced || view.Revision != revision {
+		t.Fatalf("one unread process list rearmed the silence: %+v", view)
+	}
+	w.RunCycle(t.Context())
+	if alarms.status(pw.name).Silenced {
+		t.Fatal("a confirmed unread process list did not rearm")
+	}
+}
+
 func TestProcessWatchSilenceKeepsHooksAndIgnoresPIDChanges(t *testing.T) {
 	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
 	h := &procHarness{}

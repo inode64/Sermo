@@ -398,7 +398,6 @@ func (w *Watch) updateAvailability(res checks.Result) bool {
 			}
 			w.unavailableStreak++
 			if !w.unavailabilityConfirmed(now) {
-				w.observeAlarm(res, w.firing, w.resultSeverity(res))
 				return true
 			}
 			w.unavailable = true

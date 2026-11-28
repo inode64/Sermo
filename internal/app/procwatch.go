@@ -200,6 +200,9 @@ type procWatcher struct {
 	publish   func(string, string, checks.Result)
 
 	state map[int]*procState
+	// unreadCycles counts the consecutive cycles the process list could not
+	// be read.
+	unreadCycles int
 }
 
 func (w *procWatcher) edgeMemory() any { return w.state }
@@ -221,13 +224,7 @@ func (w *procWatcher) runCycle(ctx context.Context) {
 	observed := w.match
 	observed.Replaced = true
 	samples, ok := w.sampler.Sample(observed)
-	if !ok {
-		// Could not read the process list this cycle (transient /proc failure).
-		// Treating the empty result as "all matching PIDs vanished" would fire a
-		// spurious `gone` for every tracked PID and discard their state; instead
-		// keep the previous state untouched and retry next cycle.
-		w.observeAlarm(ctx, true, true)
-		w.publishSnapshot(nil, false)
+	if !w.listRead(ctx, ok) {
 		return
 	}
 	slices.SortFunc(samples, func(a, b ProcInfo) int { return cmp.Compare(a.PID, b.PID) })
@@ -294,6 +291,24 @@ func (w *procWatcher) runCycle(ctx context.Context) {
 		delete(w.state, pid)
 	}
 	w.observeAlarm(ctx, active, false)
+}
+
+// listRead reports whether this cycle read the process list. One it could not
+// read (a transient /proc failure) is not "all matching PIDs vanished": that
+// would fire a spurious `gone` for every tracked PID and discard their state,
+// so the state stays untouched until the next cycle. Like a check watch's, the
+// alarm shows the failure only once it is confirmed.
+func (w *procWatcher) listRead(ctx context.Context, ok bool) bool {
+	if ok {
+		w.unreadCycles = 0
+		return true
+	}
+	w.unreadCycles++
+	if w.unreadCycles >= minUnavailableCycles {
+		w.observeAlarm(ctx, true, true)
+	}
+	w.publishSnapshot(nil, false)
+	return false
 }
 
 // fireGone reports a tracked PID's disappearance, whether it vanished from the
