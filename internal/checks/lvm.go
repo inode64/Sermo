@@ -320,9 +320,9 @@ func lvmDeviceState(row lvmRow) (string, float64, bool) {
 		return lvmProgressState(DeviceStateMoving, row)
 	case 'O', 'S':
 		return lvmProgressState(DeviceStateMerging, row)
-	case 'M', 'R':
-		return lvmProgressState(DeviceStateRebuilding, row)
 	}
+	// The M and R types mean "created without initial sync" for the LV's whole
+	// life; a running resync of such an LV shows in raid_sync_action above.
 	if lvmAttributeAt(row.LVAttr, lvmLVAttrHealthIndex) == 's' {
 		return lvmProgressState(DeviceStateRebuilding, row)
 	}

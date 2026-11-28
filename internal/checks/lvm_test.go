@@ -41,6 +41,11 @@ func TestLVMDeviceState(t *testing.T) {
 		{name: "pvmove", in: lvmRow{LVAttr: "pwi-a-----", CopyPercent: "24"}, wantState: DeviceStateMoving, wantPct: 24, wantActive: true},
 		{name: "snapshot merge", in: lvmRow{LVAttr: "Swi-a-----"}, wantState: DeviceStateMerging},
 		{name: "raid reshape", in: lvmRow{LVAttr: "rwi-a---s-"}, wantState: DeviceStateRebuilding},
+		// M and R mean "created without initial sync" (man lvs), a permanent
+		// property of the LV, not a running rebuild.
+		{name: "raid created without initial sync", in: lvmRow{LVAttr: "Rwi-a-r---", RaidSyncAction: "idle", SyncPercent: "100.00"}},
+		{name: "mirror created without initial sync", in: lvmRow{LVAttr: "Mwi-a-m---", CopyPercent: "100.00"}},
+		{name: "nosync raid resyncing", in: lvmRow{LVAttr: "Rwi-a-r---", RaidSyncAction: "resync", SyncPercent: "40"}, wantState: DeviceStateRecovering, wantPct: 40, wantActive: true},
 	})
 }
 
