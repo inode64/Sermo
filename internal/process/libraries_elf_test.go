@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestLibraryReplacementRequiresVerifiedSONAME(t *testing.T) {
@@ -164,6 +166,42 @@ func TestScanLibrariesResolvesRemovedVersion(t *testing.T) {
 				t.Fatalf("finding = %+v", got)
 			}
 		})
+	}
+}
+
+// On btrfs the mapped file read through map_files reports the subvolume's
+// device, not the superblock's that maps printed; its SONAME must still be read
+// so a removed version finds its replacement.
+func TestScanLibrariesResolvesRemovedVersionOnBtrfs(t *testing.T) {
+	const removed, soname = "/lib/libpam.so.0.1.0", "libpam.so.0"
+	subvolume := ExecutableFile{Device: unix.Mkdev(0, 0x21), Inode: 42}
+	r, proc := libraryFixture()
+	r.readFile = func(string) ([]byte, error) {
+		return []byte("1000-2000 r-xp 0000 00:1f 42 " + removed + " (deleted)\n"), nil
+	}
+	stat := r.stat
+	r.stat = func(path string) (libraryFile, error) {
+		switch {
+		case strings.HasSuffix(path, removed):
+			return libraryFile{}, os.ErrNotExist
+		case strings.Contains(path, "/map_files/"):
+			return libraryFile{identity: subvolume, regular: true}, nil
+		}
+		return stat(path)
+	}
+	r.elf = func(path string, expected ExecutableFile) (libraryELF, error) {
+		file, err := r.stat(path)
+		if err != nil || file.identity != expected {
+			return libraryELF{}, errors.New("library ELF identity differs")
+		}
+		return libraryELF{file: file, soname: soname, class: elf.ELFCLASS64, machine: elf.EM_X86_64}, nil
+	}
+	report, err := r.scan(t.Context(), []Process{proc})
+	if err != nil || len(report.Libraries) != 1 {
+		t.Fatalf("scan = %+v, %v", report, err)
+	}
+	if got := report.Libraries[0]; got.Missing || got.ReplacementPath != "/lib/"+soname {
+		t.Fatalf("finding = %+v, want the SONAME replacement", got)
 	}
 }
 

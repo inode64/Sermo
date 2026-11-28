@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestParseLibraryMaps(t *testing.T) {
@@ -198,6 +200,51 @@ func TestScanLibrariesIdentityAndFilesystem(t *testing.T) {
 			}
 			if name == "replaced" && report.Libraries[0].ChrootedProcess {
 				t.Fatal("a process on Sermo's own root is not chrooted")
+			}
+		})
+	}
+}
+
+// On btrfs /proc/PID/maps prints the superblock's anonymous device
+// (inode->i_sb->s_dev) while stat reports the subvolume's own one
+// (btrfs_getattr sets root->anon_dev), so the same file has two device
+// numbers. Only the file the mapping names, read through map_files, tells an
+// unchanged library from a replaced one.
+func TestScanLibrariesComparesBtrfsSubvolumeDevices(t *testing.T) {
+	const span = "1000-2000"
+	subvolume := ExecutableFile{Device: unix.Mkdev(0, 0x21), Inode: 42}
+	for _, tc := range []struct {
+		name       string
+		installed  ExecutableFile
+		mapFile    ExecutableFile
+		mapFileErr error
+		stale      bool
+	}{
+		{name: "unchanged library", installed: subvolume, mapFile: subvolume},
+		{name: "replaced library", installed: ExecutableFile{Device: subvolume.Device, Inode: 43}, mapFile: subvolume, stale: true},
+		// The span now maps another file: its identity proves nothing about
+		// the one maps printed.
+		{name: "remapped span", installed: subvolume, mapFile: ExecutableFile{Device: subvolume.Device, Inode: 99}, stale: true},
+		{name: "map_files unreadable", installed: subvolume, mapFileErr: os.ErrPermission, stale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, p := libraryFixture()
+			r.readFile = func(string) ([]byte, error) {
+				return []byte(span + " r-xp 0000 00:1f 42 /lib/libpam.so.0\n"), nil
+			}
+			stat := r.stat
+			r.stat = func(path string) (libraryFile, error) {
+				switch path {
+				case PIDPath(42, ProcFileRoot) + "/lib/libpam.so.0":
+					return libraryFile{identity: tc.installed, regular: true}, nil
+				case PIDPath(42, procFileMapFiles) + "/" + span:
+					return libraryFile{identity: tc.mapFile, regular: true}, tc.mapFileErr
+				}
+				return stat(path)
+			}
+			report, err := r.scan(t.Context(), []Process{p})
+			if err != nil || len(report.Libraries) != map[bool]int{false: 0, true: 1}[tc.stale] {
+				t.Fatalf("report = %+v, %v; want stale %v", report, err, tc.stale)
 			}
 		})
 	}

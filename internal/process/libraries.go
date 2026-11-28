@@ -505,6 +505,10 @@ func (r libraryReader) compareLibrary(proc Process, root string, mapping library
 	if err == nil && installed.identity == mapping.identity {
 		return StaleLibrary{Path: path}, false, nil
 	}
+	mapping = r.statIdentity(proc.PID, mapping)
+	if err == nil && installed.identity == mapping.identity {
+		return StaleLibrary{Path: path}, false, nil
+	}
 	if strings.HasSuffix(path, procDeletedSuffix) {
 		path = TrimDeletedSuffix(path)
 		installed, err = r.stat(root + path)
@@ -532,6 +536,23 @@ func (r libraryReader) compareLibrary(proc Process, root string, mapping library
 	}
 	return StaleLibrary{PID: proc.PID, Exe: proc.Exe, UID: proc.UID, StartTicks: proc.StartTicks, Path: path, Mapped: mapping.identity,
 		Installed: installed.identity, Modified: installed.modified, Changed: installed.changed, Missing: missing, ReplacementPath: replacement}, true, nil
+}
+
+// statIdentity restates a mapping's identity in stat(2)'s terms. maps prints
+// the superblock's device, while btrfs stat reports each subvolume's own
+// anonymous device (the top-level one included), so every btrfs library would
+// otherwise read as replaced. Only a mismatch pays for this: stat through
+// map_files names the mapped file itself, and its inode must still be the one
+// maps printed, or the span was remapped since and the maps identity stays.
+func (r libraryReader) statIdentity(pid int, mapping libraryMapping) libraryMapping {
+	if mapping.span == "" {
+		return mapping
+	}
+	mapped, err := r.stat(PIDPath(pid, procFileMapFiles) + "/" + mapping.span)
+	if err == nil && mapped.regular && mapped.identity.Inode == mapping.identity.Inode {
+		mapping.identity = mapped.identity
+	}
+	return mapping
 }
 
 func validMapAddress(value string) bool {
