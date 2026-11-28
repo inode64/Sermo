@@ -342,6 +342,8 @@ func validateFromFileVariables(raw any, add addFunc) {
 			continue
 		}
 		if _, has := spec[varKeyFromFile]; !has {
+			// collectVariables would stringify it to Go's map literal.
+			add("%s must be a scalar, a list or a from_file spec, not a mapping", variablePath(name))
 			continue
 		}
 		validateFromFileSpec(variablePath(name), spec, add)
