@@ -90,10 +90,12 @@ type Worker struct {
 	// can emit, so event_notify can tell a renamed check's open incident apart.
 	checkNames map[string]bool
 
-	// restoredRules holds the rules whose event_notify incident is still open
-	// although their window did not survive into this generation, at the grade
-	// the incident holds. See restoreIncidents.
-	restoredRules map[string]severity.Level
+	// restoredRules holds the rules whose incident is still open although
+	// their window is closed: an event_notify incident whose window did not
+	// survive into this generation (see restoreIncidents), or a remediation
+	// episode an undecided cycle ended. Each recovers at the next observed
+	// false.
+	restoredRules map[string]heldRecovery
 
 	// Checks produces this cycle's named-check cache.
 	Checks func(ctx context.Context, deps checks.Deps) map[string]checks.Result
@@ -911,12 +913,13 @@ func (w *Worker) runRemediation(ctx context.Context, ev *rules.Evaluator, now fu
 	if w.runOwedStart(ctx, now) {
 		return
 	}
-	firing := w.firingRemediationRules(ctx, ev, at, evals)
+	firing, undecided := w.firingRemediationRules(ctx, ev, at, evals)
 
-	// A healthy cycle (no remediation rule fired) decays the backoff. Dry-run
-	// cycles must not mutate the real remediation policy state.
+	// A healthy cycle (every remediation rule observed false) decays the
+	// backoff; a busy, skipped or unevaluable condition says nothing about the
+	// service. Dry-run cycles must not mutate the real remediation policy state.
 	if len(firing) == 0 {
-		if !w.DryRun {
+		if !w.DryRun && !undecided {
 			w.State.Recover()
 		}
 		return
@@ -1165,14 +1168,16 @@ func remediationSeverity(kind string, trigger severity.Level) severity.Level {
 	return trigger.Resolved()
 }
 
-func (w *Worker) firingRemediationRules(ctx context.Context, ev *rules.Evaluator, at time.Time, evals map[string]ruleEvalResult) []firingRule {
-	var firing []firingRule
+// firingRemediationRules also reports whether any remediation rule went
+// undecided this cycle.
+func (w *Worker) firingRemediationRules(ctx context.Context, ev *rules.Evaluator, at time.Time, evals map[string]ruleEvalResult) (firing []firingRule, undecided bool) {
 	for i := range w.Rules {
 		rule := &w.Rules[i]
 		if rule.Type != rules.RuleRemediation {
 			continue
 		}
 		evaluation := w.fires(ctx, ev, *rule, at, evals)
+		undecided = undecided || evaluation.undecided
 		if evaluation.recovered && !w.ruleDryRun(*rule) {
 			delete(w.refusedRemediations, rule.Name)
 		}
@@ -1185,7 +1190,7 @@ func (w *Worker) firingRemediationRules(ctx context.Context, ev *rules.Evaluator
 			w.emitRuleRecovered(ctx, ev, *rule, evaluation)
 		}
 	}
-	return firing
+	return firing, undecided
 }
 
 // advisoryRemediationPrefix opens the suppressed event of a rule that holds
@@ -1381,6 +1386,9 @@ type ruleFiringState struct {
 	rising    bool
 	escalated bool
 	recovered bool
+	// undecided reports a cycle that could not observe the condition: its
+	// check busy, unavailable or skipped, or its evaluation failed.
+	undecided bool
 	// notified is the gravest level the episode that just recovered
 	// notified anyone at; unset when it notified no one.
 	notified severity.Level
@@ -1439,7 +1447,8 @@ func (w *Worker) fires(ctx context.Context, ev *rules.Evaluator, r rules.Rule, a
 	}
 	// Only a real observation may recover a restored incident: a failed or
 	// unknown evaluation also reads as a false condition.
-	observedClear := err == nil && !cond && !ev.Unknown
+	undecided := err != nil || ev.Unknown
+	observedClear := !undecided && !cond
 	window := w.windowState(r.Name)
 	advisory := !cond && ev.Unknown && advisoryHolds(ctx, ev, r, window.Firing())
 	if advisory {
@@ -1456,7 +1465,7 @@ func (w *Worker) fires(ctx context.Context, ev *rules.Evaluator, r rules.Rule, a
 		// saturated server that also refuses the monitor never reads as healed.
 		// An operation rule is not held: its unknown cycle reads as false.
 		window.InterruptClear()
-		return ruleFiringState{firing: true, notified: notified, severity: window.Severity(), change: ev.Change}
+		return ruleFiringState{firing: true, undecided: true, notified: notified, severity: window.Severity(), change: ev.Change}
 	}
 	step := window.FiresGradedAt(r, cond, ev.RuleSeverity(r), at)
 	recovered, closing := wasFiring && !step.Firing, step.Severity
@@ -1467,8 +1476,15 @@ func (w *Worker) fires(ctx context.Context, ev *rules.Evaluator, r rules.Rule, a
 			delete(w.restoredRules, r.Name)
 		case observedClear:
 			delete(w.restoredRules, r.Name)
-			recovered, closing = true, held
+			recovered, closing, notified = true, held.severity, severity.Max(notified, held.notified)
 		}
+	}
+	if recovered && !observedClear && r.Type == rules.RuleRemediation {
+		// The window of an operation rule ends on a cycle it could not observe,
+		// so it never acts on it; that is no recovery. The incident waits for
+		// an observed false, or continues when the condition fires again.
+		w.holdRecovery(r.Name, heldRecovery{severity: closing, notified: notified})
+		recovered = false
 	}
 	return ruleFiringState{
 		firing:    step.Firing,
@@ -1477,10 +1493,24 @@ func (w *Worker) fires(ctx context.Context, ev *rules.Evaluator, r rules.Rule, a
 		rising:    !wasFiring && step.Firing,
 		escalated: wasFiring && step.Firing && step.Raised,
 		recovered: recovered,
+		undecided: undecided,
 		notified:  notified,
 		severity:  closing,
 		change:    ev.Change,
 	}
+}
+
+// heldRecovery is an open incident whose recovery waits for an observed false:
+// the grade it holds and the gravest level it notified anyone at.
+type heldRecovery struct {
+	severity, notified severity.Level
+}
+
+func (w *Worker) holdRecovery(rule string, held heldRecovery) {
+	if w.restoredRules == nil {
+		w.restoredRules = map[string]heldRecovery{}
+	}
+	w.restoredRules[rule] = held
 }
 
 // restoreIncidents adopts the open event_notify incidents this generation
@@ -1514,10 +1544,7 @@ func (w *Worker) restoreIncidents(open serviceIncidents) {
 			// The restored window sends the recovery itself.
 			continue
 		}
-		if w.restoredRules == nil {
-			w.restoredRules = map[string]severity.Level{}
-		}
-		w.restoredRules[name] = held
+		w.holdRecovery(name, heldRecovery{severity: held})
 	}
 }
 

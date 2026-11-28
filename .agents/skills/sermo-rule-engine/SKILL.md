@@ -51,7 +51,9 @@ policy state in `internal/rules/state.go`.
   as one operand holds, so its outcome never depends on operand order.
   `Evaluator.Unknown` reports an undecided condition: the worker holds an open
   alert episode on such a cycle (only an observed false clears it), never an
-  operation rule's.
+  operation rule's. An operation rule's window ends on it, but that is no
+  recovery: its `recovered`, the backoff decay (`State.Recover`) and the release
+  of a pending refusal wait for an observed false (`restoredRules`).
   The explicit `failed` operator retains its probe-failure semantics for
   unavailable checks in ordinary rules; skipped checks never count as failures,
   nor does an unavailable result that keeps OK (a `cert` endpoint out of reach).

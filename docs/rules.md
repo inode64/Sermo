@@ -4637,7 +4637,10 @@ all of it; a watch holds its episode the same way on an unavailable or skipped
 result. A connection-usage alert therefore
 stays open while the saturated server also refuses the monitor's own
 connection. A rule with an operation is not held: an unknown cycle reads as
-false, so it never acts on what it could not observe.
+false, so it never acts on what it could not observe. That cycle is no recovery
+either: its incident stays open without a `recovered` event, a pending refusal
+keeps its retry time and the `backoff` does not decay. The episode recovers at
+the next observed false, or continues when the condition holds again.
 
 Service rule-window progress is persisted in `engine.state`. If `sermod`
 restarts while a `for` window is at 2/3 consecutive matches, the next observed
@@ -4994,7 +4997,9 @@ these processes exit", and the worker owes the service that start:
 
 `backoff` grows the effective cooldown after each consecutive remediation:
 `initial` the first time, then multiplied by `factor` each subsequent time,
-capped at `max`, including when `factor` is very large. `factor` must be a finite
+capped at `max`, including when `factor` is very large. It resets after a cycle
+that observed every remediation rule false; a cycle in which one of them could
+not be decided (busy, skipped or unevaluable) leaves it as it is. `factor` must be a finite
 number; it **defaults to `2`** when omitted (or set to ≤0).
 Automatic-remediation state is also persisted in `engine.state`: `LastActionAt`,
 recent action timestamps used by `max_actions`, and the current backoff survive a
