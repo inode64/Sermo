@@ -125,6 +125,8 @@ type RuleStateStore interface {
 	SetRemediationState(service string, record state.RemediationRecord) error
 	RuleWindowStates(service string) (map[string]state.RuleWindowRecord, error)
 	SetRuleWindowStates(service string, records map[string]state.RuleWindowRecord) error
+	// RetainRuleStates deletes the state of every service keep rejects.
+	RetainRuleStates(keep func(service string) bool) error
 }
 
 // WatchStateStore persists watch firing episodes, rule windows and action
@@ -132,6 +134,8 @@ type RuleStateStore interface {
 type WatchStateStore interface {
 	WatchRuntimeState(watch, slot string) (state.WatchRuntimeRecord, bool, error)
 	SetWatchRuntimeState(watch, slot string, record state.WatchRuntimeRecord) error
+	// RetainWatchRuntimeStates deletes every slot of each watch keep rejects.
+	RetainWatchRuntimeStates(keep func(watch string) bool) error
 }
 
 // Deps are the host capabilities the daemon wires into each worker.

@@ -4605,6 +4605,14 @@ windows persist their timestamps too, so a restart does not restart a pending
 same way, so a restart neither re-alerts an open episode nor drops a pending
 clear window.
 
+That state belongs to a service the configuration runs. When `sermod` starts
+or reloads without a service (removed, or `enabled: false`), it deletes the
+service's persisted windows, episodes, cooldown and backoff, and does the same
+for a watch it no longer builds. Configuring the service or watch again later
+starts it from scratch, so it alerts on its next failure instead of inheriting
+an old open episode or a `for:` window started weeks ago. A service that is
+still enabled keeps its state even when its unit cannot be resolved this time.
+
 A pause is different: a target that is unmonitored, or stopped by hand, is not
 observed, so a pending `for` window starts over when monitoring resumes instead
 of counting the pause as time the condition held. An open episode stays open,

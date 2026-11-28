@@ -3,6 +3,7 @@ package state
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"sermo/internal/rules"
@@ -189,6 +190,47 @@ func (s *Store) SetRuleWindowStates(service string, records map[string]RuleWindo
 		return fmt.Errorf("commit rule window states for %s: %w", service, err)
 	}
 	return nil
+}
+
+// RetainRuleStates deletes the remediation and rule-window state of every
+// service keep rejects, so a service retired or disabled and configured again
+// later starts without the old episode, window, cooldown or backoff.
+func (s *Store) RetainRuleStates(keep func(service string) bool) error {
+	services, err := s.distinctKeys("services with rule state",
+		`SELECT service FROM remediation_state UNION SELECT service FROM rule_window_state ORDER BY service;`)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, service := range services {
+		if keep(service) {
+			continue
+		}
+		errs = append(errs, s.SetRemediationState(service, RemediationRecord{}), s.SetRuleWindowStates(service, nil))
+	}
+	return errors.Join(errs...)
+}
+
+// distinctKeys returns the single text column a key-listing query selects;
+// what names the keys in its errors.
+func (s *Store) distinctKeys(what, query string) ([]string, error) {
+	rows, err := s.reader.QueryContext(s.sqlCtx(), query)
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", what, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, fmt.Errorf("scan %s: %w", what, err)
+		}
+		keys = append(keys, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read %s: %w", what, err)
+	}
+	return keys, nil
 }
 
 func (s *Store) insertRuleWindowState(tx *sql.Tx, service, name string, rec RuleWindowRecord) error {
