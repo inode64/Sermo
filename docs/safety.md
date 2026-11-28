@@ -708,7 +708,9 @@ daemon-cycle remediation. They still use the same safety posture:
 - The root filesystem (`/`) is never unmounted by Sermo. CLI and Web/API
   `umount`, blocker alerts and blocker signalling for `/` are rejected before any
   `umount`, process discovery or signal is attempted.
-- Busy unmounts are reported with the processes using the mount. Sermo does not
+- Busy unmounts are reported with the processes using the mount: a working
+  directory, root, executable, open file or mapped file under the path. Being
+  found there grants no signal authority. Sermo does not
   signal them unless the operator explicitly requests `sermoctl umount
   --kill-blockers` or checks `kill blockers` in the Web UI.
 - The Web UI can send a native TTY alert to logged-in users that own current
