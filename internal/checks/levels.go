@@ -69,7 +69,8 @@ type gradeSupport struct {
 	// implicit is that built-in condition when it is itself a threshold: a
 	// level must tighten it as it would a declared base.
 	implicit []levelThreshold
-	// anyOf ORs the predicates of one level (SMART).
+	// anyOf ORs the predicates of one level, as the type's base does (SMART,
+	// sensors).
 	anyOf bool
 }
 
@@ -95,7 +96,7 @@ var gradeSupports = map[string]gradeSupport{
 	CheckTypeConntrack:          {kind: gradePredicates},
 	CheckTypeInotify:            {kind: gradePredicates},
 	CheckTypeDiskIO:             {kind: gradePredicates},
-	CheckTypeSensors:            {kind: gradePredicates},
+	CheckTypeSensors:            {kind: gradePredicates, anyOf: true},
 	CheckTypeHdparm:             {kind: gradePredicates},
 	CheckTypeUsers:              {kind: gradePredicates},
 	CheckTypeTCPConnections:     {kind: gradePredicates},

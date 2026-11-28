@@ -4,8 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"sermo/internal/severity"
 )
 
 func writeFile(t *testing.T, path, content string) {
@@ -120,6 +123,69 @@ func TestSensorsAggregatesAndThresholds(t *testing.T) {
 	c = sensorsWith(readings, "doesnotexist", levelPred{"temp", ">", 80})
 	if res := c.Run(context.Background()); res.OK {
 		t.Error("no matching inputs must fail")
+	}
+}
+
+// Each predicate is an independent alarm ("alert when the hottest core exceeds
+// 85 °C", "optional: alert on a stalled fan"): a coretemp-only check with a fan
+// predicate has no fan reading, and that absent reading must not silence the
+// temperature alarm, nor a healthy fan hide an overheating core.
+func TestSensorsPredicatesAreIndependentAlarms(t *testing.T) {
+	temp := levelPred{sensorTemp, ">", 85}
+	fan := levelPred{sensorFan, "<", 400}
+	hot := []SensorReading{
+		{Chip: "coretemp", Kind: sensorTemp, Label: "Core 0", Value: 99},
+		{Chip: "nct6775", Kind: sensorFan, Label: "fan1", Value: 1500},
+	}
+	res := sensorsWith(hot, "coretemp", temp, fan).Run(context.Background())
+	if !res.OK || res.Unavailable {
+		t.Fatalf("coretemp at 99 °C with a fan predicate but no fan reading: %+v, want the temperature alarm", res)
+	}
+	if !strings.Contains(res.Message, "temp 99 > 85") {
+		t.Errorf("message %q, want the predicate that fired named", res.Message)
+	}
+	if res := sensorsWith(hot, "", temp, fan).Run(context.Background()); !res.OK {
+		t.Errorf("99 °C with a healthy fan: %+v, want the temperature alarm", res)
+	}
+
+	stalled := []SensorReading{
+		{Chip: "coretemp", Kind: sensorTemp, Label: "Core 0", Value: 50},
+		{Chip: "nct6775", Kind: sensorFan, Label: "fan1", Value: 100},
+	}
+	if res := sensorsWith(stalled, "", temp, fan).Run(context.Background()); !res.OK || !strings.Contains(res.Message, "fan 100 < 400") {
+		t.Errorf("stalled fan at a cool temperature: %+v, want the fan alarm", res)
+	}
+
+	healthy := []SensorReading{
+		{Chip: "coretemp", Kind: sensorTemp, Label: "Core 0", Value: 50},
+		{Chip: "nct6775", Kind: sensorFan, Label: "fan1", Value: 1500},
+	}
+	if res := sensorsWith(healthy, "", temp, fan).Run(context.Background()); res.OK || res.Unavailable {
+		t.Errorf("healthy sensors: %+v, want no alarm", res)
+	}
+}
+
+// A level ORs its predicates as the base does: a tier that also names a fan
+// predicate still escalates an overheating core whose fan spins normally.
+func TestSensorsLevelsOrTheirPredicates(t *testing.T) {
+	entry := map[string]any{
+		CheckKeyType: CheckTypeSensors,
+		sensorTemp:   pred(">", 85),
+		sensorFan:    pred("<", 400),
+		CheckKeyLevels: map[string]any{
+			"critical": map[string]any{sensorTemp: pred(">", 95), sensorFan: pred("<", 100)},
+		},
+	}
+	readings := []SensorReading{
+		{Chip: "coretemp", Kind: sensorTemp, Label: "Core 0", Value: 99},
+		{Chip: "nct6775", Kind: sensorFan, Label: "fan1", Value: 1500},
+	}
+	check, err := BuildInline("board", entry, Deps{SensorSampler: func() ([]SensorReading, error) { return readings, nil }})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if res := check.Run(context.Background()); !res.OK || res.Severity != severity.Critical {
+		t.Fatalf("99 °C with a healthy fan = ok %v severity %q, want critical", res.OK, res.Severity)
 	}
 }
 

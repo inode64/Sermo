@@ -98,7 +98,10 @@ func (c sensorsCheck) Run(_ context.Context) Result {
 		return c.unavailableResult("sensors: no matching inputs", start)
 	}
 
-	ok := levelPredsHold(c.preds, values)
+	// Each predicate is an independent alarm, as in smart: a chip filter that
+	// leaves no fan reading must not silence the temperature predicate, nor a
+	// healthy fan hide an overheating core.
+	fired := holdingLevelPreds(c.preds, values)
 
 	const sensorSummaryMetricCapacity = 3
 
@@ -111,7 +114,11 @@ func (c sensorsCheck) Run(_ context.Context) Result {
 	appendSensorPart(sensorTemp, summary.Temp, summary.HasTemp)
 	appendSensorPart(sensorFan, summary.Fan, summary.HasFan)
 	appendSensorPart(sensorVoltage, summary.Voltage, summary.HasVoltage)
-	r := c.grade(c.result(ok, "sensors "+strings.Join(parts, " "), start), values)
+	message := "sensors " + strings.Join(parts, " ")
+	if len(fired) > 0 {
+		message += "; " + strings.Join(fired, ", ")
+	}
+	r := c.grade(c.result(len(fired) > 0, message, start), values)
 	r.Data = sensorsResultData(summary, c.chip, c.label)
 	return r
 }

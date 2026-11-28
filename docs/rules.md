@@ -1009,8 +1009,8 @@ for: { cycles: 3 }
   and breaches when one of them fails too; a field the base does not bound with
   an ordered comparison cannot be graded. For `cert` and `http`, a
   level `{ expires_in_days: 7 }` breaches when fewer than 7 days remain,
-  including an expired certificate. `smart` ORs its predicates, as its base
-  does.
+  including an expired certificate. `smart` and `sensors` OR their
+  predicates, as their base does.
 - `levels` lives in the check entry: a host or service watch's `check:`, a
   service `checks:` entry, or — for `net`, `icmp` and `swap` — each metric block,
   since those grade one metric at a time. A preflight check and an inline rule
@@ -3945,19 +3945,26 @@ time and graphed** in the service detail so gradual degradation is visible.
 - **`sensors`** — lm-sensors-style **hwmon** inputs (no external tool; reads
   `/sys/class/hwmon`). Aggregates: `temp` (the hottest matching temperature, °C),
   `fan` (the slowest matching fan, RPM — catches a stalled fan) and `voltage` (the
-  lowest matching rail, V). At least one predicate is required; optional `chip` and
-  `label` substrings narrow which inputs count. An input that measures nothing is
+  lowest matching rail, V). At least one predicate is required. Each predicate is
+  its own alarm, as in `smart`: any one that holds fires the check, and the
+  message names it (`temp 99 > 85`). Optional `chip` and `label` substrings
+  narrow which inputs count, for every kind: a predicate whose kind has no
+  matching input (`fan` under `chip: coretemp`, which exposes no fans) never
+  holds and leaves the others in force. An input that measures nothing is
   left out: a channel its driver disabled (`_enable` 0) or flags faulty (`_fault`
   1), and a temperature outside -55..125 °C — the saturated 127 or -128 °C an
   unused probe input (a board's AUXTIN) reports.
 
   ```yaml
   checks:
+    board-sensors:
+      type: sensors
+      temp: { op: ">", value: 85 }   # alert when the hottest input exceeds 85 °C
+      fan: { op: "<", value: 400 }   # or when the slowest fan stalls
     cpu-temp:
       type: sensors
-      chip: coretemp                 # optional: only this chip
-      temp: { op: ">", value: 85 }   # alert when the hottest core exceeds 85 °C
-      fan: { op: "<", value: 400 }   # optional: alert on a stalled fan
+      chip: coretemp                 # optional: only this chip (it has no fans)
+      temp: { op: ">", value: 85 }
   ```
 
 - **`smart`** — a drive's **SMART** health via
