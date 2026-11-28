@@ -38,14 +38,7 @@ func popHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 	br := bufio.NewReader(rw)
 	greeting, err := readPOPReply(br)
 	if err != nil {
-		if refused, ok := errors.AsType[replyError](err); ok {
-			// A -ERR greeting that says the refusal is temporary (too many
-			// connections, shutting down): alive, but not serving now.
-			if busy, ok := refusalBusy(popReplyERR, string(refused)); ok {
-				return busyResult(Result{}, busy), nil
-			}
-		}
-		return Result{}, fmt.Errorf("greeting: %w", err)
+		return popRefused(Result{}, "greeting", err)
 	}
 	res := Result{Extra: map[string]string{extraGreeting: greeting}}
 
@@ -54,18 +47,30 @@ func popHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 			return Result{}, probeErr(ProtocolNamePOP, stepPOPUser, err)
 		}
 		if _, err := readPOPReply(br); err != nil {
-			return Result{}, fmt.Errorf("user: %w", err)
+			return popRefused(res, "user", err)
 		}
 		if _, err := fmt.Fprintf(rw, popCommandPassFormat, cfg.Password); err != nil {
 			return Result{}, probeErr(ProtocolNamePOP, stepPOPPass, err)
 		}
 		if _, err := readPOPReply(br); err != nil {
-			return Result{}, fmt.Errorf("pass: %w", err)
+			return popRefused(res, "pass", err)
 		}
 	}
 
 	_, _ = fmt.Fprint(rw, popCommandQuit) // best effort
 	return res, nil
+}
+
+// popRefused reports a failed greeting, USER or PASS stage. A -ERR that says
+// the refusal is temporary ([SYS/TEMP], [IN-USE], too many connections,
+// shutting down) is busy: the server is alive but not serving now.
+func popRefused(res Result, stage string, err error) (Result, error) {
+	if refused, ok := errors.AsType[replyError](err); ok {
+		if busy, ok := refusalBusy(popReplyERR, string(refused)); ok {
+			return busyResult(res, busy), nil
+		}
+	}
+	return Result{}, fmt.Errorf("%s: %w", stage, err)
 }
 
 // readPOPReply reads one status line: "+OK <text>" returns the text; "-ERR

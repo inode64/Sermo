@@ -19,6 +19,7 @@ const (
 	imapTagLogin              = "a1"
 	imapTagLogout             = "a2"
 	imapTerminator            = "\r\n"
+	imapUntaggedPrefix        = "* "
 )
 
 // imapProtocol probes an IMAP server natively (RFC 3501). With no credentials it
@@ -38,7 +39,8 @@ func (imapProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 // imapHandshake reads the server greeting (which must be OK or PREAUTH; a BYE
 // greeting that says the refusal is temporary is a busy verdict), performs
 // a LOGIN when credentials are supplied (and the server is not already
-// pre-authenticated), and logs out. The greeting banner is returned in Extra.
+// pre-authenticated; a NO or BYE to it that says the refusal is temporary is
+// busy too), and logs out. The greeting banner is returned in Extra.
 func imapHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 	br := bufio.NewReader(rw)
 	greeting, err := readCRLFLine(br)
@@ -67,6 +69,10 @@ func imapHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 			return Result{}, err
 		}
 		if !ok {
+			word, text, _ := strings.Cut(status, " ")
+			if busy, isBusy := refusalBusy(strings.ToUpper(word), text); isBusy {
+				return busyResult(res, busy), nil
+			}
 			return Result{}, fmt.Errorf("login failed: %s", status)
 		}
 	}
@@ -83,7 +89,7 @@ func imapQuote(s string) string {
 
 // readIMAPTagged reads response lines until the one tagged with tag, reporting
 // whether its status is OK and the full status line. Untagged ("*") lines are
-// skipped.
+// skipped, except a BYE: the server closes after it, so it is the answer.
 func readIMAPTagged(br *bufio.Reader, tag string) (ok bool, status string, err error) {
 	for {
 		line, err := readCRLFLine(br)
@@ -97,6 +103,9 @@ func readIMAPTagged(br *bufio.Reader, tag string) (ok bool, status string, err e
 				return false, line, nil
 			}
 			return strings.EqualFold(fields[imapStatusFieldIndex], imapStatusOK), rest, nil
+		}
+		if strings.HasPrefix(line, imapGreetingByePrefix) {
+			return false, strings.TrimSpace(strings.TrimPrefix(line, imapUntaggedPrefix)), nil
 		}
 		// otherwise an untagged "*" line — keep reading.
 	}

@@ -33,8 +33,9 @@ func (smtpProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 
 // smtpHandshake reads the 220 greeting, greets with EHLO (falling back to HELO),
 // authenticates with AUTH PLAIN when a user is supplied, and quits. A 421
-// greeting or reply to EHLO/HELO is a busy verdict. The multi-line RFC 959 reply
-// format is parsed by net/textproto.
+// greeting or reply to EHLO/HELO is a busy verdict, and so is a 421, a 454 or a
+// temporary refusal to AUTH. The multi-line RFC 959 reply format is parsed by
+// net/textproto.
 func smtpHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 	tp, code, greeting, err := readTextGreeting(rw)
 	if err != nil {
@@ -73,6 +74,9 @@ func smtpHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 			return Result{}, err
 		}
 		if code != smtpStatusAuthSucceeded {
+			if busy, ok := loginRefusalBusy(code, text, replyCodeServiceNotAvailable, smtpReplyCodeTemporaryAuth); ok {
+				return busyResult(res, busy), nil
+			}
 			return Result{}, fmt.Errorf("auth failed: %d %s", code, text)
 		}
 	}

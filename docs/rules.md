@@ -1714,20 +1714,24 @@ socket — is not busy, and a restart rule still fires for it.
 | `redis` (Valkey, KeyDB) | `LOADING`, `BUSY`, `MASTERDOWN`, `MISCONF`, `ERR max number of clients reached` (with `cluster-enabled`, `ERR max number of clients + cluster connections reached`) |
 | `memcached` | `ERROR Too many open connections` |
 | `mqtt` | CONNACK return code 3, server unavailable |
-| `smtp` | reply 421 to the greeting, `EHLO` or `HELO` |
+| `smtp` | reply 421 to the greeting, `EHLO` or `HELO`; with `user`, reply 421 or 454 to `AUTH`, or another refusal that says it is temporary |
 | `smtp_acceptance` | reply 421 at any stage |
-| `ftp` | greeting 421 or 120 |
-| `imap`, `sieve` | a `BYE` (sieve also `NO`) instead of the greeting, when it says the refusal is temporary |
-| `pop` | a `-ERR` greeting, when it says the refusal is temporary |
+| `ftp` | greeting 421 or 120; with credentials, reply 421 to `USER` or `PASS`, or another refusal that says it is temporary |
+| `imap`, `sieve` | a `BYE` (sieve also `NO`) instead of the greeting, when it says the refusal is temporary; for `imap` with credentials, also a `NO` or `BYE` to `LOGIN` |
+| `pop` | a `-ERR` to the greeting, or with `user` to `USER` or `PASS`, when it says the refusal is temporary |
 
 The `sql` and `replication` checks and the `db_queries` watch classify their
 MySQL and PostgreSQL driver errors with the same codes. A mail greeting
-refusal is busy only when it says it is temporary: the RFC response codes
+refusal, or a refusal of the login a check with credentials performs, is busy
+only when its code or text says it is temporary: the RFC response codes
 `[UNAVAILABLE]`, `[LIMIT]`, `[SYS/TEMP]`, `[IN-USE]` or `TRYLATER`, or words
 such as "too many", "try again", "temporarily", "shutting down", "maximum
-number" or "busy". Any other refusal — `* BYE Internal error`, `-ERR
-[SYS/PERM]` — stays an ordinary failure, so a broken server is still
-restarted.
+number" or "busy". A server whose authentication backend is down answers that
+way, and restarting the mail or FTP daemon would not bring the backend back.
+Any other refusal — `* BYE Internal error`, `-ERR [SYS/PERM]`, rejected
+credentials such as `NO [AUTHENTICATIONFAILED]`, `-ERR [AUTH]`, SMTP `535` or
+FTP `530 Login incorrect` — stays an ordinary failure, so a broken server is
+still restarted.
 
 Some saturated servers never answer: a postfix whose smtpd processes are all
 busy leaves the connection in the backlog until it times out, and mosquitto

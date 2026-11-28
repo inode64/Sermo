@@ -52,3 +52,20 @@ func TestFTPHandshakeBusyGreeting(t *testing.T) {
 	assertHandshakeBusy(t, ftpHandshake, "421 Too many users, sorry\r\n", Config{}, "421")
 	assertHandshakeBusy(t, ftpHandshake, "120 Service ready in 5 minutes\r\n", Config{}, "120")
 }
+
+// A USER or PASS refused because the server will not serve now (421, or a 530
+// that says a client limit was reached) is busy; a wrong password stays a
+// failure (TestFTPHandshakeLoginFails).
+func TestFTPHandshakeBusyLogin(t *testing.T) {
+	creds := Config{User: "joe", Password: "secret"}
+	for name, tc := range map[string]struct{ replies, code string }{
+		"421 to USER": {"220 ready\r\n421 Too many connections\r\n", "421"},
+		"421 to PASS": {"220 ready\r\n331 need password\r\n421 Service not available, closing control connection\r\n", "421"},
+		"max clients": {"220 ready\r\n331 need password\r\n530 Sorry, the maximum number of clients (10) from your host are already connected.\r\n", "530"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertHandshakeBusy(t, ftpHandshake, tc.replies, creds, tc.code)
+		})
+	}
+	assertHandshakeFails(t, ftpHandshake, "220 ready\r\n530 Permission denied\r\n", creds)
+}
