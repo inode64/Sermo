@@ -513,6 +513,15 @@ func validateHookBlock(prefix string, block map[string]any, allow watchNativeAct
 		return
 	}
 	validateWatchThenKeys(prefix, then, add)
+	// A hook in another shape would otherwise be dropped whenever notify or a
+	// native action already satisfies the block.
+	for _, key := range []string{WatchThenKeyHook, WatchThenKeyRecoverHook} {
+		if v, present := then[key]; present {
+			if _, ok := v.(map[string]any); !ok {
+				add(validationMappingFormat, thenFieldPath(prefix, key))
+			}
+		}
+	}
 	hook, hasHook := then[WatchThenKeyHook].(map[string]any)
 	recoverHook, hasRecoverHook := then[WatchThenKeyRecoverHook].(map[string]any)
 	if _, present := then[WatchThenKeyRecoverHook]; present && !allow.recoverHook {
@@ -915,26 +924,18 @@ func validateFileCheck(name string, check, entry map[string]any, defaultNotify [
 	if _, err := FileWatchPaths(check); err != nil {
 		add("%s: %s", watchCheckPath(name), err)
 	}
-	if v, present := check[checks.CheckKeyRecursive]; present {
-		if _, ok := v.(bool); !ok {
-			add(validationBooleanFormat, watchCheckFieldPath(name, checks.CheckKeyRecursive))
-		}
-	}
-	if v, present := check[checks.CheckKeyIncludeHidden]; present {
-		if _, ok := v.(bool); !ok {
-			add(validationBooleanFormat, watchCheckFieldPath(name, checks.CheckKeyIncludeHidden))
-		}
-	}
-	if v, present := check[checks.CheckKeyAbsentOK]; present {
-		if _, ok := v.(bool); !ok {
-			add(validationBooleanFormat, watchCheckFieldPath(name, checks.CheckKeyAbsentOK))
+	for _, key := range []string{checks.CheckKeyRecursive, checks.CheckKeyIncludeHidden, checks.CheckKeyAbsentOK} {
+		if v, present := check[key]; present {
+			if _, ok := v.(bool); !ok {
+				add(validationBooleanFormat, watchCheckFieldPath(name, key))
+			}
 		}
 	}
 
 	conds := 0
-	if sz, ok := check[checks.CheckKeySize].(map[string]any); ok {
+	if sz, present := fileWatchCondition(name, check, checks.CheckKeySize, add); present {
 		conds++
-		if cfgval.String(sz[checks.CheckKeyOn]) != checks.OnModeChange {
+		if sz != nil && cfgval.String(sz[checks.CheckKeyOn]) != checks.OnModeChange {
 			_, numeric := cfgval.Float(cfgval.String(sz[checks.CheckKeyValue]))
 			if !cfgval.IsCompareOp(cfgval.String(sz[checks.CheckKeyOp])) || !numeric {
 				add("%s requires on: change or {op, value} with a numeric value", watchCheckFieldPath(name, checks.CheckKeySize))
@@ -942,16 +943,16 @@ func validateFileCheck(name string, check, entry map[string]any, defaultNotify [
 		}
 	}
 	for _, attr := range []string{checks.CheckKeyPermissions, checks.CheckKeyOwner} {
-		if m, ok := check[attr].(map[string]any); ok {
+		if m, present := fileWatchCondition(name, check, attr, add); present {
 			conds++
-			if cfgval.String(m[checks.CheckKeyOn]) != checks.OnModeChange {
+			if m != nil && cfgval.String(m[checks.CheckKeyOn]) != checks.OnModeChange {
 				add("%s requires on: change", watchCheckFieldPath(name, attr))
 			}
 		}
 	}
-	if e, ok := check[checks.CheckKeyExistence].(map[string]any); ok {
+	if e, present := fileWatchCondition(name, check, checks.CheckKeyExistence, add); present {
 		conds++
-		if cfgval.String(e[checks.CheckKeyOn]) != checks.OnModeDelete {
+		if e != nil && cfgval.String(e[checks.CheckKeyOn]) != checks.OnModeDelete {
 			add("%s requires on: delete", watchCheckFieldPath(name, checks.CheckKeyExistence))
 		}
 	}
@@ -966,6 +967,22 @@ func validateFileCheck(name string, check, entry map[string]any, defaultNotify [
 	}
 
 	validateHookBlock(watchPath(name), entry, watchNativeActions{}, defaultNotify, add)
+}
+
+// fileWatchCondition reports whether a file watch condition is present and
+// returns it when it is a mapping. A present condition in another shape is an
+// error rather than being skipped while a sibling condition keeps the watch
+// valid.
+func fileWatchCondition(name string, check map[string]any, key string, add addFunc) (map[string]any, bool) {
+	raw, present := check[key]
+	if !present {
+		return nil, false
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		add(validationMappingFormat, watchCheckFieldPath(name, key))
+	}
+	return m, true
 }
 
 // validateProcessWatch validates a process watch: a name, an optional user, and

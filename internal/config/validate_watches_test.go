@@ -582,6 +582,46 @@ func TestValidateFileWatchErrors(t *testing.T) {
 		"watches.bad-include-hidden.check.include_hidden must be a boolean")
 }
 
+// A malformed hook or file condition must not be dropped because a sibling
+// action or condition already satisfies the watch.
+func TestValidateWatchRejectsNonMappingHookAndFileConditions(t *testing.T) {
+	hookThen := map[string]any{"hook": map[string]any{"command": []any{"/x.sh"}}}
+	assertWatchIssues(t, map[string]any{
+		"watches": map[string]any{
+			"list-hook": map[string]any{
+				"check": map[string]any{"type": "tcp", "host": "127.0.0.1", "port": 22},
+				"then":  map[string]any{"hook": []any{"/usr/local/bin/fix.sh"}, "notify": []any{"none"}},
+			},
+			"list-recover-hook": map[string]any{
+				"check": map[string]any{"type": "tcp", "host": "127.0.0.1", "port": 22},
+				"then":  map[string]any{"recover_hook": "/usr/local/bin/ok.sh", "notify": []any{"none"}},
+			},
+			"scalar-size": map[string]any{
+				"check": map[string]any{"type": "file", "paths": []any{"/x"}, "size": 100, "older_than": "1h"},
+				"then":  hookThen,
+			},
+			"scalar-permissions": map[string]any{
+				"check": map[string]any{"type": "file", "paths": []any{"/x"}, "permissions": "change", "older_than": "1h"},
+				"then":  hookThen,
+			},
+			"scalar-owner": map[string]any{
+				"check": map[string]any{"type": "file", "paths": []any{"/x"}, "owner": true, "older_than": "1h"},
+				"then":  hookThen,
+			},
+			"scalar-existence": map[string]any{
+				"check": map[string]any{"type": "file", "paths": []any{"/x"}, "existence": "delete", "older_than": "1h"},
+				"then":  hookThen,
+			},
+		},
+	},
+		"watches.list-hook.then.hook must be a mapping",
+		"watches.list-recover-hook.then.recover_hook must be a mapping",
+		"watches.scalar-size.check.size must be a mapping",
+		"watches.scalar-permissions.check.permissions must be a mapping",
+		"watches.scalar-owner.check.owner must be a mapping",
+		"watches.scalar-existence.check.existence must be a mapping")
+}
+
 func TestValidateProcessWatchGood(t *testing.T) {
 	assertNoWatchIssues(t, map[string]any{
 		"watches": map[string]any{
