@@ -34,7 +34,7 @@ type Result struct {
 type Host interface {
 	PathExists(path string) bool
 	InterfaceExists(name string) bool
-	IsMountPoint(path string) bool
+	IsMountPoint(path string) (bool, error)
 }
 
 // Diagnose runs every diagnostic and returns the findings, ordered by severity

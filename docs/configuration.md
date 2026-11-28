@@ -5541,8 +5541,10 @@ array. Every finding has `level` (`error` / `warning` / `info`), `scope` and
   (see [per-check interval](#per-check-interval)).
 - **Host resources** — referenced things that **do not exist on this host**:
   network interfaces (`net` watches), files/directories (`storage`/`count` checks,
-  `file` watches), **mount points** (a `storage` check with mount conditions whose
-  path is not currently mounted), **block devices** (`diskio` names without a
+  `file` watches), **mount points** (a `storage` check whose path's current
+  mount state contradicts its `mounted` value: `mounted: true` on a path that is
+  not mounted, or `mounted: false` on one that is; an unreadable mount table is
+  reported as such), **block devices** (`diskio` names without a
   `/sys/class/block` entry; `hdparm`/`smart` device paths) and **kernel PSI**
   (a `pressure` check on a kernel without `/proc/pressure` — `CONFIG_PSI=n` —
   which would otherwise silently never fire).

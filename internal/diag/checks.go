@@ -129,8 +129,8 @@ func warnMissingInterface(b *builder, scope string, entry map[string]any, host H
 	}
 }
 
-// diagStorageResources flags a storage check's path when it is missing, and a configured
-// mount that is not currently mounted.
+// diagStorageResources flags a storage check's path when it is missing, and a
+// path whose current mount state contradicts its `mounted` condition.
 func diagStorageResources(b *builder, scope string, fields map[string]any, host Host) {
 	p := cfgval.AsString(fields[checks.CheckKeyPath])
 	if p == "" {
@@ -140,16 +140,21 @@ func diagStorageResources(b *builder, scope string, fields map[string]any, host 
 		b.addf(severity.Warning, scope, diagMessagePathMissing, p)
 		return
 	}
-	if hasMountCondition(fields) && !host.IsMountPoint(p) {
-		b.addf(severity.Warning, scope, "%q has mount conditions but is not currently a mount point", p)
+	// `mounted` is the only mount condition (config validation rejects
+	// fstype/device/options and a non-boolean value).
+	want, ok := fields[checks.CheckKeyMounted].(bool)
+	if !ok {
+		return
 	}
-}
-
-// hasMountCondition mirrors the storage-check schema: `mounted` is the only
-// mount condition (config validation rejects fstype/device/options).
-func hasMountCondition(fields map[string]any) bool {
-	_, ok := fields[checks.CheckKeyMounted]
-	return ok
+	mounted, err := host.IsMountPoint(p)
+	switch {
+	case err != nil:
+		b.addf(severity.Warning, scope, "cannot tell whether %q is a mount point: %v", p, err)
+	case want && !mounted:
+		b.addf(severity.Warning, scope, "%q has mounted: true but is not currently a mount point", p)
+	case !want && mounted:
+		b.addf(severity.Warning, scope, "%q has mounted: false but is currently a mount point", p)
+	}
 }
 
 // checkAlignment uses the same interval policy as scheduling and snapshot freshness.
