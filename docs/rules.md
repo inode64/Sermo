@@ -3438,10 +3438,12 @@ cumulative `oom_kill` counter and `coredump` the dumps systemd-coredump has take
 in, and both report the per-cycle delta, so a kill or a crash makes the condition
 true for exactly **one** cycle and false again on the next.
 
-A `for:`/`within:` window asks the condition to hold for several consecutive cycles.
-On an edge condition that can never happen, so **the window silences the sensor
-entirely** — the watch stays green right through the event. Configure an edge sensor
-with no entry window at all, so it fires on the first increment:
+A `for:` window asks the condition to hold for several consecutive cycles, and a
+`within:` window with `min_matches` above 1 asks for several matching cycles. One
+event can satisfy neither, so **the window silences the sensor** — the watch stays
+green right through the event. A `within:` window with the default `min_matches: 1`
+fires on the first increment, but adds nothing. Configure an edge sensor with no
+entry window at all, so it fires on the first increment:
 
 ```yaml
 name: watch-oom

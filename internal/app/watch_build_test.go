@@ -980,6 +980,10 @@ func assertEdgeSensorWindowWarning(t *testing.T, checkType string) {
 		{"ten consecutive cycles", map[string]any{"cycles": 10}, "for", true},
 		{"a duration window", map[string]any{"duration": "5m"}, "for", true},
 		{"a within window", map[string]any{"cycles": 10, "min_matches": 2}, "within", true},
+		// A within window counts matches, not consecutive cycles: one match
+		// (the default min_matches) is met by a single increment.
+		{"a within window met by one match", map[string]any{"cycles": 10}, "within", false},
+		{"a within duration met by one match", map[string]any{"duration": "10m", "min_matches": 1}, "within", false},
 		// One cycle is the built-in default: it fires on the first kill, so it is
 		// redundant rather than broken.
 		{"one cycle", map[string]any{"cycles": 1}, "for", false},
