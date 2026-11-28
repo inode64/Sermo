@@ -1325,8 +1325,10 @@ web:
 - **log out** in the top bar's menu ends a form session. It is offered only for one:
   the server cannot make a browser forget a cached Basic credential.
 - Every password attempt counts against its client — on the form and as HTTP
-  Basic auth alike — from the moment it starts, and only a success clears the
-  count. After **5 attempts that did not succeed in 15 minutes** the client is
+  Basic auth alike — from the moment it starts, and only an admin success
+  clears the count; a guest success gives back its own attempt and keeps the
+  earlier ones, so the guest password is no way around the limit on the admin
+  password. After **5 attempts that did not succeed in 15 minutes** the client is
   refused (the form answers `429` with `Retry-After`) until that window ends, and
   more than five simultaneous attempts are refused even with the right password,
   so a burst of guesses cannot slip in under the limit. The runtime token

@@ -164,7 +164,7 @@ func (s *Server) basicRole(r *http.Request) string {
 	}
 	role := s.Auth.passwordRole(r.Context(), pass)
 	if role != "" {
-		s.loginLimiter.succeed(client)
+		s.loginLimiter.succeed(client, role)
 	}
 	return role
 }

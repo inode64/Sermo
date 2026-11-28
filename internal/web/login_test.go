@@ -609,6 +609,30 @@ func TestProxyBasicHeaderWithSessionSpendsNoAttempts(t *testing.T) {
 	}
 }
 
+// Whoever knows the read-only guest password must not reset the guesses at
+// the admin one, while a guest who logs in often never locks itself out.
+func TestGuestSuccessKeepsTheAdminGuessCount(t *testing.T) {
+	lh := newLoginHarness(Auth{AdminCredentials: testCredentials(t, "secret"), GuestCredentials: testCredentials(t, "guest-pw")})
+	for i := range loginMaxFailures * 2 {
+		if rec := lh.do(loginPost("guest-pw")); rec.Code != http.StatusSeeOther {
+			t.Fatalf("guest login %d = %d, want 303", i+1, rec.Code)
+		}
+	}
+	for i := range loginMaxFailures {
+		if rec := lh.do(loginPost("wrong")); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("admin guess %d = %d, want 401", i+1, rec.Code)
+		}
+		if i < loginMaxFailures-1 {
+			if rec := lh.do(req(http.MethodGet, apiPathWhoami, "x", "guest-pw")); rec.Code != http.StatusOK {
+				t.Fatalf("guest Basic after guess %d = %d, want 200", i+1, rec.Code)
+			}
+		}
+	}
+	if rec := lh.do(loginPost("secret")); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("admin login after %d guesses between guest logins = %d, want 429", loginMaxFailures, rec.Code)
+	}
+}
+
 func TestBasicAuthGuessesAreThrottled(t *testing.T) {
 	lh := newLoginHarness(Auth{AdminCredentials: testCredentials(t, "secret")})
 	for range loginMaxFailures {
