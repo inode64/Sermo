@@ -230,8 +230,21 @@ func (c *netCheck) runSpeed(sample NetSample, data map[string]any, start time.Ti
 
 func (c *netCheck) runErrors(sample NetSample, data map[string]any, start time.Time) Result {
 	var total uint64
+	var missing []string
 	for _, name := range c.counters {
-		total += sample.Counters[name]
+		value, ok := sample.Counters[name]
+		if !ok {
+			missing = append(missing, name)
+		}
+		total += value
+	}
+	if len(missing) > 0 {
+		// Summing an unreadable counter as 0 would hide its errors now and report
+		// its whole accumulated total as one cycle's delta once it reads again, so
+		// the baseline waits for a complete sample.
+		res := c.unavailableResult(fmt.Sprintf("net %s: counter %s missing or unreadable", c.iface, strings.Join(missing, ", ")), start)
+		res.Data = data
+		return res
 	}
 	if !c.primed {
 		c.primed, c.lastErrTotal = true, total

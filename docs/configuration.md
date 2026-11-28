@@ -3570,7 +3570,10 @@ The four metrics and their conditions:
 - **`speed`** — link speed in Mbps. Supports `on: change` only (fires when the
   speed differs from the baseline).
 - **`errors`** — sums the named `counters` (default `rx_errors`, `tx_errors`) and
-  fires when the per-cycle **delta** satisfies `delta: {op, value}`.
+  fires when the per-cycle **delta** satisfies `delta: {op, value}`. A named
+  counter that is missing or unreadable makes the result unavailable and keeps
+  the previous total as the baseline, so the next complete sample's delta
+  covers only what changed since that total.
 - **`address`** — the interface's assigned addresses (IPv4 + global IPv6;
   link-local is excluded). Use `on: change` to fire when the set changes — a
   provider-forced renumbering or reconnect, the natural trigger for a dynamic-DNS
