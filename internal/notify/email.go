@@ -5,7 +5,9 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
@@ -140,10 +142,44 @@ func smtpSendWithTLSConfig(ctx context.Context, d emailDSN, from string, to []st
 		return err
 	}
 	if err := client.DialAndSendWithContext(ctx, m); err != nil {
-		return fmt.Errorf("send email via %s: %w", d.addr(), err)
+		return smtpFailure(fmt.Errorf("send email via %s: %w", d.addr(), err))
 	}
 	return nil
 }
+
+// smtpFailure marks as Temporary a failure that may pass: a 4xx reply (the
+// server's own "try again later"), or a connection or DNS failure and a
+// connection the server dropped. A 5xx reply stays definitive even when the
+// server then closed the connection and the QUIT failed too, so the reply
+// codes are read before the transport errors.
+func smtpFailure(err error) error {
+	if sendErr, ok := errors.AsType[*gomail.SendError](err); ok {
+		if sendErr.IsTemp() {
+			return Temporary(err)
+		}
+		if sendErr.ErrorCode() != 0 {
+			return err
+		}
+	}
+	if reply, ok := errors.AsType[*textproto.Error](err); ok {
+		if reply.Code/smtpReplyClass == smtpTransientClass {
+			return Temporary(err)
+		}
+		return err
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return Temporary(err)
+	}
+	return err
+}
+
+// smtpReplyClass divides a three-digit SMTP reply code into its class; class 4
+// is a transient negative completion (RFC 5321 section 4.2.1).
+const (
+	smtpReplyClass     = 100
+	smtpTransientClass = 4
+)
 
 func newSMTPClient(d emailDSN, tlsCfg *tls.Config, timeout time.Duration) (*gomail.Client, error) {
 	opts := []gomail.Option{

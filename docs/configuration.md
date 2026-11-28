@@ -2442,9 +2442,9 @@ A watch whose check becomes unavailable and later available again tracks that
 as its own incident at every severity: the check coming back closes that
 incident with a recovery and never announces a still-firing watch as recovered.
 A delivery that fails for a reason that may pass — a connection or DNS
-failure, an HTTP 429 or 5xx answer — is retried twice, after 2 and 5 seconds,
-before it is logged as `event notification failed`; a rejected message (a wrong
-URL or token) is not retried at once. Either way the message then waits in the
+failure, an HTTP 429 or 5xx answer, an SMTP 4xx reply — is retried twice, after
+2 and 5 seconds, before it is logged as `event notification failed`; a rejected
+message (a wrong URL or token, an SMTP 5xx reply) is not retried at once. Either way the message then waits in the
 summary queue described below, which tries again at most once a minute, so a
 recovery that could not be sent still closes its incident once it gets through.
 Retries run on the notification queue and never delay a monitoring cycle.
