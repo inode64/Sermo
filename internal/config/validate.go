@@ -424,7 +424,7 @@ func validateGlobalDefaults(cfg *Config, raw map[string]any, add addFunc) {
 	}
 	// Unpruned: a watch gated off on this host is still validated, like the
 	// unpruned service variant in validateServices.
-	watches, watchErrs := cfg.resolveWatches(false)
+	watches, watchErrs, _ := cfg.resolveWatches(false)
 	for _, e := range watchErrs {
 		add("watches: %s", e)
 	}

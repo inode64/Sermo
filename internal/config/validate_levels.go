@@ -97,15 +97,18 @@ func Warnings(cfg *Config) []Issue {
 		}
 	}
 	// Pruned, like the daemon: a watch gated off on this host grades nothing.
-	watches, _ := cfg.resolveWatches(true)
+	watches, _, skipped := cfg.resolveWatches(true)
 	env := cfg.Global.RuntimeEnvironment()
-	for _, name := range slices.Sorted(maps.Keys(watches)) {
-		entry, ok := watches[name].(map[string]any)
-		if !ok || cfgval.Disabled(entry) {
+	names := slices.AppendSeq(skipped, maps.Keys(watches))
+	slices.Sort(names)
+	for _, name := range names {
+		raw, present := watches[name]
+		if !present {
+			issues = append(issues, Issue{Scope: globalScope, Msg: fmt.Sprintf("%s skipped for %s: %s", watchPath(name), keyRuntimeEnvironment, env)})
 			continue
 		}
-		if env.skipHostWatch(entry) {
-			issues = append(issues, Issue{Scope: globalScope, Msg: fmt.Sprintf("%s skipped for %s: %s", watchPath(name), keyRuntimeEnvironment, env)})
+		entry, ok := raw.(map[string]any)
+		if !ok || cfgval.Disabled(entry) {
 			continue
 		}
 		watchLevelWarnings(name, entry, func(path, typ string, check map[string]any, declared severity.Level) {

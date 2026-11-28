@@ -1,6 +1,9 @@
 package config
 
 import (
+	"slices"
+	"strings"
+
 	"sermo/internal/cfgval"
 	"sermo/internal/checks"
 )
@@ -30,12 +33,11 @@ func (g Global) RuntimeEnvironment() RuntimeEnvironment {
 
 // IsContainer reports whether this profile shares the host's kernel.
 func (r RuntimeEnvironment) IsContainer() bool {
-	switch r {
-	case RuntimeDocker, RuntimePodman, RuntimeLXC, RuntimeNspawn, RuntimeContainer:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(containerRuntimeEnvironments(), string(r))
+}
+
+func containerRuntimeEnvironments() []string {
+	return []string{string(RuntimeDocker), string(RuntimePodman), string(RuntimeLXC), string(RuntimeNspawn), string(RuntimeContainer)}
 }
 
 func validateRuntimeEnvironment(g Global, add addFunc) {
@@ -46,23 +48,29 @@ func validateRuntimeEnvironment(g Global, add addFunc) {
 	if env == RuntimeNative || env == RuntimeVM || env.IsContainer() {
 		return
 	}
-	add("%s must be one of %s, %s, %s, %s, %s, %s, %s", keyRuntimeEnvironment,
-		RuntimeNative, RuntimeVM, RuntimeDocker, RuntimePodman, RuntimeLXC, RuntimeNspawn, RuntimeContainer)
+	values := append([]string{string(RuntimeNative), string(RuntimeVM)}, containerRuntimeEnvironments()...)
+	add("%s must be one of %s", keyRuntimeEnvironment, strings.Join(values, ", "))
 }
 
-// skipHostWatch limits the container profile to standalone host watches.
+// pruneHostWatches limits the container profile to standalone host watches.
 // Service checks can be referenced by rules, guards and preflight.
-func (r RuntimeEnvironment) skipHostWatch(entry map[string]any) bool {
+func (r RuntimeEnvironment) pruneHostWatches(watches map[string]any) []string {
 	if !r.IsContainer() {
-		return false
+		return nil
 	}
-	check, _ := entry[WatchKeyCheck].(map[string]any)
-	switch cfgval.AsString(check[checks.CheckKeyType]) {
-	case checks.CheckTypeSensors, checks.CheckTypeEDAC, checks.CheckTypeSmart,
-		checks.CheckTypeHdparm, checks.CheckTypeRAID, checks.CheckTypeStorCLI,
-		checks.CheckTypeSSACLI, checks.CheckTypeUSB:
-		return true
-	default:
-		return false
+	var skipped []string
+	for name, raw := range watches {
+		entry, _ := raw.(map[string]any)
+		check, _ := entry[WatchKeyCheck].(map[string]any)
+		switch cfgval.AsString(check[checks.CheckKeyType]) {
+		case checks.CheckTypeSensors, checks.CheckTypeEDAC, checks.CheckTypeSmart,
+			checks.CheckTypeHdparm, checks.CheckTypeRAID, checks.CheckTypeStorCLI,
+			checks.CheckTypeSSACLI, checks.CheckTypeUSB:
+			delete(watches, name)
+			if !cfgval.Disabled(entry) {
+				skipped = append(skipped, name)
+			}
+		}
 	}
+	return skipped
 }

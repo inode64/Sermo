@@ -68,17 +68,13 @@ const (
 	hostTypePlatformApple      = "apple_virtualization"
 	hostTypePlatformBhyve      = "bhyve"
 	hostTypePlatformDigital    = "digitalocean"
-	hostTypePlatformDocker     = string(config.RuntimeDocker)
 	hostTypePlatformGCE        = "gce"
 	hostTypePlatformHyperV     = "hyperv"
 	hostTypePlatformKVM        = "kvm"
-	hostTypePlatformLXC        = string(config.RuntimeLXC)
 	hostTypePlatformLXCLibvirt = "lxc-libvirt"
-	hostTypePlatformNspawn     = string(config.RuntimeNspawn)
 	hostTypePlatformOpenStack  = "openstack"
 	hostTypePlatformOracle     = "oracle_cloud"
 	hostTypePlatformParallels  = "parallels"
-	hostTypePlatformPodman     = string(config.RuntimePodman)
 	hostTypePlatformQEMU       = "qemu"
 	hostTypePlatformTencent    = "tencent_cloud"
 	hostTypePlatformVirtual    = "virtualized"
@@ -178,10 +174,10 @@ func detectContainer(readFile func(string) ([]byte, error)) (web.HostTypeInfo, b
 	}
 	// Both markers may be empty files: their existence is the signal.
 	if _, err := readFile(podmanMarkerPath); err == nil {
-		return containerHostType(hostTypePlatformPodman, podmanMarkerPath), true
+		return containerHostType(string(config.RuntimePodman), podmanMarkerPath), true
 	}
 	if _, err := readFile(dockerMarkerPath); err == nil {
-		return containerHostType(hostTypePlatformDocker, dockerMarkerPath), true
+		return containerHostType(string(config.RuntimeDocker), dockerMarkerPath), true
 	}
 	return web.HostTypeInfo{}, false
 }
@@ -190,13 +186,13 @@ func containerHostType(manager, detail string) web.HostTypeInfo {
 	platform := strings.ToLower(strings.TrimSpace(manager))
 	label := hostTypeLabelContainer
 	switch platform {
-	case hostTypePlatformLXC, hostTypePlatformLXCLibvirt:
+	case string(config.RuntimeLXC), hostTypePlatformLXCLibvirt:
 		label = hostTypeLabelLXC
-	case hostTypePlatformNspawn:
+	case string(config.RuntimeNspawn):
 		label = hostTypeLabelNspawn
-	case hostTypePlatformDocker:
+	case string(config.RuntimeDocker):
 		label = hostTypeLabelDocker
-	case hostTypePlatformPodman:
+	case string(config.RuntimePodman):
 		label = hostTypeLabelPodman
 	}
 	return web.HostTypeInfo{
