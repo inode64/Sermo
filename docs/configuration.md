@@ -2482,7 +2482,13 @@ recovery any more; it is not reminded again. An open incident of a service
 check or rule that is still configured is handed to the new worker, even when
 the service's configuration changed: its first healthy observation sends the
 recovery and closes it, and a check or rule that is still failing continues the
-incident without announcing it again. If `repeat_interval` is set, an open incident is reminded at that interval, even
+incident without announcing it again. An open incident of a watch or application watch
+whose restored state shows it already over gets the recovery it never delivered
+(still queued when `sermod` stopped, a delivery that failed, a full queue, or a
+notifier removed and added back while the incident was open); one the watch
+still holds open is kept. The `process`, `process_policy`, `unowned_processes`
+and `db_queries` watches keep their incidents in their own state and close them
+themselves. If `repeat_interval` is set, an open incident is reminded at that interval, even
 when the underlying check emits no new event. Without it, open incidents are
 announced only on state changes. A remediation rule's episode closes with the
 `recovered` event emitted when its condition clears, so its next firing is a
