@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"testing"
+	"time"
 
 	"sermo/internal/checks"
+	"sermo/internal/operation"
 	"sermo/internal/rules"
 	"sermo/internal/severity"
 )
@@ -315,5 +317,45 @@ func TestWarningGradedCheckFailureCarriesItsSeverity(t *testing.T) {
 	}
 	if events[0].Severity != severity.Warning || events[1].Severity != severity.Warning {
 		t.Fatalf("severities = %q, %q, want both warning", events[0].Severity, events[1].Severity)
+	}
+}
+
+// A reload that adds a rule reading a check whose own health episode is open
+// hands the alarm to the rule, but the open incident still predates it: the
+// check's healthy observation must close it with one recovery. An operation
+// rule must not drop it silently on a plain failure either.
+func TestReloadedRuleLetsAnOpenCheckEpisodeRecover(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tree map[string]any
+	}{
+		{name: "alert rule", tree: alertRuleTree(nil)},
+		{name: "operation rule", tree: remediationTree("restart-on-down", "http", "restart")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &workerHarness{cache: map[string]checks.Result{"http": {Check: "http", Message: "connection refused"}}}
+			old := h.worker(map[string]any{}, rules.Policy{Cooldown: time.Minute}, nil)
+			old.RunCycle(t.Context())
+			if h.countEvents(eventKindFiring) != 1 {
+				t.Fatalf("events = %+v, want the check's own firing", h.events)
+			}
+
+			fresh := h.worker(tc.tree, rules.Policy{Cooldown: time.Minute}, nil)
+			fresh.Operate = func(context.Context, string) operation.Result { return operation.Result{Status: operation.ResultOK} }
+			applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{old}))
+			fresh.RunCycle(t.Context())
+			h.cache = map[string]checks.Result{"http": {Check: "http", OK: true, Message: "200 OK"}}
+			fresh.RunCycle(t.Context())
+
+			var recovered int
+			for _, e := range h.events {
+				if e.Kind == eventKindRecovered && e.Check == "http" {
+					recovered++
+				}
+			}
+			if recovered != 1 {
+				t.Fatalf("events = %+v, want one recovery of check http", h.events)
+			}
+		})
 	}
 }

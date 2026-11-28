@@ -437,10 +437,12 @@ func (w *Worker) reportCheckHealthChanges(cache map[string]checks.Result) {
 		case w.busyReportedChecks[name]:
 			w.reportBusyEpisode(name, result)
 		case w.reportedChecks[name]:
-			// A rule reads this check and owns its alarm. An incident restored
-			// under the check's own name predates that rule: its healthy
-			// observation closes it, a failing one stays the rule's to announce.
-			if episode, open := w.checkEpisodes[name]; open && episode.restored && result.Observation().Healthy() {
+			// A rule reads this check and owns its alarm, so an episode still
+			// open under the check's own name predates that rule: restored
+			// after a restart, or opened before a reload added the rule. Its
+			// healthy observation closes it; a failing one stays the rule's to
+			// announce.
+			if episode, open := w.checkEpisodes[name]; open && result.Observation().Healthy() {
 				w.advanceEpisode(name, result, episode, open, false)
 			}
 		default:
@@ -522,11 +524,12 @@ func (w *Worker) advanceEpisode(name string, result checks.Result, episode check
 // is held silently; a check that was never busy is left to its rules.
 func (w *Worker) reportBusyEpisode(name string, result checks.Result) {
 	episode, open := w.checkEpisodes[name]
-	if open && episode.restored {
-		// An incident open before the restart, maybe from before an operation
-		// rule read this check: a healthy check closes it once, a busy one
-		// continues it unannounced, and a plain failure stays the rule's alarm
-		// until the check recovers. Dropping it left the incident reminded daily.
+	if open && (episode.restored || !episode.busy) {
+		// An incident open before the restart, or opened by the check itself
+		// before a reload made only operation rules read it: a healthy check
+		// closes it once, a busy one continues it unannounced, and a plain
+		// failure stays the rule's alarm until the check recovers. Dropping it
+		// left the incident reminded daily.
 		if result.Busy || result.Observation().Healthy() {
 			w.advanceEpisode(name, result, episode, true, result.Busy)
 		}
