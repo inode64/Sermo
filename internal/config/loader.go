@@ -189,7 +189,13 @@ func loadGlobal(path string) (Global, []Issue, error) {
 	}
 	// Resolve ${env:...} across the global config so secrets (notifier DSNs/
 	// webhooks, web passwords, …) come from the environment, never the file.
-	expandEnvTree(raw)
+	// Watches keep theirs for resolveWatches: expanding them here as well would
+	// expand a ${...} inside an environment value a second time.
+	for key, value := range raw {
+		if key != sectionWatches {
+			raw[key] = expandEnvTree(value)
+		}
+	}
 	issues := unselectedWebCredentialIssues(raw)
 	// Before anything is derived: the fields below and the dashboard credentials
 	// must read the tree validation reads, or a selected value is validated and
@@ -606,7 +612,6 @@ func watchEntryFromDocument(doc *Document) (map[string]any, error) {
 	entry := doc.Body
 	delete(entry, keyKind)
 	delete(entry, keyName)
-	expandEnvTree(entry)
 	return entry, nil
 }
 
