@@ -1357,7 +1357,8 @@ web:
 **HTTP Basic auth keeps working** for API clients: `sermoctl` (with the runtime
 token), `curl -u any:PASSWORD` and scripts send the password on every request,
 with any username. Browser login uses only the **`/login` form** and its session
-cookie.
+cookie. A request that carries a valid session cookie is that session: a Basic
+header it also carries is not checked and spends no attempt.
 
 Sermo never answers with a `WWW-Authenticate` challenge: the JSON API and
 `/api/stream`, the Server-Sent Events channel the dashboard keeps open, get a
@@ -1528,7 +1529,11 @@ Notes:
   the one the proxy itself added (Apache's `mod_proxy_http` appends it by
   default). Without `trusted_proxy`, every client the proxy forwards shares one
   login counter. You can rely on Sermo's roles, add the proxy's own auth
-  (basic/OIDC/mTLS) on top, or both.
+  (basic/OIDC/mTLS) on top, or both. With the proxy's own Basic auth, drop the
+  header it consumed so Sermo does not check the proxy's password as its own:
+  each check before a session exists is a failed attempt for that client. Use
+  `proxy_set_header Authorization "";` in nginx, or
+  `RequestHeader unset Authorization` (`mod_headers`) in Apache.
 - Redirect HTTP→HTTPS at the proxy and let it handle certificates (Sermo has no
   native TLS). Restrict access there too (allow-lists, SSO) if needed.
 - Never publish port `9797` directly; only the proxy should connect to it.
