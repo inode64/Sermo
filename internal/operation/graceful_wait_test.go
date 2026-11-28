@@ -104,6 +104,24 @@ func TestProcessFreeStopWaitsForInit(t *testing.T) {
 	}
 }
 
+// A failed systemd unit stays failed after `systemctl stop`; a process-free
+// service must not wait its whole grace for an inactive state that only
+// reset-failed brings.
+func TestProcessFreeStopOfFailedSystemdUnitSkipsGrace(t *testing.T) {
+	h := defaultHarness()
+	h.mgr.status, h.mgr.stopLeavesActive = servicemgr.StatusFailed, true
+	e := h.engine()
+	e.Lifecycle.ProcessMode = config.ServiceProcessNone
+	e.KillPolicy.GracefulTimeout = 30 * time.Second
+	e.ObserveProcesses = func() (process.Observation, error) { return process.Observation{AbsenceKnown: true}, nil }
+	var slept time.Duration
+	e.Sleep = func(d time.Duration) { slept += d }
+	result := e.Do(t.Context(), actionStop)
+	if result.Status != ResultOK || slept != 0 || !h.mgr.did("reset mysqld") {
+		t.Fatalf("result=%+v slept=%v calls=%v, want a stop without the grace wait", result, slept, h.mgr.calls)
+	}
+}
+
 func TestRestartCancelledWhileObservingGrace(t *testing.T) {
 	h := defaultHarness()
 	e := h.engine()
@@ -125,21 +143,24 @@ func TestRestartCancelledWhileObservingGrace(t *testing.T) {
 
 func TestStopOfIdleServiceSkipsGrace(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		status   servicemgr.Status
-		strict   bool
-		live     bool
-		wantWait time.Duration
+		name        string
+		status      servicemgr.Status
+		keepsStatus bool
+		strict      bool
+		live        bool
+		wantWait    time.Duration
 	}{
 		{name: "init inactive and nothing observed", status: servicemgr.StatusInactive},
 		// A failed PID lookup on a running service must not look like an idle one.
 		{name: "init active and nothing observed", status: servicemgr.StatusActive, wantWait: 2 * time.Second},
 		{name: "strict selector keeps the absence proof", status: servicemgr.StatusInactive, strict: true, wantWait: 2 * time.Second},
 		{name: "observed process", status: servicemgr.StatusInactive, live: true, wantWait: 2 * time.Second},
+		// systemd keeps a failed unit failed through the stop request.
+		{name: "systemd unit failed and nothing observed", status: servicemgr.StatusFailed, keepsStatus: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := defaultHarness()
-			h.mgr.status = tc.status
+			h.mgr.status, h.mgr.stopLeavesActive = tc.status, tc.keepsStatus
 			e := h.engine()
 			e.Lifecycle.ProcessMode = config.ServiceProcessResident
 			e.KillPolicy.GracefulTimeout = 2 * time.Second

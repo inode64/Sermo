@@ -404,7 +404,7 @@ func (e Engine) stopService(ctx context.Context, result *Result) (stopped, react
 }
 
 // idleBeforeStop reports a stop request against a service that was already
-// down: init inactive before the request and no process observed. Only the
+// down: init stopped before the request and no process observed. Only the
 // state sampled before the request counts — an inactive unit after it says
 // nothing about processes a failed PID lookup never saw. A service with a
 // strict selector keeps the AbsenceKnown path instead.
@@ -414,7 +414,15 @@ func (e Engine) idleBeforeStop(ctx context.Context, before process.Observation) 
 		return false
 	}
 	status, err := e.Manager.Status(ctx, e.Unit)
-	return err == nil && status.Status == servicemgr.StatusInactive
+	return err == nil && e.initStopped(status.Status)
+}
+
+// initStopped reports an init state with nothing left to stop. systemd keeps a
+// failed unit failed through `systemctl stop` until reset-failed, so waiting for
+// inactive would spend the whole grace period on a unit that has no process.
+func (e Engine) initStopped(status servicemgr.Status) bool {
+	return status == servicemgr.StatusInactive ||
+		e.Backend == string(servicemgr.BackendSystemd) && status == servicemgr.StatusFailed
 }
 
 // Docker's synchronous stop waits indefinitely after SIGTERM (t=-1), so its
@@ -492,7 +500,7 @@ func (e Engine) waitGracefulStop(ctx context.Context, before process.Observation
 			if err != nil {
 				return false, fmt.Errorf("query init state during stop: %w", err)
 			}
-			return status.Status == servicemgr.StatusInactive, nil
+			return e.initStopped(status.Status), nil
 		}
 		observation, err := e.observeProcesses(ctx, before.Processes...)
 		if err != nil {
