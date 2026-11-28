@@ -3659,6 +3659,13 @@ counts only its own processes. Rather than report a reassuring `ok` from a parti
 walk, it reports how many fd tables were unreadable and marks the sample a lower
 bound.
 
+The instance count is an **upper bound**: it counts inotify descriptors, and a
+descriptor inherited across `fork` without `exec`, or duplicated with `dup`,
+refers to an instance the kernel charged once, to the user that created it.
+procfs cannot tell those copies from separate instances, and guessing would
+risk a false `ok`, so a process tree that shares one instance reads high;
+`holders` names the processes to inspect.
+
 ### USB device (`usb`)
 
 The `usb` check verifies that a USB device the host depends on is connected: a
