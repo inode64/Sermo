@@ -168,14 +168,16 @@ func postgresBusyCode(code string) bool {
 // now: loading its dataset, running a script past its time limit, a replica
 // whose master is down, or refusing commands after a failed save (a full disk).
 // "ERR max number of clients reached" is the maxclients refusal, sent before
-// the server closes the connection.
+// the server closes the connection; with cluster-enabled the server words it
+// "ERR max number of clients + cluster connections reached".
 const (
-	redisErrorLoading    = "LOADING"
-	redisErrorBusy       = "BUSY"
-	redisErrorMasterDown = "MASTERDOWN"
-	redisErrorMisconf    = "MISCONF"
-	redisErrorGeneric    = "ERR"
-	redisErrorMaxClients = "max number of clients reached"
+	redisErrorLoading          = "LOADING"
+	redisErrorBusy             = "BUSY"
+	redisErrorMasterDown       = "MASTERDOWN"
+	redisErrorMisconf          = "MISCONF"
+	redisErrorGeneric          = "ERR"
+	redisErrorMaxClientsPrefix = "max number of clients"
+	redisErrorMaxClientsSuffix = "reached"
 )
 
 // redisBusy classifies the payload of a Redis error reply ("LOADING Redis is
@@ -187,7 +189,7 @@ func redisBusy(reply string) (Busy, bool) {
 	case redisErrorLoading, redisErrorBusy, redisErrorMasterDown, redisErrorMisconf:
 		return Busy{Code: code, Reason: message}, true
 	case redisErrorGeneric:
-		if strings.HasPrefix(message, redisErrorMaxClients) {
+		if strings.HasPrefix(message, redisErrorMaxClientsPrefix) && strings.HasSuffix(message, redisErrorMaxClientsSuffix) {
 			return Busy{Reason: message}, true
 		}
 	}

@@ -134,6 +134,8 @@ func TestRedisHandshakeBusyReplies(t *testing.T) {
 		{"disk full", "-MISCONF Redis is configured to save RDB snapshots, but it's currently unable to persist to disk\r\n", "MISCONF", Config{}},
 		{"maxclients", "-ERR max number of clients reached\r\n", "", Config{}},
 		{"maxclients on auth", "-ERR max number of clients reached\r\n", "", Config{Password: "secret"}},
+		{"cluster maxclients", "-ERR max number of clients + cluster connections reached\r\n", "", Config{}},
+		{"cluster maxclients on auth", "-ERR max number of clients + cluster connections reached\r\n", "", Config{Password: "secret"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertHandshakeBusy(t, redisHandshake, tc.reply, tc.cfg, tc.code)
