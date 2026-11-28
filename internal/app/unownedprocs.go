@@ -242,6 +242,7 @@ func (w *unownedWatcher) fire(ctx context.Context, f unownedFinding, notifyNow b
 		emit:        w.emitEvent,
 		dryRunLabel: watchDryRunMessage(HookSpec{}, notifiers, config.WatchThenKeyKill),
 		panicLabel:  "panic mode: notify/kill suppressed",
+		announced:   w.incidents.announce,
 		severity:    w.severity,
 		action: func() {
 			// The first signal goes out now; the escalation joins the cycle's batch.
@@ -252,9 +253,7 @@ func (w *unownedWatcher) fire(ctx context.Context, f unownedFinding, notifyNow b
 			}
 		},
 	}
-	if dispatchWatchFire(ctx, spec, message, env) && len(notifiers) > 0 {
-		w.incidents.announce()
-	}
+	dispatchWatchFire(ctx, spec, message, env)
 }
 
 func (w *unownedWatcher) remind(ctx context.Context, f unownedFinding) {

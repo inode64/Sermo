@@ -377,7 +377,7 @@ func (s *setProcessWatch) notify(ctx context.Context, message string, env map[st
 	if len(s.notifiers) == 0 {
 		return
 	}
-	delivered := dispatchWatchFire(ctx, watchFireSpec{
+	dispatchWatchFire(ctx, watchFireSpec{
 		name:        s.name,
 		notifiers:   s.notifiers,
 		inPanic:     s.inPanic,
@@ -385,11 +385,9 @@ func (s *setProcessWatch) notify(ctx context.Context, message string, env map[st
 		emit:        s.emitEvent,
 		dryRunLabel: watchDryRunMessage(HookSpec{}, s.notifiers),
 		panicLabel:  "panic mode: notifications suppressed",
+		announced:   s.incidents.announce,
 		severity:    s.severity,
 	}, message, env)
-	if delivered {
-		s.incidents.announce()
-	}
 }
 
 // settle updates the aggregate incident for this cycle's finding count and,

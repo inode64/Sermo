@@ -20,6 +20,7 @@ import (
 	"sermo/internal/process"
 	"sermo/internal/servicemgr"
 	"sermo/internal/severity"
+	"sermo/internal/state"
 )
 
 // fakePackages answers package ownership from a fixed set.
@@ -628,6 +629,40 @@ func TestUnownedWatcherKillsOnlyAuthorizedFindings(t *testing.T) {
 	w.runCycle(context.Background())
 	if len(h.signaler.sent) != 1 {
 		t.Fatalf("re-signalled a steady PID: %v", h.signaler.sent)
+	}
+}
+
+// An authorized kill whose notification an operator muted reached no one: the
+// incident is not announced, so its end sends no orphan recovery. An unmuted
+// one announces the incident and its recovery follows.
+func TestUnownedWatcherMutedKillAnnouncesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		muted bool
+		want  int
+	}{
+		{name: "muted", muted: true, want: 0},
+		{name: "delivered", want: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &unownedHarness{}
+			stray := unownedProc(42, "/opt/sermo-test/sleep", "0::/")
+			w := h.watcher(t, &fakeProcSampler{cycles: [][]ProcInfo{{stray}, {}}}, map[string]any{}, systemdFixture().runtime())
+			w.kill = unownedKillSpec([]string{"root"}, []string{"/opt/sermo-test/sleep"}, false)
+			n := &fakeNotifier{name: "ops"}
+			w.notifiers = []notify.Notifier{n}
+			ctx := t.Context()
+			if tc.muted {
+				ctx = withNotifyMute(ctx, notifyMuteGate(fakeMuteStore{rows: map[string]state.NotificationMuteRecord{
+					"unowned": {Until: testUnownedClock.Add(time.Hour)},
+				}}, func() time.Time { return testUnownedClock }, "unowned"))
+			}
+			w.runCycle(ctx)
+			w.runCycle(t.Context())
+			if len(h.signaler.sent) != 1 || w.incidents.announced || len(n.msgs) != tc.want {
+				t.Fatalf("signals=%v announced=%v notifications=%d, want one kill and %d notifications", h.signaler.sent, w.incidents.announced, len(n.msgs), tc.want)
+			}
+		})
 	}
 }
 
