@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1914,5 +1915,49 @@ func TestWatchSilenceActionGates(t *testing.T) {
 				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestServerListenReportsABusyAddress(t *testing.T) {
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	s := &Server{Addr: held.Addr().String()}
+	if ln, err := s.Listen(context.Background()); err == nil {
+		_ = ln.Close()
+		t.Fatal("Listen on a held address succeeded")
+	} else if !strings.Contains(err.Error(), held.Addr().String()) {
+		t.Fatalf("Listen error = %v, want the address named", err)
+	}
+}
+
+func TestServerRunServesTheListenerUntilCancelled(t *testing.T) {
+	s := &Server{Addr: "127.0.0.1:0", Backend: StaticBackend{Backend: &fakeBackend{}}}
+	ln, err := s.Listen(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx, ln) }()
+
+	resp, err := http.Get("http://" + ln.Addr().String() + routePathLivez)
+	if err != nil {
+		t.Fatalf("GET /livez on the bound listener: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/livez status = %d, want 200", resp.StatusCode)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run = %v, want nil after cancel", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after cancel")
 	}
 }

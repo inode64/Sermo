@@ -1148,6 +1148,13 @@ when it builds the listener and API endpoints.
 - **Activation rule:** the web UI ("servicio web") is **not started** unless
   `web.port` is present and valid. Omitting the key (or the whole `web:` block)
   leaves the dashboard disabled; `sermod` logs the exact reason at startup.
+- **Bind failure:** `sermod` binds the listener before it logs
+  `sermod web ui listening`. When the address cannot be bound (the port is
+  taken, or `address` names an interface that is not up yet) it logs
+  `web ui cannot listen` with the error, keeps monitoring, and tries again
+  every 30 seconds; the `listening` line appears once the bind succeeds. The
+  dashboard, its API and `sermoctl` calls through it are unavailable until
+  then.
 - **Recommended port: `9797`.** It is easy to remember and avoids the common
   monitoring ports (`9090` Prometheus, `9093` Alertmanager, `9100` node-exporter,
   `3000` Grafana, `8080`).
