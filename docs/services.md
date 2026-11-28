@@ -733,7 +733,10 @@ policy:
 ```
 
 Siblings of `os:` are preserved and the selected branch merges over them. `os` is
-reserved as a selector key wherever its value is a map.
+reserved as a selector key wherever its value is a map, except a comparison: a
+map with `op` or `value` stays an ordinary field, so an assertion on a probe
+field named `os` survives, as in `expect: { os: { op: "==", value: linux } }` on
+a `syncthing` check or the same under `expect_json`.
 
 A branch may also be a **list or scalar** instead of a map. When `os:` is the only
 key in its parent, the selected branch *replaces* the value (rather than merging),
