@@ -87,6 +87,7 @@ var validDefaultsKeys = set(append(slices.Clone(perServiceDefaults), sectionVari
 // rejected so a misspelled section (`securty:`) cannot silently drop the
 // settings it was meant to carry.
 var validGlobalKeys = set(
+	keyRuntimeEnvironment,
 	SectionEngine,
 	sectionPaths,
 	sectionDefaults,
@@ -195,6 +196,7 @@ func validateGlobal(cfg *Config) []Issue {
 	for key := range unknownBlockKeys(raw, validGlobalKeys) {
 		add(validationNotSupportedFormat, key)
 	}
+	validateRuntimeEnvironment(cfg.Global, add)
 	validateEnableIfTree(raw, add)
 	validateGlobalEngine(cfg, raw, add)
 	validateGlobalPaths(cfg, raw, add)
@@ -422,7 +424,7 @@ func validateGlobalDefaults(cfg *Config, raw map[string]any, add addFunc) {
 	}
 	// Unpruned: a watch gated off on this host is still validated, like the
 	// unpruned service variant in validateServices.
-	watches, watchErrs := cfg.resolveWatches(false)
+	watches, watchErrs, _ := cfg.resolveWatches(false)
 	for _, e := range watchErrs {
 		add("watches: %s", e)
 	}

@@ -42,6 +42,10 @@ here. This skill records the design decisions a change must respect.
   the resolver changes.
 - `engine.runtime` is the single runtime root. `paths.locks` and
   `/etc/sermo/locks.d` are not supported.
+- The global `runtime_environment` filters standalone host watches at
+  resolution. Validation still reads the unfiltered watches. Keep service
+  checks and their rule references intact. The profile is documented in
+  [configuration.md](../../../docs/configuration.md#runtime-environment).
 - Classified watch directories (`watches/`, `networks/`, `storages/`,
   `mounts/`) are all listed under `paths.watches`; each `.local` sibling is
   the per-host override. Source-tree validation uses

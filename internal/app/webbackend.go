@@ -322,7 +322,7 @@ func NewWebBackend(ctx context.Context, cfg *config.Config, deps Deps) (*WebBack
 		remediation:           deps.Remediation,
 		ruleWindows:           deps.RuleWindows,
 		cfg:                   cfg,
-		hostType:              hostTypeInfo(),
+		hostType:              hostTypeInfo(cfg.Global.RuntimeEnvironment()),
 		collector:             deps.Collector,
 		daemonMetrics:         daemonMetrics,
 		serviceMetrics:        deps.ServiceMetrics,

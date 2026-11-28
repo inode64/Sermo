@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"sermo/internal/config"
 	"sermo/internal/hostfs"
 	"sermo/internal/web"
 )
@@ -67,17 +68,13 @@ const (
 	hostTypePlatformApple      = "apple_virtualization"
 	hostTypePlatformBhyve      = "bhyve"
 	hostTypePlatformDigital    = "digitalocean"
-	hostTypePlatformDocker     = "docker"
 	hostTypePlatformGCE        = "gce"
 	hostTypePlatformHyperV     = "hyperv"
 	hostTypePlatformKVM        = "kvm"
-	hostTypePlatformLXC        = "lxc"
 	hostTypePlatformLXCLibvirt = "lxc-libvirt"
-	hostTypePlatformNspawn     = "systemd-nspawn"
 	hostTypePlatformOpenStack  = "openstack"
 	hostTypePlatformOracle     = "oracle_cloud"
 	hostTypePlatformParallels  = "parallels"
-	hostTypePlatformPodman     = "podman"
 	hostTypePlatformQEMU       = "qemu"
 	hostTypePlatformTencent    = "tencent_cloud"
 	hostTypePlatformVirtual    = "virtualized"
@@ -91,7 +88,17 @@ type hostTypeFact struct {
 	value string
 }
 
-func hostTypeInfo() *web.HostTypeInfo {
+func hostTypeInfo(env config.RuntimeEnvironment) *web.HostTypeInfo {
+	const configured = "configured runtime environment"
+	switch {
+	case env.IsContainer():
+		info := containerHostType(string(env), configured)
+		return &info
+	case env == config.RuntimeNative:
+		return &web.HostTypeInfo{Kind: hostTypeKindBareMetal, Label: hostTypeLabelBareMetal, Detail: configured}
+	case env == config.RuntimeVM:
+		return &web.HostTypeInfo{Kind: hostTypeKindVirtualMachine, Label: hostTypeLabelVirtual, Detail: configured}
+	}
 	info := detectHostType(hostfs.ReadFile)
 	return &info
 }
@@ -167,10 +174,10 @@ func detectContainer(readFile func(string) ([]byte, error)) (web.HostTypeInfo, b
 	}
 	// Both markers may be empty files: their existence is the signal.
 	if _, err := readFile(podmanMarkerPath); err == nil {
-		return containerHostType(hostTypePlatformPodman, podmanMarkerPath), true
+		return containerHostType(string(config.RuntimePodman), podmanMarkerPath), true
 	}
 	if _, err := readFile(dockerMarkerPath); err == nil {
-		return containerHostType(hostTypePlatformDocker, dockerMarkerPath), true
+		return containerHostType(string(config.RuntimeDocker), dockerMarkerPath), true
 	}
 	return web.HostTypeInfo{}, false
 }
@@ -179,13 +186,13 @@ func containerHostType(manager, detail string) web.HostTypeInfo {
 	platform := strings.ToLower(strings.TrimSpace(manager))
 	label := hostTypeLabelContainer
 	switch platform {
-	case hostTypePlatformLXC, hostTypePlatformLXCLibvirt:
+	case string(config.RuntimeLXC), hostTypePlatformLXCLibvirt:
 		label = hostTypeLabelLXC
-	case hostTypePlatformNspawn:
+	case string(config.RuntimeNspawn):
 		label = hostTypeLabelNspawn
-	case hostTypePlatformDocker:
+	case string(config.RuntimeDocker):
 		label = hostTypeLabelDocker
-	case hostTypePlatformPodman:
+	case string(config.RuntimePodman):
 		label = hostTypeLabelPodman
 	}
 	return web.HostTypeInfo{

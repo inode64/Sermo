@@ -1116,20 +1116,20 @@ func appVariablePrefix(name string) string {
 
 // ResolveWatches returns the global `watches` section with ${var} expanded
 // against the custom global variables and the host-level builtins, and with
-// every watch whose `enable_if` gate fails on this host dropped. Watches have
-// no per-watch builtins (name/port/pidfile).
+// watches excluded by `enable_if` or `runtime_environment` dropped. Watches
+// have no per-watch builtins (name/port/pidfile).
 // nil when no watches are configured.
 func (c *Config) ResolveWatches() (map[string]any, []string) {
-	return c.resolveWatches(true)
+	watches, errs, _ := c.resolveWatches(true)
+	return watches, errs
 }
 
-// resolveWatches expands the global watches. pruneOptional=false keeps gated
-// watches (with their `enable_if` block) so validation checks every watch the
-// operator wrote, not only the ones this host enables.
-func (c *Config) resolveWatches(pruneOptional bool) (map[string]any, []string) {
+// resolveWatches expands the global watches. Validation keeps every watch.
+// Runtime resolution also returns the names skipped by runtime_environment.
+func (c *Config) resolveWatches(pruneOptional bool) (expanded map[string]any, expErrs, skipped []string) {
 	configured, ok := c.Global.Raw[sectionWatches].(map[string]any)
 	if !ok || len(configured) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	vars := c.globalVars()
 	injectHostBuiltins(vars)
@@ -1137,19 +1137,19 @@ func (c *Config) resolveWatches(pruneOptional bool) (map[string]any, []string) {
 	// expandTree would treat a watch named `variables` as the variables section:
 	// copied unexpanded and shared with Global.Raw, where applyWatchDefaults
 	// would then write into the published config.
-	var expErrs []string
-	expanded := make(map[string]any, len(configured))
+	expanded = make(map[string]any, len(configured))
 	for name, entry := range configured {
 		expanded[name] = expandValue(entry, vars, name, &expErrs)
 	}
 	if pruneOptional {
 		// The gate is evaluated after expansion so its file may use ${var}.
 		expanded = pruneEnableIfMap(expanded, []string{sectionWatches}, effectiveBackend(c))
+		skipped = c.Global.RuntimeEnvironment().pruneHostWatches(expanded)
 	}
 	// expandValue returns fresh maps, so defaults can be injected here without
 	// first cloning the complete loaded watches section.
 	c.applyWatchDefaults(expanded)
-	return expanded, expErrs
+	return expanded, expErrs, skipped
 }
 
 // restartOnChangeApp is one app-version restart subscription.

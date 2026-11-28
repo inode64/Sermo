@@ -44,6 +44,7 @@ file’s `kind:` declaration.
 
 - [Schema changes](#schema-changes)
 - [Layout](#layout)
+- [Runtime environment](#runtime-environment)
 - [Storage and mount units](#storage-and-mount-units)
 - [Engine settings](#engine-settings)
   - [Rotating the export logs](#rotating-the-export-logs)
@@ -305,6 +306,32 @@ mode holds even outside the packaging.
 `paths.templates` (default `/etc/sermo/templates`) is the directory for
 notification templates. `make install` creates it and installs
 `default-alert.yml`.
+
+## Runtime environment
+
+Set `runtime_environment` at the top level of `sermo.yml` to describe where
+Sermo itself runs:
+
+```yaml
+runtime_environment: lxc
+```
+
+| Value | Standalone host watches |
+| --- | --- |
+| `native`, `vm` | Run as configured. |
+| `docker`, `podman`, `lxc`, `systemd-nspawn`, `container` | Skip checks for physical host hardware. |
+
+Use `container` for another container runtime. When the setting is omitted,
+Sermo runs all configured watches as before and detects the environment for the
+dashboard. An explicit value supplies the dashboard label.
+
+The container profile skips host watches of type `sensors`, `edac`, `smart`,
+`hdparm`, `raid`, `storcli`, `ssacli` and `usb`. These watches normally
+belong on the host that owns the devices. Sermo still validates their
+configuration. `sermoctl config validate` and the daemon log name the skipped
+watches. Storage capacity, network tests and filesystem checks continue to run.
+Service checks and service-embedded watches can feed rules and guards, so they
+keep their configured behavior, as do preflight checks and the init backend.
 
 ## Storage and mount units
 

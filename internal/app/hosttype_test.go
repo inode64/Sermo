@@ -4,7 +4,29 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"sermo/internal/config"
 )
+
+func TestConfiguredHostType(t *testing.T) {
+	tests := []struct {
+		env   config.RuntimeEnvironment
+		kind  string
+		label string
+	}{
+		{config.RuntimeNative, hostTypeKindBareMetal, hostTypeLabelBareMetal},
+		{config.RuntimeVM, hostTypeKindVirtualMachine, hostTypeLabelVirtual},
+		{config.RuntimeLXC, hostTypeKindContainer, hostTypeLabelLXC},
+		{config.RuntimeContainer, hostTypeKindContainer, hostTypeLabelContainer},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.env), func(t *testing.T) {
+			if got := hostTypeInfo(tt.env); got.Kind != tt.kind || got.Label != tt.label {
+				t.Fatalf("hostTypeInfo(%q) = %+v, want %s %q", tt.env, got, tt.kind, tt.label)
+			}
+		})
+	}
+}
 
 func TestDetectHostType(t *testing.T) {
 	tests := []struct {
