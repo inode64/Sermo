@@ -208,8 +208,12 @@ func (c clockCheck) Run(ctx context.Context) Result {
 	var best *clockSample
 	var bestFailure string
 	var failures []string
-	for _, server := range c.servers {
-		sample, err := c.probeServer(ctx, server)
+	for i, server := range c.servers {
+		// A server dropping packets in silence would otherwise spend the
+		// whole timeout and leave the fallback servers an expired context.
+		attemptCtx, cancel := conn.AttemptContext(ctx, len(c.servers)-i)
+		sample, err := c.probeServer(attemptCtx, server)
+		cancel()
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", c.address(server), err))
 			continue
