@@ -524,6 +524,36 @@ defaults: { policy: { cooldown: 5m } }
 	}
 }
 
+// TestEnableIfHostWatchFileUsesVariable pins that a host watch gate is
+// validated after expansion, as resolution evaluates it: a file under a global
+// variable is accepted and kept, and one that expands to a relative path is
+// still rejected.
+func TestEnableIfHostWatchFileUsesVariable(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "feature.conf"), []byte("mode=on\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := loadCatalog(t, map[string]string{
+		"sermo.yml": fmt.Sprintf(`
+engine:
+  runtime: /run/sermo
+paths: { watches: [ "@ROOT@/watches" ]}
+defaults:
+  policy: { cooldown: 5m }
+  variables: { confdir: %q, reldir: conf }
+`, root),
+		"watches/kept.yml":     "name: kept\nenable_if: { file: \"${confdir}/feature.conf\", key: mode, equals: \"on\" }\ncheck: { type: load, load1: { op: '>', value: 50 } }\n",
+		"watches/relative.yml": "name: relative\nenable_if: { file: \"${reldir}/feature.conf\", key: mode, equals: \"on\" }\ncheck: { type: load, load1: { op: '>', value: 50 } }\n",
+	})
+	issues := Validate(cfg)
+	mustNotHave(t, issues, "watches.kept.enable_if")
+	mustHave(t, issues, `watches.relative.enable_if.file "conf/feature.conf" must be absolute`)
+	watches, _ := cfg.ResolveWatches()
+	if _, ok := watches["kept"]; !ok {
+		t.Fatalf("watch with a holding ${var} gate must be kept: %v", watches)
+	}
+}
+
 // TestEnableIfOnServiceWatchValidatesPrunedVariant covers a gate that lives
 // only on a service watch. Expansion folds the watch into a generated check and
 // drops its gate, so validation must still check the pruned variant the daemon

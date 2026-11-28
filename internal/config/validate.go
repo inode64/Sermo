@@ -214,7 +214,11 @@ func validateGlobal(cfg *Config) []Issue {
 		}
 	}
 	validateRuntimeEnvironment(cfg.Global, add)
-	validateEnableIfTree(raw, add)
+	// Host watches evaluate enable_if after expansion, so a gate file may use
+	// ${var}; validateGlobalDefaults checks their gates on the expanded watches.
+	unwatched := maps.Clone(raw)
+	delete(unwatched, sectionWatches)
+	validateEnableIfTree(unwatched, add)
 	validateGlobalEngine(cfg, raw, add)
 	validateGlobalPaths(cfg, raw, add)
 	validateGlobalSecurity(raw, add)
@@ -445,6 +449,7 @@ func validateGlobalDefaults(cfg *Config, raw map[string]any, add addFunc) {
 	for _, e := range watchErrs {
 		add("watches: %s", e)
 	}
+	walkEnableIf(watches, []string{sectionWatches}, add)
 	if len(watches) > 0 {
 		validateWatches(watches, filepath.Join(cfg.Global.RuntimeDir(), pathKeyLocks), notifierNames(notifiers), NotifyDefault(raw), add)
 	}
