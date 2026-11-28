@@ -85,7 +85,7 @@ func (w *unownedWatcher) runCycle(ctx context.Context) {
 	now := w.clock()
 	scan, ok := w.classifier.scan(ctx, now)
 	if !ok {
-		w.publishUnavailable(unownedMessagePrefix, nil)
+		w.publishUnavailable(ctx, unownedMessagePrefix, nil)
 		return
 	}
 	if ctx.Err() != nil {
@@ -108,6 +108,7 @@ func (w *unownedWatcher) runCycle(ctx context.Context) {
 	if observeOnlyCycle(ctx) {
 		return
 	}
+	w.observeAlarm(ctx, len(scan.findings))
 	w.settle(ctx, len(scan.findings), unownedMessagePrefix+": none left", nil)
 	keys := incidentKeys(scan.findings, func(f unownedFinding) ProcInfo { return f.info })
 	w.incidents.cycle(now, keys,

@@ -303,8 +303,7 @@ func (w *procWatcher) listRead(ctx context.Context, ok bool) bool {
 		w.unreadCycles = 0
 		return true
 	}
-	w.unreadCycles++
-	if w.unreadCycles >= minUnavailableCycles {
+	if confirmUnread(&w.unreadCycles) {
 		w.observeAlarm(ctx, true, true)
 	}
 	w.publishSnapshot(nil, false)
