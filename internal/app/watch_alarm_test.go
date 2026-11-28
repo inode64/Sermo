@@ -209,6 +209,41 @@ func TestWatchAlarmKeepsSilenceUntilUnavailabilityConfirmed(t *testing.T) {
 	}
 }
 
+// A watch whose check comes back skipped after a confirmed unavailability
+// announces the recovery and retires the unavailability from its alarm; a
+// firing episode keeps the alarm active.
+func TestWatchAlarmClearsUnavailabilityOnSkippedReturn(t *testing.T) {
+	unread := checks.Result{Unavailable: true, Message: "timeout"}
+	skipped := checks.Result{Skipped: true, Message: "gated off"}
+	for _, tc := range []struct {
+		name       string
+		before     checks.Result
+		wantActive bool
+	}{
+		{name: "healthy", before: checks.Result{OK: true}},
+		{name: "firing", before: checks.Result{Message: "refused"}, wantActive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+			var recovered int
+			w := &Watch{Name: "dns", FireOnFail: true, Alarms: alarms, Emit: func(e Event) {
+				if e.Kind == eventKindRecovered && e.Check == watchAvailabilityCheck {
+					recovered++
+				}
+			}}
+			for _, res := range []checks.Result{tc.before, unread, unread} {
+				w.observeResult(t.Context(), res, false)
+			}
+			revision := alarms.status(w.Name).Revision
+			w.observeResult(t.Context(), skipped, false)
+			view := alarms.status(w.Name)
+			if recovered != 1 || view.Active != tc.wantActive || view.Revision == revision {
+				t.Fatalf("recovered=%d alarm=%+v, want the unavailability retired and active=%v", recovered, view, tc.wantActive)
+			}
+		})
+	}
+}
+
 // The process list failing to read once leaves the alarm as it was; a second
 // failure in a row shows the watch unavailable.
 func TestProcessWatchAlarmKeepsSilenceUntilUnreadListConfirmed(t *testing.T) {

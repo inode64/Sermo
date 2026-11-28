@@ -409,7 +409,13 @@ func (w *Watch) updateAvailability(res checks.Result) bool {
 	w.unavailableStreak = 0
 	if w.unavailable {
 		w.unavailable = false
-		w.observeAlarm(res, w.firing, w.resultSeverity(res))
+		if observation == checks.ObservationSkipped {
+			// A skipped cycle keeps what the alarm showed, but not the
+			// unavailability this recovery ends.
+			w.observeAlarmSlot(state.WatchAlarmSlot{Active: w.firing, Severity: cmp.Or(w.state.Severity(), w.Severity).Resolved().String()})
+		} else {
+			w.observeAlarm(res, w.firing, w.resultSeverity(res))
+		}
 		w.emit(Event{Watch: w.Name, Kind: eventKindRecovered, Check: watchAvailabilityCheck, Message: "check available: " + res.Message})
 	}
 	if observation == checks.ObservationSkipped {
