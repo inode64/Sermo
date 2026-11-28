@@ -3,6 +3,8 @@ package checks
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +133,58 @@ func TestDefaultFirewallRulesSampler(t *testing.T) {
 			nft:     func(context.Context) (uint64, error) { return 0, errors.New("permission denied") },
 			wantErr: "nftables: permission denied; iptables: ",
 		},
+		{
+			// iptables-nft reads the same nftables tables whose read failed:
+			// its zero proves nothing, and publishing it would alert "no firewall".
+			name:    "auto reports a failed nftables read instead of a zero iptables count",
+			backend: FirewallBackendAuto,
+			nft:     func(context.Context) (uint64, error) { return 0, errors.New("netlink receive: interrupted") },
+			runner: firewallRuns{
+				"iptables-save":  {result: execx.Result{Stdout: "*filter\nCOMMIT\n"}},
+				"ip6tables-save": {result: execx.Result{Stdout: "*filter\nCOMMIT\n"}},
+			},
+			wantErr: "nftables: netlink receive: interrupted",
+		},
+		{
+			name:    "auto reports a failed iptables read instead of the nftables zero",
+			backend: FirewallBackendAuto,
+			runner: firewallRuns{
+				"iptables-save":  {result: execx.Result{ExitCode: 1, Stderr: "iptables-save: can't initialize iptables table `filter'\n"}},
+				"ip6tables-save": {result: execx.Result{Stdout: "*filter\nCOMMIT\n"}},
+			},
+			wantErr: "iptables: iptables-save: iptables-save: can't initialize",
+		},
+		{
+			name:    "iptables reports a failed family instead of a zero sum",
+			backend: FirewallBackendIptables,
+			runner: firewallRuns{
+				"iptables-save":  {result: execx.Result{ExitCode: 1, Stderr: "iptables-save: Permission denied\n"}},
+				"ip6tables-save": {result: execx.Result{Stdout: "*filter\nCOMMIT\n"}},
+			},
+			wantErr: "iptables-save: Permission denied",
+		},
+		{
+			name:    "iptables counts a failed family's peer when it has rules",
+			backend: FirewallBackendIptables,
+			runner: firewallRuns{
+				"iptables-save":  {result: execx.Result{ExitCode: 1, Stderr: "iptables-save: Permission denied\n"}},
+				"ip6tables-save": {result: execx.Result{Stdout: "-A INPUT -j ACCEPT\n"}},
+			},
+			want: FirewallRulesSample{Backend: FirewallBackendIptables, Rules: 1},
+		},
+		{
+			name:    "iptables tolerates an uninstalled family",
+			backend: FirewallBackendIptables,
+			runner: firewallRuns{
+				"iptables-save": {result: execx.Result{Stdout: "*filter\nCOMMIT\n"}},
+			},
+			want: FirewallRulesSample{Backend: FirewallBackendIptables, Rules: 0},
+		},
+		{
+			name:    "iptables with neither tool installed",
+			backend: FirewallBackendIptables,
+			wantErr: "iptables-save and ip6tables-save are not installed",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,8 +197,8 @@ func TestDefaultFirewallRulesSampler(t *testing.T) {
 
 			got, err := defaultFirewallRulesSampler(context.Background(), tc.backend, firewallRunner(tc.runner))
 			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || strings.Count(err.Error(), "nftables:") != 1 {
-					t.Fatalf("error = %v, want substring %q naming nftables once", err, tc.wantErr)
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || strings.Count(err.Error(), "nftables:") > 1 {
+					t.Fatalf("error = %v, want substring %q naming nftables at most once", err, tc.wantErr)
 				}
 				return
 			}
@@ -224,5 +278,5 @@ func firewallRunner(runs firewallRuns) *execxtest.Runner {
 			errs[line] = run.err
 		}
 	}
-	return &execxtest.Runner{ByLine: byLine, Errs: errs, Default: execx.Result{ExitCode: execx.ExitCodeRunFailure}, Err: errors.New("legacy firewall tool unavailable")}
+	return &execxtest.Runner{ByLine: byLine, Errs: errs, Default: execx.Result{ExitCode: execx.ExitCodeRunFailure}, Err: fmt.Errorf("legacy firewall tool: %w", exec.ErrNotFound)}
 }

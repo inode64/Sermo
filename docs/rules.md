@@ -3507,6 +3507,11 @@ netlink, no `nft` binary required) and falls back to iptables/ip6tables. The
 nftables walk honors the check's timeout and cancellation: it closes pending
 netlink I/O and stops before returning, without leaving a background recount
 running into later cycles. A cancelled walk never publishes a partial count.
+A zero is published only when every backend and family it sums was read: a
+family whose tool is not installed counts as empty, but any other failure
+(a netlink error, `iptables-save` failing while `ip6tables-save` answers
+empty) makes the check unavailable instead of reporting a firewall with no
+rules. On a legacy-only kernel without nf_tables, set `backend: iptables`.
 
 ```yaml
 checks:

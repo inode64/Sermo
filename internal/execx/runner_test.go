@@ -342,6 +342,18 @@ func processStillExists(pid int) bool {
 	return true
 }
 
+func TestIsCommandNotFound(t *testing.T) {
+	res, err := CommandRunner{}.Run(context.Background(), "sermo-no-such-command-xyz")
+	if !IsCommandNotFound(err) || res.ExitCode != ExitCodeRunFailure {
+		t.Fatalf("missing command: res=%+v err=%v, want a not-found run failure", res, err)
+	}
+	for _, err := range []error{nil, errors.New("exit 1"), context.DeadlineExceeded} {
+		if IsCommandNotFound(err) {
+			t.Errorf("IsCommandNotFound(%v) = true, want false", err)
+		}
+	}
+}
+
 func TestOSLookup(t *testing.T) {
 	path, err := OSLookup{}.LookPath("sh")
 	if err != nil {
