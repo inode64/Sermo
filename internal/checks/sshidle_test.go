@@ -349,6 +349,53 @@ func TestSampleSSHIdleSkipsMultiplexerWindows(t *testing.T) {
 	}
 }
 
+// tmux built without utempter writes no utmp row for its panes, so a protected
+// job in a pane must be found from the process table: otherwise a guard reads
+// protected_count 0 and lets the operation through mid-backup. A pane still
+// never adds to count, and a terminal with no multiplexer ancestor stays out.
+func TestSampleSSHIdleCountsProtectedJobInUnrecordedPane(t *testing.T) {
+	now := time.Date(2026, time.November, 28, 12, 0, 0, 0, time.UTC)
+	const (
+		tmuxPID   = sshShellPID + 10
+		paneShell = sshShellPID + 11
+		paneJob   = sshShellPID + 12
+		idleShell = sshShellPID + 13
+		strayPID  = sshShellPID + 14
+		paneTTY   = testTTY + 30
+		idleTTY   = testTTY + 31
+		strayTTY  = testTTY + 32
+	)
+	snapshot := sshSnapshot(
+		process.Identity{PID: tmuxPID, PPID: 1, UID: testUserID, Exe: "/usr/bin/tmux", ExeOK: true, TTYOK: true},
+		process.Identity{PID: paneShell, PPID: tmuxPID, UID: testUserID, Exe: "/bin/bash", ExeOK: true, TTY: paneTTY, TTYOK: true},
+		process.Identity{PID: paneJob, PPID: paneShell, UID: testUserID, Exe: "/opt/sermo-test/mysqldump", ExeOK: true, TTY: paneTTY, TTYOK: true},
+		process.Identity{PID: idleShell, PPID: tmuxPID, UID: testUserID, Exe: "/bin/bash", ExeOK: true, TTY: idleTTY, TTYOK: true},
+		process.Identity{PID: strayPID, PPID: 1, UID: testUserID, Exe: "/opt/sermo-test/mysqldump", ExeOK: true, TTY: strayTTY, TTYOK: true},
+	)
+	backupFilter, err := process.NewIdentityFilter("/opt/sermo-test/mysqldump", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := []utmp.Session{{User: "deploy", Line: "pts/0", Host: "192.0.2.10"}}
+	config := testSSHConfig(t, SSHProtectedProcess{Name: "backup", Filter: backupFilter})
+	got, err := sampleSSHIdle(sessions, snapshot, testSSHLookup(), testSSHTerminal(now), now, config, mustSSHDFilters(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Count != 1 || got.ProtectedCount != 1 || got.OldestIdle != 31*time.Minute {
+		t.Fatalf("sample = %+v, want the SSH terminal idle and only the pane's protected job counted", got)
+	}
+
+	// The pane's job is unreadable: the check fails closed like any other
+	// protected terminal it cannot evaluate.
+	unreadable := snapshot[paneJob]
+	unreadable.Exe, unreadable.ExeOK = "", false
+	snapshot[paneJob] = unreadable
+	if got, err := sampleSSHIdle(sessions, snapshot, testSSHLookup(), testSSHTerminal(now), now, config, mustSSHDFilters(t)); err == nil {
+		t.Fatalf("sample = %+v, want an unreadable pane job to make the check unavailable", got)
+	}
+}
+
 // A tmux client run from an SSH shell is still that SSH session: only an
 // ancestor that is a multiplexer server makes a terminal a window.
 func TestSampleSSHSessionsKeepsSSHSessionRunningAMultiplexerClient(t *testing.T) {

@@ -653,17 +653,24 @@ type StateObservation struct {
 	PID     int
 	PPID    int
 	Program string
+	// Replaced is the path a running match's executable occupied before it was
+	// replaced on disk, set only when no live match runs an installed binary.
+	// It is presence evidence and nothing more: matches() still refuses that
+	// process, so it authorizes no signal.
+	Replaced string
 }
 
 // ObserveAnyState reports the state of processes matching any exact resolved
 // executable in exes, the real user and the optional cmd predicate (ANDed).
 // With cmd and no exes it observes argv independently of executable identity:
 //
-//   - running: at least one live (non-zombie) process matches;
+//   - running: at least one live (non-zombie) process matches, including one
+//     whose executable was replaced on disk (Replaced names it);
 //   - zombie:  matches exist but all are defunct;
 //   - absent:  no process matches in a complete process table;
-//   - unknown: no live match, and the table was incomplete or the user
-//     selector could not be resolved.
+//   - unknown: no live match, and the table was incomplete, the user
+//     selector could not be resolved, or a live process of that user has an
+//     executable that could not be read.
 func (d Discoverer) ObserveAnyState(ctx context.Context, exes []string, user string, cmd *regexp.Regexp) StateObservation {
 	reader := d.reader()
 	resolve := d.resolveUser()
@@ -688,18 +695,15 @@ func (d Discoverer) ObserveAnyState(ctx context.Context, exes []string, user str
 	}
 
 	snapshot, snapshotErr := SnapshotContext(ctx, reader)
-	var oldest Identity
-	live := false
+	var oldest, oldestReplaced oldestMatch
 	matched := false
 	unknown := snapshotErr != nil
 	for _, id := range snapshot {
 		if ctx.Err() != nil {
 			break
 		}
-		if len(selectors) > 0 && !d.matchesAny(selectors, id, resolve) {
-			continue
-		}
-		if user != "" && id.UID != uid {
+		kind := d.anyStateExeMatch(selectors, id, resolve)
+		if kind == exeMatchNone || user != "" && id.UID != uid {
 			continue
 		}
 		matches, known := MatchCommand(cmd, id)
@@ -707,22 +711,29 @@ func (d Discoverer) ObserveAnyState(ctx context.Context, exes []string, user str
 		if !matches {
 			continue
 		}
-		if id.State == ProcStateZombie {
+		switch {
+		case kind == exeMatchUnreadable:
+			unknown = true
+		case id.State == ProcStateZombie:
 			matched = true
-			continue
+		case kind == exeMatchReplaced:
+			oldestReplaced.offer(id)
+		default:
+			oldest.offer(id)
 		}
-		// The snapshot is a map, so keep the oldest live match: the same process
-		// is named on every cycle, and it is the one that started the rest (a
-		// glus run before the emerge it launched).
-		if !live || startedBefore(id, oldest) {
-			oldest = id
-		}
-		live = true
 	}
 	// A live match is positive evidence even in a partial table; a missing or
 	// defunct-only match is not, because the unread PIDs may hold the process.
-	if live {
-		return StateObservation{State: StateRunning, PID: oldest.PID, PPID: oldest.PPID, Program: observedProgram(cmd, oldest)}
+	if oldest.found {
+		return StateObservation{State: StateRunning, PID: oldest.id.PID, PPID: oldest.id.PPID, Program: observedProgram(cmd, oldest.id)}
+	}
+	if oldestReplaced.found {
+		id := oldestReplaced.id
+		program := id.ExePrev
+		if cmd != nil {
+			program = MatchedName(cmd, id)
+		}
+		return StateObservation{State: StateRunning, PID: id.PID, PPID: id.PPID, Program: program, Replaced: id.ExePrev}
 	}
 	if unknown || ctx.Err() != nil {
 		return StateObservation{State: StateUnknown}
@@ -731,6 +742,49 @@ func (d Discoverer) ObserveAnyState(ctx context.Context, exes []string, user str
 		return StateObservation{State: StateZombie}
 	}
 	return StateObservation{State: StateAbsent}
+}
+
+// exeMatch is how a process relates to ObserveAnyState's executables.
+type exeMatch int
+
+const (
+	exeMatchNone exeMatch = iota
+	exeMatchExact
+	// exeMatchReplaced runs one of the executables after it was replaced on
+	// disk (a package upgrade during a backup): the file changed, not whether
+	// the process exists, and reading it as absent let a backup guard allow a
+	// restart mid-dump.
+	exeMatchReplaced
+	// exeMatchUnreadable could run any of them, so it proves neither presence
+	// nor absence. Kernel threads and zombies never resolve an exe and are not
+	// candidates.
+	exeMatchUnreadable
+)
+
+func (d Discoverer) anyStateExeMatch(selectors []Selector, id Identity, resolve UserResolver) exeMatch {
+	switch {
+	case len(selectors) == 0 || d.matchesAny(selectors, id, resolve):
+		return exeMatchExact
+	case id.ExePrev != "" && d.anyMatchesDeletedExe(selectors, id, resolve):
+		return exeMatchReplaced
+	case !id.ExeOK && id.ExePrev == "" && id.State != ProcStateZombie && !ProtectedIdentity(id):
+		return exeMatchUnreadable
+	}
+	return exeMatchNone
+}
+
+// oldestMatch keeps the oldest live match. The snapshot is a map, so this names
+// the same process on every cycle, and it is the one that started the rest (a
+// glus run before the emerge it launched).
+type oldestMatch struct {
+	id    Identity
+	found bool
+}
+
+func (m *oldestMatch) offer(id Identity) {
+	if !m.found || startedBefore(id, m.id) {
+		m.id, m.found = id, true
+	}
 }
 
 // observedProgram names a matched process: the name cmd matched, or else the
@@ -755,10 +809,10 @@ func startedBefore(a, b Identity) bool {
 }
 
 // ReplacedAny names the executables in exes that a live process of user still
-// runs after they were replaced on disk. ObserveAnyState reads such a process as
-// absent, deliberately: a replaced binary cannot prove a healthy start. This only
-// explains that reading, for a process the service does not attribute (a Samba
-// nmbd or NFS rpc.mountd a watch names without owning it), and authorizes nothing.
+// runs after they were replaced on disk. ObserveAnyState reports one such
+// process; this lists every replaced executable, for a process the service does
+// not attribute (a Samba nmbd or NFS rpc.mountd a watch names without owning
+// it), and authorizes nothing.
 func (d Discoverer) ReplacedAny(exes []string, user string) []string {
 	resolve := d.resolveUser()
 	var replaced []string
@@ -907,6 +961,15 @@ func (d Discoverer) matchesAny(selectors []Selector, id Identity, resolve UserRe
 	return false
 }
 
+func (d Discoverer) anyMatchesDeletedExe(selectors []Selector, id Identity, resolve UserResolver) bool {
+	for i := range selectors {
+		if d.matchesDeletedExe(&selectors[i], id, resolve) {
+			return true
+		}
+	}
+	return false
+}
+
 // claimedBy reports whether any selector in the set names id. Unlike matchesAny
 // it also accepts a process whose binary was replaced on disk, matched through
 // ExePrev. This diagnostic authorizes nothing by itself: matches() stays false,
@@ -916,15 +979,7 @@ func (d Discoverer) matchesAny(selectors []Selector, id Identity, resolve UserRe
 // this process" cannot come to mean two different things: markDelegated removes
 // authority over what it claims, markStrays labels what it does not.
 func (d Discoverer) claimedBy(selectors []Selector, id Identity, resolve UserResolver) bool {
-	if d.matchesAny(selectors, id, resolve) {
-		return true
-	}
-	for i := range selectors {
-		if d.matchesDeletedExe(&selectors[i], id, resolve) {
-			return true
-		}
-	}
-	return false
+	return d.matchesAny(selectors, id, resolve) || d.anyMatchesDeletedExe(selectors, id, resolve)
 }
 
 // StrictMatchPID reports whether pid currently matches a strict principal

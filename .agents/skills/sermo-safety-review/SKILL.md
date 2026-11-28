@@ -23,7 +23,10 @@ requirements](references/terminals.md) alongside the identity checks below.
   back to signaling a numeric PID after authorizing a process snapshot.
 - An unreadable exe never matches. A `(deleted)` exe cannot prove a healthy
   start; residual cleanup requires the exact previous path, real UID, verified
-  kernel-held file and service ownership.
+  kernel-held file and service ownership. Presence-only observation (`process`
+  checks and the rule `process:` leaf) still reads a replaced binary as
+  running and an unreadable exe of the selected user as unknown, so a backup
+  guard never sees absence it did not prove; neither lends signal authority.
 - Prefer extra evidence: pidfile, systemd cgroup or MainPID, parent tree,
   OpenRC supervise metadata, a listening port owned by the PID.
 - `SIGKILL` requires `force_kill: true` plus a `kill_only_if` clause with both

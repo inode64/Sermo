@@ -168,14 +168,16 @@ func postgresBusyCode(code string) bool {
 // now: loading its dataset, running a script past its time limit, a replica
 // whose master is down, or refusing commands after a failed save (a full disk).
 // "ERR max number of clients reached" is the maxclients refusal, sent before
-// the server closes the connection.
+// the server closes the connection; with cluster-enabled the server words it
+// "ERR max number of clients + cluster connections reached".
 const (
-	redisErrorLoading    = "LOADING"
-	redisErrorBusy       = "BUSY"
-	redisErrorMasterDown = "MASTERDOWN"
-	redisErrorMisconf    = "MISCONF"
-	redisErrorGeneric    = "ERR"
-	redisErrorMaxClients = "max number of clients reached"
+	redisErrorLoading          = "LOADING"
+	redisErrorBusy             = "BUSY"
+	redisErrorMasterDown       = "MASTERDOWN"
+	redisErrorMisconf          = "MISCONF"
+	redisErrorGeneric          = "ERR"
+	redisErrorMaxClientsPrefix = "max number of clients"
+	redisErrorMaxClientsSuffix = "reached"
 )
 
 // redisBusy classifies the payload of a Redis error reply ("LOADING Redis is
@@ -187,7 +189,7 @@ func redisBusy(reply string) (Busy, bool) {
 	case redisErrorLoading, redisErrorBusy, redisErrorMasterDown, redisErrorMisconf:
 		return Busy{Code: code, Reason: message}, true
 	case redisErrorGeneric:
-		if strings.HasPrefix(message, redisErrorMaxClients) {
+		if strings.HasPrefix(message, redisErrorMaxClientsPrefix) && strings.HasSuffix(message, redisErrorMaxClientsSuffix) {
 			return Busy{Reason: message}, true
 		}
 	}
@@ -198,12 +200,15 @@ func redisBusy(reply string) (Busy, bool) {
 // "ERROR ", to a client it accepted past its -c limit before closing it.
 const memcachedErrorTooManyConnections = "Too many open connections"
 
-// Text-protocol greeting codes of a live server that will not serve now: 421
+// Text-protocol reply codes of a live server that will not serve now: 421
 // "service not available, closing channel" (SMTP, FTP: too many connections,
-// shutting down) and FTP's 120 "service ready in nnn minutes".
+// shutting down), FTP's 120 "service ready in nnn minutes" and SMTP's 454
+// "temporary authentication failure" (RFC 4954), the answer to AUTH when the
+// authentication backend is unreachable.
 const (
 	replyCodeServiceNotAvailable = 421
 	ftpReplyCodeReadyLater       = 120
+	smtpReplyCodeTemporaryAuth   = 454
 )
 
 // replyBye is the untagged BYE an IMAP or ManageSieve server sends instead of
@@ -221,9 +226,10 @@ var temporaryRefusalMarkers = []string{
 	"maximum number", "busy", "overload",
 }
 
-// refusalBusy classifies a greeting refusal (an IMAP or Sieve BYE, a POP -ERR)
-// by its text: busy when it says it is temporary, so a server that refuses for
-// another reason — an internal error, a broken configuration — stays an
+// refusalBusy classifies a refusal of the greeting or of a login command (an
+// IMAP or Sieve BYE or NO, a POP -ERR, a text-protocol reply) by its text: busy
+// when it says it is temporary, so a server that refuses for another reason —
+// rejected credentials, an internal error, a broken configuration — stays an
 // ordinary failure and can still be restarted.
 func refusalBusy(code, text string) (Busy, bool) {
 	lower := strings.ToLower(text)
@@ -239,4 +245,14 @@ func greetingBusy(code int, greeting string, codes ...int) (Busy, bool) {
 		return Busy{Code: strconv.Itoa(code), Reason: strings.TrimSpace(greeting)}, true
 	}
 	return Busy{}, false
+}
+
+// loginRefusalBusy classifies a text-protocol reply to a login command (SMTP
+// AUTH, FTP USER or PASS): busy when its code is one of codes or its text says
+// the refusal is temporary.
+func loginRefusalBusy(code int, text string, codes ...int) (Busy, bool) {
+	if busy, ok := greetingBusy(code, text, codes...); ok {
+		return busy, true
+	}
+	return refusalBusy(strconv.Itoa(code), text)
 }

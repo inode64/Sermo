@@ -393,6 +393,25 @@ checks:
 	}
 }
 
+// TestValidateRejectsMappingDocumentVariable pins that a service or catalog
+// variable holding a mapping other than a from_file spec is an error, as in
+// defaults.variables, instead of expanding to Go's map literal.
+func TestValidateRejectsMappingDocumentVariable(t *testing.T) {
+	issues := Validate(loadCatalog(t, map[string]string{
+		"sermo.yml":                 baseGlobal,
+		"catalog/services/base.yml": "name: base\nservice: base\nvariables:\n  opts: { bar: 1 }\n",
+		"services/svc.yml": `name: svc
+uses: base
+variables:
+  foo: { bar: 1 }
+  conf: { from_file: /etc/x.conf, directive: port, default: "1" }
+`,
+	}))
+	mustHave(t, issues, "variables.foo must be a scalar, a list or a from_file spec, not a mapping")
+	mustHave(t, issues, "variables.opts must be a scalar, a list or a from_file spec, not a mapping")
+	mustNotHave(t, issues, "variables.conf must be")
+}
+
 // TestVariableFromFileExtraction covers a variable whose value is read from a
 // config file: `directive: port` extracts the value after "port" (OpenVPN
 // style), `pattern:` extracts a regex group, and `default:` applies when neither

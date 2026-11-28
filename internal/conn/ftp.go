@@ -32,7 +32,8 @@ func (ftpProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 }
 
 // ftpHandshake reads the 220 greeting (421 and 120 are busy verdicts), logs in
-// with USER/PASS when credentials are supplied, and quits. FTP shares SMTP's
+// with USER/PASS when credentials are supplied (a 421 or a temporary refusal,
+// such as ProFTPD's MaxClients 530, is busy), and quits. FTP shares SMTP's
 // multi-line reply format.
 func ftpHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 	tp, code, greeting, err := readTextGreeting(rw)
@@ -64,9 +65,15 @@ func ftpHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 				return Result{}, err
 			}
 			if code != ftpStatusLoggedIn {
+				if busy, ok := loginRefusalBusy(code, text, replyCodeServiceNotAvailable); ok {
+					return busyResult(res, busy), nil
+				}
 				return Result{}, fmt.Errorf("login failed: %d %s", code, text)
 			}
 		default:
+			if busy, ok := loginRefusalBusy(code, text, replyCodeServiceNotAvailable); ok {
+				return busyResult(res, busy), nil
+			}
 			return Result{}, fmt.Errorf("USER refused: %d %s", code, text)
 		}
 	}

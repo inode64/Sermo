@@ -27,8 +27,15 @@ const (
 	dhclientLeaseQuoteCutset        = `"`
 	dhclientLeaseTerminator         = ";"
 	dhclientLeaseTimeLayout         = "2006/01/02 15:04:05"
-	dhclientLeaseExpireMinFields    = 4
+	dhclientLeaseComment            = "#"
+	dhclientLeaseNever              = "never"
+	dhclientLeaseEpoch              = "epoch"
+	dhclientLeaseExpireNeverFields  = 2
+	dhclientLeaseExpireEpochFields  = 3
+	dhclientLeaseExpireDateFields   = 4
 	dhclientLeaseExpireFieldIndex   = 0
+	dhclientLeaseExpireKindIndex    = 1
+	dhclientLeaseExpireEpochIndex   = 2
 	dhclientLeaseExpireDateIndex    = 2
 	dhclientLeaseExpireTimeIndex    = 3
 )
@@ -71,8 +78,13 @@ func (dhclientProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 			return Result{}, err
 		}
 		extra[extraLeaseFile] = cfg.Query
-		extra[extraLeaseExpires] = lease.expires.Format(time.RFC3339)
-		extra[extraLeaseSecondsRemaining] = strconv.FormatInt(int64(lease.expires.Sub(now).Seconds()), numericBaseDecimal)
+		if lease.never {
+			// An infinite lease has no remaining time to report.
+			extra[extraLeaseExpires] = dhclientLeaseNever
+		} else {
+			extra[extraLeaseExpires] = lease.expires.Format(time.RFC3339)
+			extra[extraLeaseSecondsRemaining] = strconv.FormatInt(int64(lease.expires.Sub(now).Seconds()), numericBaseDecimal)
+		}
 		if lease.interfaceName != "" {
 			extra[extraInterface] = lease.interfaceName
 		}
@@ -133,6 +145,16 @@ type dhclientLease struct {
 	interfaceName string
 	fixedAddress  string
 	expires       time.Time
+	// never is an infinite lease ("expire never;"), which outlasts any other.
+	never bool
+	// unreadable is why the block's expiry could not be parsed.
+	unreadable error
+}
+
+func (l dhclientLease) activeAt(now time.Time) bool { return l.never || l.expires.After(now) }
+
+func (l dhclientLease) outlasts(other dhclientLease) bool {
+	return !other.never && (l.never || l.expires.After(other.expires))
 }
 
 func readDHClientLease(path, iface string, now time.Time) (dhclientLease, error) {
@@ -163,12 +185,18 @@ func readDHClientLease(path, iface string, now time.Time) (dhclientLease, error)
 	return lease, nil
 }
 
+// parseDHClientLeases returns the longest-lasting active lease for iface (any
+// interface when empty). dhclient appends a block per renewal, so one block
+// Sermo cannot read is skipped instead of hiding the valid leases around it; the
+// error of such a block for iface is returned only when no active lease was
+// found.
 func parseDHClientLeases(r io.Reader, iface string, now time.Time) (dhclientLease, bool, error) {
 	sc := bufio.NewScanner(r)
 	var cur dhclientLease
 	inLease := false
 	var best dhclientLease
 	var found bool
+	var unreadable error
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		switch {
@@ -176,10 +204,12 @@ func parseDHClientLeases(r io.Reader, iface string, now time.Time) (dhclientLeas
 			inLease = true
 			cur = dhclientLease{}
 		case inLease && line == dhclientLeaseBlockEnd:
-			if cur.expires.After(now) && (iface == "" || cur.interfaceName == iface) {
-				if !found || cur.expires.After(best.expires) {
-					best, found = cur, true
-				}
+			switch {
+			case iface != "" && cur.interfaceName != iface:
+			case cur.unreadable != nil:
+				unreadable = cur.unreadable
+			case cur.activeAt(now) && (!found || cur.outlasts(best)):
+				best, found = cur, true
 			}
 			inLease = false
 		case inLease && strings.HasPrefix(line, dhclientLeaseInterfacePrefix):
@@ -187,27 +217,48 @@ func parseDHClientLeases(r io.Reader, iface string, now time.Time) (dhclientLeas
 		case inLease && strings.HasPrefix(line, dhclientLeaseFixedAddressPrefix):
 			cur.fixedAddress = strings.TrimSuffix(strings.TrimPrefix(line, dhclientLeaseFixedAddressPrefix), dhclientLeaseTerminator)
 		case inLease && strings.HasPrefix(line, dhclientLeaseExpirePrefix):
-			expires, err := parseDHClientLeaseTime(line)
+			expires, never, err := parseDHClientLeaseTime(line)
 			if err != nil {
-				return dhclientLease{}, false, err
+				cur.unreadable = err
+				continue
 			}
-			cur.expires = expires
+			cur.expires, cur.never = expires, never
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return dhclientLease{}, false, fmt.Errorf("dhclient: read lease file: %w", err)
 	}
+	if !found && unreadable != nil {
+		return dhclientLease{}, false, unreadable
+	}
 	return best, found, nil
 }
 
-func parseDHClientLeaseTime(line string) (time.Time, error) {
-	fields := strings.Fields(strings.TrimSuffix(line, dhclientLeaseTerminator))
-	if len(fields) != dhclientLeaseExpireMinFields || fields[dhclientLeaseExpireFieldIndex] != dhclientLeaseExpireField {
-		return time.Time{}, fmt.Errorf("dhclient: malformed lease expiry %q", line)
+// parseDHClientLeaseTime reads the three forms ISC dhclient writes: "expire
+// <weekday> <yyyy/mm/dd> <hh:mm:ss>;" in UTC, "expire epoch <seconds>; # <local
+// time>" with db-time-format local, and "expire never;" for an infinite lease.
+func parseDHClientLeaseTime(line string) (expires time.Time, never bool, err error) {
+	value, _, _ := strings.Cut(line, dhclientLeaseComment)
+	fields := strings.Fields(strings.TrimSuffix(strings.TrimSpace(value), dhclientLeaseTerminator))
+	if len(fields) < dhclientLeaseExpireNeverFields || fields[dhclientLeaseExpireFieldIndex] != dhclientLeaseExpireField {
+		return time.Time{}, false, fmt.Errorf("dhclient: malformed lease expiry %q", line)
 	}
-	t, err := time.ParseInLocation(dhclientLeaseTimeLayout, fields[dhclientLeaseExpireDateIndex]+" "+fields[dhclientLeaseExpireTimeIndex], time.UTC)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("dhclient: malformed lease expiry %q: %w", line, err)
+	switch {
+	case len(fields) == dhclientLeaseExpireNeverFields && fields[dhclientLeaseExpireKindIndex] == dhclientLeaseNever:
+		return time.Time{}, true, nil
+	case len(fields) == dhclientLeaseExpireEpochFields && fields[dhclientLeaseExpireKindIndex] == dhclientLeaseEpoch:
+		seconds, err := strconv.ParseInt(fields[dhclientLeaseExpireEpochIndex], numericBaseDecimal, 64)
+		if err != nil {
+			return time.Time{}, false, fmt.Errorf("dhclient: malformed lease expiry %q: %w", line, err)
+		}
+		return time.Unix(seconds, 0).UTC(), false, nil
+	case len(fields) == dhclientLeaseExpireDateFields:
+		t, err := time.ParseInLocation(dhclientLeaseTimeLayout, fields[dhclientLeaseExpireDateIndex]+" "+fields[dhclientLeaseExpireTimeIndex], time.UTC)
+		if err != nil {
+			return time.Time{}, false, fmt.Errorf("dhclient: malformed lease expiry %q: %w", line, err)
+		}
+		return t, false, nil
+	default:
+		return time.Time{}, false, fmt.Errorf("dhclient: malformed lease expiry %q", line)
 	}
-	return t, nil
 }

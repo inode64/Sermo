@@ -28,3 +28,13 @@ func TestPOPHandshakeBusyGreeting(t *testing.T) {
 	assertHandshakeBusy(t, popHandshake, "-ERR [SYS/TEMP] Maximum number of connections exceeded\r\n", Config{}, "-ERR")
 	assertHandshakeFails(t, popHandshake, "-ERR [SYS/PERM] Configuration error\r\n", Config{})
 }
+
+// A USER or PASS refused because the server cannot authenticate or lock the
+// maildrop now is busy; rejected credentials stay a failure.
+func TestPOPHandshakeBusyLogin(t *testing.T) {
+	creds := Config{User: "joe", Password: "secret"}
+	assertHandshakeBusy(t, popHandshake, "+OK ready\r\n-ERR [SYS/TEMP] Temporary authentication failure.\r\n", creds, "-ERR")
+	assertHandshakeBusy(t, popHandshake, "+OK ready\r\n+OK\r\n-ERR [SYS/TEMP] Temporary authentication failure.\r\n", creds, "-ERR")
+	assertHandshakeBusy(t, popHandshake, "+OK ready\r\n+OK\r\n-ERR [IN-USE] Mailbox is locked by another POP3 session\r\n", creds, "-ERR")
+	assertHandshakeFails(t, popHandshake, "+OK ready\r\n+OK\r\n-ERR [AUTH] Authentication failed.\r\n", creds)
+}

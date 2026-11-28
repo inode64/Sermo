@@ -102,3 +102,55 @@ func loadServiceConfig(t *testing.T, serviceYAML string) *Config {
 	}
 	return cfg
 }
+
+// An environment value is data: a `${...}` inside it is not expanded again, in
+// a watch document, an inline global watch or a service check alike.
+func TestEnvValueIsNotExpandedAgain(t *testing.T) {
+	t.Setenv("SERMO_TEST_HEADER", "Bearer ${token}")
+	const header = "Bearer ${token}"
+	global := writeConfig(t, map[string]string{
+		"sermo.yml": `
+paths:
+  services: [ @ROOT@/services ]
+  watches: [ @ROOT@/watches ]
+variables:
+  token: from-variable
+defaults: { policy: { cooldown: 5m } }
+watches:
+  inline:
+    check: { type: http, url: "https://inline/health", headers: { Authorization: "${env:SERMO_TEST_HEADER}" } }
+`,
+		"watches/document.yml": `
+name: document
+check: { type: http, url: "https://document/health", headers: { Authorization: "${env:SERMO_TEST_HEADER}" } }
+`,
+		"services/svc.yml": `
+name: svc
+service: x
+checks:
+  api: { type: http, url: "https://svc/health", headers: { Authorization: "${env:SERMO_TEST_HEADER}" } }
+`,
+	})
+	cfg, err := loadConfig(t, global)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	watches, errs := cfg.ResolveWatches()
+	if len(errs) != 0 {
+		t.Fatalf("ResolveWatches() errors = %v", errs)
+	}
+	for _, name := range []string{"inline", "document"} {
+		check := SectionMap(watches[name].(map[string]any), WatchKeyCheck)
+		if got := SectionMap(check, "headers")["Authorization"]; got != header {
+			t.Fatalf("watch %s Authorization = %v, want %q", name, got, header)
+		}
+	}
+	resolved, errs := cfg.Resolve("svc")
+	if len(errs) != 0 {
+		t.Fatalf("Resolve(svc) errors = %v", errs)
+	}
+	api := SectionMap(SectionMap(resolved.Tree, "checks"), "api")
+	if got := SectionMap(api, "headers")["Authorization"]; got != header {
+		t.Fatalf("service Authorization = %v, want %q", got, header)
+	}
+}

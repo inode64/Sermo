@@ -27,6 +27,9 @@ const (
 	xmlNamespaceDeclarationURI = "http://www.w3.org/2000/xmlns/"
 	xmlNamespacePrefix         = "xml"
 	xmlNamespaceURI            = "http://www.w3.org/XML/1998/namespace"
+	// utf8BOM is not part of the document: encoding/xml reports it as
+	// character data, which would make the declaration after it misplaced.
+	utf8BOM = "\ufeff"
 )
 
 var errConfigSyntax = errors.New("invalid configuration")
@@ -84,7 +87,7 @@ type xmlConfigElement struct {
 }
 
 func validateXML(ctx context.Context, data []byte) error {
-	decoder := xml.NewDecoder(bytes.NewReader(data))
+	decoder := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, []byte(utf8BOM))))
 	var stack []xmlConfigElement
 	roots := 0
 	for {

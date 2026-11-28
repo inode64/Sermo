@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -74,6 +75,9 @@ const (
 	shutdownPruneDrainTimeout = 5 * time.Second
 	// shutdownSampleFlushTimeout bounds writing the open minute's samples at stop.
 	shutdownSampleFlushTimeout = 5 * time.Second
+	// webListenRetryInterval paces the retries of a web listener that could
+	// not bind at startup.
+	webListenRetryInterval = 30 * time.Second
 )
 
 // drainOrTimeout waits for done or the timeout, reporting whether done arrived.
@@ -116,6 +120,7 @@ func goTracked(fn func()) <-chan struct{} {
 
 const (
 	logFieldAddress               = "address"
+	logFieldRetry                 = "retry"
 	logFieldAfterMiB              = "after_mib"
 	logFieldAffected              = "affected"
 	logFieldBeforeMiB             = "before_mib"
@@ -514,16 +519,24 @@ func run(args []string) int {
 			},
 		}
 		logger.Debug("starting web ui server", logFieldAddress, addr, logFieldAuth, auth.Enabled())
+		ln, err := server.Listen(ctx)
+		if err == nil {
+			logWebListening(logger, addr, auth.Enabled())
+		} else {
+			logger.Error("web ui cannot listen; monitoring continues and the listener is retried",
+				logFieldAddress, addr, logFieldRetry, webListenRetryInterval, logFieldError, err)
+		}
 		webDone = goTracked(func() {
-			if err := server.Run(ctx); err != nil {
+			if ln == nil {
+				if ln = retryWebListen(ctx, logger, server, webListenRetryInterval); ln == nil {
+					return
+				}
+				logWebListening(logger, addr, auth.Enabled())
+			}
+			if err := server.Run(ctx, ln); err != nil {
 				logger.Error("web server", logFieldError, err)
 			}
 		})
-		if auth.Enabled() {
-			logger.Info("sermod web ui listening", logFieldAddress, addr, logFieldAuth, logValueAuthEnabled)
-		} else {
-			logger.Warn("sermod web ui listening with NO authentication", logFieldAddress, addr)
-		}
 	} else {
 		logger.Warn("web ui disabled; no port will be opened", logFieldReason, webDisabledReason)
 	}
@@ -767,6 +780,36 @@ func webAllowedHosts(cfg *config.Config) []string {
 		return nil
 	}
 	return cfgval.StringList(m[config.WebKeyAllowedHosts])
+}
+
+func logWebListening(logger *slog.Logger, addr string, authEnabled bool) {
+	if authEnabled {
+		logger.Info("sermod web ui listening", logFieldAddress, addr, logFieldAuth, logValueAuthEnabled)
+	} else {
+		logger.Warn("sermod web ui listening with NO authentication", logFieldAddress, addr)
+	}
+}
+
+// retryWebListen binds the web listener every interval until it succeeds or
+// ctx ends (nil). A bind failure at startup does not stop monitoring: the
+// address may belong to an interface that comes up later, or another program
+// may hold the port for a while, and an OpenRC host has no supervisor to
+// restart a daemon that exited for it.
+func retryWebListen(ctx context.Context, logger *slog.Logger, server *web.Server, interval time.Duration) net.Listener {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+		ln, err := server.Listen(ctx)
+		if err == nil {
+			return ln
+		}
+		logger.Debug("web ui listen retry failed", logFieldAddress, server.Addr, logFieldError, err)
+	}
 }
 
 func openEngineLog(logger *slog.Logger, cfg *config.Config, key string) *logfile.Writer {

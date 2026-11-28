@@ -1,6 +1,7 @@
 package diag
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,14 +13,17 @@ import (
 
 // fakeHost answers from in-memory sets.
 type fakeHost struct {
-	paths  map[string]bool
-	ifaces map[string]bool
-	mounts map[string]bool
+	paths    map[string]bool
+	ifaces   map[string]bool
+	mounts   map[string]bool
+	mountErr error
 }
 
 func (h fakeHost) PathExists(p string) bool      { return h.paths[p] }
 func (h fakeHost) InterfaceExists(n string) bool { return h.ifaces[n] }
-func (h fakeHost) IsMountPoint(p string) bool    { return h.mounts[p] }
+func (h fakeHost) IsMountPoint(p string) (bool, error) {
+	return h.mounts[p], h.mountErr
+}
 
 // loadCfg writes a base global + one service doc under a temp dir (substituting
 // @ROOT@) and loads it.
@@ -119,6 +123,42 @@ watches:
 	})
 	if n := countLevel(clean, severity.Warning); n != 0 {
 		t.Fatalf("expected no host warnings when present: %+v", clean.Findings)
+	}
+}
+
+func TestDiagnoseMountedConditionFollowsItsValue(t *testing.T) {
+	global := baseGlobal + `
+watches:
+  data:
+    check: { type: storage, path: /data, mounted: false }
+    then: { hook: { command: [/bin/true] } }
+`
+	cfg := loadCfg(t, global, "")
+	present := map[string]bool{"/data": true}
+
+	if r := Diagnose(cfg, fakeHost{paths: present}); has(r, "mount point") {
+		t.Fatalf("mounted: false on an unmounted path must not warn: %+v", r.Findings)
+	}
+	r := Diagnose(cfg, fakeHost{paths: present, mounts: map[string]bool{"/data": true}})
+	if !has(r, `"/data" has mounted: false but is currently a mount point`) {
+		t.Fatalf("mounted: false on a mounted path must warn: %+v", r.Findings)
+	}
+}
+
+func TestDiagnoseMountTableErrorIsNotAMissingMount(t *testing.T) {
+	global := baseGlobal + `
+watches:
+  data:
+    check: { type: storage, path: /data, mounted: true }
+    then: { hook: { command: [/bin/true] } }
+`
+	cfg := loadCfg(t, global, "")
+	r := Diagnose(cfg, fakeHost{paths: map[string]bool{"/data": true}, mountErr: errors.New("read /proc/mounts: permission denied")})
+	if has(r, "not currently a mount point") {
+		t.Fatalf("a mount table read error must not read as an absent mount: %+v", r.Findings)
+	}
+	if !has(r, `cannot tell whether "/data" is a mount point: read /proc/mounts: permission denied`) {
+		t.Fatalf("expected the mount table error: %+v", r.Findings)
 	}
 }
 

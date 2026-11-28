@@ -111,9 +111,35 @@ func TestCompareVersions(t *testing.T) {
 		// A non-numeric segment compares as a string, keeping the order total.
 		{"8.3-rc2", "8.3-rc1", 1},
 		{"8.3", "8.3-rc1", -1},
+		// Leading digits compare as a number, the rest as a string.
+		{"3.13t", "3.9", 1},
+		{"3.13t", "3.13", 1},
+		{"8.10-rc1", "8.9-rc1", 1},
+		{"1.rc1", "1.0", -1},
+		{"3.3", "3.03", 1},
+		{"99999999999999999999.1", "99999999999999999998.2", 1},
 	} {
 		if got := CompareVersions(tc.a, tc.b); got != tc.want {
 			t.Errorf("CompareVersions(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+// A sort needs a total order: antisymmetric, transitive, and equal only for
+// equal strings.
+func TestCompareVersionsIsATotalOrder(t *testing.T) {
+	versions := []string{"", "3.9", "3.13", "3.13t", "3.14", "8.3", "8.3-rc1", "8.3-rc2", "8.3.1", "8.11", "10", "10.0", "rc", "3.03", "3.3", "1.rc1", "1.0"}
+	for _, a := range versions {
+		for _, b := range versions {
+			ab, ba := CompareVersions(a, b), CompareVersions(b, a)
+			if ab != -ba || (ab == 0) != (a == b) {
+				t.Fatalf("CompareVersions(%q, %q) = %d and reverse %d", a, b, ab, ba)
+			}
+			for _, c := range versions {
+				if ab < 0 && CompareVersions(b, c) < 0 && CompareVersions(a, c) >= 0 {
+					t.Fatalf("%q < %q < %q but CompareVersions(%q, %q) = %d", a, b, c, a, c, CompareVersions(a, c))
+				}
+			}
 		}
 	}
 }

@@ -35,6 +35,8 @@ func (c *countingRuleStateStore) SetRuleWindowStates(string, map[string]state.Ru
 	return nil
 }
 
+func (c *countingRuleStateStore) RetainRuleStates(func(string) bool) error { return nil }
+
 var errTestWindowWrite = testError("window write failed")
 
 type testError string

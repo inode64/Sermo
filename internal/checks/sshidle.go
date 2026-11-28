@@ -330,6 +330,7 @@ func sshdFilters(exes []string) ([]process.IdentityFilter, error) {
 
 func sampleSSHIdle(sessions []utmp.Session, snapshot map[int]process.Identity, lookup *process.UserLookup, terminal func(string) (utmp.Terminal, error), now time.Time, config SSHIdleConfig, sshdFilters []process.IdentityFilter) (SSHIdleSample, error) {
 	seen := map[string]bool{}
+	recorded := map[uint64]bool{}
 	var sample SSHIdleSample
 	for _, session := range sessions {
 		if seen[session.Line] {
@@ -343,6 +344,7 @@ func sampleSSHIdle(sessions []utmp.Session, snapshot map[int]process.Identity, l
 		if info.Device == 0 {
 			return SSHIdleSample{}, fmt.Errorf("terminal %s has no device", session.Line)
 		}
+		recorded[info.Device] = true
 		processes := terminalProcesses(snapshot, info.Device)
 		if len(processes) == 0 {
 			return SSHIdleSample{}, fmt.Errorf("terminal %s has no visible processes", session.Line)
@@ -381,7 +383,44 @@ func sampleSSHIdle(sessions []utmp.Session, snapshot map[int]process.Identity, l
 			sample.Count++
 		}
 	}
+	protected, err := unrecordedWindowsProtected(snapshot, recorded, config.ProtectedProcesses, lookup)
+	if err != nil {
+		return SSHIdleSample{}, err
+	}
+	sample.ProtectedCount += protected
 	return sample, nil
+}
+
+// unrecordedWindowsProtected counts the multiplexer windows with no utmp row
+// that run a protected process. tmux built without utempter records none for
+// its panes, so the utmp loop never sees them, yet a protected job in a pane
+// must keep a guard denying. Like a recorded window, a pane never adds to Count.
+func unrecordedWindowsProtected(snapshot map[int]process.Identity, recorded map[uint64]bool, filters []SSHProtectedProcess, lookup *process.UserLookup) (int, error) {
+	if len(filters) == 0 {
+		return 0, nil
+	}
+	unrecorded := make(map[uint64][]process.Identity)
+	for _, id := range snapshot {
+		if id.TTYOK && id.TTY != 0 && !recorded[id.TTY] {
+			unrecorded[id.TTY] = append(unrecorded[id.TTY], id)
+		}
+	}
+	count := 0
+	for _, device := range slices.Sorted(maps.Keys(unrecorded)) {
+		processes := unrecorded[device]
+		if !terminalMultiplexed(processes, snapshot) {
+			continue
+		}
+		slices.SortFunc(processes, func(a, b process.Identity) int { return a.PID - b.PID })
+		protected, err := terminalProtected(processes, filters, lookup)
+		if err != nil {
+			return 0, fmt.Errorf("protected multiplexer terminal device %d: %w", device, err)
+		}
+		if protected {
+			count++
+		}
+	}
+	return count, nil
 }
 
 // sshIdleTerminalIsSSH attributes a terminal to a configured sshd. An

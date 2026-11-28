@@ -3,8 +3,10 @@ package config
 import (
 	"errors"
 	"fmt"
-	"sermo/internal/hostfs"
 	"strings"
+
+	"sermo/internal/checks"
+	"sermo/internal/hostfs"
 )
 
 // osMarker is the built-in ${os} reference, substituted with the detected OS id
@@ -149,7 +151,7 @@ func collapseOSMapEntries(values map[string]any, osID string) (map[string]any, m
 	var selector map[string]any
 	for key, value := range values {
 		if key == keyOS {
-			if selected, ok := value.(map[string]any); ok {
+			if selected, ok := value.(map[string]any); ok && !isComparison(selected) {
 				selector = selected
 				continue
 			}
@@ -161,6 +163,15 @@ func collapseOSMapEntries(values map[string]any, osID string) (map[string]any, m
 		out[key] = collapsed
 	}
 	return out, selector, nil
+}
+
+// isComparison reports whether an `os:` mapping is an {op, value} assertion on
+// a data field named os (a probe's expect, an expect_json path) rather than a
+// selector: no OS id is op or value, and collapsing it would drop the assertion.
+func isComparison(m map[string]any) bool {
+	_, hasOp := m[checks.CheckKeyOp]
+	_, hasValue := m[checks.CheckKeyValue]
+	return hasOp || hasValue
 }
 
 func mergeOSMapBranch(out, branch map[string]any, osID string) (map[string]any, error) {

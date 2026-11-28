@@ -127,7 +127,7 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderLogin(w, r, http.StatusUnauthorized, loginMessageInvalid)
 		return
 	}
-	s.loginLimiter.succeed(client)
+	s.loginLimiter.succeed(client, role)
 	token := s.sessions.create(role, s.now())
 	// A new login replaces this browser's previous session rather than
 	// leaving it valid for the rest of its lifetime.

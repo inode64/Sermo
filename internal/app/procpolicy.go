@@ -97,7 +97,7 @@ func parseProcessPolicyAllows(user string, check map[string]any) ([]processIdent
 func (w *processPolicyWatcher) runCycle(ctx context.Context) {
 	samples, ok := w.sampler.Sample(ProcMatch{User: w.user})
 	if !ok {
-		w.publishSnapshot(nil, nil, false)
+		w.publishUnavailable(ctx, processPolicySubject(w.user), map[string]any{watchReadingFieldUser: w.user})
 		return
 	}
 	slices.SortFunc(samples, func(a, b ProcInfo) int { return cmp.Compare(a.PID, b.PID) })
@@ -114,11 +114,12 @@ func (w *processPolicyWatcher) runCycle(ctx context.Context) {
 			violations = append(violations, processPolicyViolation{info: samples[i], reason: reason})
 		}
 	}
-	w.publishSnapshot(samples, violations, true)
+	w.publishSnapshot(samples, violations)
 
 	if observeOnlyCycle(ctx) {
 		return
 	}
+	w.observeAlarm(ctx, len(violations))
 	w.settle(ctx, len(violations), processPolicySubject(w.user)+": no violations", map[string]string{sermoEnvUser: w.user})
 	keys := incidentKeys(violations, func(v processPolicyViolation) ProcInfo { return v.info })
 	w.incidents.cycle(w.clock(), keys,
@@ -221,11 +222,7 @@ func (w *processPolicyWatcher) exitedSinceSample(info ProcInfo) bool {
 	return err == nil && exited
 }
 
-func (w *processPolicyWatcher) publishSnapshot(samples []ProcInfo, violations []processPolicyViolation, ok bool) {
-	if !ok {
-		w.publishUnavailable(processPolicySubject(w.user), map[string]any{watchReadingFieldUser: w.user})
-		return
-	}
+func (w *processPolicyWatcher) publishSnapshot(samples []ProcInfo, violations []processPolicyViolation) {
 	message := fmt.Sprintf("%s: %d active process%s, %d violation%s", processPolicySubject(w.user), len(samples), pluralSuffix(len(samples), "process"), len(violations), pluralSuffix(len(violations), "violation"))
 	if len(violations) > 0 {
 		message += ": " + processPolicyViolationList(violations)

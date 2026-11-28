@@ -406,6 +406,12 @@ the storage watch name, or by the escaped path for a path with no storage
 watch, so two different mounts never share a counter or a lock. A counter file
 that records a different path is refused rather than reused.
 
+An automount point (`x-systemd.automount` in `/etc/fstab`, or an autofs direct
+map) is mounted only while the real filesystem sits over its autofs trigger.
+The trigger alone reads as not mounted: `mount` runs `mount <path>`, and
+`umount` reports the path already unmounted instead of unmounting the
+automount point itself.
+
 Normal unmount is conservative: Sermo first runs `umount <path>`. If the mount
 is still busy, `sermoctl umount --force` or the Web UI `force` checkbox permits
 `umount -f <path>`. `--kill-blockers` or the Web UI `kill blockers` checkbox
@@ -596,8 +602,8 @@ their normal preflight checks directly.
 An installed app whose binary, version or health probe fails fires on the App
 dimension. It is an `error` when an active service declares the app in
 `apps:` — the service runs a broken program — and a `warning` otherwise. A
-service counts as active while its `service`-type check is healthy, and until
-one has been observed. The message states the probe's cause and names the
+service counts as active while its `service`-type check is healthy (any of
+them, when it declares several), and until one has been observed. The message states the probe's cause and names the
 services, for example `error: exit 127 (want 0): php: error while loading shared
 libraries: libicuuc.so.74 (used by active service php-fpm8.4)`.
 
@@ -1142,6 +1148,13 @@ when it builds the listener and API endpoints.
 - **Activation rule:** the web UI ("servicio web") is **not started** unless
   `web.port` is present and valid. Omitting the key (or the whole `web:` block)
   leaves the dashboard disabled; `sermod` logs the exact reason at startup.
+- **Bind failure:** `sermod` binds the listener before it logs
+  `sermod web ui listening`. When the address cannot be bound (the port is
+  taken, or `address` names an interface that is not up yet) it logs
+  `web ui cannot listen` with the error, keeps monitoring, and tries again
+  every 30 seconds; the `listening` line appears once the bind succeeds. The
+  dashboard, its API and `sermoctl` calls through it are unavailable until
+  then.
 - **Recommended port: `9797`.** It is easy to remember and avoids the common
   monitoring ports (`9090` Prometheus, `9093` Alertmanager, `9100` node-exporter,
   `3000` Grafana, `8080`).
@@ -1312,8 +1325,10 @@ web:
 - **log out** in the top bar's menu ends a form session. It is offered only for one:
   the server cannot make a browser forget a cached Basic credential.
 - Every password attempt counts against its client — on the form and as HTTP
-  Basic auth alike — from the moment it starts, and only a success clears the
-  count. After **5 attempts that did not succeed in 15 minutes** the client is
+  Basic auth alike — from the moment it starts, and only an admin success
+  clears the count; a guest success gives back its own attempt and keeps the
+  earlier ones, so the guest password is no way around the limit on the admin
+  password. After **5 attempts that did not succeed in 15 minutes** the client is
   refused (the form answers `429` with `Retry-After`) until that window ends, and
   more than five simultaneous attempts are refused even with the right password,
   so a burst of guesses cannot slip in under the limit. The runtime token
@@ -1344,7 +1359,8 @@ web:
 **HTTP Basic auth keeps working** for API clients: `sermoctl` (with the runtime
 token), `curl -u any:PASSWORD` and scripts send the password on every request,
 with any username. Browser login uses only the **`/login` form** and its session
-cookie.
+cookie. A request that carries a valid session cookie is that session: a Basic
+header it also carries is not checked and spends no attempt.
 
 Sermo never answers with a `WWW-Authenticate` challenge: the JSON API and
 `/api/stream`, the Server-Sent Events channel the dashboard keeps open, get a
@@ -1515,7 +1531,11 @@ Notes:
   the one the proxy itself added (Apache's `mod_proxy_http` appends it by
   default). Without `trusted_proxy`, every client the proxy forwards shares one
   login counter. You can rely on Sermo's roles, add the proxy's own auth
-  (basic/OIDC/mTLS) on top, or both.
+  (basic/OIDC/mTLS) on top, or both. With the proxy's own Basic auth, drop the
+  header it consumed so Sermo does not check the proxy's password as its own:
+  each check before a session exists is a failed attempt for that client. Use
+  `proxy_set_header Authorization "";` in nginx, or
+  `RequestHeader unset Authorization` (`mod_headers`) in Apache.
 - Redirect HTTP→HTTPS at the proxy and let it handle certificates (Sermo has no
   native TLS). Restrict access there too (allow-lists, SSO) if needed.
 - Never publish port `9797` directly; only the proxy should connect to it.
@@ -1967,7 +1987,8 @@ resolution](#stored-history-resolution)).
 
 When a resolved service declares `preflight.config`, Sermo also injects a
 periodic service check named `configuration`. It reuses that exact command,
-user, timeout and analyzer, defaults to a `15m` interval, and has
+user, timeout and analyzer (but not `requires`, which names other preflight
+entries), defaults to a `15m` interval, and has
 `severity: error`: while it fails, the required preflight refuses every start,
 restart, reload and resume, so Sermo can no longer recover the service by
 itself. The incident therefore reaches notifiers that take `error`; declare
@@ -2436,9 +2457,9 @@ A watch whose check becomes unavailable and later available again tracks that
 as its own incident at every severity: the check coming back closes that
 incident with a recovery and never announces a still-firing watch as recovered.
 A delivery that fails for a reason that may pass — a connection or DNS
-failure, an HTTP 429 or 5xx answer — is retried twice, after 2 and 5 seconds,
-before it is logged as `event notification failed`; a rejected message (a wrong
-URL or token) is not retried at once. Either way the message then waits in the
+failure, an HTTP 429 or 5xx answer, an SMTP 4xx reply — is retried twice, after
+2 and 5 seconds, before it is logged as `event notification failed`; a rejected
+message (a wrong URL or token, an SMTP 5xx reply) is not retried at once. Either way the message then waits in the
 summary queue described below, which tries again at most once a minute, so a
 recovery that could not be sent still closes its incident once it gets through.
 Retries run on the notification queue and never delay a monitoring cycle.
@@ -2461,7 +2482,13 @@ recovery any more; it is not reminded again. An open incident of a service
 check or rule that is still configured is handed to the new worker, even when
 the service's configuration changed: its first healthy observation sends the
 recovery and closes it, and a check or rule that is still failing continues the
-incident without announcing it again. If `repeat_interval` is set, an open incident is reminded at that interval, even
+incident without announcing it again. An open incident of a watch or application watch
+whose restored state shows it already over gets the recovery it never delivered
+(still queued when `sermod` stopped, a delivery that failed, a full queue, or a
+notifier removed and added back while the incident was open); one the watch
+still holds open is kept. The `process`, `process_policy`, `unowned_processes`
+and `db_queries` watches keep their incidents in their own state and close them
+themselves. If `repeat_interval` is set, an open incident is reminded at that interval, even
 when the underlying check emits no new event. Without it, open incidents are
 announced only on state changes. A remediation rule's episode closes with the
 `recovered` event emitted when its condition clears, so its next firing is a
@@ -3564,7 +3591,10 @@ The four metrics and their conditions:
 - **`speed`** — link speed in Mbps. Supports `on: change` only (fires when the
   speed differs from the baseline).
 - **`errors`** — sums the named `counters` (default `rx_errors`, `tx_errors`) and
-  fires when the per-cycle **delta** satisfies `delta: {op, value}`.
+  fires when the per-cycle **delta** satisfies `delta: {op, value}`. A named
+  counter that is missing or unreadable makes the result unavailable and keeps
+  the previous total as the baseline, so the next complete sample's delta
+  covers only what changed since that total.
 - **`address`** — the interface's assigned addresses (IPv4 + global IPv6;
   link-local is excluded). Use `on: change` to fire when the set changes — a
   provider-forced renumbering or reconnect, the natural trigger for a dynamic-DNS
@@ -4616,12 +4646,12 @@ level check like `process_count`, OK means "the predicate holds", which would in
 `failed:` for a configured instance while the injected one kept it. `op` and `value`
 are rejected at validation time for that reason.
 
-`max_increase` measures growth against the oldest sample still inside `within`, not
+`max_increase` measures growth against the sample nearest to `within` ago, not
 against the previous cycle. A per-cycle delta is true for exactly one cycle, so a
 rule's `for:` window would silence it permanently; growth stays true for the whole
-span and composes with rule windows. When no earlier sample is left inside
-`within` (a window no longer than the check interval), the previous sample is the
-baseline, so growth is still measured cycle to cycle. A count that falls never
+span and composes with rule windows. With a window no longer than the check
+interval the previous sample is the baseline, so growth is still measured cycle
+to cycle. A count that falls never
 reports negative growth.
 
 It reports **state**: the count and the executables appear in the dashboard and in
@@ -4757,6 +4787,8 @@ watches:
 Use `exe_any` instead of `exe` for alternative executable paths, or `cmd` for
 an RE2 expression over argv; combine `cmd` with `exe` and `user` to narrow a
 selector. Unreadable process evidence is unavailable, never confirmed absence.
+A process still running a binary replaced on disk counts as running, and the
+reading names the replaced path.
 A `running` reading names the oldest matching process by PID, parent PID and
 program, never its arguments; see the [`process` condition](rules.md#rules).
 This form works in host watches and service watches and grants no signal
@@ -5531,8 +5563,10 @@ array. Every finding has `level` (`error` / `warning` / `info`), `scope` and
   (see [per-check interval](#per-check-interval)).
 - **Host resources** — referenced things that **do not exist on this host**:
   network interfaces (`net` watches), files/directories (`storage`/`count` checks,
-  `file` watches), **mount points** (a `storage` check with mount conditions whose
-  path is not currently mounted), **block devices** (`diskio` names without a
+  `file` watches), **mount points** (a `storage` check whose path's current
+  mount state contradicts its `mounted` value: `mounted: true` on a path that is
+  not mounted, or `mounted: false` on one that is; an unreadable mount table is
+  reported as such), **block devices** (`diskio` names without a
   `/sys/class/block` entry; `hdparm`/`smart` device paths) and **kernel PSI**
   (a `pressure` check on a kernel without `/proc/pressure` — `CONFIG_PSI=n` —
   which would otherwise silently never fire).

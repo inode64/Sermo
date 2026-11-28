@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -255,23 +256,223 @@ func TestCascaderRetriesBlockedTarget(t *testing.T) {
 	}
 }
 
+// A cancellation during a blocked service's retry wait leaves it blocked, not
+// failed, and operates nothing more: the rest of the group, the primary of a
+// stop included, is reported as skipped.
 func TestCascaderDoesNotRetryAfterCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	calls := 0
-	c := cascader{config: CascadeConfig{
-		Operate: func(_ context.Context, svc, _ string) (operation.Result, error) {
-			if svc == "dep" {
-				calls++
-				cancel()
-				return operation.Result{Service: svc, Status: operation.ResultBlocked}, nil
+	for _, tc := range []struct {
+		action      string
+		wantOps     []string
+		wantPrimary operation.ResultStatus
+		wantTargets map[string]operation.ResultStatus
+	}{
+		{action: "restart", wantOps: []string{"primary", "dep"}, wantPrimary: operation.ResultOK,
+			wantTargets: map[string]operation.ResultStatus{"dep": operation.ResultBlocked, "other": operation.ResultSkipped}},
+		{action: "stop", wantOps: []string{"dep"}, wantPrimary: operation.ResultSkipped,
+			wantTargets: map[string]operation.ResultStatus{"dep": operation.ResultBlocked, "other": operation.ResultSkipped}},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var ops []string
+			targets := map[string]operation.ResultStatus{}
+			c := cascader{config: CascadeConfig{
+				Operate: func(_ context.Context, svc, action string) (operation.Result, error) {
+					ops = append(ops, svc)
+					if svc == "dep" {
+						cancel()
+						return operation.Result{Service: svc, Action: action, Status: operation.ResultBlocked, Message: "operation lock held"}, nil
+					}
+					return operation.Result{Service: svc, Action: action, Status: operation.ResultOK}, nil
+				},
+				Lookup: func(s string) []string { return map[string][]string{"primary": {"dep", "other"}}[s] },
+				Target: func(svc string, res operation.Result, err error) {
+					if err != nil {
+						t.Errorf("target %s error = %v, want none", svc, err)
+					}
+					targets[svc] = res.Status
+				},
+			}}
+			res, err := c.run(ctx, "primary", tc.action)
+			if err != nil || !eq(ops, tc.wantOps) {
+				t.Fatalf("operated %v (err %v), want %v", ops, err, tc.wantOps)
 			}
-			return operation.Result{Service: svc, Status: operation.ResultOK}, nil
+			if res.Status != tc.wantPrimary {
+				t.Fatalf("primary = %+v, want %s", res, tc.wantPrimary)
+			}
+			if len(targets) != len(tc.wantTargets) || targets["dep"] != tc.wantTargets["dep"] || targets["other"] != tc.wantTargets["other"] {
+				t.Fatalf("targets = %v, want %v", targets, tc.wantTargets)
+			}
+		})
+	}
+}
+
+// A root still blocked when the cascade is cancelled during its retry wait ran
+// nothing: no remediation is recorded and its targets are not operated.
+func TestCancelledBlockedRootRecordsNoRemediation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h := &workerHarness{cache: failedCache("http")}
+	root := h.worker(remediationTree("restart-on-down", "http", "restart"), rules.Policy{Cooldown: time.Minute}, nil)
+	root.Operate = func(_ context.Context, action string) operation.Result {
+		h.ops = append(h.ops, action)
+		cancel()
+		return operation.Result{Action: action, Status: operation.ResultBlocked, Message: "operation lock held"}
+	}
+	var targetOps []string
+	target := &Worker{Service: "target", libBaseline: NewArtifactBaseline(),
+		Operate: func(_ context.Context, action string) operation.Result {
+			targetOps = append(targetOps, action)
+			return operation.Result{Action: action, Status: operation.ResultOK}
+		}}
+	wireCascade([]*Worker{root, target}, map[string][]string{root.Service: {"target"}}, Deps{})
+
+	root.RunCycle(ctx)
+
+	if !eq(h.ops, []string{"restart"}) || len(targetOps) != 0 {
+		t.Fatalf("root ops = %v, target ops = %v; want one refused restart and nothing on the target", h.ops, targetOps)
+	}
+	if !root.State.LastActionAt.IsZero() || len(root.State.RecentActions) != 0 {
+		t.Fatalf("state = %+v, want no recorded remediation", root.State)
+	}
+	if h.countEvents(eventKindError) != 0 {
+		t.Fatalf("events = %+v, want the refusal audited as suppressed, not as a failure", h.events)
+	}
+}
+
+// A start or restart whose root the engine refused, or that ended in an error,
+// operates none of the additionals, nested ones included: each is reported as
+// skipped through the cascade event, and the root keeps its own result.
+func TestCascaderSkipsTargetsOfARootThatDidNotRun(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		action     string
+		status     operation.ResultStatus
+		err        error
+		wantStatus operation.ResultStatus
+		wantCalls  int
+	}{
+		{name: "restart blocked after its retry", action: "restart", status: operation.ResultBlocked, wantStatus: operation.ResultBlocked, wantCalls: 2},
+		{name: "start blocked after its retry", action: "start", status: operation.ResultBlocked, wantStatus: operation.ResultBlocked, wantCalls: 2},
+		{name: "restart refused by preflight", action: "restart", status: operation.ResultPreflightFailed, wantStatus: operation.ResultPreflightFailed, wantCalls: 1},
+		{name: "restart that errored", action: "restart", err: errors.New("prepare primary: no backend"), wantStatus: operation.ResultFailed, wantCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ops []string
+			c := cascader{config: CascadeConfig{
+				Operate: func(_ context.Context, svc, action string) (operation.Result, error) {
+					ops = append(ops, svc)
+					if svc == "primary" {
+						return operation.Result{Service: svc, Action: action, Status: tc.status}, tc.err
+					}
+					return operation.Result{Service: svc, Action: action, Status: operation.ResultOK}, nil
+				},
+				Lookup: func(s string) []string { return map[string][]string{"primary": {"dep"}, "dep": {"nested"}}[s] },
+				Target: func(svc string, res operation.Result, err error) {
+					if err != nil || res.Status != operation.ResultSkipped || res.Service != svc || !strings.Contains(res.Message, "primary") {
+						t.Errorf("target %s = %+v, %v; want skipped naming the primary", svc, res, err)
+					}
+				},
+				Emit: func(e Event) {
+					if e.Kind != eventKindCascade || e.Status != string(operation.ResultSkipped) {
+						t.Errorf("event = %+v, want a skipped cascade event", e)
+					}
+				},
+				Downgraded: func(r operation.Result) { t.Errorf("downgraded %+v: an omitted target fails nothing", r) },
+			}, sleep: func(time.Duration) {}}
+
+			res, _ := c.run(t.Context(), "primary", tc.action)
+
+			if len(ops) != tc.wantCalls || ops[0] != "primary" {
+				t.Fatalf("operated %v, want only the primary %d time(s)", ops, tc.wantCalls)
+			}
+			if res.Service != "primary" || res.Status != tc.wantStatus {
+				t.Fatalf("result = %+v, want the primary's own %s", res, tc.wantStatus)
+			}
+		})
+	}
+}
+
+// A primary that ran (even into a failure) or skipped its action as written
+// still carries the action to its additionals.
+func TestCascaderOperatesTargetsOfARootThatRan(t *testing.T) {
+	for _, status := range []operation.ResultStatus{operation.ResultFailed, operation.ResultPostflightFailed, operation.ResultOrphanProcesses, operation.ResultSkipped} {
+		t.Run(string(status), func(t *testing.T) {
+			var ops []string
+			c := cascader{config: CascadeConfig{
+				Operate: func(_ context.Context, svc, action string) (operation.Result, error) {
+					ops = append(ops, svc)
+					if svc == "primary" {
+						return operation.Result{Service: svc, Action: action, Status: status}, nil
+					}
+					return operation.Result{Service: svc, Action: action, Status: operation.ResultOK}, nil
+				},
+				Lookup: func(s string) []string { return map[string][]string{"primary": {"dep"}}[s] },
+			}}
+			_, _ = c.run(t.Context(), "primary", "restart")
+			if !eq(ops, []string{"primary", "dep"}) {
+				t.Fatalf("operated %v, want [primary dep]", ops)
+			}
+		})
+	}
+}
+
+// A stop takes the additionals down before the primary, so a primary the engine
+// then refuses cannot hold them back.
+func TestCascaderStopsTargetsBeforeARefusedRoot(t *testing.T) {
+	var ops []string
+	c := cascader{config: CascadeConfig{
+		Operate: func(_ context.Context, svc, action string) (operation.Result, error) {
+			ops = append(ops, svc)
+			if svc == "primary" {
+				return operation.Result{Service: svc, Action: action, Status: operation.ResultPreflightFailed}, nil
+			}
+			return operation.Result{Service: svc, Action: action, Status: operation.ResultOK}, nil
 		},
 		Lookup: func(s string) []string { return map[string][]string{"primary": {"dep"}}[s] },
 	}}
-	_, _ = c.run(ctx, "primary", "restart")
-	if calls != 1 {
-		t.Fatalf("cancelled blocked target calls = %d, want 1", calls)
+	res, _ := c.run(t.Context(), "primary", "stop")
+	if !eq(ops, []string{"dep", "primary"}) || res.Status != operation.ResultPreflightFailed {
+		t.Fatalf("operated %v with result %+v, want [dep primary] and the primary's refusal", ops, res)
+	}
+}
+
+// A remediation whose root the engine keeps refusing records no action against
+// the root's policy, so the target must not restart on every retry either.
+func TestRefusedRemediationRootDoesNotRestartItsTargets(t *testing.T) {
+	h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{Status: operation.ResultPreflightFailed, Message: "preflight failed"}}
+	root := h.worker(remediationTree("restart-on-down", "http", "restart"), rules.Policy{Cooldown: time.Minute, MaxActions: 1, MaxActionsWindow: time.Hour}, nil)
+	var targetOps []string
+	target := &Worker{Service: "target", libBaseline: NewArtifactBaseline(),
+		Operate: func(_ context.Context, action string) operation.Result {
+			targetOps = append(targetOps, action)
+			return operation.Result{Action: action, Status: operation.ResultOK, Relaunched: true}
+		}}
+	wireCascade([]*Worker{root, target}, map[string][]string{root.Service: {"target"}}, Deps{Emit: func(e Event) { h.events = append(h.events, e) }})
+	at := t0
+	root.Now = func() time.Time { return at }
+	for range 3 {
+		root.RunCycle(t.Context())
+		at = at.Add(2 * time.Minute)
+	}
+
+	if len(h.ops) < 2 {
+		t.Fatalf("root ops = %v, want the refused restart retried", h.ops)
+	}
+	if len(targetOps) != 0 {
+		t.Fatalf("target ops = %v, want none while the root is refused", targetOps)
+	}
+	if len(root.State.RecentActions) != 0 {
+		t.Fatalf("recent actions = %v, want none for a refused root", root.State.RecentActions)
+	}
+	var skipped int
+	for _, e := range h.events {
+		if e.Kind == eventKindCascade && e.Service == "target" && e.Status == string(operation.ResultSkipped) {
+			skipped++
+		}
+	}
+	if skipped == 0 {
+		t.Fatalf("events = %+v, want the omitted target reported", h.events)
 	}
 }
 

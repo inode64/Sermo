@@ -2,6 +2,8 @@ package config
 
 import (
 	"testing"
+
+	"sermo/internal/emission"
 )
 
 func TestValidateDocumentAliases(t *testing.T) {
@@ -137,6 +139,34 @@ check: { type: load, load1: { op: '>', value: 50 } }
 		"watches.load.dryrun is not supported",
 	} {
 		mustHave(t, issues, want)
+	}
+}
+
+// TestValidateRejectsNonMappingGlobalSections covers a global section written
+// in the wrong shape: each reader skips a non-mapping value, so without an
+// issue the section would be ignored, and watches written as a list would
+// leave the host unwatched.
+func TestValidateRejectsNonMappingGlobalSections(t *testing.T) {
+	for section, value := range map[string]string{
+		sectionWatches:     "[ { name: load, check: { type: load } } ]",
+		SectionEngine:      "[ /run/sermo ]",
+		SectionWeb:         "8080",
+		sectionSecurity:    "strict",
+		SectionTelegramBot: "[ token ]",
+		sectionPaths:       "/etc/sermo",
+		emission.Section:   "[ 1m ]",
+		pathKeyNotifiers:   "[ ops ]",
+		SectionEventNotify: "[ ops ]",
+		sectionDefaults:    "[ 5m ]",
+	} {
+		t.Run(section, func(t *testing.T) {
+			global := section + ": " + value + "\n"
+			if section != sectionDefaults {
+				global = "defaults: { policy: { cooldown: 5m } }\n" + global
+			}
+			cfg := loadCatalog(t, map[string]string{"sermo.yml": global})
+			mustHave(t, Validate(cfg), section+" must be a mapping")
+		})
 	}
 }
 

@@ -659,8 +659,13 @@ func (b *WebBackend) servicesWithLockReports(ctx context.Context, reports map[st
 		OperationSettlingStates() (map[string]state.OperationSettlingRecord, error)
 	}); ok {
 		records, err := source.OperationSettlingStates()
-		if err == nil {
-			settling = records
+		settling = records
+		if err != nil {
+			// One failed read answers for the whole list: report it once, and
+			// read no service's marker again, which repeated the same error for
+			// every service on every refresh.
+			b.emitMonitorEvent("", eventActionOperationSettling, eventKindError, "", err.Error())
+			settling = map[string]state.OperationSettlingRecord{}
 		}
 	}
 	for _, name := range b.order {

@@ -3,6 +3,7 @@ package state
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"sermo/internal/rules"
@@ -72,7 +73,34 @@ func (s *Store) RemediationState(service string) (RemediationRecord, bool, error
 		LastActionAt:   unixNanoTime(lastActionAt),
 		RecentActions:  recent,
 		CurrentBackoff: time.Duration(currentBackoffNS),
-	}, true, nil
+	}.withoutFuture(s.now()), true, nil
+}
+
+// withoutFuture drops the marks later than now. A restore runs after the wall
+// clock may have gone back between two runs, and a cooldown or a window counted
+// from a future mark would hold for as long as the clock skew. A future window
+// sample is already dropped where the window reads it.
+func (rec RemediationRecord) withoutFuture(now time.Time) RemediationRecord {
+	rec.LastActionAt = notAfter(rec.LastActionAt, now)
+	rec.RecentActions = slices.DeleteFunc(rec.RecentActions, func(at time.Time) bool { return at.After(now) })
+	return rec
+}
+
+func (rec WindowRecord) withoutFuture(now time.Time) WindowRecord {
+	rec.TrueSince = notAfter(rec.TrueSince, now)
+	rec.ClearSince = notAfter(rec.ClearSince, now)
+	for i := range rec.Rungs {
+		rec.Rungs[i].TrueSince = notAfter(rec.Rungs[i].TrueSince, now)
+	}
+	return rec
+}
+
+// notAfter returns at, or the zero time when at is later than now.
+func notAfter(at, now time.Time) time.Time {
+	if at.After(now) {
+		return time.Time{}
+	}
+	return at
 }
 
 // SetRemediationState upserts a service's automatic-remediation state. An empty
@@ -118,6 +146,7 @@ func (s *Store) RuleWindowStates(service string) (map[string]RuleWindowRecord, e
 	}
 	defer func() { _ = rows.Close() }()
 
+	now := s.now()
 	out := map[string]RuleWindowRecord{}
 	for rows.Next() {
 		var (
@@ -150,13 +179,15 @@ func (s *Store) RuleWindowStates(service string) (map[string]RuleWindowRecord, e
 			return nil, err
 		}
 		out[name] = RuleWindowRecord{
-			Rungs:            rungs,
-			Consecutive:      consecutive,
-			History:          history,
-			TrueSince:        unixNanoTime(trueSince),
-			TimedHistory:     timed,
-			ClearSince:       unixNanoTime(clearSince),
-			ClearConsecutive: clearConsecutive,
+			WindowRecord: WindowRecord{
+				Rungs:            rungs,
+				Consecutive:      consecutive,
+				History:          history,
+				TrueSince:        unixNanoTime(trueSince),
+				TimedHistory:     timed,
+				ClearSince:       unixNanoTime(clearSince),
+				ClearConsecutive: clearConsecutive,
+			}.withoutFuture(now),
 			Severity:         level,
 			NotifiedSeverity: notified,
 			Firing:           firing != 0,
@@ -189,6 +220,47 @@ func (s *Store) SetRuleWindowStates(service string, records map[string]RuleWindo
 		return fmt.Errorf("commit rule window states for %s: %w", service, err)
 	}
 	return nil
+}
+
+// RetainRuleStates deletes the remediation and rule-window state of every
+// service keep rejects, so a service retired or disabled and configured again
+// later starts without the old episode, window, cooldown or backoff.
+func (s *Store) RetainRuleStates(keep func(service string) bool) error {
+	services, err := s.distinctKeys("services with rule state",
+		`SELECT service FROM remediation_state UNION SELECT service FROM rule_window_state ORDER BY service;`)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, service := range services {
+		if keep(service) {
+			continue
+		}
+		errs = append(errs, s.SetRemediationState(service, RemediationRecord{}), s.SetRuleWindowStates(service, nil))
+	}
+	return errors.Join(errs...)
+}
+
+// distinctKeys returns the single text column a key-listing query selects;
+// what names the keys in its errors.
+func (s *Store) distinctKeys(what, query string) ([]string, error) {
+	rows, err := s.reader.QueryContext(s.sqlCtx(), query)
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", what, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, fmt.Errorf("scan %s: %w", what, err)
+		}
+		keys = append(keys, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read %s: %w", what, err)
+	}
+	return keys, nil
 }
 
 func (s *Store) insertRuleWindowState(tx *sql.Tx, service, name string, rec RuleWindowRecord) error {

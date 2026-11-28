@@ -119,22 +119,25 @@ func ParseFirewallBackend(raw string) (string, bool) {
 func defaultFirewallRulesSampler(ctx context.Context, backend string, runner execx.Runner) (FirewallRulesSample, error) {
 	switch backend {
 	case FirewallBackendAuto:
-		var errs []error
-		nft, err := sampleNftablesRules(ctx)
-		nftOK := err == nil
-		if err == nil && nft.Rules > 0 {
+		nft, nftErr := sampleNftablesRules(ctx)
+		if nftErr == nil && nft.Rules > 0 {
 			return nft, nil
-		}
-		if err != nil {
-			errs = append(errs, err) // sampleNftablesRules names the backend
 		}
 		iptables, err := sampleIptablesRules(ctx, runner)
-		if err == nil {
+		switch {
+		// Zero iptables rules stand only when nftables was read too: with its
+		// read failed, the rules may be in the tables that could not be read.
+		case err == nil && (iptables.Rules > 0 || nftErr == nil):
 			return iptables, nil
-		}
-		errs = append(errs, fmt.Errorf("iptables: %w", err))
-		if nftOK {
+		case nftErr == nil && errors.Is(err, errIptablesNotInstalled):
 			return nft, nil
+		}
+		var errs []error
+		if nftErr != nil {
+			errs = append(errs, nftErr) // sampleNftablesRules names the backend
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("iptables: %w", err))
 		}
 		return FirewallRulesSample{}, joinFirewallErrors(errs)
 	case FirewallBackendNftables:
@@ -154,18 +157,33 @@ func sampleNftablesRules(ctx context.Context) (FirewallRulesSample, error) {
 	return FirewallRulesSample{Backend: FirewallBackendNftables, Rules: rules}, nil
 }
 
+// errIptablesNotInstalled marks a host with neither legacy tool, which auto
+// mode reads as "no iptables" rather than as a failed read.
+var errIptablesNotInstalled = errors.New(iptablesSaveIPv4 + " and " + iptablesSaveIPv6 + " are not installed")
+
+// sampleIptablesRules sums both families. A family whose tool is not installed
+// contributes nothing; any other failure leaves a zero sum unproven, so it is
+// reported instead of a count that would read as "no firewall".
 func sampleIptablesRules(ctx context.Context, runner execx.Runner) (FirewallRulesSample, error) {
 	var rules uint64
 	var errs []error
+	read, missing := 0, 0
 	for _, command := range [...]string{iptablesSaveIPv4, iptablesSaveIPv6} {
 		res, err := runner.Run(ctx, command)
 		if err != nil || res.ExitCode != execx.ExitCodeSuccess {
+			if execx.IsCommandNotFound(err) {
+				missing++
+			}
 			errs = append(errs, commandResultError(command, res, err))
 			continue
 		}
+		read++
 		rules += countIptablesRules(res.Stdout)
 	}
-	if len(errs) == iptablesSaveCommandCount {
+	switch {
+	case missing == iptablesSaveCommandCount:
+		return FirewallRulesSample{}, errIptablesNotInstalled
+	case read == 0 || (rules == 0 && read+missing < iptablesSaveCommandCount):
 		return FirewallRulesSample{}, joinFirewallErrors(errs)
 	}
 	return FirewallRulesSample{Backend: FirewallBackendIptables, Rules: rules}, nil

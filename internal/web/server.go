@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -561,12 +562,23 @@ func (s *Server) operate(w http.ResponseWriter, backend Backend, do func(context
 	writeActionResult(w, ok, res)
 }
 
-// Run serves until ctx is cancelled, then shuts down gracefully. Timeouts bound
-// slow clients (the server runs as root, so it is hardened by default).
-func (s *Server) Run(ctx context.Context) error {
+// Listen binds s.Addr. The caller learns of a bind failure before it reports
+// the dashboard as listening, then hands the listener to Run.
+func (s *Server) Listen(ctx context.Context) (net.Listener, error) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", s.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("web server listen on %s: %w", s.Addr, err)
+	}
+	return ln, nil
+}
+
+// Run serves on ln until ctx is cancelled, then shuts down gracefully and
+// closes ln. Timeouts bound slow clients (the server runs as root, so it is
+// hardened by default).
+func (s *Server) Run(ctx context.Context, ln net.Listener) error {
 	s.shutdown = ctx //nolint:fatcontext // stores the daemon Run cancel for /readyz and in-flight mutations; not nested per request.
 	srv := &http.Server{
-		Addr:              s.Addr,
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: serverReadHeaderTimeout,
 		ReadTimeout:       serverReadTimeout,
@@ -585,10 +597,10 @@ func (s *Server) Run(ctx context.Context) error {
 		case <-serveDone:
 		}
 	}()
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		close(serveDone)
 		<-shutdownDone
-		return fmt.Errorf("web server listen: %w", err)
+		return fmt.Errorf("web server serve: %w", err)
 	}
 	close(serveDone)
 	<-shutdownDone

@@ -203,6 +203,30 @@ func TestMountListReportsAWatchThatDoesNotResolve(t *testing.T) {
 	}
 }
 
+// A watch that does not expand must not turn a path into an ephemeral mount:
+// that spec has its own refcount and lock, so a umount by path would unmount a
+// configured mount that other holders still use.
+func TestMountByPathFailsClosedWhenAWatchDoesNotExpand(t *testing.T) {
+	global := mountListConfig(t, true)
+	for _, target := range []string{"/mnt/a", "/mnt/elsewhere"} {
+		for _, command := range []string{"mount", "umount"} {
+			var stdout, stderr bytes.Buffer
+			mounted := false
+			app := mountApp(t, &mounted, &stdout)
+			app.Stderr = &stderr
+			if code := app.Run(context.Background(), []string{"--config", global, command, target}); code != exitConfigInvalid {
+				t.Fatalf("%s %s exit = %d, want %d; stdout=%q stderr=%q", command, target, code, exitConfigInvalid, stdout.String(), stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "missing") {
+				t.Fatalf("%s %s stderr = %q, want the expansion error", command, target, stderr.String())
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(global), "run", "mounts")); !os.IsNotExist(err) {
+				t.Fatalf("%s %s touched mount state: %v", command, target, err)
+			}
+		}
+	}
+}
+
 func TestMountCommandByName(t *testing.T) {
 	global := writeMountConfig(t)
 	mounted := false

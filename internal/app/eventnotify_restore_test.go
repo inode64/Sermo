@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -307,6 +308,74 @@ func TestRestartClosesIncidentsTheEpisodeMemoryLost(t *testing.T) {
 	router.remind(t.Context())
 	if len(ops.msgs) != 4 {
 		t.Fatalf("closed incidents were reminded: %q", subjects(ops.msgs[4:]))
+	}
+}
+
+// A watch or app whose recovery never left (the daemon stopped with it queued)
+// closed its episode, so it never sends the recovery again. The next
+// generation sends it, keeps the incidents a watch still holds open, and the
+// next failure of the same grade is announced again.
+func TestRetainRecoversWatchIncidentsTheirWatchesClosed(t *testing.T) {
+	store := openEventNotifyStore(t)
+	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
+	ops := &fakeNotifier{name: "ops"}
+	before := newRestoreRouter(store, &now, ops)
+	for _, e := range []Event{
+		{Watch: "disk", Kind: eventKindFiring, Message: "used 95%"},
+		{Watch: "dns", Kind: eventKindError, Check: watchAvailabilityCheck, Message: checkUnavailablePrefix + "timeout"},
+		{App: "salt-minion", Kind: eventKindFiring, Message: "not running"},
+		{Watch: "load", Kind: eventKindFiring, Message: "load 40"},
+		{Watch: "load", Kind: eventKindError, Check: watchAvailabilityCheck, Message: checkUnavailablePrefix + "no reading"},
+	} {
+		before.deliver(t.Context(), eventNotification{Event: e})
+	}
+	if len(ops.msgs) != 5 {
+		t.Fatalf("setup delivered %q, want 5 messages", subjects(ops.msgs))
+	}
+	// Each watch persisted its closed episode; load is still firing and
+	// unavailable, and salt-minion's watch kept no record at all.
+	for name, rec := range map[string]state.WatchRuntimeRecord{
+		"disk": {}, "dns": {}, "load": {Firing: true, Unavailable: true},
+	} {
+		if err := store.SetWatchRuntimeState(name, watchStateDefaultSlot, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	router := newRestoreRouter(store, &now, ops)
+	watches := []*Watch{
+		{Name: "disk", StateStore: store},
+		{Name: "dns", StateStore: store},
+		{Name: "load", StateStore: store},
+		{Name: "salt-minion", App: "salt-minion", StateStore: store},
+	}
+	router.Retain(eventNotifyScopeOf(nil, watches))
+	for len(router.queue) > 0 {
+		router.deliver(t.Context(), <-router.queue)
+	}
+	recovered := subjects(ops.msgs[5:])
+	slices.Sort(recovered)
+	want := []string{
+		"[sermo] host-a disk: recovered",
+		"[sermo] host-a dns: recovered",
+		"[sermo] host-a salt-minion: recovered",
+	}
+	if !slices.Equal(recovered, want) {
+		t.Fatalf("after restart sent %q, want %q", recovered, want)
+	}
+
+	now = now.Add(48 * time.Hour)
+	router.remind(t.Context())
+	reminded := subjects(ops.msgs[8:])
+	slices.Sort(reminded)
+	if want := []string{"[sermo] host-a load: error (continues)", "[sermo] host-a load: firing (continues)"}; !slices.Equal(reminded, want) {
+		t.Fatalf("reminders %q, want only the incidents load still holds: %q", reminded, want)
+	}
+
+	sent := len(ops.msgs)
+	router.deliver(t.Context(), eventNotification{Watch: "disk", Kind: eventKindFiring, Message: "used 96%"})
+	if len(ops.msgs) != sent+1 {
+		t.Fatal("the next failure of a reconciled watch was not announced")
 	}
 }
 

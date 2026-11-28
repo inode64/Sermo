@@ -118,21 +118,25 @@ func canonicalHost(hostport string) string {
 	return strings.ToLower(strings.Trim(hostport, "[]"))
 }
 
-// role resolves a request to roleAdmin, roleGuest, or "" (unauthenticated): an
-// explicit Basic credential first, then the /login session cookie, then the
-// anonymous guest fallback. session reports that the role came from the
-// cookie, the only login a browser can end with /logout.
+// role resolves a request to roleAdmin, roleGuest, or "" (unauthenticated): a
+// valid /login session cookie first, then an explicit Basic credential, then
+// the anonymous guest fallback. A valid session decides alone, so a Basic
+// header it carries is never checked: a reverse proxy with its own Basic auth
+// forwards that header on every request, and checking it would spend the
+// client's password attempts until its next login is refused. session reports
+// that the role came from the cookie, the only login a browser can end with
+// /logout.
 func (s *Server) role(r *http.Request) (role string, session bool) {
 	if !s.Auth.Enabled() {
 		return roleAdmin, false
-	}
-	if role := s.basicRole(r); role != "" {
-		return role, false
 	}
 	if c, err := r.Cookie(s.cookieName); err == nil {
 		if role := s.sessions.role(c.Value, s.now()); role != "" {
 			return role, true
 		}
+	}
+	if role := s.basicRole(r); role != "" {
+		return role, false
 	}
 	if s.Auth.AnonymousGuest {
 		return roleGuest, false
@@ -142,8 +146,7 @@ func (s *Server) role(r *http.Request) (role string, session bool) {
 
 // basicRole checks an HTTP Basic password under the same per-client limit as
 // the login form, so the API is not a way around it. A client that has used up
-// its attempts gets no password check at all until its window ends; a session
-// cookie it also carries still works. The runtime token sits outside the limit:
+// its attempts gets no password check at all until its window ends. The runtime token sits outside the limit:
 // it is a generated secret nobody guesses, and wrong passwords from any local
 // client must not cut sermoctl off from its daemon. It neither spends an attempt
 // nor clears the count a guesser built up.
@@ -161,7 +164,7 @@ func (s *Server) basicRole(r *http.Request) string {
 	}
 	role := s.Auth.passwordRole(r.Context(), pass)
 	if role != "" {
-		s.loginLimiter.succeed(client)
+		s.loginLimiter.succeed(client, role)
 	}
 	return role
 }

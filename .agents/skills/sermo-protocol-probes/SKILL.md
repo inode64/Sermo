@@ -18,7 +18,8 @@ Design decisions for `internal/conn` probes.
   rebuilds an endpoint only when its wire format genuinely selects a different
   target.
 - A server that answers it cannot serve now (too many connections, loading,
-  starting up, a 421 greeting) is a busy verdict, not an error: classify it in
+  starting up, a 421 greeting, a temporary refusal of the probe's login) is a
+  busy verdict, not an error: classify it in
   `internal/conn/busy.go` and return `busyResult(...)` with a nil error, or
   `AsBusy` for a driver error. New codes go there as constants, so probes,
   `sql` and `db_queries` share one vocabulary. What a busy result may trigger

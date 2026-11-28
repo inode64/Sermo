@@ -1076,14 +1076,24 @@ watches:
     # severity: warning grades a failure an advisory — amber, not red, out of
     # aggregate health and the SLA, still notified.
     check: { type: hdparm, device: /dev/sda, severity: warning, read: { op: "<", value: 100 }, cached: { op: "<", value: 5000 } }
+  # Each sensors predicate is its own alarm (any one fires). chip and label
+  # narrow every kind, and coretemp exposes temperatures only.
   sensors:
     check:
       type: sensors
       chip: coretemp
       label: Package
       temp: { op: ">", value: 80 }
-      fan: { op: "<", value: 500 }  # RPM
-      voltage: { op: "<", value: 11.4 }  # volts
+  sensors-board:
+    check:
+      type: sensors
+      chip: nct6775
+      fan: { op: "<", value: 500 }  # RPM, the slowest fan
+  sensors-12v:
+    check:
+      type: sensors
+      label: 12V  # a rail its driver labels (in*_label)
+      voltage: { op: "<", value: 11.4 }  # volts, the lowest matching rail
   smart:
     check:
       type: smart

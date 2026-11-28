@@ -654,7 +654,9 @@ killed `COMMAND` (for example `143` for `SIGTERM`), as a shell reports it.
 Mount actions are fstab-backed and use storage watch files with a `mount:` block
 from directories listed in `paths.watches` (the wizard writes
 `/etc/sermo/mounts` by default). A path target that is not configured is still
-accepted, but it uses safe defaults and must exist in `/etc/fstab`. See
+accepted, but it uses safe defaults and must exist in `/etc/fstab`. While a
+watch does not resolve, a path target exits `78` without mounting or unmounting,
+because that watch may be the one that owns the path. See
 [storage and mount units](configuration.md#storage-and-mount-units).
 `sermoctl umount /` is always rejected; Sermo never unmounts the root
 filesystem.
@@ -668,3 +670,4 @@ and exits `2`, or `78` when a watch does not resolve.
 `sermoctl wizard mount` lists mount points declared in `/etc/fstab` and writes
 safe storage watch files under `mounts/`, adding that directory to
 `paths.watches`; it does not execute mount or umount while generating the config.
+It refuses to write and exits `78` while a watch does not resolve.

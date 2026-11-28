@@ -398,7 +398,6 @@ func (w *Watch) updateAvailability(res checks.Result) bool {
 			}
 			w.unavailableStreak++
 			if !w.unavailabilityConfirmed(now) {
-				w.observeAlarm(res, w.firing, w.resultSeverity(res))
 				return true
 			}
 			w.unavailable = true
@@ -410,7 +409,13 @@ func (w *Watch) updateAvailability(res checks.Result) bool {
 	w.unavailableStreak = 0
 	if w.unavailable {
 		w.unavailable = false
-		w.observeAlarm(res, w.firing, w.resultSeverity(res))
+		if observation == checks.ObservationSkipped {
+			// A skipped cycle keeps what the alarm showed, but not the
+			// unavailability this recovery ends.
+			w.observeAlarmSlot(state.WatchAlarmSlot{Active: w.firing, Severity: cmp.Or(w.state.Severity(), w.Severity).Resolved().String()})
+		} else {
+			w.observeAlarm(res, w.firing, w.resultSeverity(res))
+		}
 		w.emit(Event{Watch: w.Name, Kind: eventKindRecovered, Check: watchAvailabilityCheck, Message: "check available: " + res.Message})
 	}
 	if observation == checks.ObservationSkipped {
@@ -1034,7 +1039,11 @@ type watchFireSpec struct {
 	dryRunLabel string // rendered actions for the dry-run event
 	panicLabel  string // suppression notice for panic mode
 	action      func() // runs between the hook and the notify fan-out (e.g. kill)
-	severity    severity.Level
+	// announced runs once the notification went out live to the notifiers:
+	// not in dry-run or panic mode, nor muted or silenced. A hook or an action
+	// that ran is no announcement a later recovery is owed for.
+	announced func()
+	severity  severity.Level
 }
 
 // runWatchHook runs a watch hook and emits its hook/hook-failed completion
@@ -1055,8 +1064,9 @@ func runWatchHook(ctx context.Context, hook HookSpec, runner HookRunner, emit fu
 }
 
 // dispatchWatchFire applies the dry-run → panic → hook → action → notify tail
-// every watcher fire ends with. It reports whether live actions were allowed;
-// individual delivery failures are reported through events.
+// every watcher fire ends with. It reports whether it acted live (a hook, an
+// action or a notification); spec.announced hears only the notification.
+// Individual delivery failures are reported through events.
 func dispatchWatchFire(ctx context.Context, spec watchFireSpec, msg string, env map[string]string) bool {
 	ctx = captureWatchAlarmDelivery(ctx)
 	env[sermoEnvSeverity] = spec.severity.Resolved().String()
@@ -1077,7 +1087,11 @@ func dispatchWatchFire(ctx context.Context, spec watchFireSpec, msg string, env 
 	// A muted notification reached no one, like a silenced alarm's: it must
 	// not count as the delivery that later announces the recovery.
 	muted, _ := notifyMutedFrom(ctx)
-	return len(spec.hook.Command) > 0 || spec.action != nil || (watchAlarmDeliveryAllowed(ctx) && !muted)
+	notified := len(spec.notifiers) > 0 && watchAlarmDeliveryAllowed(ctx) && !muted
+	if notified && spec.announced != nil {
+		spec.announced()
+	}
+	return len(spec.hook.Command) > 0 || spec.action != nil || notified
 }
 
 // watchMessage builds a notification from a fired watch's message and hook env.

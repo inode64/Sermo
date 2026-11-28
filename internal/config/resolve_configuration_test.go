@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"sermo/internal/cfgval"
 	"sermo/internal/checks"
 	"sermo/internal/rules"
 	"sermo/internal/severity"
@@ -107,6 +108,32 @@ func TestExpandConfigurationCheckRefusesToOverwrite(t *testing.T) {
 	}
 	if errs := expandConfigurationCheck(tree); len(errs) == 0 {
 		t.Fatal("want an error rather than overwriting the reserved check")
+	}
+}
+
+// requires names sibling preflight entries; copied into checks it would
+// reference checks that do not exist and invalidate a correct service.
+func TestConfigurationCheckDoesNotCopyPreflightRequires(t *testing.T) {
+	yaml := `
+name: svc
+service: x
+policy: { cooldown: 5m }
+preflight:
+  binary: { type: binary, path: /usr/sbin/svcd }
+  config: { type: command, command: [/usr/sbin/svcd, -t], requires: [binary] }
+`
+	mustNotHave(t, validateService(t, yaml), "requires")
+	resolved, errs := loadServiceConfig(t, yaml).Resolve("svc")
+	if len(errs) > 0 {
+		t.Fatalf("Resolve: %v", errs)
+	}
+	monitor := SectionMap(SectionMap(resolved.Tree, sectionChecks), ConfigurationCheckName)
+	if _, copied := monitor[keyRequires]; copied || monitor[checks.CheckKeyType] != checks.CheckTypeCommand {
+		t.Fatalf("configuration check = %#v, want the command without requires", monitor)
+	}
+	preflight := SectionMap(SectionMap(resolved.Tree, sectionPreflight), ServiceMonitorKeyConfig)
+	if got := cfgval.StringList(preflight[keyRequires]); len(got) != 1 || got[0] != "binary" {
+		t.Fatalf("preflight.config requires = %v, want [binary]", got)
 	}
 }
 

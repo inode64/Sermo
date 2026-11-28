@@ -96,8 +96,8 @@ func (s *sessionStore) delete(token string) {
 
 // loginLimiter throttles password guessing per client: each attempt counts
 // against the client as soon as it starts — before the slow password check, so
-// a burst of concurrent guesses cannot all slip in under the limit — and only a
-// success clears the count. After loginMaxFailures attempts inside
+// a burst of concurrent guesses cannot all slip in under the limit — and only an
+// admin success clears the count. After loginMaxFailures attempts inside
 // loginFailureWindow the client is refused until that window, counted from its
 // first attempt, ends.
 type loginLimiter struct {
@@ -137,10 +137,22 @@ func (l *loginLimiter) reserve(client string, now time.Time) (time.Duration, boo
 	return 0, true
 }
 
-func (l *loginLimiter) succeed(client string) {
+// succeed settles a correct password of role. Only the admin password clears
+// the client's count. The guest password gives back just its own attempt: it is
+// read-only access, and clearing would let whoever knows it keep guessing the
+// admin password with no limit.
+func (l *loginLimiter) succeed(client, role string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.clients, client)
+	f, ok := l.clients[client]
+	switch {
+	case !ok:
+	case role == roleAdmin || f.count <= 1:
+		delete(l.clients, client)
+	default:
+		f.count--
+		l.clients[client] = f
+	}
 }
 
 // dropEarliest deletes the entry of m with the earliest time among those keep

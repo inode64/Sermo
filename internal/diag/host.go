@@ -1,6 +1,8 @@
 package diag
 
 import (
+	"fmt"
+
 	"sermo/internal/checks"
 	"sermo/internal/hostfs"
 )
@@ -20,17 +22,14 @@ func (OSHost) InterfaceExists(name string) bool {
 	return checks.InterfaceExists(name)
 }
 
-// IsMountPoint reports whether path is a mount point, per the shared
-// /proc/mounts parser (internal/checks owns the escaping rules).
-func (OSHost) IsMountPoint(path string) bool {
-	mounts, err := checks.DefaultMounts()
+// IsMountPoint reports whether path is a mount point by the storage check's
+// own rule (checks.MountAtPath), so the diagnostic and the check agree on a
+// trailing slash or an autofs trigger. A mount table read failure is returned,
+// never read as "not mounted".
+func (OSHost) IsMountPoint(path string) (bool, error) {
+	table, err := checks.DefaultMounts()
 	if err != nil {
-		return false
+		return false, fmt.Errorf("read the mount table: %w", err)
 	}
-	for i := range mounts {
-		if mounts[i].MountPoint == path {
-			return true
-		}
-	}
-	return false
+	return checks.MountAtPath(table, path) != nil, nil
 }

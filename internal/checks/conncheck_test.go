@@ -570,6 +570,12 @@ func TestBuildDNSCheck(t *testing.T) {
 	assertBuildConnCheck(t, "resolver",
 		map[string]any{"type": "dns", "host": "1.1.1.1", "query": "example.com"},
 		"dns", 53, func(c conn.Config) bool { return c.Query == "example.com" })
+	_, warns := Build(map[string]any{
+		"resolver": map[string]any{"type": "dns", "host": "1.1.1.1", "query": "example..com"},
+	}, Deps{DefaultTimeout: time.Second})
+	if len(warns) == 0 || !strings.Contains(warns[0], "not a valid DNS name") {
+		t.Fatalf("an unpackable query should fail the build, got %v", warns)
+	}
 }
 
 func TestBuildFTPCheck(t *testing.T) {
@@ -887,12 +893,15 @@ func TestBuildDHCPCheck(t *testing.T) {
 		t.Fatalf("cfg = %+v", cc.cfg)
 	}
 
-	// An invalid MAC fails the build with a clear message.
-	_, warns = Build(map[string]any{
-		"leases": map[string]any{"type": "dhcp", "interface": "eth0", "mac": "not-a-mac"},
-	}, Deps{DefaultTimeout: time.Second})
-	if len(warns) == 0 || !strings.Contains(warns[0], "mac") {
-		t.Fatalf("invalid mac should warn, got %v", warns)
+	// An invalid MAC, or one that is not a 6-byte Ethernet address, fails the
+	// build with a clear message.
+	for _, mac := range []string{"not-a-mac", "aa:bb:cc:dd:ee:ff:00:11"} {
+		_, warns = Build(map[string]any{
+			"leases": map[string]any{"type": "dhcp", "interface": "eth0", "mac": mac},
+		}, Deps{DefaultTimeout: time.Second})
+		if len(warns) == 0 || !strings.Contains(warns[0], "mac") {
+			t.Fatalf("mac %q should warn, got %v", mac, warns)
+		}
 	}
 }
 
@@ -982,6 +991,12 @@ func TestBuildOpenvswitchCheck(t *testing.T) {
 
 func TestBuildMQTTCheck(t *testing.T) {
 	assertCredentialTLSCheck(t, "broker", "mqtt", 1883, 8883)
+	_, warns := Build(map[string]any{
+		"broker": map[string]any{"type": "mqtt", "host": "127.0.0.1", "password": "p"},
+	}, Deps{DefaultTimeout: time.Second})
+	if len(warns) == 0 || !strings.Contains(warns[0], "password requires a user") {
+		t.Fatalf("a password without a user should fail the build, got %v", warns)
+	}
 }
 
 func TestBuildSieveCheck(t *testing.T) {

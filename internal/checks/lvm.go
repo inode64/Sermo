@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,7 +16,8 @@ import (
 )
 
 const (
-	lvsCommand = "lvs"
+	lvsCommand   = "lvs"
+	lvsLocaleEnv = "LC_ALL=C"
 	// LVMHealthOK is the normalised healthy state exposed by the LVM check.
 	LVMHealthOK = "ok"
 	// LVMHealthWarning reports low VG allocation headroom without an LV fault.
@@ -64,8 +67,11 @@ func (c *lvmCheck) Run(ctx context.Context) Result {
 	ctx, run := c.begin(ctx)
 	defer run.close()
 	start := run.start
-	res, runErr := c.runner.Run(ctx, lvsCommand, "--reportformat", "json", "--units", "b", "--nosuffix", "-a", "-o", "vg_name,lv_name,lv_attr,lv_health_status,vg_free,vg_size,data_percent,metadata_percent,raid_sync_action,sync_percent,copy_percent")
-	if res.ExitCode == execx.ExitCodeRunFailure {
+	// lvs prints percentages with the host's decimal separator, and a service
+	// inherits the host LANG. A runner that cannot pin the locale fails closed.
+	env := append(os.Environ(), lvsLocaleEnv)
+	res, runErr := execx.RunEnv(ctx, c.runner, env, c.timeout, lvsCommand, "--reportformat", "json", "--units", "b", "--nosuffix", "-a", "-o", "vg_name,lv_name,lv_attr,lv_health_status,vg_free,vg_size,data_percent,metadata_percent,raid_sync_action,sync_percent,copy_percent")
+	if res.ExitCode == execx.ExitCodeRunFailure || (runErr != nil && res.ExitCode == execx.ExitCodeSuccess) {
 		msg := execx.OperatorFailureOr(runErr, res, c.timeout, execx.CommandDidNotStart)
 		return c.unavailableResult("lvm: "+msg, start)
 	}
@@ -77,6 +83,15 @@ func (c *lvmCheck) Run(ctx context.Context) Result {
 		return c.unavailableResult("lvm: parse lvs JSON: "+err.Error(), start)
 	}
 	rows := c.selectRows(report)
+	if len(rows) == 0 && res.ExitCode != execx.ExitCodeSuccess {
+		// lvs still prints a report when it cannot read a volume group; a
+		// target missing from it is unknown, not absent. Rows that were read
+		// are judged even if another group failed.
+		if line := output.FirstNonEmptyLine(res.Stderr); line != "" {
+			return c.unavailableResult("lvm: "+line, start)
+		}
+		return c.unavailableResult(fmt.Sprintf("lvm: %s exited %d", lvsCommand, res.ExitCode), start)
+	}
 	if len(rows) == 0 {
 		return c.finish(start, lvmRow{}, lvmRow{}, LVMHealthError, "absent", map[string]float64{}, "lvm target absent")
 	}
@@ -278,8 +293,8 @@ func parseLVMNumber(value string) (float64, bool) {
 	if value == "" || value == "-" {
 		return 0, false
 	}
-	var number float64
-	if _, err := fmt.Sscan(value, &number); err != nil {
+	number, err := strconv.ParseFloat(value, numericBits64)
+	if err != nil {
 		return 0, false
 	}
 	return number, true
@@ -320,9 +335,9 @@ func lvmDeviceState(row lvmRow) (string, float64, bool) {
 		return lvmProgressState(DeviceStateMoving, row)
 	case 'O', 'S':
 		return lvmProgressState(DeviceStateMerging, row)
-	case 'M', 'R':
-		return lvmProgressState(DeviceStateRebuilding, row)
 	}
+	// The M and R types mean "created without initial sync" for the LV's whole
+	// life; a running resync of such an LV shows in raid_sync_action above.
 	if lvmAttributeAt(row.LVAttr, lvmLVAttrHealthIndex) == 's' {
 		return lvmProgressState(DeviceStateRebuilding, row)
 	}

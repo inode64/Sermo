@@ -424,6 +424,31 @@ func TestSystemdManagerSupportsReload(t *testing.T) {
 	}
 }
 
+// A CanReload query that failed reads as an error, never as "no reload": a
+// reload would otherwise take the native fallback or be refused unread.
+func TestSystemdManagerSupportsReloadFailedQuery(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result execx.Result
+		err    error
+	}{
+		{name: "systemctl exits non-zero", result: execx.Result{ExitCode: 1, Stderr: "Failed to connect to bus: No such file or directory"}, err: errors.New("systemctl: exit status 1")},
+		{name: "non-zero exit without a runner error", result: execx.Result{ExitCode: 1}},
+		{name: "run failure", result: execx.Result{ExitCode: execx.ExitCodeRunFailure}, err: errors.New("systemctl: executable file not found")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := systemdManager{runner: execxtest.Fixed(tc.result, tc.err)}
+			supported, err := m.SupportsReload(t.Context(), "nginx")
+			if err == nil || supported {
+				t.Fatalf("SupportsReload = %v, %v; want an error", supported, err)
+			}
+			if !strings.Contains(err.Error(), "query CanReload for nginx.service") {
+				t.Fatalf("error = %q, want the failed query named", err)
+			}
+		})
+	}
+}
+
 func TestOpenrcManagerSupportsReload(t *testing.T) {
 	cases := []struct {
 		name   string

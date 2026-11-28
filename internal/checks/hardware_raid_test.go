@@ -339,6 +339,37 @@ func TestSSACLISectionFieldsDoNotOverwriteThePreviousDrive(t *testing.T) {
 	}
 }
 
+// A controller is recognized by its header's shape, not by its model name: an
+// HBA or a newer controller whose name lacks "Smart Array" still heads its own
+// block, while a colon-less enclosure or expander header does not.
+func TestSSACLIRecognizesControllersByHeaderShape(t *testing.T) {
+	output := healthySSACLI + `
+Smart HBA H240ar in Slot 1
+   Serial Number: CTRL-HBA
+   Controller Status: OK
+
+   Expander 381
+      Device Number: 381
+`
+	observation, err := parseSSACLIReport(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(observation.ControllerDetails); got != 2 {
+		t.Fatalf("controllers = %+v, want 2", observation.ControllerDetails)
+	}
+	hba := observation.ControllerDetails[1]
+	if hba.ID != "slot 1" || hba.Model != "Smart HBA H240ar" || hba.SerialNumber != "CTRL-HBA" {
+		t.Errorf("second controller = %+v, want its own slot, model and serial", hba)
+	}
+	if got := observation.ControllerDetails[0].SerialNumber; got != "CTRL-SSA" {
+		t.Errorf("first controller serial = %q, want CTRL-SSA, not the HBA's", got)
+	}
+	if _, err := parseSSACLIReport("Smart Array P420i\n   Controller Status: OK\n"); err == nil {
+		t.Error("a header without a slot must not count as a controller")
+	}
+}
+
 // A controller that reports no temperature has no reading: publishing 0 drew a
 // 0 °C series and satisfied a "temperature <" predicate against nothing.
 func TestHardwareRAIDWithoutTemperatureReportsNoReading(t *testing.T) {

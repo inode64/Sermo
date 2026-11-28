@@ -214,19 +214,18 @@ func (c *Config) ResolveStorages() ([]Resolved, []string) {
 }
 
 // StorageNameByPath returns the configured storage watch name whose resolved path
-// matches path. Empty means no configured storage watch currently owns that path.
-func (c *Config) StorageNameByPath(path string) string {
+// matches path, plus the errors of the watches that did not resolve. An empty
+// name means no configured storage watch owns that path only when errs is
+// empty: a watch that did not expand may be the owner.
+func (c *Config) StorageNameByPath(path string) (name string, errs []string) {
 	cleanPath := mounts.CleanPath(path)
 	storages, errs := c.ResolveStorages()
-	if len(errs) > 0 {
-		return ""
-	}
 	for _, resolved := range storages {
 		if mounts.CleanPath(cfgval.String(resolved.Tree[keyPath])) == cleanPath {
-			return resolved.Name
+			return resolved.Name, errs
 		}
 	}
-	return ""
+	return "", errs
 }
 
 // StorageMounts returns the storage watches that expose mount operations, plus
@@ -1756,6 +1755,9 @@ func (c *Config) mergedService(name string, chain []string) (map[string]any, err
 		if err != nil {
 			return nil, err
 		}
+		// enabled switches one document's worker on or off; the daemon reads it
+		// from that document, so a disabled source must not disable its clones.
+		delete(src, keyEnabled)
 		merged = src
 	} else {
 		merged = c.defaultsPerService()

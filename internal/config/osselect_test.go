@@ -43,6 +43,17 @@ func TestCollapseOSBranchShapes(t *testing.T) {
 			input: map[string]any{"keep": true, keyOS: map[string]any{"gentoo": "/run/example.pid"}},
 			want:  map[string]any{"keep": true},
 		},
+		{
+			// A probe field named os (syncthing reports one) is an assertion.
+			name:  "comparison under os stays a field",
+			input: map[string]any{"expect": map[string]any{keyOS: map[string]any{"op": "==", "value": "windows"}}},
+			want:  map[string]any{"expect": map[string]any{keyOS: map[string]any{"op": "==", "value": "windows"}}},
+		},
+		{
+			name:  "value-only comparison under os stays a field",
+			input: map[string]any{"expect_json": map[string]any{keyOS: map[string]any{"value": "linux"}}},
+			want:  map[string]any{"expect_json": map[string]any{keyOS: map[string]any{"value": "linux"}}},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

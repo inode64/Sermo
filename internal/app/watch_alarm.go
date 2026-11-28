@@ -187,13 +187,22 @@ func (a *WatchAlarms) allowsNotification(name, epoch string) bool {
 }
 
 func (w *Watch) observeAlarm(res checks.Result, firing bool, level severity.Level) {
-	if w.App != "" || res.Observation() == checks.ObservationSkipped {
+	if res.Observation() == checks.ObservationSkipped {
 		return
 	}
-	w.Alarms.Observe(w.Name, w.runtimeStateSlot(), w.configID, state.WatchAlarmSlot{
+	w.observeAlarmSlot(state.WatchAlarmSlot{
 		Active: firing, Unavailable: res.Observation() == checks.ObservationUnavailable,
 		Severity: level.Resolved().String(), Health: cfgval.String(res.Data[checks.DataKeyHealth]),
 	})
+}
+
+// observeAlarmSlot records this watch's alarm slot; an application's watch
+// has no alarm.
+func (w *Watch) observeAlarmSlot(slot state.WatchAlarmSlot) {
+	if w.App != "" {
+		return
+	}
+	w.Alarms.Observe(w.Name, w.runtimeStateSlot(), w.configID, slot)
 }
 
 type watchAlarmContextKey struct{}

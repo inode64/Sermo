@@ -110,6 +110,34 @@ func TestNetErrorsCounterResetNoFire(t *testing.T) {
 	}
 }
 
+// A counter that is absent or unreadable has no value: summing it as 0 would
+// either hide errors or, once it reads again, report its whole accumulated
+// total as one cycle's delta.
+func TestNetErrorsMissingCounterIsUnavailable(t *testing.T) {
+	c := &netCheck{name: "n", iface: "eth0", metric: NetMetricErrors,
+		counters: []string{NetCounterRXErrors, NetCounterTXErrors}, op: ">", value: 100,
+		sampler: sampler(
+			NetSample{Counters: map[string]uint64{NetCounterRXErrors: 10}},
+			NetSample{Counters: map[string]uint64{NetCounterRXErrors: 10, NetCounterTXErrors: 5}},
+			NetSample{Counters: map[string]uint64{NetCounterRXErrors: 20}},
+			NetSample{Counters: map[string]uint64{NetCounterRXErrors: 30, NetCounterTXErrors: 500}},
+		)}
+	if res := c.Run(t.Context()); res.OK || !res.Unavailable || !strings.Contains(res.Message, NetCounterTXErrors) {
+		t.Fatalf("missing counter before the baseline must be unavailable: %+v", res)
+	}
+	if res := c.Run(t.Context()); res.OK || res.Unavailable {
+		t.Fatalf("first complete sample is the baseline: %+v", res)
+	}
+	if res := c.Run(t.Context()); res.OK || !res.Unavailable {
+		t.Fatalf("missing counter after the baseline must be unavailable: %+v", res)
+	}
+	// The baseline is still 15 (10+5): 30+500 is +515, not +530 from a 0 total.
+	res := c.Run(t.Context())
+	if !res.OK || res.Data[DataKeyValue] != uint64(515) {
+		t.Fatalf("delta must be measured from the last complete sample: %+v", res)
+	}
+}
+
 func TestNetSamplerError(t *testing.T) {
 	c := &netCheck{name: "n", iface: "eth0", metric: NetMetricState, expect: NetStateUp,
 		sampler: func(string) (NetSample, error) { return NetSample{}, errors.New("boom") }}

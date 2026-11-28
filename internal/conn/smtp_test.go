@@ -93,3 +93,18 @@ func TestSMTPHandshakeRejectsMalformedMultilineGreeting(t *testing.T) {
 	// code is malformed; the probe must fail rather than misread it.
 	assertHandshakeFails(t, smtpHandshake, "220-Welcome\r\n421 service closing\r\n", Config{})
 }
+
+// An AUTH refused because the server cannot authenticate now (454 temporary
+// authentication failure, 421 closing) is busy; rejected credentials (535)
+// stay a failure (TestSMTPHandshakeAuthFails).
+func TestSMTPHandshakeBusyAuth(t *testing.T) {
+	creds := Config{User: "joe", Password: "secret"}
+	for name, tc := range map[string]struct{ reply, code string }{
+		"454": {"454 4.7.0 Temporary authentication failure\r\n", "454"},
+		"421": {"421 4.7.0 mail.example Error: too many errors\r\n", "421"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertHandshakeBusy(t, smtpHandshake, "220 ready\r\n250 mail\r\n"+tc.reply, creds, tc.code)
+		})
+	}
+}

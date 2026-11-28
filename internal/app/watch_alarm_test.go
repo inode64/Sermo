@@ -185,6 +185,92 @@ func TestWatchSilencePreservesActionsAndConfirmedWindows(t *testing.T) {
 	}
 }
 
+// One cycle without a reading is not news: until the unavailability is
+// confirmed the alarm keeps what it showed, so a silence survives it and a
+// healthy watch raises nothing.
+func TestWatchAlarmKeepsSilenceUntilUnavailabilityConfirmed(t *testing.T) {
+	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	w := &Watch{Name: "dns", FireOnFail: true, Alarms: alarms}
+	unread := checks.Result{Unavailable: true, Message: "timeout"}
+	w.observeResult(t.Context(), checks.Result{OK: true}, false)
+	w.observeResult(t.Context(), unread, false)
+	if alarms.status(w.Name).Active {
+		t.Fatal("one unconfirmed unavailable cycle raised the alarm")
+	}
+	w.observeResult(t.Context(), checks.Result{Message: "refused"}, false)
+	revision := silenceAlarm(t, alarms, w.Name)
+	w.observeResult(t.Context(), unread, false)
+	if view := alarms.status(w.Name); !view.Silenced || view.Revision != revision {
+		t.Fatalf("one unconfirmed unavailable cycle rearmed the silence: %+v", view)
+	}
+	w.observeResult(t.Context(), unread, false)
+	if alarms.status(w.Name).Silenced {
+		t.Fatal("confirmed unavailability did not rearm")
+	}
+}
+
+// A watch whose check comes back skipped after a confirmed unavailability
+// announces the recovery and retires the unavailability from its alarm; a
+// firing episode keeps the alarm active.
+func TestWatchAlarmClearsUnavailabilityOnSkippedReturn(t *testing.T) {
+	unread := checks.Result{Unavailable: true, Message: "timeout"}
+	skipped := checks.Result{Skipped: true, Message: "gated off"}
+	for _, tc := range []struct {
+		name       string
+		before     checks.Result
+		wantActive bool
+	}{
+		{name: "healthy", before: checks.Result{OK: true}},
+		{name: "firing", before: checks.Result{Message: "refused"}, wantActive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+			var recovered int
+			w := &Watch{Name: "dns", FireOnFail: true, Alarms: alarms, Emit: func(e Event) {
+				if e.Kind == eventKindRecovered && e.Check == watchAvailabilityCheck {
+					recovered++
+				}
+			}}
+			for _, res := range []checks.Result{tc.before, unread, unread} {
+				w.observeResult(t.Context(), res, false)
+			}
+			revision := alarms.status(w.Name).Revision
+			w.observeResult(t.Context(), skipped, false)
+			view := alarms.status(w.Name)
+			if recovered != 1 || view.Active != tc.wantActive || view.Revision == revision {
+				t.Fatalf("recovered=%d alarm=%+v, want the unavailability retired and active=%v", recovered, view, tc.wantActive)
+			}
+		})
+	}
+}
+
+// The process list failing to read once leaves the alarm as it was; a second
+// failure in a row shows the watch unavailable.
+func TestProcessWatchAlarmKeepsSilenceUntilUnreadListConfirmed(t *testing.T) {
+	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	h := &procHarness{}
+	pw := h.watcher(procCond{memOp: ">", memValue: 1}, &fakeProcSampler{
+		cycles:     [][]ProcInfo{{}, {}, {{PID: 1, RSS: 10}}, {}, {}},
+		failCycles: []bool{false, true, false, true, true},
+	})
+	w := &Watch{Name: pw.name, Alarms: alarms, Cycle: pw.runCycle}
+	w.RunCycle(t.Context())
+	w.RunCycle(t.Context())
+	if alarms.status(pw.name).Active {
+		t.Fatal("one unread process list raised the alarm")
+	}
+	w.RunCycle(t.Context())
+	revision := silenceAlarm(t, alarms, pw.name)
+	w.RunCycle(t.Context())
+	if view := alarms.status(pw.name); !view.Silenced || view.Revision != revision {
+		t.Fatalf("one unread process list rearmed the silence: %+v", view)
+	}
+	w.RunCycle(t.Context())
+	if alarms.status(pw.name).Silenced {
+		t.Fatal("a confirmed unread process list did not rearm")
+	}
+}
+
 func TestProcessWatchSilenceKeepsHooksAndIgnoresPIDChanges(t *testing.T) {
 	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
 	h := &procHarness{}
@@ -203,6 +289,82 @@ func TestProcessWatchSilenceKeepsHooksAndIgnoresPIDChanges(t *testing.T) {
 	w.RunCycle(t.Context())
 	if alarms.status(pw.name).Silenced {
 		t.Fatal("empty healthy process sample did not rearm")
+	}
+}
+
+// A process_policy or unowned_processes watch raises its alarm while findings
+// remain, so it can be silenced like any other watch: a new offender stays
+// silenced, and the last one clearing rearms it.
+func TestSetProcessWatchAlarmCanBeSilenced(t *testing.T) {
+	policyOffender := func(pid int) ProcInfo {
+		return ProcInfo{PID: pid, UID: 70, Exe: "/usr/bin/bash", ExeOK: true, StartTicks: uint64(pid) * 100}
+	}
+	for _, tc := range []struct {
+		name  string
+		build func(t *testing.T, sampler ProcSampler, target notify.Notifier) (string, func(context.Context))
+		first ProcInfo
+		next  ProcInfo
+	}{
+		{
+			name: "process_policy",
+			build: func(t *testing.T, sampler ProcSampler, target notify.Notifier) (string, func(context.Context)) {
+				t.Helper()
+				pw, _, _ := testProcessPolicyWatcher(t, sampler, map[string]any{"postgres": map[string]any{checks.CheckKeyExe: "/usr/lib64/postgresql-18/bin/postgres"}})
+				pw.notifiers = []notify.Notifier{target}
+				return pw.name, pw.runCycle
+			},
+			first: policyOffender(42), next: policyOffender(43),
+		},
+		{
+			name: "unowned_processes",
+			build: func(t *testing.T, sampler ProcSampler, target notify.Notifier) (string, func(context.Context)) {
+				t.Helper()
+				uw := (&unownedHarness{}).watcher(t, sampler, map[string]any{}, systemdFixture().runtime())
+				uw.notifiers = []notify.Notifier{target}
+				return uw.name, uw.runCycle
+			},
+			first: unownedProc(42, "/opt/sermo-test/sleep", "0::/"), next: unownedProc(43, "/opt/sermo-test/sleep", "0::/"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+			target := &fakeNotifier{name: "ops"}
+			name, cycle := tc.build(t, &fakeProcSampler{cycles: [][]ProcInfo{{tc.first}, {tc.first, tc.next}, {}}}, target)
+			w := &Watch{Name: name, Alarms: alarms, Cycle: cycle}
+			w.RunCycle(t.Context())
+			if !alarms.status(name).Active {
+				t.Fatal("a finding did not raise the alarm")
+			}
+			revision := silenceAlarm(t, alarms, name)
+			w.RunCycle(t.Context())
+			if view := alarms.status(name); !view.Silenced || view.Revision != revision || len(target.msgs) != 1 {
+				t.Fatalf("a new offender rearmed or notified a silenced alarm: %+v, %d notifications", view, len(target.msgs))
+			}
+			w.RunCycle(t.Context())
+			if view := alarms.status(name); view.Active || view.Silenced {
+				t.Fatalf("the last finding clearing did not rearm: %+v", view)
+			}
+		})
+	}
+}
+
+// A process list unread once leaves a set watch's alarm as it was; a second
+// failure in a row shows the watch unavailable.
+func TestSetProcessWatchAlarmConfirmsAnUnreadList(t *testing.T) {
+	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	pw, _, _ := testProcessPolicyWatcher(t, &fakeProcSampler{
+		cycles:     [][]ProcInfo{{}, {}, {}},
+		failCycles: []bool{false, true, true},
+	}, map[string]any{"postgres": map[string]any{checks.CheckKeyExe: "/usr/lib64/postgresql-18/bin/postgres"}})
+	w := &Watch{Name: pw.name, Alarms: alarms, Cycle: pw.runCycle}
+	w.RunCycle(t.Context())
+	w.RunCycle(t.Context())
+	if alarms.status(pw.name).Active {
+		t.Fatal("one unread process list raised the alarm")
+	}
+	w.RunCycle(t.Context())
+	if !alarms.status(pw.name).Active {
+		t.Fatal("a confirmed unread process list left the alarm clear")
 	}
 }
 

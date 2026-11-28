@@ -438,6 +438,13 @@ func ContextError(err error) error {
 	return errors.New(ContextFailure(err, NoTimeout))
 }
 
+// IsCommandNotFound reports whether a run failed because PATH holds no such
+// command: an absent tool, as opposed to one that started and failed. Callers
+// outside execx cannot import os/exec to ask.
+func IsCommandNotFound(err error) bool {
+	return errors.Is(err, exec.ErrNotFound)
+}
+
 // FormatContextOrError returns an operator-facing message for context errors, or
 // err.Error() for other failures.
 func FormatContextOrError(err error, timeout time.Duration) string {

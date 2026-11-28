@@ -61,9 +61,6 @@ func buildStaleLibrariesCheck(b base, entry map[string]any, deps Deps) (Check, s
 			return nil, "stale_libraries stable_for must be a positive duration"
 		}
 	}
-	if b.timeout <= 0 {
-		b.timeout = staleLibrariesTimeout
-	}
 	if !b.severity.Valid() {
 		b.severity = severity.Warning
 	}

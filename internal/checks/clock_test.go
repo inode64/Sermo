@@ -743,3 +743,25 @@ func TestClockFailureCodeAbsentWhenHealthyOrUnsampled(t *testing.T) {
 		t.Fatalf("a check with no sample published clock_failure = %v", val)
 	}
 }
+
+// A first server that drops packets in silence must not spend the whole
+// timeout: the catalog's servers: [A, B] with timeout: 3s exists so B answers
+// when A is gone, and B probed with an expired context leaves the check blind.
+func TestClockSilentServerLeavesTimeForTheNext(t *testing.T) {
+	check := testClockCheck([]string{"silent.example", "time.example"}, nil, nil)
+	check.timeout = 200 * time.Millisecond
+	check.probe = func(ctx context.Context, cfg conn.Config) (conn.Result, error) {
+		if cfg.Host == "silent.example" {
+			<-ctx.Done()
+			return conn.Result{}, ctx.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			return conn.Result{}, err
+		}
+		return testClockResult("0.010000", "2", "10.000"), nil
+	}
+	res := check.Run(context.Background())
+	if !res.OK || res.Data[DataKeyServer] != "time.example" {
+		t.Fatalf("result = %+v, want the second server's sample", res)
+	}
+}

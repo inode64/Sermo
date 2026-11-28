@@ -76,7 +76,7 @@ Connection-protocol checks (MySQL, PostgreSQL, Redis, Docker, libvirt, etc.) are
 | `pidfile`     | health | a pidfile exists and references a running, non-zombie process that the service's `exe` selectors or init backend claim; executable identity is read live so a new daemon is not judged against an older process snapshot — gate with `requires: [service]` so a missing/stale pidfile is an error only while the service is active |
 | `socket`      | health | one Unix socket candidate exists — gate with `requires: [service]` for sockets created by the service |
 | `libraries`   | health | all DT_NEEDED shared libraries of the binary can be resolved with the binary's ELF class and machine, each library's own RUNPATH/`$ORIGIN` searched first (native debug/elf, no ldd); `binary` is followed through its links on every run, and in a service it may be omitted to take the service's own executable, so a shared policy never pins a versioned file a package upgrade deletes; a script is followed to the absolute interpreter its first line names (one level; `#!/usr/bin/env` is not followed), so a Python daemon needs no `binary: /usr/bin/python3.13` that the next interpreter upgrade breaks |
-| `process`     | health | a process matching `exe`/`exe_any`, `user` and/or `cmd` is in `state` (running/zombie/absent); an executable-only `absent` reading that a replaced binary explains names it and becomes a verdictless state (the service reads `restart_required`, not failed) |
+| `process`     | health | a process matching `exe`/`exe_any`, `user` and/or `cmd` is in `state` (running/zombie/absent); a process still running a binary replaced on disk reads as running and names it: a health check that wants its daemon `running` becomes a verdictless state (the service reads `restart_required`, not failed) |
 | `process_policy` | health | every process of a user account satisfies the allow/deny policy (alert-only; see configuration.md) |
 | `unowned_processes` | health | no process sits outside every init unit or runs an executable no installed package owns (watch-only; optional `then.kill` gated by `kill_only_if`; see configuration.md) |
 | `db_queries` | health | no MySQL/MariaDB/PostgreSQL statement matches the configured duration or resource thresholds; incidents tracked per statement (watch-only; see Running database statements) |
@@ -457,6 +457,9 @@ config:
   missing processes. `virtlogd` on a host with no running guest is the usual case.
   A `control: libvirt-network` service reads `idle` the same way while the daemon
   named by its `control.skip_when_idle` waits for its socket.
+  The inline `service:` and `failed: {service: …}` leaves of the service's rules
+  read the same state, so `service: {state: inactive}` does not hold for an idle
+  unit and a start rule leaves it to its activation unit.
   Operations are unaffected: `sermoctl stop` and `start` still see it inactive.
 
 `on_change.notify` follows the usual notify precedence (omit to inherit the global
@@ -1009,8 +1012,8 @@ for: { cycles: 3 }
   and breaches when one of them fails too; a field the base does not bound with
   an ordered comparison cannot be graded. For `cert` and `http`, a
   level `{ expires_in_days: 7 }` breaches when fewer than 7 days remain,
-  including an expired certificate. `smart` ORs its predicates, as its base
-  does.
+  including an expired certificate. `smart` and `sensors` OR their
+  predicates, as their base does.
 - `levels` lives in the check entry: a host or service watch's `check:`, a
   service `checks:` entry, or — for `net`, `icmp` and `swap` — each metric block,
   since those grade one metric at a time. A preflight check and an inline rule
@@ -1711,23 +1714,27 @@ socket — is not busy, and a restart rule still fires for it.
 | `ssh` | Exact pre-identification `Not allowed at this time` (OpenSSH 9.8 and later) or `Exceeded MaxStartups` (earlier releases) refusal followed by EOF (OpenSSH connection admission limits) |
 | `mysql` / `mariadb` | errors 1040 too many connections, 1041 out of resources, 1129 host blocked, 1135 cannot create thread, 1203 `max_user_connections`, 1226 user resource limit |
 | `postgres` | SQLSTATE class `53` (too many clients, disk full, out of memory, configuration limit) and `57P03` (starting up, in recovery, shutting down) |
-| `redis` (Valkey, KeyDB) | `LOADING`, `BUSY`, `MASTERDOWN`, `MISCONF`, `ERR max number of clients reached` |
+| `redis` (Valkey, KeyDB) | `LOADING`, `BUSY`, `MASTERDOWN`, `MISCONF`, `ERR max number of clients reached` (with `cluster-enabled`, `ERR max number of clients + cluster connections reached`) |
 | `memcached` | `ERROR Too many open connections` |
 | `mqtt` | CONNACK return code 3, server unavailable |
-| `smtp` | reply 421 to the greeting, `EHLO` or `HELO` |
+| `smtp` | reply 421 to the greeting, `EHLO` or `HELO`; with `user`, reply 421 or 454 to `AUTH`, or another refusal that says it is temporary |
 | `smtp_acceptance` | reply 421 at any stage |
-| `ftp` | greeting 421 or 120 |
-| `imap`, `sieve` | a `BYE` (sieve also `NO`) instead of the greeting, when it says the refusal is temporary |
-| `pop` | a `-ERR` greeting, when it says the refusal is temporary |
+| `ftp` | greeting 421 or 120; with credentials, reply 421 to `USER` or `PASS`, or another refusal that says it is temporary |
+| `imap`, `sieve` | a `BYE` (sieve also `NO`) instead of the greeting, when it says the refusal is temporary; for `imap` with credentials, also a `NO` or `BYE` to `LOGIN` |
+| `pop` | a `-ERR` to the greeting, or with `user` to `USER` or `PASS`, when it says the refusal is temporary |
 
 The `sql` and `replication` checks and the `db_queries` watch classify their
 MySQL and PostgreSQL driver errors with the same codes. A mail greeting
-refusal is busy only when it says it is temporary: the RFC response codes
+refusal, or a refusal of the login a check with credentials performs, is busy
+only when its code or text says it is temporary: the RFC response codes
 `[UNAVAILABLE]`, `[LIMIT]`, `[SYS/TEMP]`, `[IN-USE]` or `TRYLATER`, or words
 such as "too many", "try again", "temporarily", "shutting down", "maximum
-number" or "busy". Any other refusal — `* BYE Internal error`, `-ERR
-[SYS/PERM]` — stays an ordinary failure, so a broken server is still
-restarted.
+number" or "busy". A server whose authentication backend is down answers that
+way, and restarting the mail or FTP daemon would not bring the backend back.
+Any other refusal — `* BYE Internal error`, `-ERR [SYS/PERM]`, rejected
+credentials such as `NO [AUTHENTICATIONFAILED]`, `-ERR [AUTH]`, SMTP `535` or
+FTP `530 Login incorrect` — stays an ordinary failure, so a broken server is
+still restarted.
 
 Some saturated servers never answer: a postfix whose smtpd processes are all
 busy leaves the connection in the backlog until it times out, and mosquitto
@@ -1868,8 +1875,10 @@ Protocols, in the order of the table above:
   `max_active_processes`, `max_children_reached`, `slow_requests`,
   `accepted_conn` and `uptime_seconds`.
 - `dns` — default port 53 (UDP). No auth. Sends a query for `query` (default
-  `localhost`) of type `qtype` (default `A`; also `AAAA`, `CNAME`, `MX`, `NS`,
-  `PTR`, `SOA`, `SRV`, `TXT`) and verifies the answer: `NOERROR`/`NXDOMAIN` pass
+  `localhost`; configuration validation rejects a name that cannot be sent,
+  such as an empty label in `example..com` or a label over 63 bytes) of type
+  `qtype` (default `A`; also `AAAA`, `CNAME`, `MX`, `NS`, `PTR`, `SOA`, `SRV`,
+  `TXT`) and verifies the answer: `NOERROR`/`NXDOMAIN` pass
   (the server is up and speaking DNS). `SERVFAIL`, `REFUSED` and the other error
   rcodes are a **protocol verdict**: the server answered and rejected the lookup,
   so the check **fails** (firing, then recovered once the server answers again)
@@ -1980,8 +1989,9 @@ Protocols, in the order of the table above:
   consumed**. Two modes: set `interface` to **broadcast** the DISCOVER out that
   link and discover any server (`255.255.255.255`); omit it to **unicast** to
   `host` (a known server or relay). The client hardware address is a random,
-  anonymous locally-administered MAC by default; set `mac` to use a fixed address
-  (e.g. a server that only answers reserved clients). Result data: the offered IP,
+  anonymous locally-administered MAC by default; set `mac` to a fixed 6-byte
+  Ethernet address (e.g. for a server that only answers reserved clients);
+  configuration validation rejects any other form. Result data: the offered IP,
   server id, subnet mask and lease time. **Requires elevated privileges** to bind
   the DHCP client port 68, like the `icmp` check; the host should not run a
   competing DHCP client on that interface. RFC 2131.
@@ -2017,7 +2027,11 @@ Protocols, in the order of the table above:
   a lease. Set `lease_file` (the packaged catalog service defaults to
   `/var/lib/dhcp/dhclient.leases`; override it when your distribution stores ISC
   dhclient leases elsewhere) to also require an unexpired lease. If `interface`
-  is set, the lease must belong to that interface.
+  is set, the lease must belong to that interface. Expiries in UTC dates,
+  `expire epoch N;` (dhclient's `db-time-format local`) and `expire never;`
+  are read; an infinite lease reports `lease_expires_at: never` and no
+  `lease_seconds_remaining`. A lease block whose expiry cannot be read is
+  skipped, and its error is reported only when no unexpired lease remains.
 - `rspamd` — default port 11334 (the controller worker); `tls` supported (HTTPS).
   No auth. Sends `GET /ping` and expects `200` with a `pong` body — the
   unauthenticated liveness endpoint every rspamd worker exposes (point `port` at
@@ -2395,7 +2409,7 @@ Protocols, in the order of the table above:
   MQTT 3.1.1 `CONNECT` handshake and verifies the broker answers `CONNACK`
   accepting the connection (return code 0). With no credentials it is an anonymous
   connect; `user`/`password` authenticate (MQTT 3.1.1 allows no `password`
-  without a `user`; the check fails before connecting). Return code 3
+  without a `user`, so configuration validation rejects one). Return code 3
   (`server-unavailable`) is [busy](#busy-servers); any other refused CONNACK
   (e.g. `not-authorized`, `bad-username-or-password`) fails the check with the
   reason; result data: the `connack` status.
@@ -3097,8 +3111,9 @@ directory is never read as "nothing there". A match that vanishes between the
 glob and its stat — a log rotated away — is skipped, as a directory entry that
 vanishes during the walk is.
 
-Each cycle it samples the total, keeps the samples seen in the last `within`,
-and compares the current size against the oldest one still in the window.
+Each cycle it samples the total and compares it against the sample nearest to
+the start of the window, `within` ago (see **Growth bound** for how that sample
+is chosen).
 `max` trips when `current > max`, from the very first cycle: it is an absolute
 limit and needs no baseline. The growth window trips when
 `current − baseline ≥ grow_by`; its first cycle only baselines (no alert).
@@ -3209,7 +3224,7 @@ checks:
 `max_increase` maps a result field (for a `command`, a [JSON path](#json-paths)
 into its stdout; see **JSON output** under Checks) to the largest
 rise allowed inside the sliding `within` window; the check fails while the rise
-since the oldest sample in the window exceeds it. A bound of `0` fails on any
+since the start of the window exceeds it. A bound of `0` fails on any
 rise, which turns a since-start counter into an event: the check fails for one
 `within` after the counter moves, then recovers. Both keys are required
 together. It is evaluated after `expect`, so one check can hold a level and a
@@ -3231,9 +3246,12 @@ checks:
 ```
 
 The first cycle only baselines, a falling value is not growth, and a field that
-is missing or not a number makes the check unavailable. When no earlier sample
-is left inside the window (a `within` no longer than the check's interval), the
-previous sample is the baseline. The samples live in the check instance, so a
+is missing or not a number makes the check unavailable. The baseline is the
+stored sample nearest to `within` ago, preferring the later one on a tie: a cycle
+that runs a few ms late still measures from the sample one window back instead
+of losing a whole interval, the measured span stays within half an interval of
+`within`, and a `within` no longer than the check's interval baselines on the
+previous sample. The samples live in the check instance, so a
 config reload or daemon restart re-baselines. Result data carries
 `<field>_increase` (the path as written for a `command`, e.g.
 `counters["MGT.child_panic"].value_increase`) and `window`. A growth bound
@@ -3423,10 +3441,12 @@ cumulative `oom_kill` counter and `coredump` the dumps systemd-coredump has take
 in, and both report the per-cycle delta, so a kill or a crash makes the condition
 true for exactly **one** cycle and false again on the next.
 
-A `for:`/`within:` window asks the condition to hold for several consecutive cycles.
-On an edge condition that can never happen, so **the window silences the sensor
-entirely** — the watch stays green right through the event. Configure an edge sensor
-with no entry window at all, so it fires on the first increment:
+A `for:` window asks the condition to hold for several consecutive cycles, and a
+`within:` window with `min_matches` above 1 asks for several matching cycles. One
+event can satisfy neither, so **the window silences the sensor** — the watch stays
+green right through the event. A `within:` window with the default `min_matches: 1`
+fires on the first increment, but adds nothing. Configure an edge sensor with no
+entry window at all, so it fires on the first increment:
 
 ```yaml
 name: watch-oom
@@ -3503,6 +3523,11 @@ netlink, no `nft` binary required) and falls back to iptables/ip6tables. The
 nftables walk honors the check's timeout and cancellation: it closes pending
 netlink I/O and stops before returning, without leaving a background recount
 running into later cycles. A cancelled walk never publishes a partial count.
+A zero is published only when every backend and family it sums was read: a
+family whose tool is not installed counts as empty, but any other failure
+(a netlink error, `iptables-save` failing while `ip6tables-save` answers
+empty) makes the check unavailable instead of reporting a firewall with no
+rules. On a legacy-only kernel without nf_tables, set `backend: iptables`.
 
 ```yaml
 checks:
@@ -3638,6 +3663,13 @@ The check needs root: `/proc/<pid>/fd` is owner-only, so an unprivileged run
 counts only its own processes. Rather than report a reassuring `ok` from a partial
 walk, it reports how many fd tables were unreadable and marks the sample a lower
 bound.
+
+The instance count is an **upper bound**: it counts inotify descriptors, and a
+descriptor inherited across `fork` without `exec`, or duplicated with `dup`,
+refers to an instance the kernel charged once, to the user that created it.
+procfs cannot tell those copies from separate instances, and guessing would
+risk a false `ok`, so a process tree that shares one instance reads high;
+`holders` names the processes to inspect.
 
 ### USB device (`usb`)
 
@@ -3941,19 +3973,26 @@ time and graphed** in the service detail so gradual degradation is visible.
 - **`sensors`** — lm-sensors-style **hwmon** inputs (no external tool; reads
   `/sys/class/hwmon`). Aggregates: `temp` (the hottest matching temperature, °C),
   `fan` (the slowest matching fan, RPM — catches a stalled fan) and `voltage` (the
-  lowest matching rail, V). At least one predicate is required; optional `chip` and
-  `label` substrings narrow which inputs count. An input that measures nothing is
+  lowest matching rail, V). At least one predicate is required. Each predicate is
+  its own alarm, as in `smart`: any one that holds fires the check, and the
+  message names it (`temp 99 > 85`). Optional `chip` and `label` substrings
+  narrow which inputs count, for every kind: a predicate whose kind has no
+  matching input (`fan` under `chip: coretemp`, which exposes no fans) never
+  holds and leaves the others in force. An input that measures nothing is
   left out: a channel its driver disabled (`_enable` 0) or flags faulty (`_fault`
   1), and a temperature outside -55..125 °C — the saturated 127 or -128 °C an
   unused probe input (a board's AUXTIN) reports.
 
   ```yaml
   checks:
+    board-sensors:
+      type: sensors
+      temp: { op: ">", value: 85 }   # alert when the hottest input exceeds 85 °C
+      fan: { op: "<", value: 400 }   # or when the slowest fan stalls
     cpu-temp:
       type: sensors
-      chip: coretemp                 # optional: only this chip
-      temp: { op: ">", value: 85 }   # alert when the hottest core exceeds 85 °C
-      fan: { op: "<", value: 400 }   # optional: alert on a stalled fan
+      chip: coretemp                 # optional: only this chip (it has no fans)
+      temp: { op: ">", value: 85 }
   ```
 
 - **`smart`** — a drive's **SMART** health via
@@ -4087,7 +4126,11 @@ time and graphed** in the service detail so gradual degradation is visible.
   readings report the fullest pool. Result readings
   include `health`, `volume_group`, `logical_volume`, `lvm_reasons`,
   `vg_free_bytes`, `vg_size_bytes`, `vg_used_bytes` and the configured
-  percentage fields.
+  percentage fields. `lvs` runs with `LC_ALL=C`, so its percentages parse the
+  same on every host locale. When `lvs` exits non-zero and the target is not in
+  its report (a locked or unreadable volume group), the result is unavailable
+  with the first line of its stderr, not `absent`; rows it did print for the
+  target are still judged when another group fails.
 
   ```yaml
   watches:
@@ -4178,12 +4221,12 @@ checks:
   exposed in the check's result data as `count`.
 - The threshold is the `count: {op, value}` predicate, the `{op, value}` form
   the other checks use; a top-level `op`/`value` is rejected.
-- **`delta` + `within`** is stateful. Each cycle samples the count, keeps samples
-  in the last `within`, and compares the current count against the oldest sample
-  still in the window. When no earlier sample is left in the window (a `within`
-  no longer than the check's interval), the previous sample is the baseline, so
+- **`delta` + `within`** is stateful. Each cycle samples the count and compares
+  it against the sample nearest to `within` ago, as the growth bound does (see
+  **Growth bound** under the connection-protocol checks). With a `within` no
+  longer than the check's interval the previous sample is the baseline, so
   growth is measured cycle to cycle instead of reading `+0` forever; the message
-  then shows the real, slightly longer span. The first cycle only
+  shows the real span. The first cycle only
   baselines (no alert), and only
   increases can trip the check; steady or shrinking directories pass. Result data
   carries `count`, `baseline_count`, `growth_count`, `window` and `value` (the
@@ -4467,6 +4510,12 @@ supplied filters are ANDed. A `cmd`-only predicate also detects scripts run by a
 interpreter. It supplies no ownership or signal authority. The same fields work
 on `type: process` checks. Invalid or empty `cmd` patterns fail validation.
 
+A process that keeps running an executable a package upgrade replaced on disk
+still matches `exe`/`exe_any` by its previous path, so a backup guard keeps
+blocking while a dump started before the upgrade runs. A live process of the
+selected `user` whose executable cannot be read could be any of those paths:
+with no other match, the reading is unknown, never absent.
+
 The leaf uses the check executor, with an optional positive `timeout` (otherwise
 the engine's default), and shares its result within the evaluation cycle. A
 guard that must wait until package updates finish can use:
@@ -4591,7 +4640,10 @@ all of it; a watch holds its episode the same way on an unavailable or skipped
 result. A connection-usage alert therefore
 stays open while the saturated server also refuses the monitor's own
 connection. A rule with an operation is not held: an unknown cycle reads as
-false, so it never acts on what it could not observe.
+false, so it never acts on what it could not observe. That cycle is no recovery
+either: its incident stays open without a `recovered` event, a pending refusal
+keeps its retry time and the `backoff` does not decay. The episode recovers at
+the next observed false, or continues when the condition holds again.
 
 Service rule-window progress is persisted in `engine.state`. If `sermod`
 restarts while a `for` window is at 2/3 consecutive matches, the next observed
@@ -4600,6 +4652,18 @@ windows persist their timestamps too, so a restart does not restart a pending
 `for: {duration: ...}` window. The firing episode and clear progress persist the
 same way, so a restart neither re-alerts an open episode nor drops a pending
 clear window.
+
+That state belongs to a service the configuration runs. When `sermod` starts
+or reloads without a service (removed, or `enabled: false`), it deletes the
+service's persisted windows, episodes, cooldown and backoff, and does the same
+for a watch it no longer builds. Configuring the service or watch again later
+starts it from scratch, so it alerts on its next failure instead of inheriting
+an old open episode or a `for:` window started weeks ago. A service that is
+still enabled keeps its state even when its unit cannot be resolved this time.
+
+A restored window start, clear start or action time later than the clock
+(the clock went back between two runs) is discarded. The window or cooldown
+starts again from the next cycle instead of waiting out the clock skew.
 
 A pause is different: a target that is unmonitored, or stopped by hand, is not
 observed, so a pending `for` window starts over when monitoring resumes instead
@@ -4936,7 +5000,9 @@ these processes exit", and the worker owes the service that start:
 
 `backoff` grows the effective cooldown after each consecutive remediation:
 `initial` the first time, then multiplied by `factor` each subsequent time,
-capped at `max`, including when `factor` is very large. `factor` must be a finite
+capped at `max`, including when `factor` is very large. It resets after a cycle
+that observed every remediation rule false; a cycle in which one of them could
+not be decided (busy, skipped or unevaluable) leaves it as it is. `factor` must be a finite
 number; it **defaults to `2`** when omitted (or set to ≤0).
 Automatic-remediation state is also persisted in `engine.state`: `LastActionAt`,
 recent action timestamps used by `max_actions`, and the current backoff survive a

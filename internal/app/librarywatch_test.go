@@ -741,3 +741,29 @@ func TestArtifactBaselinesShareOneBaselinePerService(t *testing.T) {
 		t.Fatal("without a registry each caller must get its own baseline")
 	}
 }
+
+// A service with several service-type checks reads the same way every time,
+// whatever order its snapshots come in: active while any of them is healthy.
+func TestServiceActiveDoesNotDependOnSnapshotOrder(t *testing.T) {
+	for range 64 {
+		mixed := map[string]CheckSnapshot{
+			"service":  {CheckType: checks.CheckTypeService, Observation: checks.ObservationFailing},
+			"sidecar":  {CheckType: checks.CheckTypeService, Observation: checks.ObservationHealthy},
+			"http":     {CheckType: "http", Observation: checks.ObservationFailing},
+			"zz-other": {CheckType: checks.CheckTypeService, Observation: checks.ObservationFailing},
+		}
+		if !serviceActive(mixed) {
+			t.Fatal("a service with a healthy service check read inactive")
+		}
+	}
+	down := map[string]CheckSnapshot{
+		"service": {CheckType: checks.CheckTypeService, Observation: checks.ObservationFailing},
+		"sidecar": {CheckType: checks.CheckTypeService, Observation: checks.ObservationFailing},
+	}
+	if serviceActive(down) {
+		t.Fatal("a service whose every service check fails read active")
+	}
+	if !serviceActive(map[string]CheckSnapshot{"http": {CheckType: "http", Observation: checks.ObservationFailing}}) {
+		t.Fatal("a service with no service check must be assumed active")
+	}
+}

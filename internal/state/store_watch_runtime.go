@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -125,6 +126,7 @@ func (s *Store) WatchRuntimeState(watch, slot string) (WatchRuntimeRecord, bool,
 	if err != nil {
 		return WatchRuntimeRecord{}, false, fmt.Errorf("load watch runtime state for %s/%s: %w", watch, slot, err)
 	}
+	now := s.now()
 	return WatchRuntimeRecord{
 		Firing:             firing != 0,
 		Unavailable:        unavailable != 0,
@@ -140,12 +142,12 @@ func (s *Store) WatchRuntimeState(watch, slot string) (WatchRuntimeRecord, bool,
 			TimedHistory:     timed,
 			ClearSince:       unixNanoTime(clearSince),
 			ClearConsecutive: clearConsecutive,
-		},
+		}.withoutFuture(now),
 		Policy: RemediationRecord{
 			LastActionAt:   unixNanoTime(lastActionAt),
 			RecentActions:  recent,
 			CurrentBackoff: time.Duration(currentBackoffNano),
-		},
+		}.withoutFuture(now),
 		Offenders: offenders,
 	}, true, nil
 }
@@ -216,6 +218,26 @@ func (s *Store) SetWatchRuntimeState(watch, slot string, rec WatchRuntimeRecord)
 		return fmt.Errorf("set watch runtime state for %s/%s: %w", watch, slot, err)
 	}
 	return nil
+}
+
+// RetainWatchRuntimeStates deletes every slot of each watch keep rejects, so
+// a watch retired or disabled and configured again later starts without the
+// old episode, window or action pacing.
+func (s *Store) RetainWatchRuntimeStates(keep func(watch string) bool) error {
+	watches, err := s.distinctKeys("watches with runtime state", `SELECT DISTINCT watch FROM watch_runtime_state ORDER BY watch;`)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, watch := range watches {
+		if keep(watch) {
+			continue
+		}
+		if _, err := s.exec(s.sqlCtx(), `DELETE FROM watch_runtime_state WHERE watch = ?;`, watch); err != nil {
+			errs = append(errs, fmt.Errorf("clear watch runtime state for %s: %w", watch, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func watchRuntimeRecordEmpty(rec WatchRuntimeRecord) bool {

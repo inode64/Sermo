@@ -101,6 +101,13 @@ var validGlobalKeys = set(
 	sectionWatches,
 )
 
+// globalMappingSections are the global sections whose value must be a mapping.
+// emission and event_notify report their own shape errors.
+var globalMappingSections = []string{
+	SectionEngine, sectionPaths, sectionDefaults, SectionWeb, pathKeyNotifiers,
+	sectionSecurity, SectionTelegramBot, sectionWatches,
+}
+
 // validServiceDocumentKeys are the top-level keys of a configured or catalog
 // service document. A typo such as `dryrun: true` would otherwise leave the
 // service performing real remediation. perServiceDefaults are included because
@@ -196,8 +203,22 @@ func validateGlobal(cfg *Config) []Issue {
 	for key := range unknownBlockKeys(raw, validGlobalKeys) {
 		add(validationNotSupportedFormat, key)
 	}
+	// Every reader of these sections skips a value in another shape, so a
+	// watches list or a scalar engine would otherwise be ignored without a word.
+	// An empty section (a bare `watches:`) stays valid.
+	for _, section := range globalMappingSections {
+		if v := raw[section]; v != nil {
+			if _, ok := v.(map[string]any); !ok {
+				add(validationMappingFormat, section)
+			}
+		}
+	}
 	validateRuntimeEnvironment(cfg.Global, add)
-	validateEnableIfTree(raw, add)
+	// Host watches evaluate enable_if after expansion, so a gate file may use
+	// ${var}; validateGlobalDefaults checks their gates on the expanded watches.
+	unwatched := maps.Clone(raw)
+	delete(unwatched, sectionWatches)
+	validateEnableIfTree(unwatched, add)
 	validateGlobalEngine(cfg, raw, add)
 	validateGlobalPaths(cfg, raw, add)
 	validateGlobalSecurity(raw, add)
@@ -428,6 +449,7 @@ func validateGlobalDefaults(cfg *Config, raw map[string]any, add addFunc) {
 	for _, e := range watchErrs {
 		add("watches: %s", e)
 	}
+	walkEnableIf(watches, []string{sectionWatches}, add)
 	if len(watches) > 0 {
 		validateWatches(watches, filepath.Join(cfg.Global.RuntimeDir(), pathKeyLocks), notifierNames(notifiers), NotifyDefault(raw), add)
 	}

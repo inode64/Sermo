@@ -290,6 +290,9 @@ type setProcessWatch struct {
 	// severity grades every finding this watch reports.
 	severity  severity.Level
 	incidents *pidIncidents
+	// unreadCycles counts the consecutive cycles the process list could not
+	// be read.
+	unreadCycles int
 }
 
 // newSetProcessWatch wires the shared scaffolding from a resolved watch entry.
@@ -333,9 +336,30 @@ func (s *setProcessWatch) publishResult(result checks.Result) {
 	s.publish(s.name, s.checkType, checks.ApplySummary(s.summary, s.check, result))
 }
 
-// publishUnavailable records a cycle whose process list could not be read.
-func (s *setProcessWatch) publishUnavailable(subject string, data map[string]any) {
+// publishUnavailable records a cycle whose process list could not be read,
+// and shows it on the alarm once it is confirmed.
+func (s *setProcessWatch) publishUnavailable(ctx context.Context, subject string, data map[string]any) {
 	s.publishResult(checks.Result{OK: false, Message: subject + ": sample unavailable", Data: data})
+	if confirmUnread(&s.unreadCycles) && !observeOnlyCycle(ctx) {
+		observeWatchAlarm(ctx, s.checkType, persistedstate.WatchAlarmSlot{Active: true, Unavailable: true, Severity: s.severity.Resolved().String()})
+	}
+}
+
+// observeAlarm keeps the watch's alarm active while findings remain, so an
+// operator can silence it like any other watch's. New or replaced offenders
+// leave the alarm as it was; the incident opening or clearing changes it. It
+// runs before the cycle's notifications, which a silence must already govern.
+func (s *setProcessWatch) observeAlarm(ctx context.Context, findings int) {
+	s.unreadCycles = 0
+	observeWatchAlarm(ctx, s.checkType, persistedstate.WatchAlarmSlot{Active: findings > 0, Severity: s.severity.Resolved().String()})
+}
+
+// confirmUnread counts one more cycle a process list could not be read and
+// reports whether the failure is confirmed: a single failed read (a transient
+// /proc error) is not news, as for a check watch's unavailable cycle.
+func confirmUnread(cycles *int) bool {
+	*cycles++
+	return *cycles >= minUnavailableCycles
 }
 
 // env is the notification environment every finding carries; extra adds the
@@ -353,7 +377,7 @@ func (s *setProcessWatch) notify(ctx context.Context, message string, env map[st
 	if len(s.notifiers) == 0 {
 		return
 	}
-	delivered := dispatchWatchFire(ctx, watchFireSpec{
+	dispatchWatchFire(ctx, watchFireSpec{
 		name:        s.name,
 		notifiers:   s.notifiers,
 		inPanic:     s.inPanic,
@@ -361,11 +385,9 @@ func (s *setProcessWatch) notify(ctx context.Context, message string, env map[st
 		emit:        s.emitEvent,
 		dryRunLabel: watchDryRunMessage(HookSpec{}, s.notifiers),
 		panicLabel:  "panic mode: notifications suppressed",
+		announced:   s.incidents.announce,
 		severity:    s.severity,
 	}, message, env)
-	if delivered {
-		s.incidents.announce()
-	}
 }
 
 // settle updates the aggregate incident for this cycle's finding count and,

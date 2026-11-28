@@ -758,3 +758,56 @@ func TestFlushPendingSamplesOutlivesTheCancelledDaemonContext(t *testing.T) {
 		t.Fatalf("log = %q, want the failure as a warning", out.String())
 	}
 }
+
+// A web address another program holds at startup must not leave the daemon
+// without a dashboard for good: the listener binds once the address frees.
+func TestRetryWebListenBindsOnceTheAddressFrees(t *testing.T) {
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &web.Server{Addr: held.Addr().String()}
+	if ln, err := server.Listen(context.Background()); err == nil {
+		_ = ln.Close()
+		t.Fatal("Listen on a held address succeeded")
+	}
+	got := make(chan net.Listener, 1)
+	go func() {
+		got <- retryWebListen(context.Background(), slog.New(slog.DiscardHandler), server, 10*time.Millisecond)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	_ = held.Close()
+	select {
+	case ln := <-got:
+		if ln == nil {
+			t.Fatal("retryWebListen = nil, want a bound listener")
+		}
+		_ = ln.Close()
+	case <-time.After(5 * time.Second):
+		t.Fatal("retryWebListen did not bind after the address freed")
+	}
+}
+
+func TestRetryWebListenStopsWithTheDaemon(t *testing.T) {
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	got := make(chan net.Listener, 1)
+	go func() {
+		got <- retryWebListen(ctx, slog.New(slog.DiscardHandler), &web.Server{Addr: held.Addr().String()}, 10*time.Millisecond)
+	}()
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	select {
+	case ln := <-got:
+		if ln != nil {
+			_ = ln.Close()
+			t.Fatal("retryWebListen bound a held address")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("retryWebListen did not stop after cancel")
+	}
+}

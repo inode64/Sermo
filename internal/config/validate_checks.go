@@ -470,8 +470,10 @@ func validateConnFields(prefix, protocol string, fields map[string]any, requireU
 }
 
 // validateDNSFields checks the dns-only keys: `resolvconf` (a boolean that
-// excludes `host`) and `qtype` (one of the record types the probe can send).
+// excludes `host`), `qtype` (one of the record types the probe can send) and
+// `query` (a name the probe can pack).
 func validateDNSFields(prefix string, fields map[string]any, add addFunc) {
+	validateParsedCheck(prefix, conn.ValidateDNSQuery(cfgval.AsString(fields[checks.CheckKeyQuery])), add)
 	if v, present := fields[checks.CheckKeyResolvconf]; present {
 		if _, ok := v.(bool); !ok {
 			add(validationBooleanFormat, prefix+"."+checks.CheckKeyResolvconf)
@@ -1030,8 +1032,14 @@ func validateSingleShotCheckFields(path, typ string, entry map[string]any, locks
 		// the conn registry, validated generically below.
 		if proto, isProto := conn.Lookup(typ); isProto {
 			validateConnFields(path, typ, entry, proto.RequiresUser(), add)
-			if proto.Name() == conn.ProtocolNameRPCBind {
+			switch proto.Name() {
+			case conn.ProtocolNameRPCBind:
 				validateParsedCheck(path, conn.ValidateRPCBindParams(checks.RPCBindParams(entry)), add)
+			case conn.ProtocolNameMQTT:
+				validateParsedCheck(path, conn.ValidateMQTTCredentials(
+					cfgval.AsString(entry[checks.CheckKeyUser]), cfgval.AsString(entry[checks.CheckKeyPassword])), add)
+			case conn.ProtocolNameDHCP:
+				validateParsedCheck(path, conn.ValidateDHCPMAC(cfgval.AsString(entry[checks.CheckKeyMAC])), add)
 			}
 			if proto.Name() == conn.ProtocolNameDocker {
 				validateParsedCheck(path, checks.DockerMemoryFields(entry), add)

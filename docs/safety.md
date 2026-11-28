@@ -708,7 +708,9 @@ daemon-cycle remediation. They still use the same safety posture:
 - The root filesystem (`/`) is never unmounted by Sermo. CLI and Web/API
   `umount`, blocker alerts and blocker signalling for `/` are rejected before any
   `umount`, process discovery or signal is attempted.
-- Busy unmounts are reported with the processes using the mount. Sermo does not
+- Busy unmounts are reported with the processes using the mount: a working
+  directory, root, executable, open file or mapped file under the path. Being
+  found there grants no signal authority. Sermo does not
   signal them unless the operator explicitly requests `sermoctl umount
   --kill-blockers` or checks `kill blockers` in the Web UI.
 - The Web UI can send a native TTY alert to logged-in users that own current
@@ -840,7 +842,7 @@ a name-only authority.
 `defaults.stop_policy`. The stop phase of an explicit stop or a restart:
 
 1. Backend `Stop`, observe processes until confirmed absent or `graceful_timeout`
-   expires, then discover residuals. Process-free services use inactive init state
+   expires, then discover residuals. Process-free services use inactive init state (on systemd, failed too)
    instead of process absence. A service without a strict `exe` + `user`
    selector can never prove absence, so its wait ends early only when every
    process generation observed before the stop is gone from the complete
@@ -849,7 +851,9 @@ a name-only authority.
    is `delegated: true`, the generations observed are the delegated ones.
    Ending the wait early proves nothing more: residual discovery and init
    reconciliation still need positive evidence before a start. A stop request against a unit
-   that was already inactive with no observed process does not wait at all.
+   that was already inactive, or a systemd unit already failed, with no observed
+   process does not wait at all: `systemctl stop` leaves a failed unit failed
+   until `reset-failed`.
    A process that was already a stray before the stop is never waited for: the
    init's stop does not address it, so it would not exit on its own, and the
    wait ends as soon as the service's own processes are gone.

@@ -344,6 +344,13 @@ func readInotifyLimit(root, name string) uint64 {
 // readPIDInotify counts one process's inotify descriptors, and their watches when
 // asked. A process that exits mid-walk is skipped silently; a permission-denied
 // fd table is counted, because it makes the total a lower bound.
+//
+// A descriptor is not an instance: one inherited across fork or duplicated with
+// dup refers to the same instance, which the kernel charged once, to its
+// creator. Nothing in procfs tells them apart (every inotify fd shares the one
+// anonymous inode, and two instances with the same watches print the same
+// fdinfo), and deduplicating on a guess would undercount toward a false ok, so
+// the count stays an upper bound and the holders name who to look at.
 func readPIDInotify(pidPath string, countWatches bool) (instances, watches, unreadable uint64) {
 	fdDir := filepath.Join(pidPath, "fd")
 	entries, err := hostfs.ReadDir(fdDir)

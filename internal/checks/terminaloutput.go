@@ -83,9 +83,6 @@ func buildTerminalOutputCheck(b base, entry map[string]any, deps Deps) (Check, s
 		}
 		sample = process.ScanTerminalOutput
 	}
-	if b.timeout <= 0 {
-		b.timeout = terminalOutputTimeout
-	}
 	if !b.severity.Valid() {
 		b.severity = severity.Warning
 	}

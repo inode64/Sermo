@@ -54,6 +54,9 @@ const (
 	mountStateDirMode         = 0o700
 	mountStateFileMode        = 0o600
 	processRoleMountUser      = "mount-user"
+	procFileExe               = "exe"
+	procFileMaps              = "maps"
+	procMapsPathField         = 5
 	processSourceMount        = ActionMount
 	rootMountID               = "root"
 	rootMountPath             = "/"
@@ -425,7 +428,7 @@ func (c Controller) ReadStatuses(specs []Spec) ([]Status, []error) {
 }
 
 func statusFromMounts(spec Spec, state State, entries []checks.Mount) Status {
-	mounted := pathMatchesAny(spec.Path, entries, func(m checks.Mount) string { return m.MountPoint })
+	mounted := realMountAt(entries, spec.Path)
 	st := mountStateInactive
 	if mounted {
 		st = mountStateActive
@@ -714,25 +717,15 @@ func (c Controller) run(ctx context.Context, name string, args ...string) error 
 	return nil
 }
 
-// pathMatchesAny reports whether path (cleaned) equals the cleaned mountpoint of
-// any entry, the comparison shared by isMounted and pathInFstab over their
-// different entry types.
-func pathMatchesAny[T any](path string, entries []T, mountpoint func(T) string) bool {
-	cleanPath := filepath.Clean(path)
-	for _, entry := range entries {
-		if filepath.Clean(mountpoint(entry)) == cleanPath {
-			return true
-		}
-	}
-	return false
-}
-
+// isMounted reports a real filesystem at path. An autofs trigger alone is not
+// one: counting it would answer a mount without running mount(8) and send
+// umount(8) at the automount point itself.
 func (c Controller) isMounted(path string) (bool, error) {
 	entries, err := c.sampleMounts()
 	if err != nil {
 		return false, err
 	}
-	return pathMatchesAny(path, entries, func(m checks.Mount) string { return m.MountPoint }), nil
+	return realMountAt(entries, path), nil
 }
 
 func (c Controller) sampleMounts() ([]checks.Mount, error) {
@@ -830,7 +823,8 @@ func pathInFstab(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return pathMatchesAny(path, entries, func(e FstabEntry) string { return e.Path }), nil
+	cleanPath := filepath.Clean(path)
+	return slices.ContainsFunc(entries, func(e FstabEntry) bool { return e.Path == cleanPath }), nil
 }
 
 // usersWithLookup is the context-aware scan: it walks /proc and stops early if
@@ -842,7 +836,7 @@ func usersWithLookup(ctx context.Context, mountPath string, lookup *process.User
 }
 
 // ProcessesByMount reports processes currently using each mount path. It walks
-// /proc once for all paths and uses the same cwd/root/fd path-prefix semantics
+// /proc once for all paths and uses the same cwd/root/exe/fd/maps path-prefix semantics
 // as the single-mount blocker scan.
 func ProcessesByMount(ctx context.Context, mountPaths []string, lookup *process.UserLookup) (map[string][]process.Process, error) {
 	return processesByMount(ctx, mountPaths, lookup, hostMountNamespaces())
@@ -938,7 +932,7 @@ func pidUsesMounts(ctx context.Context, pid int, mountPaths []string) ([]string,
 		return nil, fmt.Errorf("scan process %d mount usage: %w", pid, err)
 	}
 	matches := map[string]struct{}{}
-	for _, name := range []string{process.ProcFileCWD, process.ProcFileRoot} {
+	for _, name := range []string{process.ProcFileCWD, process.ProcFileRoot, procFileExe} {
 		if err := linkMountMatches(ctx, process.PIDPath(pid, name), mountPaths, matches); err != nil {
 			return nil, err
 		}
@@ -952,6 +946,12 @@ func pidUsesMounts(ctx context.Context, pid int, mountPaths []string) ([]string,
 			}
 		}
 	}
+	// A mapped file keeps its filesystem busy after its descriptor is closed,
+	// as the dynamic loader does with every shared object. One read of maps
+	// costs less than a readlink per map_files entry and names the same files.
+	if data, err := hostfs.ReadFile(process.PIDPath(pid, procFileMaps)); err == nil {
+		mappedMountMatches(string(data), mountPaths, matches)
+	}
 	return slices.Sorted(maps.Keys(matches)), nil
 }
 
@@ -959,15 +959,33 @@ func linkMountMatches(ctx context.Context, link string, mountPaths []string, mat
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("inspect mount link context: %w", err)
 	}
-	target, err := hostfs.Readlink(link)
-	if err == nil && filepath.IsAbs(target) {
-		target = process.TrimDeletedSuffix(target)
-		cleanTarget := filepath.Clean(target)
-		for _, mountPath := range mountPaths {
-			if mounts.PathUnder(cleanTarget, mountPath) {
-				matches[mountPath] = struct{}{}
-			}
-		}
+	if target, err := hostfs.Readlink(link); err == nil {
+		pathMountMatches(target, mountPaths, matches)
 	}
 	return nil
+}
+
+// mappedMountMatches adds the mounts holding a file-backed mapping of a
+// /proc/PID/maps listing. The pathname is everything after the fifth field
+// (address, perms, offset, dev, inode) and may itself contain spaces.
+func mappedMountMatches(listing string, mountPaths []string, matches map[string]struct{}) {
+	for line := range strings.Lines(listing) {
+		rest := line
+		for range procMapsPathField {
+			_, rest, _ = strings.Cut(strings.TrimLeft(rest, " "), " ")
+		}
+		pathMountMatches(strings.TrimLeft(strings.TrimSuffix(rest, "\n"), " "), mountPaths, matches)
+	}
+}
+
+func pathMountMatches(target string, mountPaths []string, matches map[string]struct{}) {
+	if !filepath.IsAbs(target) {
+		return
+	}
+	cleanTarget := filepath.Clean(process.TrimDeletedSuffix(target))
+	for _, mountPath := range mountPaths {
+		if mounts.PathUnder(cleanTarget, mountPath) {
+			matches[mountPath] = struct{}{}
+		}
+	}
 }

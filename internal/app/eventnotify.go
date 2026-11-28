@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"sermo/internal/checks"
 	"sermo/internal/config"
 	"sermo/internal/notify"
 	"sermo/internal/operation"
@@ -179,7 +180,8 @@ func (n *EventNotifier) Run(ctx context.Context) {
 // emit again: a removed or renamed service, check, rule, watch or app never
 // sends the recovery that would close them, so with repeat_interval they would
 // be reminded forever. It runs when a generation starts, before its workers,
-// and also removes pending in-memory delivery records.
+// and also removes pending in-memory delivery records. An incident a watch or
+// app watch no longer holds open gets the recovery it never delivered.
 func (n *EventNotifier) Retain(scope eventNotifyScope) {
 	if n == nil {
 		return
@@ -211,27 +213,52 @@ func (n *EventNotifier) Retain(scope eventNotifyScope) {
 			}
 		}
 	}
+	active := map[string]bool{}
 	for key, rec := range n.memory {
-		if rec.Active && !scope.live(rec.IncidentKey) {
+		switch {
+		case !rec.Active:
+		case !scope.live(rec.IncidentKey):
 			delete(n.memory, key)
+		default:
+			active[rec.IncidentKey] = true
 		}
 	}
+	for _, key := range n.retainStored(scope) {
+		active[key] = true
+	}
+	// A watch or app whose recovery was lost (a stop with it still queued, a
+	// failed send, a full queue, a notifier removed while the incident was
+	// open) has closed its episode and never sends it again: the incident would
+	// be reminded while healthy and swallow the next failure of the same grade.
+	for key := range active {
+		if incident, ok := scope.watchIncidents[key]; ok && !incident.open {
+			n.Emit(incident.recovery)
+		}
+	}
+}
+
+// retainStored drops the stored open incidents scope cannot close and returns
+// the ones it keeps. Callers hold deliveryMu.
+func (n *EventNotifier) retainStored(scope eventNotifyScope) []string {
 	if n.store == nil {
-		return
+		return nil
 	}
 	keys, err := n.store.ActiveEventNotifyIncidents()
 	if err != nil {
 		n.logger.Error("list open event notifications", "error", err)
-		return
+		return nil
 	}
+	live := keys[:0]
 	for _, key := range keys {
 		if scope.live(key) {
+			live = append(live, key)
 			continue
 		}
 		if err := n.store.DeleteEventNotifyIncident(key); err != nil {
 			n.logger.Error("drop orphaned event notification", "incident", key, "error", err)
 		}
 	}
+	return live
 }
 
 // eventNotifyScope is what the running generation can still emit events for.
@@ -242,7 +269,21 @@ type eventNotifyScope struct {
 	// metrics can close.
 	metricChecks map[string]map[string]bool
 	apps         map[string]bool
+	// watchIncidents maps the incident keys of the watches and app watches
+	// that run the shared check lifecycle to what their restored runtime state
+	// says of them.
+	watchIncidents map[string]watchIncident
 }
+
+// watchIncident is one firing or availability incident of a watch: whether
+// the watch still holds it open, and the recovery that closes it if not.
+type watchIncident struct {
+	open     bool
+	recovery Event
+}
+
+// reconciledRecoveryMessage explains a recovery sent when a generation starts.
+const reconciledRecoveryMessage = "no longer failing; its recovery notification was not delivered when it happened"
 
 type eventNotifyServiceScope struct {
 	paused func() bool
@@ -252,10 +293,11 @@ type eventNotifyServiceScope struct {
 
 func eventNotifyScopeOf(workers []*Worker, watches []*Watch) eventNotifyScope {
 	scope := eventNotifyScope{
-		services:     make(map[string]eventNotifyServiceScope, len(workers)),
-		watches:      make(map[string]bool, len(watches)),
-		metricChecks: map[string]map[string]bool{},
-		apps:         map[string]bool{},
+		services:       make(map[string]eventNotifyServiceScope, len(workers)),
+		watches:        make(map[string]bool, len(watches)),
+		metricChecks:   map[string]map[string]bool{},
+		apps:           map[string]bool{},
+		watchIncidents: map[string]watchIncident{},
 	}
 	for _, w := range workers {
 		if w == nil {
@@ -277,8 +319,31 @@ func eventNotifyScopeOf(workers []*Worker, watches []*Watch) eventNotifyScope {
 			scope.watches[w.Name] = true
 			scope.addMetricChecks(w)
 		}
+		// A file watch feeds its scan through the shared lifecycle; the other
+		// stateful scanners keep their incidents in their own state.
+		if w != nil && (w.Cycle == nil || w.CheckType == checks.CheckTypeFile) {
+			scope.addWatchIncidents(w)
+		}
 	}
 	return scope
+}
+
+// addWatchIncidents records whether w holds its firing and availability
+// incidents open. It loads the runtime record the first cycle would load, so
+// it runs before the generation's scheduler.
+func (s eventNotifyScope) addWatchIncidents(w *Watch) {
+	w.loadRuntimeState()
+	subject := Event{Watch: w.Name, slot: w.StateSlot}
+	if w.App != "" {
+		subject = Event{App: w.App, slot: w.StateSlot}
+	}
+	for check, open := range map[string]bool{"": w.firing, watchAvailabilityCheck: w.unavailable} {
+		recovery := subject
+		recovery.Kind, recovery.Check, recovery.Message = eventKindRecovered, check, reconciledRecoveryMessage
+		key, _, _ := eventNotifyIdentity(recovery)
+		incident := s.watchIncidents[key]
+		s.watchIncidents[key] = watchIncident{open: incident.open || open, recovery: recovery}
+	}
 }
 
 func (s eventNotifyScope) addMetricChecks(w *Watch) {

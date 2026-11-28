@@ -85,7 +85,7 @@ func (w *unownedWatcher) runCycle(ctx context.Context) {
 	now := w.clock()
 	scan, ok := w.classifier.scan(ctx, now)
 	if !ok {
-		w.publishUnavailable(unownedMessagePrefix, nil)
+		w.publishUnavailable(ctx, unownedMessagePrefix, nil)
 		return
 	}
 	if ctx.Err() != nil {
@@ -108,6 +108,7 @@ func (w *unownedWatcher) runCycle(ctx context.Context) {
 	if observeOnlyCycle(ctx) {
 		return
 	}
+	w.observeAlarm(ctx, len(scan.findings))
 	w.settle(ctx, len(scan.findings), unownedMessagePrefix+": none left", nil)
 	keys := incidentKeys(scan.findings, func(f unownedFinding) ProcInfo { return f.info })
 	w.incidents.cycle(now, keys,
@@ -241,6 +242,7 @@ func (w *unownedWatcher) fire(ctx context.Context, f unownedFinding, notifyNow b
 		emit:        w.emitEvent,
 		dryRunLabel: watchDryRunMessage(HookSpec{}, notifiers, config.WatchThenKeyKill),
 		panicLabel:  "panic mode: notify/kill suppressed",
+		announced:   w.incidents.announce,
 		severity:    w.severity,
 		action: func() {
 			// The first signal goes out now; the escalation joins the cycle's batch.
@@ -251,9 +253,7 @@ func (w *unownedWatcher) fire(ctx context.Context, f unownedFinding, notifyNow b
 			}
 		},
 	}
-	if dispatchWatchFire(ctx, spec, message, env) && len(notifiers) > 0 {
-		w.incidents.announce()
-	}
+	dispatchWatchFire(ctx, spec, message, env)
 }
 
 func (w *unownedWatcher) remind(ctx context.Context, f unownedFinding) {

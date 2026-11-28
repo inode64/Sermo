@@ -45,3 +45,23 @@ func TestIMAPHandshakePreauth(t *testing.T) {
 		t.Fatalf("PREAUTH must skip LOGIN: %q", conn.out.String())
 	}
 }
+
+// A LOGIN refused because the server cannot authenticate now (its auth
+// backend is down, a per-user connection limit) is busy; rejected credentials
+// stay a failure (TestIMAPHandshakeLoginFails).
+func TestIMAPHandshakeBusyLogin(t *testing.T) {
+	creds := Config{User: "u", Password: "p"}
+	for name, tc := range map[string]struct{ reply, code string }{
+		"unavailable": {"a1 NO [UNAVAILABLE] Temporary authentication failure. [mx:2026-11-28 10:00:00]\r\n", "NO"},
+		"bye":         {"* BYE Maximum number of connections from user+IP exceeded (mail_max_userip_connections=10)\r\n", "BYE"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := imapHandshake(newRW("* OK ready\r\n"+tc.reply), creds)
+			assertBusy(t, res, err, tc.code)
+			if res.Extra[extraGreeting] != "* OK ready" {
+				t.Fatalf("busy login must keep the greeting: %v", res.Extra)
+			}
+		})
+	}
+	assertHandshakeFails(t, imapHandshake, "* OK ready\r\n* BYE Internal error occurred. Refer to server log\r\n", creds)
+}

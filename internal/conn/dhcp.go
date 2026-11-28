@@ -139,6 +139,16 @@ func (dhcpProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	return Result{Extra: extra}, nil
 }
 
+// ValidateDHCPMAC checks an explicit client MAC the way the probe reads it: a
+// 6-byte Ethernet address. Empty is valid and selects a random MAC per probe.
+func ValidateDHCPMAC(mac string) error {
+	if mac == "" {
+		return nil
+	}
+	_, err := dhcpClientMAC(mac)
+	return err
+}
+
 // dhcpClientMAC returns the chaddr to put in the DISCOVER. An empty s yields a
 // fresh random locally-administered unicast MAC (an anonymous probe); otherwise
 // s is parsed and must be a 6-byte Ethernet address.

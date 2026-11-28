@@ -162,12 +162,15 @@ func cyclesWithin(checkEntry map[string]any, interval time.Duration) int {
 }
 
 // warnEventCounterWindow warns when a watch gates a delta-only check behind a window
-// demanding more consecutive cycles than that check's condition can possibly sustain.
+// that one increment cannot satisfy: a `for` window longer than the cycles the
+// check's condition can sustain, or a `within` window demanding more matching
+// cycles (`min_matches`, default 1) than that. A `within` window counts matches,
+// not consecutive cycles, so its length alone never makes it unsatisfiable.
 //
-// The condition then never fires and the event is reported nowhere — the watch looks
-// healthy right through it. This is not hypothetical: it is how a real OOM went
-// unnoticed on a host whose generated watch-oom carried the default `for: {cycles: 10}`
-// against a condition true for one cycle.
+// The condition then never fires on a lone event and it is reported nowhere — the
+// watch looks healthy right through it. This is not hypothetical: it is how a real
+// OOM went unnoticed on a host whose generated watch-oom carried the default
+// `for: {cycles: 10}` against a condition true for one cycle.
 //
 // It is a warning and not a validation error so the watch remains loadable while
 // surfacing its unsatisfiable condition.
@@ -177,21 +180,15 @@ func warnEventCounterWindow(name string, entry, checkEntry map[string]any, inter
 		return ""
 	}
 	forWin, withinWin := rules.ParseWindow(entry)
-	var cycles int
-	var duration time.Duration
-	if forWin != nil {
-		cycles, duration = forWin.Cycles, forWin.Duration
-	}
-	if withinWin != nil {
-		cycles, duration = max(cycles, withinWin.Cycles), max(duration, withinWin.Duration)
-	}
 	const hint = "; drop the for/within window so it fires on the first increment"
 	kind := cfgval.AsString(checkEntry[checks.CheckKeyType])
 	switch {
-	case cycles > sustainable:
-		return fmt.Sprintf("%s%s: the %s check's condition holds for at most %d cycle(s), so a window of %d consecutive cycles can never be satisfied and an increment would go unreported%s", watchSubjectPrefix, name, kind, sustainable, cycles, hint)
-	case duration > 0 && interval > 0 && duration > time.Duration(sustainable)*interval:
-		return fmt.Sprintf("%s%s: the %s check's condition holds for at most %d cycle(s), so a %s window can never be satisfied and an increment would go unreported%s", watchSubjectPrefix, name, kind, sustainable, duration, hint)
+	case forWin != nil && forWin.Cycles > sustainable:
+		return fmt.Sprintf("%s%s: the %s check's condition holds for at most %d cycle(s), so a window of %d consecutive cycles can never be satisfied and an increment would go unreported%s", watchSubjectPrefix, name, kind, sustainable, forWin.Cycles, hint)
+	case forWin != nil && forWin.Duration > 0 && interval > 0 && forWin.Duration > time.Duration(sustainable)*interval:
+		return fmt.Sprintf("%s%s: the %s check's condition holds for at most %d cycle(s), so a %s window can never be satisfied and an increment would go unreported%s", watchSubjectPrefix, name, kind, sustainable, forWin.Duration, hint)
+	case withinWin != nil && withinWin.MinMatches > sustainable:
+		return fmt.Sprintf("%s%s: the %s check's condition holds for at most %d cycle(s), so min_matches %d can never be satisfied by one increment, which would go unreported%s", watchSubjectPrefix, name, kind, sustainable, withinWin.MinMatches, hint)
 	}
 	return ""
 }

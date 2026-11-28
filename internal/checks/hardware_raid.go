@@ -40,7 +40,10 @@ const (
 var (
 	temperatureCPattern = regexp.MustCompile(`(?i)(-?\d+(?:\.\d+)?)\s*C(?:\b|\s|\()`)
 	percentagePattern   = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*%`)
-	ssaCLISlotPattern   = regexp.MustCompile(`(?i)\bin slot\s+([^ ]+)`)
+	// ssaCLIControllerPattern is a controller header ("<model> in Slot <n>",
+	// optionally followed by "(Embedded)" or a mode). Matching the shape rather
+	// than "Smart Array" keeps HBAs and controllers named otherwise.
+	ssaCLIControllerPattern = regexp.MustCompile(`^(.+?)\s+in Slot\s+(\S+)`)
 )
 
 // HardwareRAIDControllerStatus is one controller returned by StorCLI or SSA
@@ -837,7 +840,7 @@ func parseSSACLIReport(raw string) (hardwareRAIDObservation, error) {
 		parser.parseLine(strings.TrimSpace(line))
 	}
 	if len(parser.observation.ControllerDetails) == 0 {
-		return parser.observation, errors.New("no Smart Array controller in output")
+		return parser.observation, errors.New("no controller header (\"<model> in Slot <n>\") in output")
 	}
 	return parser.observation, nil
 }
@@ -847,13 +850,9 @@ func (p *ssaCLIParser) parseLine(line string) {
 		return
 	}
 	lower := strings.ToLower(line)
-	if strings.Contains(lower, "smart array") && !strings.Contains(line, ":") {
-		p.controller = ssaCLIControllerLabel(line, len(p.observation.ControllerDetails))
-		model := line
-		if before, _, found := strings.Cut(line, " in Slot"); found {
-			model = strings.TrimSpace(before)
-		}
-		p.observation.ControllerDetails = append(p.observation.ControllerDetails, HardwareRAIDControllerStatus{ID: p.controller, Model: model})
+	if match := ssaCLIControllerPattern.FindStringSubmatch(line); match != nil && !strings.Contains(line, ":") {
+		p.controller = "slot " + strings.Trim(match[2], "()")
+		p.observation.ControllerDetails = append(p.observation.ControllerDetails, HardwareRAIDControllerStatus{ID: p.controller, Model: match[1]})
 		p.controllerIndex = len(p.observation.ControllerDetails) - 1
 		p.array, p.volume, p.drive = "", "", ""
 		p.cacheIndex, p.volumeIndex, p.driveIndex = -1, -1, -1
@@ -1195,13 +1194,6 @@ func (p *ssaCLIParser) currentVolume() *HardwareRAIDVolumeStatus {
 
 func (p *ssaCLIParser) currentDrive() *HardwareRAIDDriveStatus {
 	return elementAt(p.observation.DriveDetails, p.driveIndex)
-}
-
-func ssaCLIControllerLabel(line string, index int) string {
-	if match := ssaCLISlotPattern.FindStringSubmatch(line); len(match) == regexpCaptureMatchLen {
-		return "slot " + strings.Trim(match[1], "()")
-	}
-	return "controller " + strconv.Itoa(index)
 }
 
 func afterPrefixFold(value, prefix string) (string, bool) {

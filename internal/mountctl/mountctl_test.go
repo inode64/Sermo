@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -729,5 +731,97 @@ func TestWithLockReportsReclaimedStaleLock(t *testing.T) {
 	}
 	if len(reclaimed) != 1 || reclaimed[0] != "/mnt/backup:expired" {
 		t.Fatalf("reclaims = %v", reclaimed)
+	}
+}
+
+// An automount point (x-systemd.automount or an autofs direct map) keeps its
+// autofs trigger in the mount table while the real filesystem is absent.
+func TestAutofsTriggerAloneIsNotMounted(t *testing.T) {
+	mounted := false
+	runner := &fakeRunner{mounted: &mounted}
+	c := testController(t, &mounted, runner)
+	c.Mounts = func() ([]checks.Mount, error) {
+		table := []checks.Mount{{MountPoint: "/mnt/backup", FSType: checks.FSTypeAutofs}}
+		if mounted {
+			table = append(table, checks.Mount{MountPoint: "/mnt/backup", FSType: "nfs4"})
+		}
+		return table, nil
+	}
+	spec := EphemeralSpec("/mnt/backup")
+
+	status, err := c.ReadStatus(spec)
+	if err != nil || status.Mounted || status.State != mountStateInactive {
+		t.Fatalf("ReadStatus = %+v, %v; want inactive with only the autofs trigger", status, err)
+	}
+	if res, err := c.ReleaseWithOptions(context.Background(), spec, ReleaseOptions{}); err != nil || res.Message != mountMessageAlreadyUnmounted {
+		t.Fatalf("Release = %+v, %v; want already unmounted", res, err)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("commands = %q, want no umount of the automount point", runner.calls)
+	}
+
+	if res, err := c.Acquire(context.Background(), spec); err != nil || !res.Mounted {
+		t.Fatalf("Acquire = %+v, %v; want mounted", res, err)
+	}
+	if status, err := c.ReadStatus(spec); err != nil || !status.Mounted {
+		t.Fatalf("ReadStatus after mount = %+v, %v; want mounted over the trigger", status, err)
+	}
+	if _, err := c.ReleaseWithOptions(context.Background(), spec, ReleaseOptions{}); err != nil {
+		t.Fatalf("Release after mount: %v", err)
+	}
+	if got := strings.Join(runner.calls, "|"); got != "mount /mnt/backup|umount /mnt/backup" {
+		t.Fatalf("commands = %q, want one mount and one umount of the real filesystem", got)
+	}
+}
+
+// A file mapped after its descriptor was closed still keeps the mount busy.
+func TestPidUsesMountsSeesMappedFileWithoutDescriptor(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mapped")
+	if err := os.WriteFile(path, []byte("mapped"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := syscall.Mmap(int(f.Fd()), 0, len("mapped"), syscall.PROT_READ, syscall.MAP_SHARED)
+	_ = f.Close()
+	if err != nil {
+		t.Fatalf("mmap: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Munmap(data) })
+
+	matches, err := pidUsesMounts(context.Background(), os.Getpid(), []string{dir})
+	if err != nil || len(matches) != 1 || matches[0] != dir {
+		t.Fatalf("pidUsesMounts = %v, %v; want the mount holding the mapping", matches, err)
+	}
+}
+
+func TestPidUsesMountsSeesExecutable(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exeDir := filepath.Dir(exe)
+	matches, err := pidUsesMounts(context.Background(), os.Getpid(), []string{exeDir})
+	if err != nil || len(matches) != 1 || matches[0] != exeDir {
+		t.Fatalf("pidUsesMounts = %v, %v; want the mount holding the executable", matches, err)
+	}
+}
+
+func TestMappedMountMatchesParsesPathnames(t *testing.T) {
+	listing := "" +
+		"55d0c0a00000-55d0c0a21000 rw-p 00000000 00:00 0                          [heap]\n" +
+		"7f1c2a000000-7f1c2a021000 rw-p 00000000 00:00 0 \n" +
+		"7f1c2b000000-7f1c2b100000 r-xp 00000000 08:01 1234                       /mnt/backup/lib/libfoo.so\n" +
+		"7f1c2c000000-7f1c2c001000 r--s 00000000 08:01 99                         /srv/My Data/cache.db (deleted)\n" +
+		"7f1c2d000000-7f1c2d001000 r--p 00000000 08:01 7                          /mnt/backupx/other\n" +
+		"7ffd1a000000-7ffd1a021000 rw-p 00000000 00:00 0                          [stack]"
+	matches := map[string]struct{}{}
+	mappedMountMatches(listing, []string{"/mnt/backup", "/srv/My Data", "/opt"}, matches)
+	got := slices.Sorted(maps.Keys(matches))
+	if want := []string{"/mnt/backup", "/srv/My Data"}; !slices.Equal(got, want) {
+		t.Fatalf("matches = %q, want %q", got, want)
 	}
 }

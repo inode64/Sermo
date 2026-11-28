@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -539,9 +540,87 @@ func TestObserveAnyStateSingleExe(t *testing.T) {
 		t.Errorf("ObserveAnyState = %q, want absent (wrong user)", got)
 	}
 
+	// The unreadable exe could be the selector's, so the user's live process
+	// proves neither presence nor absence.
 	unresolved := d(map[int]Identity{100: {PID: 100, UID: 110, ExeOK: false, State: "S"}})
-	if got := unresolved.ObserveAnyState(t.Context(), []string{testExe}, "mysql", nil).State; got != StateAbsent {
-		t.Errorf("ObserveAnyState = %q, want absent (unresolvable exe)", got)
+	if got := unresolved.ObserveAnyState(t.Context(), []string{testExe}, "mysql", nil).State; got != StateUnknown {
+		t.Errorf("ObserveAnyState = %q, want unknown (unresolvable exe)", got)
+	}
+}
+
+// A backup tool whose binary a package upgrade replaced mid-dump is still
+// running: reading it as absent let the catalog backup guard allow a restart.
+// The observation is presence only and must not lend the process to a signal.
+func TestObserveAnyStateCountsAReplacedBinaryAsPresent(t *testing.T) {
+	const dump = "/usr/bin/mariadb-dump"
+	replaced := Identity{PID: 200, PPID: 1, UID: 110, ExePrev: dump, ExeFile: ExecutableFile{Device: 1, Inode: 7}, State: "S", Cmdline: []string{dump, "--all-databases"}}
+	users := fakeUsers(map[string]uint32{"mysql": 110, "backup": 34})
+	for _, tc := range []struct {
+		name string
+		ids  map[int]Identity
+		user string
+		cmd  *regexp.Regexp
+		want StateObservation
+	}{
+		{
+			name: "replaced binary of the user", ids: map[int]Identity{200: replaced}, user: "mysql",
+			want: StateObservation{State: StateRunning, PID: 200, PPID: 1, Program: dump, Replaced: dump},
+		},
+		{
+			name: "replaced binary matching cmd", ids: map[int]Identity{200: replaced}, user: "mysql", cmd: regexp.MustCompile(`mariadb-dump`),
+			want: StateObservation{State: StateRunning, PID: 200, PPID: 1, Program: "mariadb-dump", Replaced: dump},
+		},
+		{
+			name: "installed binary wins", user: "mysql",
+			ids:  map[int]Identity{200: replaced, 300: {PID: 300, PPID: 1, UID: 110, Exe: dump, ExeOK: true, State: "S"}},
+			want: StateObservation{State: StateRunning, PID: 300, PPID: 1, Program: dump},
+		},
+		{name: "replaced binary of another user", ids: map[int]Identity{200: replaced}, user: "backup", want: StateObservation{State: StateAbsent}},
+		{name: "replaced binary outside cmd", ids: map[int]Identity{200: replaced}, user: "mysql", cmd: regexp.MustCompile(`--single-transaction`), want: StateObservation{State: StateAbsent}},
+		{name: "another replaced binary", ids: map[int]Identity{200: {PID: 200, UID: 110, ExePrev: "/usr/bin/other", State: "S"}}, user: "mysql", want: StateObservation{State: StateAbsent}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Discoverer{Reader: fakeReader{ids: tc.ids}, ResolveUser: users}
+			if got := d.ObserveAnyState(t.Context(), []string{dump}, tc.user, tc.cmd); got != tc.want {
+				t.Fatalf("observation = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+	d := Discoverer{Reader: fakeReader{ids: map[int]Identity{200: replaced}}, ResolveUser: users}
+	if _, ok := d.StrictMatchPID(200, []Selector{{Name: "dump", Type: SelectorCommandMatch, Exe: dump, User: "mysql"}}); ok {
+		t.Fatal("a replaced binary observed as present must still not match a signal selector")
+	}
+}
+
+// An exe that could not be read hides which binary the process runs. With no
+// live match it leaves the reading unknown, so a guard denies, unless the
+// process is outside the selector (another user, cmd that cannot match) or a
+// kernel thread, which never runs a selector's executable.
+func TestObserveAnyStateUnreadableExeIsUnknown(t *testing.T) {
+	unreadable := Identity{PID: 200, PPID: 1, UID: 110, State: "S", Cmdline: []string{"mariadb-dump"}}
+	for _, tc := range []struct {
+		name string
+		ids  map[int]Identity
+		cmd  *regexp.Regexp
+		want string
+	}{
+		{name: "same user", ids: map[int]Identity{200: unreadable}, want: StateUnknown},
+		{name: "another user", ids: map[int]Identity{200: {PID: 200, PPID: 1, UID: 999, State: "S"}}, want: StateAbsent},
+		{name: "cmd cannot match", ids: map[int]Identity{200: unreadable}, cmd: regexp.MustCompile(`pg_dump`), want: StateAbsent},
+		{name: "kernel thread", ids: map[int]Identity{200: {PID: 200, PPID: 2, UID: 110, State: "S"}}, want: StateAbsent},
+		{name: "zombie", ids: map[int]Identity{200: {PID: 200, PPID: 1, UID: 110, State: ProcStateZombie}}, want: StateAbsent},
+		{
+			name: "live match wins",
+			ids:  map[int]Identity{200: unreadable, 300: {PID: 300, UID: 110, Exe: testExe, ExeOK: true, State: "S", Cmdline: []string{"mariadb-dump"}}},
+			want: StateRunning,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Discoverer{Reader: fakeReader{ids: tc.ids}, ResolveUser: fakeUsers(map[string]uint32{"mysql": 110})}
+			if got := d.ObserveAnyState(t.Context(), []string{testExe}, "mysql", tc.cmd).State; got != tc.want {
+				t.Fatalf("ObserveAnyState = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -1082,7 +1161,7 @@ func TestObserveAnyStateLiveMatchWinsOverZombies(t *testing.T) {
 	}{
 		{name: "matching live process", live: Identity{PID: 101, UID: 110, Exe: testExe, ExeOK: true, State: "S"}, want: StateRunning},
 		{name: "wrong live owner", live: Identity{PID: 101, UID: 999, Exe: testExe, ExeOK: true, State: "S"}, want: StateZombie},
-		{name: "unresolved live executable", live: Identity{PID: 101, UID: 110, Exe: testExe, State: "S"}, want: StateZombie},
+		{name: "unresolved live executable", live: Identity{PID: 101, UID: 110, Exe: testExe, State: "S"}, want: StateUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := Discoverer{Reader: fakeReader{ids: map[int]Identity{

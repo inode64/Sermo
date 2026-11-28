@@ -30,10 +30,12 @@ func TestOSHostInterfaceExists(t *testing.T) {
 
 func TestOSHostIsMountPoint(t *testing.T) {
 	h := OSHost{}
-	if !h.IsMountPoint("/") {
-		t.Fatal("/ must be a mount point")
+	for _, path := range []string{"/", "/proc/"} {
+		if ok, err := h.IsMountPoint(path); err != nil || !ok {
+			t.Fatalf("IsMountPoint(%q) = %t, %v; want a mount point", path, ok, err)
+		}
 	}
-	if h.IsMountPoint(t.TempDir()) {
-		t.Fatal("a fresh temp dir must not be a mount point")
+	if ok, err := h.IsMountPoint(t.TempDir()); err != nil || ok {
+		t.Fatalf("IsMountPoint(temp dir) = %t, %v; want not a mount point", ok, err)
 	}
 }

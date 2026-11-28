@@ -3,9 +3,11 @@ package checks
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
+	"sermo/internal/execx"
 	"sermo/internal/execx/execxtest"
 	"sermo/internal/severity"
 )
@@ -41,6 +43,11 @@ func TestLVMDeviceState(t *testing.T) {
 		{name: "pvmove", in: lvmRow{LVAttr: "pwi-a-----", CopyPercent: "24"}, wantState: DeviceStateMoving, wantPct: 24, wantActive: true},
 		{name: "snapshot merge", in: lvmRow{LVAttr: "Swi-a-----"}, wantState: DeviceStateMerging},
 		{name: "raid reshape", in: lvmRow{LVAttr: "rwi-a---s-"}, wantState: DeviceStateRebuilding},
+		// M and R mean "created without initial sync" (man lvs), a permanent
+		// property of the LV, not a running rebuild.
+		{name: "raid created without initial sync", in: lvmRow{LVAttr: "Rwi-a-r---", RaidSyncAction: "idle", SyncPercent: "100.00"}},
+		{name: "mirror created without initial sync", in: lvmRow{LVAttr: "Mwi-a-m---", CopyPercent: "100.00"}},
+		{name: "nosync raid resyncing", in: lvmRow{LVAttr: "Rwi-a-r---", RaidSyncAction: "resync", SyncPercent: "40"}, wantState: DeviceStateRecovering, wantPct: 40, wantActive: true},
 	})
 }
 
@@ -221,5 +228,55 @@ func TestLVMThinPredicateEvaluatesEveryPool(t *testing.T) {
 	}
 	if got := result.Data[DataKeyLVMThinDataPct]; got != 92.5 {
 		t.Fatalf("thin data pct = %v, want the pool's 92.5", got)
+	}
+}
+
+// lvs prints an empty JSON report and exits non-zero when it cannot read a
+// volume group: that is not evidence the target is gone.
+func TestLVMCommandFailureIsUnavailableNotAbsent(t *testing.T) {
+	empty := `{"report":[{"lv":[]}]}`
+	cases := []struct {
+		name, stderr, want string
+	}{
+		{name: "stderr reason", stderr: "  WARNING: lock timeout\n  Cannot process volume group vg0\n", want: "lvm: WARNING: lock timeout"},
+		{name: "no stderr", want: "lvm: lvs exited 5"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := execxtest.Queued(execx.Result{Stdout: empty, Stderr: tc.stderr, ExitCode: 5})
+			check := &lvmCheck{name: "lvm", timeout: time.Second, runner: runner, volumeGroup: "vg0"}
+			result := check.Run(t.Context())
+			if result.OK || !result.Unavailable || result.Message != tc.want {
+				t.Fatalf("result = %+v, want unavailable %q", result, tc.want)
+			}
+		})
+	}
+	// Another VG failing must not blind a watch whose own rows were read.
+	other := `{"report":[{"lv":[{"vg_name":"vg0","lv_name":"root","lv_attr":"-wi-a-----","lv_health_status":"","vg_free":"100","vg_size":"1000"}]}]}`
+	runner := execxtest.Queued(execx.Result{Stdout: other, Stderr: "  Cannot process volume group vg1\n", ExitCode: 5})
+	check := &lvmCheck{name: "lvm", timeout: time.Second, runner: runner, volumeGroup: "vg0"}
+	if result := check.Run(t.Context()); !result.OK {
+		t.Fatalf("rows of the watched VG must still be judged: %+v", result)
+	}
+}
+
+// lvs formats percentages with the host locale; the check pins the C locale and
+// never reads "85,50" as 85.
+func TestLVMPinsTheCLocaleAndRejectsPartialNumbers(t *testing.T) {
+	data := `{"report":[{"lv":[{"vg_name":"vg0","lv_name":"pool","lv_attr":"twi-aotz--","lv_health_status":"","vg_free":"100","vg_size":"1000","data_percent":"85.50"}]}]}`
+	runner := execxtest.Outputs(data)
+	check := &lvmCheck{name: "lvm", timeout: time.Second, runner: runner, volumeGroup: "vg0", logicalVolume: "pool"}
+	result := check.Run(t.Context())
+	if got := result.Data[DataKeyLVMThinDataPct]; got != 85.5 {
+		t.Fatalf("thin data pct = %v, want 85.5", got)
+	}
+	calls := runner.Calls()
+	if len(calls) != 1 || !slices.Contains(calls[0].Env, "LC_ALL=C") {
+		t.Fatalf("lvs calls = %+v, want LC_ALL=C in the environment", calls)
+	}
+	for _, raw := range []string{"85,50", "85.5x", "1e", " "} {
+		if value, ok := parseLVMNumber(raw); ok {
+			t.Errorf("parseLVMNumber(%q) = %v, want no reading", raw, value)
+		}
 	}
 }

@@ -2666,3 +2666,131 @@ func TestPanicRemediationAlertsHonorEmission(t *testing.T) {
 		})
 	}
 }
+
+// undecidedHTTPCycles are the readings that leave a remediation rule on http
+// unable to observe its condition.
+func undecidedHTTPCycles() map[string]map[string]checks.Result {
+	return map[string]map[string]checks.Result{
+		"busy":    {"http": {Check: "http", Busy: true, Message: "server busy: Too many connections"}},
+		"skipped": {"http": {Check: "http", OK: true, Skipped: true, Message: "requires not met"}},
+	}
+}
+
+// Only an observed healthy cycle is a healthy one: a cycle whose remediation
+// condition is unknown neither decays the backoff nor recovers the episode, so
+// a crash-looping server that also refuses the monitor while it starts is not
+// restarted again before its backoff runs out.
+func TestUndecidedCycleKeepsTheRemediationBackoff(t *testing.T) {
+	for name, undecided := range undecidedHTTPCycles() {
+		t.Run(name, func(t *testing.T) {
+			h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{Status: operation.ResultOK}}
+			w := h.worker(remediationTree("restart-on-down", "http", "restart"),
+				rules.Policy{Cooldown: time.Minute, Backoff: &rules.Backoff{Initial: 30 * time.Minute, Factor: 2}}, nil)
+			at := t0
+			w.Now = func() time.Time { return at }
+			w.RunCycle(t.Context())
+
+			at = at.Add(2 * time.Minute)
+			h.cache = undecided
+			w.RunCycle(t.Context())
+			if w.State.CurrentBackoff == 0 || h.ruleRecoveries("restart-on-down") != 0 {
+				t.Fatalf("after an undecided cycle backoff = %s, events = %+v; want the backoff and the episode kept", w.State.CurrentBackoff, h.events)
+			}
+
+			at = at.Add(time.Minute)
+			h.cache = failedCache("http")
+			w.RunCycle(t.Context())
+			if !eq(h.ops, []string{"restart"}) {
+				t.Fatalf("ops = %v, want the second restart held back by the backoff", h.ops)
+			}
+
+			at = at.Add(time.Minute)
+			h.cache = map[string]checks.Result{"http": {Check: "http", OK: true}}
+			w.RunCycle(t.Context())
+			if w.State.CurrentBackoff != 0 || h.ruleRecoveries("restart-on-down") != 1 {
+				t.Fatalf("after an observed healthy cycle backoff = %s, events = %+v; want 0 and one rule recovery", w.State.CurrentBackoff, h.events)
+			}
+		})
+	}
+}
+
+// An undecided cycle does not release an engine refusal either: the refused
+// remediation still waits its cooldown.
+func TestUndecidedCycleKeepsAPendingRefusal(t *testing.T) {
+	for name, undecided := range undecidedHTTPCycles() {
+		t.Run(name, func(t *testing.T) {
+			h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{Status: operation.ResultPreflightFailed, Message: "preflight failed"}}
+			w := h.worker(remediationTree("restart-on-down", "http", "restart"), rules.Policy{Cooldown: time.Minute}, nil)
+			at := t0
+			w.Now = func() time.Time { return at }
+			w.RunCycle(t.Context())
+
+			at = at.Add(20 * time.Second)
+			h.cache = undecided
+			w.RunCycle(t.Context())
+
+			at = at.Add(20 * time.Second)
+			h.cache = failedCache("http")
+			w.RunCycle(t.Context())
+			if !eq(h.ops, []string{"restart"}) {
+				t.Fatalf("ops = %v, want the refused restart to wait its cooldown", h.ops)
+			}
+			if _, pending := w.refusedRemediations["restart-on-down"]; !pending {
+				t.Fatal("the refusal must survive an undecided cycle")
+			}
+		})
+	}
+}
+
+// A rule whose condition cannot be evaluated has not been observed false either.
+func TestUnevaluableRemediationKeepsTheBackoff(t *testing.T) {
+	h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{Status: operation.ResultOK}}
+	w := h.worker(remediationTree("restart-on-down", "http", "restart"),
+		rules.Policy{Cooldown: time.Minute, Backoff: &rules.Backoff{Initial: 30 * time.Minute, Factor: 2}}, nil)
+	at := t0
+	w.Now = func() time.Time { return at }
+	w.RunCycle(t.Context())
+
+	at = at.Add(2 * time.Minute)
+	h.cache = map[string]checks.Result{}
+	w.RunCycle(t.Context())
+	if w.State.CurrentBackoff == 0 || h.ruleRecoveries("restart-on-down") != 0 {
+		t.Fatalf("backoff = %s, events = %+v; want the backoff and the episode kept", w.State.CurrentBackoff, h.events)
+	}
+}
+
+func (h *workerHarness) ruleRecoveries(rule string) int {
+	var count int
+	for _, e := range h.events {
+		if e.Kind == eventKindRecovered && e.Rule == rule {
+			count++
+		}
+	}
+	return count
+}
+
+// A socket-activated unit waiting for its socket reads idle for the declared
+// service check, and an inline service leaf must read it the same way: a rule
+// that starts an inactive service would otherwise start a unit that its
+// activation unit starts on demand.
+func TestInlineServiceLeavesReadTheIdleStatus(t *testing.T) {
+	for name, cond := range map[string]map[string]any{
+		"service leaf": {"service": map[string]any{"state": "inactive"}},
+		"failed leaf":  {"failed": map[string]any{"service": map[string]any{"expect": "active"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &workerHarness{cache: map[string]checks.Result{}, opResult: operation.Result{Status: operation.ResultOK}}
+			w := h.worker(map[string]any{"rules": map[string]any{
+				"start-if-down": map[string]any{"type": "remediation", "if": cond, "then": map[string]any{"action": "start"}},
+			}}, rules.Policy{Cooldown: time.Minute}, nil)
+			w.CheckDeps.Status = func(context.Context) (servicemgr.Status, error) { return servicemgr.StatusInactive, nil }
+			w.CycleStatus = func(context.Context) (servicemgr.Status, error) { return servicemgr.StatusIdle, nil }
+
+			w.RunCycle(t.Context())
+
+			if len(h.ops) != 0 || len(h.events) != 0 {
+				t.Fatalf("ops = %v, events = %+v; want an idle unit left to its activation unit", h.ops, h.events)
+			}
+		})
+	}
+}

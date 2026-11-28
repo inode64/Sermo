@@ -269,6 +269,20 @@ func dnsID() uint16 {
 	return binary.BigEndian.Uint16(id[:])
 }
 
+// ValidateDNSQuery checks that name packs into a DNS question (labels of 1 to
+// 63 bytes, at most 255 bytes in all), so a malformed query is a configuration
+// error instead of a failure on every probe. Empty is valid and selects the
+// default query.
+func ValidateDNSQuery(name string) error {
+	if name == "" {
+		return nil
+	}
+	if _, err := buildDNSQuery(0, name, dnsmessage.TypeA); err != nil {
+		return fmt.Errorf("query %q is not a valid DNS name: %w", name, err)
+	}
+	return nil
+}
+
 // buildDNSQuery builds a standard recursive query message (header + one question)
 // for name and qtype, packed with dnsmessage. The AD bit is set so a validating
 // resolver reports whether it authenticated the answer (RFC 6840 §5.7); a

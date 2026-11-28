@@ -241,6 +241,33 @@ func TestBuildStaleLibraries(t *testing.T) {
 	}
 }
 
+// Both scans walk every process's maps or descriptors, so the engine default
+// that bounds one probe is too short; an explicit timeout stays the operator's
+// and a longer engine default is kept.
+func TestProcessScanChecksRaiseTheEngineDefaultTimeout(t *testing.T) {
+	for _, typ := range []string{CheckTypeStaleLibraries, CheckTypeTerminalOutput} {
+		for _, tc := range []struct {
+			name     string
+			inherit  time.Duration
+			declared any
+			want     time.Duration
+		}{
+			{"default raised", 10 * time.Second, nil, 30 * time.Second},
+			{"longer engine default kept", time.Minute, nil, time.Minute},
+			{"declared timeout kept", 10 * time.Second, "5s", 5 * time.Second},
+		} {
+			entry := map[string]any{CheckKeyType: typ}
+			if tc.declared != nil {
+				entry[CheckKeyTimeout] = tc.declared
+			}
+			_, b, failure := buildCheckBase("scan", entry, Deps{DefaultTimeout: tc.inherit})
+			if failure != nil || b.timeout != tc.want {
+				t.Errorf("%s %s: timeout = %v (failure %+v), want %v", typ, tc.name, b.timeout, failure, tc.want)
+			}
+		}
+	}
+}
+
 func TestStaleLibrariesExecutionFailureStaysAdvisory(t *testing.T) {
 	c := &staleLibrariesCheck{clock: time.Now, stableFor: time.Minute, sample: func(context.Context) (process.LibraryReport, error) { panic("fixture") }}
 	if r := Execute(t.Context(), c); !r.Unavailable || !r.ActionBlocked {

@@ -92,13 +92,21 @@ func (mqttProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	return Result{Extra: extra}, nil
 }
 
+// ValidateMQTTCredentials rejects a password without a user. MQTT 3.1.1
+// forbids the password flag without the user name flag; a broker closes such a
+// CONNECT, which would surface as a confusing EOF on every probe.
+func ValidateMQTTCredentials(user, password string) error {
+	if password != "" && user == "" {
+		return errors.New("mqtt password requires a user (MQTT 3.1.1)")
+	}
+	return nil
+}
+
 // buildMQTTConnect builds an MQTT 3.1.1 CONNECT packet with a clean session and
 // optional username/password.
 func buildMQTTConnect(clientID, user, pass string) ([]byte, error) {
-	// MQTT 3.1.1 forbids the password flag without the user name flag; a
-	// broker closes such a CONNECT, which would surface as a confusing EOF.
-	if pass != "" && user == "" {
-		return nil, errors.New("mqtt: password requires a user (MQTT 3.1.1)")
+	if err := ValidateMQTTCredentials(user, pass); err != nil {
+		return nil, err
 	}
 	var vh bytes.Buffer
 	if err := writeMQTTString(&vh, mqttProtocolName); err != nil {
