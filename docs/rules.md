@@ -4647,6 +4647,10 @@ starts it from scratch, so it alerts on its next failure instead of inheriting
 an old open episode or a `for:` window started weeks ago. A service that is
 still enabled keeps its state even when its unit cannot be resolved this time.
 
+A restored window start, clear start or action time later than the clock
+(the clock went back between two runs) is discarded. The window or cooldown
+starts again from the next cycle instead of waiting out the clock skew.
+
 A pause is different: a target that is unmonitored, or stopped by hand, is not
 observed, so a pending `for` window starts over when monitoring resumes instead
 of counting the pause as time the condition held. An open episode stays open,

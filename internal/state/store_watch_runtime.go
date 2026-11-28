@@ -126,6 +126,7 @@ func (s *Store) WatchRuntimeState(watch, slot string) (WatchRuntimeRecord, bool,
 	if err != nil {
 		return WatchRuntimeRecord{}, false, fmt.Errorf("load watch runtime state for %s/%s: %w", watch, slot, err)
 	}
+	now := s.now()
 	return WatchRuntimeRecord{
 		Firing:             firing != 0,
 		Unavailable:        unavailable != 0,
@@ -141,12 +142,12 @@ func (s *Store) WatchRuntimeState(watch, slot string) (WatchRuntimeRecord, bool,
 			TimedHistory:     timed,
 			ClearSince:       unixNanoTime(clearSince),
 			ClearConsecutive: clearConsecutive,
-		},
+		}.withoutFuture(now),
 		Policy: RemediationRecord{
 			LastActionAt:   unixNanoTime(lastActionAt),
 			RecentActions:  recent,
 			CurrentBackoff: time.Duration(currentBackoffNano),
-		},
+		}.withoutFuture(now),
 		Offenders: offenders,
 	}, true, nil
 }

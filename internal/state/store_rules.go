@@ -73,7 +73,34 @@ func (s *Store) RemediationState(service string) (RemediationRecord, bool, error
 		LastActionAt:   unixNanoTime(lastActionAt),
 		RecentActions:  recent,
 		CurrentBackoff: time.Duration(currentBackoffNS),
-	}, true, nil
+	}.withoutFuture(s.now()), true, nil
+}
+
+// withoutFuture drops the marks later than now. A restore runs after the wall
+// clock may have gone back between two runs, and a cooldown or a window counted
+// from a future mark would hold for as long as the clock skew. A future window
+// sample is already dropped where the window reads it.
+func (rec RemediationRecord) withoutFuture(now time.Time) RemediationRecord {
+	rec.LastActionAt = notAfter(rec.LastActionAt, now)
+	rec.RecentActions = slices.DeleteFunc(rec.RecentActions, func(at time.Time) bool { return at.After(now) })
+	return rec
+}
+
+func (rec WindowRecord) withoutFuture(now time.Time) WindowRecord {
+	rec.TrueSince = notAfter(rec.TrueSince, now)
+	rec.ClearSince = notAfter(rec.ClearSince, now)
+	for i := range rec.Rungs {
+		rec.Rungs[i].TrueSince = notAfter(rec.Rungs[i].TrueSince, now)
+	}
+	return rec
+}
+
+// notAfter returns at, or the zero time when at is later than now.
+func notAfter(at, now time.Time) time.Time {
+	if at.After(now) {
+		return time.Time{}
+	}
+	return at
 }
 
 // SetRemediationState upserts a service's automatic-remediation state. An empty
@@ -119,6 +146,7 @@ func (s *Store) RuleWindowStates(service string) (map[string]RuleWindowRecord, e
 	}
 	defer func() { _ = rows.Close() }()
 
+	now := s.now()
 	out := map[string]RuleWindowRecord{}
 	for rows.Next() {
 		var (
@@ -151,13 +179,15 @@ func (s *Store) RuleWindowStates(service string) (map[string]RuleWindowRecord, e
 			return nil, err
 		}
 		out[name] = RuleWindowRecord{
-			Rungs:            rungs,
-			Consecutive:      consecutive,
-			History:          history,
-			TrueSince:        unixNanoTime(trueSince),
-			TimedHistory:     timed,
-			ClearSince:       unixNanoTime(clearSince),
-			ClearConsecutive: clearConsecutive,
+			WindowRecord: WindowRecord{
+				Rungs:            rungs,
+				Consecutive:      consecutive,
+				History:          history,
+				TrueSince:        unixNanoTime(trueSince),
+				TimedHistory:     timed,
+				ClearSince:       unixNanoTime(clearSince),
+				ClearConsecutive: clearConsecutive,
+			}.withoutFuture(now),
 			Severity:         level,
 			NotifiedSeverity: notified,
 			Firing:           firing != 0,
