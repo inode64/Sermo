@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"sermo/internal/process"
 	"sermo/internal/strutil"
@@ -26,7 +27,8 @@ type processCheck struct {
 	expect     string
 	observeAny ProcessesAnyFunc
 	// stale reports the service's processes whose binary was replaced on disk.
-	// It exists to explain an "absent" reading rather than to change it.
+	// It names every replaced executable a daemon health reading reports, and
+	// tells an upgrade from an uninstall.
 	stale StaleBinariesFunc
 	// replacedAny does the same for a process the service does not attribute,
 	// which a watch can name without owning.
@@ -48,47 +50,57 @@ func (c processCheck) Run(ctx context.Context) Result {
 	if state == process.StateUnknown {
 		// Neither presence nor absence is proven; a guard on this check must
 		// deny rather than read the gap as the process being gone.
-		return c.unavailableResult(fmt.Sprintf("state unknown (want %s): process table or cmd unreadable, or user %q unresolved", c.expect, c.user), start)
+		return c.unavailableResult(fmt.Sprintf("state unknown (want %s): process table, exe or cmd unreadable, or user %q unresolved", c.expect, c.user), start)
 	}
 	ok := state == c.expect
-	message := fmt.Sprintf("state %s (want %s)", state, c.expect)
+	label := state
+	if observed.Replaced != "" {
+		label += " on a replaced binary"
+	}
+	message := fmt.Sprintf("state %s (want %s)", label, c.expect)
 	if state == process.StateRunning {
 		// "state running" alone, on a guard that waits for absence, left the
 		// operator hunting for the process that held it.
 		message += ": " + describeLiveMatch(observed)
 	}
-	// A process whose executable was replaced on disk resolves no exe, so an
-	// exact-exe selector stops matching it and the service merely *looks* like
-	// it has no process. The stale list only names processes that are still
-	// running, so the daemon is in fact present — on the previous version. That
-	// is the condition the stale-binary check reports, and it gets the same
-	// treatment: a verdictless state reading that says why, keeps rules keyed on
-	// this check firing, and does not book an outage in health or SLA accounting
-	// for a service that is serving. A bare failure read as a dead daemon and
-	// sent the operator after a process that was there all along.
-	if !ok && state == process.StateAbsent && c.cmd == nil {
-		if replaced, removed := c.replacedBinaries(); replaced != "" {
-			if removed {
-				message += fmt.Sprintf("; %s is no longer installed, so no process matches this executable; %s",
-					replaced, StaleBinaryRemovedHint)
-			} else {
-				message += fmt.Sprintf("; %s was replaced on disk, so no process matches this executable; %s",
-					replaced, StaleBinaryRestartHint)
-			}
-			res := c.result(ok, message, start)
-			res.Reports = ReportsState
-			res.Data = map[string]any{DataKeyReplacedBinaries: replaced}
-			// Nothing installed to start: a rule keyed on this reading still
-			// alerts, but no restart may act on it.
-			res.ActionBlocked = removed
-			return res
-		}
+	if observed.Replaced != "" && c.expect == process.StateRunning && !c.condition && !VerdictlessMode(c.reports) {
+		return c.replacedDaemonResult(observed, message, start)
+	}
+	if observed.Replaced != "" {
+		// A state sensor or condition asks only whether the process is there
+		// (a backup guard), and it is.
+		message += "; " + observed.Replaced + " was replaced on disk"
 	}
 	res := c.result(ok, message, start)
 	if !ok && c.expect == process.StateRunning && !c.severity.Valid() {
 		// The daemon is proven gone (absent) or dead (zombie).
 		res.Severity = serviceDownSeverity
 	}
+	return res
+}
+
+// replacedDaemonResult reads a health check whose daemon is serving from a binary
+// replaced on disk as the stale-binary check does: a verdictless state that says
+// why, keeps rules keyed on this check firing (a restart picks up the installed
+// version), and books no outage in health or SLA accounting for a service that
+// is serving. A passing reading would hide the pending restart; a bare failure
+// sent the operator after a process that was there all along.
+func (c processCheck) replacedDaemonResult(observed process.StateObservation, message string, start time.Time) Result {
+	replaced, removed := c.replacedBinaries()
+	if replaced == "" {
+		replaced = observed.Replaced
+	}
+	if removed {
+		message += fmt.Sprintf("; %s is no longer installed; %s", replaced, StaleBinaryRemovedHint)
+	} else {
+		message += fmt.Sprintf("; %s was replaced on disk; %s", replaced, StaleBinaryRestartHint)
+	}
+	res := c.result(false, message, start)
+	res.Reports = ReportsState
+	res.Data = map[string]any{DataKeyReplacedBinaries: replaced}
+	// Nothing installed to start: a rule keyed on this reading still alerts,
+	// but no restart may act on it.
+	res.ActionBlocked = removed
 	return res
 }
 
