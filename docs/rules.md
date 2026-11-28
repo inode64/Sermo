@@ -2024,7 +2024,11 @@ Protocols, in the order of the table above:
   a lease. Set `lease_file` (the packaged catalog service defaults to
   `/var/lib/dhcp/dhclient.leases`; override it when your distribution stores ISC
   dhclient leases elsewhere) to also require an unexpired lease. If `interface`
-  is set, the lease must belong to that interface.
+  is set, the lease must belong to that interface. Expiries in UTC dates,
+  `expire epoch N;` (dhclient's `db-time-format local`) and `expire never;`
+  are read; an infinite lease reports `lease_expires_at: never` and no
+  `lease_seconds_remaining`. A lease block whose expiry cannot be read is
+  skipped, and its error is reported only when no unexpired lease remains.
 - `rspamd` — default port 11334 (the controller worker); `tls` supported (HTTPS).
   No auth. Sends `GET /ping` and expects `200` with a `pong` body — the
   unauthenticated liveness endpoint every rspamd worker exposes (point `port` at

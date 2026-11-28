@@ -95,3 +95,68 @@ func TestUDP4SocketTableRejectsMalformedAddressBeforeFiltering(t *testing.T) {
 		t.Fatalf("malformed address on another port: found=%v err=%v", found, err)
 	}
 }
+
+// dhclient writes expiries in UTC dates, as epoch seconds with db-time-format
+// local, or as never for an infinite lease.
+func TestParseDHClientLeaseTimeForms(t *testing.T) {
+	want := time.Date(2026, 6, 12, 10, 0, 0, 0, time.UTC)
+	for _, line := range []string{
+		"expire 5 2026/06/12 10:00:00;",
+		"expire epoch 1781258400; # Fri Jun 12 12:00:00 2026",
+	} {
+		got, never, err := parseDHClientLeaseTime(line)
+		if err != nil || never || !got.Equal(want) {
+			t.Errorf("%q = %v never=%v err=%v, want %v", line, got, never, err, want)
+		}
+	}
+	if _, never, err := parseDHClientLeaseTime("expire never;"); err != nil || !never {
+		t.Errorf("expire never: never=%v err=%v", never, err)
+	}
+	for _, line := range []string{"expire;", "expire epoch soon;", "expire 5 2026/13/12 10:00:00;", "expire sometime;"} {
+		if _, _, err := parseDHClientLeaseTime(line); err == nil {
+			t.Errorf("%q must be rejected", line)
+		}
+	}
+}
+
+func TestParseDHClientLeasesNeverAndUnreadableBlocks(t *testing.T) {
+	now := time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC)
+	const leases = `lease {
+  interface "eth0";
+  fixed-address 192.0.2.10;
+  expire 4 2026/06/12 10:00:00;
+}
+lease {
+  interface "eth0";
+  fixed-address 192.0.2.11;
+  expire never;
+}
+lease {
+  interface "eth0";
+  fixed-address 192.0.2.12;
+  expire garbled;
+}
+lease {
+  interface "eth1";
+  fixed-address 198.51.100.20;
+  expire epoch 1781258400; # Fri Jun 12 12:00:00 2026
+}
+`
+	lease, ok, err := parseDHClientLeases(strings.NewReader(leases), "eth0", now)
+	if err != nil || !ok || !lease.never || lease.fixedAddress != "192.0.2.11" {
+		t.Fatalf("eth0: lease=%+v ok=%v err=%v, want the infinite lease", lease, ok, err)
+	}
+	lease, ok, err = parseDHClientLeases(strings.NewReader(leases), "eth1", now)
+	if err != nil || !ok || lease.fixedAddress != "198.51.100.20" {
+		t.Fatalf("eth1: lease=%+v ok=%v err=%v", lease, ok, err)
+	}
+
+	// With no active lease, an unreadable block for the interface is the reason.
+	const onlyBad = "lease {\n  interface \"eth0\";\n  expire garbled;\n}\nlease {\n  interface \"eth1\";\n  expire 4 2026/06/10 10:00:00;\n}\n"
+	if _, ok, err := parseDHClientLeases(strings.NewReader(onlyBad), "eth0", now); ok || err == nil || !strings.Contains(err.Error(), "malformed lease expiry") {
+		t.Fatalf("unreadable only lease: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := parseDHClientLeases(strings.NewReader(onlyBad), "eth1", now); ok || err != nil {
+		t.Fatalf("another interface's unreadable block must not be the reason: ok=%v err=%v", ok, err)
+	}
+}
