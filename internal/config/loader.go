@@ -234,19 +234,26 @@ func loadGlobal(path string) (Global, []Issue, error) {
 // singleDocument rejects a second YAML document. A kind comes from the file's
 // location, so a file cannot carry several, and yaml.Unmarshal stops at the first
 // and would let the rest vanish without a word. It reads the tokens because the
-// parser itself loses what follows two adjacent markers.
+// parser itself loses what follows two adjacent markers. A `---` after an
+// opening `---` starts a second document even when the first holds nothing:
+// yaml.Unmarshal returns that empty first one.
 func singleDocument(data []byte) error {
 	if !hasDocumentMarker(data) {
 		return nil
 	}
-	content, ended, directiveLine := false, false, 0
+	content, opened, ended, marker, directiveLine := false, false, false, 0, 0
 	for _, tok := range lexer.Tokenize(string(data)) {
 		switch {
 		case tok.Type == token.DirectiveType:
 			directiveLine = tok.Position.Line
 		case tok.Type == token.CommentType || tok.Position.Line == directiveLine:
 		case tok.Type == token.DocumentHeaderType || tok.Type == token.DocumentEndType:
-			ended = content
+			if !ended && (content || opened) {
+				ended, marker = true, tok.Position.Line
+			}
+			opened = opened || tok.Type == token.DocumentHeaderType
+		case ended && !content:
+			return fmt.Errorf("line %d: the document marker on line %d starts a second YAML document and leaves the first one empty; each file holds one document", tok.Position.Line, marker)
 		case ended:
 			return fmt.Errorf("line %d: a second YAML document; each file holds one document", tok.Position.Line)
 		default:
