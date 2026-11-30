@@ -1231,6 +1231,10 @@ func TestNewResidualDiscoveryReadsLiveProcfs(t *testing.T) {
 
 func TestNewEnablesAutomaticResidualReapingFromStrictProcessSelector(t *testing.T) {
 	dir := t.TempDir()
+	exe := filepath.Join(dir, "snmpd")
+	if err := os.WriteFile(exe, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	locker := locks.NewOperationLocker(locks.RuntimeOpsDir(dir))
 	engine := New(Config{
 		Service: "snmpd",
@@ -1238,7 +1242,7 @@ func TestNewEnablesAutomaticResidualReapingFromStrictProcessSelector(t *testing.
 		Tree: map[string]any{
 			"stop_policy": map[string]any{"force_kill": process.StopPolicyForceKillAuto},
 			"processes": map[string]any{
-				"main": map[string]any{"exe": "/usr/sbin/snmpd", "user": "root"},
+				"main": map[string]any{"exe": exe, "user": "root"},
 			},
 		},
 		Manager: &fakeManager{status: servicemgr.StatusActive},
@@ -1251,16 +1255,20 @@ func TestNewEnablesAutomaticResidualReapingFromStrictProcessSelector(t *testing.
 	if !engine.KillPolicy.Automatic || !engine.KillPolicy.ForceKill {
 		t.Fatalf("kill policy = %+v, want automatic force kill", engine.KillPolicy)
 	}
-	if !engine.KillPolicy.KillOnlyIf.Killable(process.Process{PID: 7, UID: 0, Exe: "/usr/sbin/snmpd", ExeOK: true}, engine.Reaper.ResolveUser) {
+	if !engine.KillPolicy.KillOnlyIf.Killable(process.Process{PID: 7, UID: 0, Exe: exe, ExeOK: true}, engine.Reaper.ResolveUser) {
 		t.Fatal("automatic policy must authorize the exact configured snmpd identity")
 	}
 }
 
 func TestNewAutomaticResidualReapingClearsBeforeRestart(t *testing.T) {
 	dir := t.TempDir()
+	exe := filepath.Join(dir, "snmpd")
+	if err := os.WriteFile(exe, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	locker := locks.NewOperationLocker(locks.RuntimeOpsDir(dir))
 	reader := &steppedPIDReader{steps: []map[int]process.Identity{
-		{46: {PID: 46, PPID: 1, UID: 0, Exe: "/usr/sbin/snmpd", ExeOK: true, State: "S"}},
+		{46: {PID: 46, PPID: 1, UID: 0, Exe: exe, ExeOK: true, State: "S"}},
 		{},
 	}}
 	mgr := &fakeManager{status: servicemgr.StatusActive}
@@ -1271,7 +1279,7 @@ func TestNewAutomaticResidualReapingClearsBeforeRestart(t *testing.T) {
 		Tree: map[string]any{
 			"stop_policy": map[string]any{"force_kill": process.StopPolicyForceKillAuto},
 			"processes": map[string]any{
-				"main": map[string]any{"exe": "/usr/sbin/snmpd", "user": "root"},
+				"main": map[string]any{"exe": exe, "user": "root"},
 			},
 		},
 		Manager: mgr,
