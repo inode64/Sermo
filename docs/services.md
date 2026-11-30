@@ -2478,6 +2478,8 @@ stdout/stderr matchers and the printed output are ignored for health. The
 `version` command is only used as a fallback health probe when no `health`
 command exists; when `health` exists, `version` reports display data and a
 version failure does not override health.
+The catalog accepts both exit codes `0` and `1` for `slapd -VVV` and
+`irqbalance --version`, whose successful version commands differ across releases.
 Do not mark an app `version` probe optional unless the app also has a `health`
 probe; otherwise Sermo can only prove that the binary exists, not that it can run.
 For catalog apps that are separate binaries from the same package, `version_from`
