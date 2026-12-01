@@ -7,6 +7,10 @@ apps:
   - filebeat
 variables:
   config: /etc/filebeat/filebeat.yml
+# Every filebeat invocation that loads the config also starts its file logger,
+# which rotates the daemon's log on startup (logging.files.rotateonstartup):
+# a check every cycle shifted the running daemon's file out until it was
+# deleted. -e sends the check's own logging to stderr and leaves the files alone.
 preflight:
   config:
     type: command
@@ -14,6 +18,7 @@ preflight:
       - ${filebeat_binary}
       - test
       - config
+      - -e
       - -c
       - ${config}
     timeout: 30s
@@ -43,6 +48,7 @@ watches:
         - ${filebeat_binary}
         - test
         - output
+        - -e
         - -c
         - ${config}
       timeout: 30s
