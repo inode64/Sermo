@@ -82,6 +82,19 @@ func (a App) postDaemonAction(ctx context.Context, cfg *config.Config, what, pat
 	return result, resp.StatusCode, fmt.Errorf("%s failed (%d): %s%s", what, resp.StatusCode, message, daemonWebStatusHint(resp.StatusCode))
 }
 
+// A manual close refused by the daemon has the same exit code as an operation
+// blocked by a guard, lock or changed process identity.
+func daemonActionExit(result web.ActionResult, status int) int {
+	switch {
+	case result.OK:
+		return exitSuccess
+	case status == http.StatusConflict:
+		return exitBlocked
+	default:
+		return exitRuntimeError
+	}
+}
+
 // daemonWebClient builds the client of one request to the daemon. The caller's
 // deadline governs a request that waits for daemon work, however long; the web
 // client bound only covers a request without one. The request carries the

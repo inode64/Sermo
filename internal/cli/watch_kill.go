@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strconv"
 
@@ -66,16 +65,7 @@ func (a App) runWatchKill(ctx context.Context, opts options) int {
 		}
 		fmt.Fprintf(a.Stdout, "%s kill pid %d on %s: %s\n", label, pid, name, result.Message)
 	}
-	switch {
-	case result.OK:
-		return exitSuccess
-	case status == http.StatusConflict:
-		// The daemon refused: the process changed, is no longer listed or its
-		// identity no longer verifies. Same exit as other blocked operations.
-		return exitBlocked
-	default:
-		return exitRuntimeError
-	}
+	return daemonActionExit(result, status)
 }
 
 func findWatchProcess(watch web.Watch, pid int) (web.WatchProcess, bool) {

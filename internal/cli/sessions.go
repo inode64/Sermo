@@ -127,16 +127,7 @@ func (a App) runSessionsKill(ctx context.Context, opts options) int {
 		}
 		fmt.Fprintf(a.Stdout, "%s kill %s %d on %s:%s: %s\n", label, mode, id, service, watch, result.Message)
 	}
-	switch {
-	case result.OK:
-		return exitSuccess
-	case status == http.StatusConflict:
-		// The daemon refused: a guard, a lock, or the statement is gone. Same
-		// exit as other operations blocked by the safety engine.
-		return exitBlocked
-	default:
-		return exitRuntimeError
-	}
+	return daemonActionExit(result, status)
 }
 
 // fetchDaemonSessions reads the daemon's session inventory. Unlike the
