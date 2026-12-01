@@ -35,6 +35,12 @@ func ParseCutoff(label, value string, now time.Time) (time.Time, error) {
 		if t.After(now) {
 			return time.Time{}, fmt.Errorf("invalid %s: timestamp must not be in the future", label)
 		}
+		// Events store Unix nanoseconds. An out-of-range timestamp can wrap
+		// into the future and delete newer events; the zero time also means
+		// "delete everything" to PruneEvents rather than an explicit cutoff.
+		if !time.Unix(0, t.UnixNano()).Equal(t) {
+			return time.Time{}, fmt.Errorf("invalid %s: timestamp is outside the supported Unix-nanosecond range", label)
+		}
 		return t, nil
 	}
 	return time.Time{}, errors.New("invalid " + label +

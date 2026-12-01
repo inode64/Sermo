@@ -1730,7 +1730,9 @@ accepted operation cannot switch targets during a concurrent reload.
   stale/expired named runtime lock; active locks are refused.
 - `POST /api/events/clear?before=TIME` — clear the persisted event/activity log;
   `before` may be a positive duration or a non-future RFC3339 timestamp. Omit it
-  to clear all events. A failed database delete answers `500` with `ok: false`
+  to clear all events. Timestamps outside the Unix-nanosecond range (including
+  the zero date `0001-01-01T00:00:00Z`) are rejected before deleting anything.
+  A failed database delete answers `500` with `ok: false`
   and leaves the live feed unchanged.
 - `POST /api/state/compact?before=TIME` — consolidate and prune stored history to
   the configured retention, then vacuum the state database. `before` optionally
@@ -5590,3 +5592,5 @@ freed pages can return to the filesystem. `--before` additionally drops whatever
 history remains older than an explicit cutoff, at every resolution; it must be a
 positive duration or a non-future RFC3339 timestamp. A bucket that straddles the
 cutoff is kept, so the cutoff never deletes samples newer than itself.
+Explicit timestamps must fit the Unix-nanosecond range used by the event log;
+out-of-range dates are rejected before maintenance starts.
