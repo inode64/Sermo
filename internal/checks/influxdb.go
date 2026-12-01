@@ -91,14 +91,9 @@ func (c influxCheck) influxqlScalar(ctx context.Context, client *http.Client, ba
 		req.SetBasicAuth(c.cfg.User, c.cfg.Password)
 	}
 
-	resp, err := httpx.Do(client, req)
+	body, err := readInfluxResponse(client, req)
 	if err != nil {
-		return "", false, fmt.Errorf("influxdb request: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody))
-	if resp.StatusCode != http.StatusOK {
-		return "", false, fmt.Errorf("HTTP status %d: %s", resp.StatusCode, influxErrorBody(body))
+		return "", false, err
 	}
 
 	var out struct {
@@ -157,14 +152,9 @@ func (c influxCheck) fluxScalar(ctx context.Context, client *http.Client, base s
 	req.Header.Set(httpx.HeaderContentType, influxFluxContentType)
 	req.Header.Set(httpx.HeaderAccept, influxFluxAccept)
 
-	resp, err := httpx.Do(client, req)
+	body, err := readInfluxResponse(client, req)
 	if err != nil {
-		return "", false, fmt.Errorf("influxdb request: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody))
-	if resp.StatusCode != http.StatusOK {
-		return "", false, fmt.Errorf("HTTP status %d: %s", resp.StatusCode, influxErrorBody(body))
+		return "", false, err
 	}
 
 	// Annotated CSV: '#'-prefixed annotation lines, then a header row and data
@@ -199,6 +189,21 @@ func (c influxCheck) fluxScalar(ctx context.Context, client *http.Client, base s
 		return "", true, nil
 	}
 	return row[idx], false, nil
+}
+
+// Both query APIs share the response limit and HTTP error contract even though
+// successful bodies use different formats.
+func readInfluxResponse(client *http.Client, req *http.Request) ([]byte, error) {
+	resp, err := httpx.Do(client, req)
+	if err != nil {
+		return nil, fmt.Errorf("influxdb request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP status %d: %s", resp.StatusCode, influxErrorBody(body))
+	}
+	return body, nil
 }
 
 // influxErrorBody extracts InfluxDB's JSON error message from a non-200 body
