@@ -158,24 +158,22 @@ func parseTemplatePart(name, label, suffix, source string) (*template.Template, 
 func (t *Template) Render(msg Message) (Message, error) {
 	data := templateData{Subject: msg.Subject, Body: msg.Body, fields: msg.Fields}
 	out := msg
-	if t.subject != nil {
-		rendered, err := renderTemplate(t.subject, data)
-		if err != nil {
-			return Message{}, fmt.Errorf("render subject: %w", err)
-		}
-		out.Subject = rendered
+	var err error
+	out.Subject, err = renderTemplate(t.subject, data, msg.Subject)
+	if err != nil {
+		return Message{}, fmt.Errorf("render subject: %w", err)
 	}
-	if t.body != nil {
-		rendered, err := renderTemplate(t.body, data)
-		if err != nil {
-			return Message{}, fmt.Errorf("render body: %w", err)
-		}
-		out.Body = rendered
+	out.Body, err = renderTemplate(t.body, data, msg.Body)
+	if err != nil {
+		return Message{}, fmt.Errorf("render body: %w", err)
 	}
 	return out, nil
 }
 
-func renderTemplate(t *template.Template, data templateData) (string, error) {
+func renderTemplate(t *template.Template, data templateData, original string) (string, error) {
+	if t == nil {
+		return original, nil
+	}
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
 		return "", fmt.Errorf("execute template: %w", err)
