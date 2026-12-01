@@ -3054,6 +3054,8 @@ checks:
 - Result data carries `language`, `query`, `op`, `threshold`, the `database`/`org`
   in use, the raw `result` and, when numeric, a `value` for hooks/rules. A query
   error (e.g. unknown database, bad token) makes the check unavailable.
+  An incomplete response, a body-read timeout or a response larger than 1 MiB
+  also makes it unavailable, even if the received prefix contains a scalar.
 
 ### Size growth (`size`)
 

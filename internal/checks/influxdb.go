@@ -199,7 +199,15 @@ func readInfluxResponse(client *http.Client, req *http.Request) ([]byte, error) 
 		return nil, fmt.Errorf("influxdb request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
+	if err != nil {
+		return nil, fmt.Errorf("read influxdb response: %w", err)
+	}
+	// A truncated body can still contain a valid JSON document or CSV row.
+	// Never turn that partial response into a successful scalar comparison.
+	if len(body) > maxHTTPBody {
+		return nil, fmt.Errorf("influxdb response exceeds %d bytes", maxHTTPBody)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP status %d: %s", resp.StatusCode, influxErrorBody(body))
 	}
