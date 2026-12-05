@@ -116,11 +116,15 @@ FUZZ_TIME ?= 15s
 # gocognit, gocyclo, dupl and perfsprint are blocking linters. Keep a focused
 # cyclomatic-complexity report available for direct inspection.
 QUALITY_REPORT_LINTERS = gocyclo
-SCRIPT_SH = .githooks/commit-msg
+SCRIPT_SH = .githooks/commit-msg .githooks/pre-push
 # OpenRC's interpreter is unknown to shellcheck; the script body is POSIX sh.
 OPENRC_SCRIPT = packaging/openrc/sermod
 SCRIPT_PY = scripts/*.py
 PRIVATE_SCRIPT_PATHS = scripts/remote-deploy scripts/open_sermo_dashboards.py scripts/test_open_sermo_dashboards.py
+# The fleet-name scan has to know the fleet, so it lives in the operator's private
+# repository next to this checkout, which also installs it as a pre-push hook.
+# Without it, as in CI, the scan is skipped.
+PRIVACY_CHECK ?= ../herramientas-proyectos/comprobar-privacidad.py
 
 yaml-fmt:
 	@$(LINT_PATH) YAMLFMT="$(YAMLFMT)" python3 scripts/yaml_format_check.py --write
@@ -203,7 +207,8 @@ privacy-check:
 		echo "$$tracked"; \
 		exit 1; \
 	fi
-	@python3 scripts/privacy_check.py
+	@if [ -f "$(PRIVACY_CHECK)" ]; then python3 "$(PRIVACY_CHECK)" .; \
+	else echo "privacy-check: no $(PRIVACY_CHECK); fleet-name scan skipped"; fi
 
 # Documentation that describes the code must keep describing the code: cited
 # source paths, identifiers named by skills, the linter roll-call, operator

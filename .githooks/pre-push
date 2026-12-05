@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+# core.hooksPath points git here, so it skips the clone's own .git/hooks: run the
+# operator's local pre-push hook, when there is one, with the same arguments and
+# the same list of refs on its input.
+hook="$(git rev-parse --path-format=absolute --git-common-dir)/hooks/pre-push"
+if [ -x "$hook" ]; then
+	exec "$hook" "$@"
+fi
