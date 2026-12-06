@@ -127,7 +127,7 @@ func TestPersistenceEventsRetainsOnlyConfiguredWriters(t *testing.T) {
 	for i := range 10 {
 		p.Emit(Event{Watch: fmt.Sprint(i), Kind: eventKindError, persistenceSource: "result"})
 	}
-	p.retain(eventNotifyScope{watches: map[string]bool{"0": true}})
+	p.retain(eventNotifyScope{watches: map[string]func() bool{"0": nil}})
 	if len(p.failed) != 1 || len(events) != 1 {
 		t.Fatal("retention lost active failure")
 	}

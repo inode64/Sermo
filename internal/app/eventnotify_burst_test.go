@@ -144,7 +144,7 @@ func TestEventNotifierRetainDiscardsDeferredRemovedWatch(t *testing.T) {
 	for i := range eventNotifyBurstLimit + 1 {
 		router.deliver(t.Context(), eventNotification{Watch: fmt.Sprint(i), Kind: eventKindFiring})
 	}
-	router.Retain(eventNotifyScope{watches: map[string]bool{"0": true}})
+	router.Retain(eventNotifyScope{watches: map[string]func() bool{"0": nil}})
 	*now = now.Add(time.Minute)
 	router.remind(t.Context())
 	if len(target.messages) != eventNotifyBurstLimit || len(router.bursts["ops"].pending) != 0 {

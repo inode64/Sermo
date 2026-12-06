@@ -264,7 +264,7 @@ func (n *EventNotifier) retainStored(scope eventNotifyScope) []string {
 // eventNotifyScope is what the running generation can still emit events for.
 type eventNotifyScope struct {
 	services map[string]eventNotifyServiceScope
-	watches  map[string]bool
+	watches  map[string]func() bool
 	// metricChecks lists, per multi-metric watch, the incident checks its
 	// metrics can close.
 	metricChecks map[string]map[string]bool
@@ -294,7 +294,7 @@ type eventNotifyServiceScope struct {
 func eventNotifyScopeOf(workers []*Worker, watches []*Watch) eventNotifyScope {
 	scope := eventNotifyScope{
 		services:       make(map[string]eventNotifyServiceScope, len(workers)),
-		watches:        make(map[string]bool, len(watches)),
+		watches:        make(map[string]func() bool, len(watches)),
 		metricChecks:   map[string]map[string]bool{},
 		apps:           map[string]bool{},
 		watchIncidents: map[string]watchIncident{},
@@ -316,7 +316,7 @@ func eventNotifyScopeOf(workers []*Worker, watches []*Watch) eventNotifyScope {
 			// Watch.emit records an app watch's events on the app dimension.
 			scope.apps[w.App] = true
 		default:
-			scope.watches[w.Name] = true
+			scope.watches[w.Name] = w.IsPaused
 			scope.addMetricChecks(w)
 		}
 		// A file watch feeds its scan through the shared lifecycle; the other
@@ -375,7 +375,8 @@ func (s eventNotifyScope) live(key string) bool {
 		// A removed metric, or a key from before each metric had its own
 		// incident, names nothing that could send the recovery.
 		metrics := s.metricChecks[name]
-		return s.watches[name] && (metrics == nil || metrics[check])
+		_, exists := s.watches[name]
+		return exists && (metrics == nil || metrics[check])
 	case eventNotifyDimensionApp:
 		return s.apps[name]
 	default:

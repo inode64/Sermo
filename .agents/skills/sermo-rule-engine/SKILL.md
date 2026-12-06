@@ -41,6 +41,9 @@ policy state in `internal/rules/state.go`.
   engine; a rule may keep firing while the policy suppresses execution.
 - Manual actions bypass the whole policy (cooldown, `max_actions`, backoff)
   but never guards, locks or preflight.
+- A service monitoring pause suspends its embedded watches and their queued
+  alarms and reminders. Each watch retains its independent pause; resuming
+  the service never overwrites it. Recovery keeps the original delivery receipt.
 - One automatic exemption: the start owed after an automatic start or restart
   ended in `orphan_processes` (`runOwedStart`) skips the cooldown and backoff
   (`Policy.AllowWithinCooldown`) but not `max_actions`, guards, locks or

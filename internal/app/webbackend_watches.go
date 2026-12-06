@@ -38,7 +38,7 @@ func (b *WebBackend) Watches(_ context.Context) []web.Watch {
 			continue
 		}
 		view := b.watchView(w, system, lastActivities[name], monitors)
-		keys := notifyMuteKeys(w.name)
+		keys := watchMonitorKeys(w.name)
 		view.NotifyMutedUntil, view.NotifyMuteSource, view.NotifyMuteFromService = notifyMuteView(mutes, now, keys[0], keys[1:]...)
 		if next, ok := nextChecks[scheduleKey{name: w.name, checkType: w.checkType}]; ok && view.Enabled && view.Monitored {
 			view.NextCheckAt = next.UTC().Format(time.RFC3339)
@@ -112,7 +112,7 @@ func (b *WebBackend) applyWatchRuntimeView(view *web.Watch, w *webWatch, activit
 	}
 	var changedAt time.Time
 	if !w.disabled {
-		if monitoredState, ok := b.monitorViewFrom(observation.monitors, WatchMonitorKey(w.name)); ok {
+		if monitoredState, ok := b.monitorViewFrom(observation.monitors, watchMonitorKeys(w.name)...); ok {
 			changedAt = monitoredState.changedAt
 			view.Monitored, view.MonitorSource, view.MonitorChangedAt = monitoredState.active, monitoredState.source, monitoredState.changedAtText()
 		}

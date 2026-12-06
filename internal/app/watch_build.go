@@ -532,7 +532,7 @@ func newWatchRuntime(name, checkType string, deps Deps, interval time.Duration) 
 		CheckType:   checkType,
 		Interval:    interval,
 		InPanic:     deps.Panic.Active,
-		notifyMuted: notifyMuteGate(deps.NotifyMutes, deps.Now, notifyMuteKeys(name)...),
+		notifyMuted: notifyMuteGate(deps.NotifyMutes, deps.Now, watchMonitorKeys(name)...),
 		Settling:    deps.Settling,
 		Now:         deps.Now,
 		Sleep:       deps.Sleep,
@@ -562,7 +562,7 @@ func newCheckWatch(spec checkWatchSpec, deps Deps) *Watch {
 	watch.DryRun = spec.dryRun
 	watch.Severity = spec.severity
 	watch.Runner = OSHookRunner{Runner: deps.ExecxRunner}
-	watch.IsPaused = monitorPaused(deps.Monitor, WatchMonitorKey(spec.name))
+	watch.IsPaused = monitorPaused(deps.Monitor, watchMonitorKeys(spec.name)...)
 	watch.FireOnFail = checks.FiresOnFailure(spec.checkType)
 	watch.Publish = publishWatchSnapshots(deps.WatchSnapshots, deps.watchConfigID)
 	watch.ForceSLA = spec.forceSLA
@@ -685,7 +685,7 @@ func buildProcWatch(name string, entry, checkEntry map[string]any, deps Deps, in
 // runtime fields used by file and process watches.
 func newStatefulWatch(name, checkType string, entry map[string]any, deps Deps, interval time.Duration, cycle func(context.Context)) *Watch {
 	watch := newWatchRuntime(name, checkType, deps, interval)
-	watch.IsPaused = monitorPaused(deps.Monitor, WatchMonitorKey(name))
+	watch.IsPaused = monitorPaused(deps.Monitor, watchMonitorKeys(name)...)
 	watch.DryRun = config.DryRun(entry)
 	watch.Severity = watchSeverityFor(checkType, entry, checkMap(entry))
 	watch.Cycle = cycle
@@ -1290,7 +1290,7 @@ func monitorWatch(name, checkType string, check checks.Check, notifierNames []st
 	watch.Emission = deps.GlobalEmission
 	watch.DryRun = dryRun
 	watch.Runner = OSHookRunner{Runner: deps.ExecxRunner}
-	watch.IsPaused = monitorPaused(deps.Monitor, WatchMonitorKey(name))
+	watch.IsPaused = monitorPaused(deps.Monitor, watchMonitorKeys(name)...)
 	watch.FireOnFail = true // command/config are health-style: alert (notify) on failure/change
 	watch.Publish = publishWatchSnapshots(deps.WatchSnapshots, deps.watchConfigID)
 	return watch

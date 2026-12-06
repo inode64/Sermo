@@ -82,6 +82,50 @@ func TestServiceWatchesBuildDBusPropertyProbe(t *testing.T) {
 	}
 }
 
+func TestServiceWatchesFollowServicePause(t *testing.T) {
+	for _, check := range []map[string]any{
+		{"type": "process_count", "count": map[string]any{"op": ">", "value": 0}},
+		{"type": "file", "paths": []any{"/tmp/progress"}, "older_than": "1m"},
+	} {
+		t.Run(check["type"].(string), func(t *testing.T) {
+			store := newFakeStore()
+			store.active["worker"] = false
+			tree := map[string]any{"watches": map[string]any{
+				"progress": map[string]any{"check": check},
+			}}
+			deps := monitorTestDeps()
+			deps.Monitor = store
+			watches, warnings := serviceWatches("worker", tree, checks.Deps{DefaultTimeout: time.Second}, nil, deps, time.Minute)
+			if len(warnings) != 0 || len(watches) != 1 {
+				t.Fatalf("build: warnings=%v watches=%d", warnings, len(watches))
+			}
+			w := watches[0]
+			probe := &countingCheck{}
+			w.Check = probe
+			if w.Cycle != nil {
+				w.Cycle = func(ctx context.Context) { probe.Run(ctx) }
+			}
+			w.RunCycle(t.Context())
+			if probe.calls != 0 {
+				t.Fatalf("paused service ran its watch %d times", probe.calls)
+			}
+			store.active["worker"] = true
+			w.RunCycle(t.Context())
+			if probe.calls != 1 {
+				t.Fatalf("resumed service ran its watch %d times", probe.calls)
+			}
+			store.active[WatchMonitorKey(w.Name)] = false
+			store.active["worker"] = false
+			w.RunCycle(t.Context())
+			store.active["worker"] = true
+			w.RunCycle(t.Context())
+			if probe.calls != 1 {
+				t.Fatalf("service resume overrode the watch's own pause: %d calls", probe.calls)
+			}
+		})
+	}
+}
+
 // TestServiceWatchesProcessScoped proves a service watch runs with the service's
 // scoped check deps: the process_count check invokes the injected ProcessCount
 // closure with the watch's user, so it counts the service's processes only.
@@ -379,6 +423,18 @@ func TestWebBackendListsAndControlsServiceWatches(t *testing.T) {
 	}
 	if !hasPathReading {
 		t.Errorf("service watch readings = %+v, want published count readings", found.Readings)
+	}
+	if err := b.SetMonitored(t.Context(), "svc", false); err != nil {
+		t.Fatal(err)
+	}
+	if watch := b.Watches(t.Context())[0]; watch.Monitored || watch.State != TargetStateDisabled || watch.NextCheckAt != "" {
+		t.Fatalf("watch of paused service = %+v", watch)
+	}
+	if err := b.SetMonitored(t.Context(), "svc", true); err != nil {
+		t.Fatal(err)
+	}
+	if watch := b.Watches(t.Context())[0]; !watch.Monitored {
+		t.Fatalf("watch did not follow service resume: %+v", watch)
 	}
 
 	// It is controllable: unmonitor it via the same web path host watches use.

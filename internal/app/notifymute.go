@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"sermo/internal/notify"
@@ -34,17 +33,6 @@ func ValidateNotificationMute(d time.Duration) error {
 			units.HumanizeDuration(MinNotificationMute), units.HumanizeDuration(MaxNotificationMute), d)
 	}
 	return nil
-}
-
-// notifyMuteKeys are the mute keys a watch's notifications follow: its own and,
-// for a service watch ("<service>:<watch>"), its service's, so muting a service
-// silences everything it reports.
-func notifyMuteKeys(watch string) []string {
-	keys := []string{WatchMonitorKey(watch)}
-	if service, _, ok := strings.Cut(watch, serviceWatchNameSeparator); ok && service != "" {
-		keys = append(keys, service)
-	}
-	return keys
 }
 
 // NotifierMuteKey is the mute key of one notifier: an operator's pause of that
@@ -153,7 +141,7 @@ func (n *EventNotifier) muted(e Event) bool {
 	case e.Service != "":
 		keys = []string{e.Service}
 	case e.Watch != "":
-		keys = notifyMuteKeys(e.Watch)
+		keys = watchMonitorKeys(e.Watch)
 	default:
 		return false
 	}

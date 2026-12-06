@@ -50,11 +50,11 @@ func TestNotifyMuteGateHoldsUntilItsEndAndFailsOpen(t *testing.T) {
 		"watch:web:feed": {Until: now.Add(2 * time.Hour)},
 	}}
 
-	gate := notifyMuteGate(store, clock, notifyMuteKeys("web:feed")...)
+	gate := notifyMuteGate(store, clock, watchMonitorKeys("web:feed")...)
 	if muted, until := gate.target(); !muted || !until.Equal(now.Add(2*time.Hour)) {
 		t.Fatalf("gate = %v until %v, want the latest end among the watch and its service", muted, until)
 	}
-	if muted, _ := notifyMuteGate(store, clock, notifyMuteKeys("web:other")...).target(); !muted {
+	if muted, _ := notifyMuteGate(store, clock, watchMonitorKeys("web:other")...).target(); !muted {
 		t.Fatal("a service watch must follow its service's mute")
 	}
 	now = now.Add(time.Hour)
@@ -143,7 +143,7 @@ func TestWatchNotifyMuteWithholdsFiringAndItsRecovery(t *testing.T) {
 		Check:       stubCheck{name: "storage", ok: true, data: map[string]any{"path": "/", "used_pct": 92.0}},
 		Notifiers:   []notify.Notifier{n},
 		Emit:        func(e Event) { events = append(events, e) },
-		notifyMuted: notifyMuteGate(mutes, nil, notifyMuteKeys("storage-root")...),
+		notifyMuted: notifyMuteGate(mutes, nil, watchMonitorKeys("storage-root")...),
 	}
 	w.RunCycle(context.Background())
 	if len(n.msgs) != 0 {
@@ -282,7 +282,7 @@ func TestNotifyMuteViewMarksAMuteInheritedFromTheService(t *testing.T) {
 		"web":            {Until: now.Add(time.Hour), Source: state.SourceCLI},
 		"watch:db:queue": {Until: now.Add(-time.Minute), Source: state.SourceWeb},
 	}
-	keys := notifyMuteKeys("web:queue")
+	keys := watchMonitorKeys("web:queue")
 	until, source, fromService := notifyMuteView(records, now, keys[0], keys[1:]...)
 	if until != "2026-07-10T13:00:00Z" || source != state.SourceCLI || !fromService {
 		t.Fatalf("inherited view = %q %q %v", until, source, fromService)
@@ -291,7 +291,7 @@ func TestNotifyMuteViewMarksAMuteInheritedFromTheService(t *testing.T) {
 	if _, _, fromService := notifyMuteView(records, now, keys[0], keys[1:]...); fromService {
 		t.Fatal("a watch muted on its own can lift its own mute")
 	}
-	keys = notifyMuteKeys("db:queue")
+	keys = watchMonitorKeys("db:queue")
 	if until, _, _ := notifyMuteView(records, now, keys[0], keys[1:]...); until != "" {
 		t.Fatalf("an expired mute must not show: %q", until)
 	}
@@ -313,7 +313,7 @@ func TestNotifierMuteWithholdsOnlyThatNotifier(t *testing.T) {
 		Notifiers:   []notify.Notifier{email, chat},
 		Emit:        func(e Event) { events = append(events, e) },
 		Now:         func() time.Time { return now },
-		notifyMuted: notifyMuteGate(mutes, func() time.Time { return now }, notifyMuteKeys("storage-root")...),
+		notifyMuted: notifyMuteGate(mutes, func() time.Time { return now }, watchMonitorKeys("storage-root")...),
 	}
 	w.RunCycle(context.Background())
 	if len(email.msgs) != 0 || len(chat.msgs) != 1 {

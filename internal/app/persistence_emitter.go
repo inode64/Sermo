@@ -125,7 +125,8 @@ func (p *PersistenceEvents) retain(scope eventNotifyScope) {
 	}
 	for key := range p.failed {
 		_, service := scope.services[key.service]
-		if !service && !scope.watches[key.watch] && !scope.apps[key.app] {
+		_, watch := scope.watches[key.watch]
+		if !service && !watch && !scope.apps[key.app] {
 			delete(p.failed, key)
 		}
 	}

@@ -46,12 +46,29 @@ func (b *WebBackend) monitorRecords() map[string]state.MonitorRecord {
 	return nil
 }
 
-func (b *WebBackend) monitorViewFrom(records map[string]state.MonitorRecord, key string) (monitorStateView, bool) {
-	if records == nil {
-		return b.monitorView(key)
+func (b *WebBackend) monitorViewFrom(records map[string]state.MonitorRecord, keys ...string) (monitorStateView, bool) {
+	var view monitorStateView
+	var found bool
+	for _, key := range keys {
+		var current monitorStateView
+		var ok bool
+		if records == nil {
+			current, ok = b.monitorView(key)
+		} else {
+			record, exists := records[key]
+			current, ok = monitorStateView{active: record.Active, source: record.Source, changedAt: record.UpdatedAt}, exists
+		}
+		if !ok {
+			continue
+		}
+		if !current.active {
+			return current, true
+		}
+		if !found || current.changedAt.After(view.changedAt) {
+			view, found = current, true
+		}
 	}
-	record, ok := records[key]
-	return monitorStateView{active: record.Active, source: record.Source, changedAt: record.UpdatedAt}, ok
+	return view, found
 }
 
 // MonitoringStatus returns how many services are monitored versus paused.

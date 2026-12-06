@@ -127,7 +127,7 @@ func TestEventNotifierOutageRetainAndCapacity(t *testing.T) {
 	store := &failingEventNotifyStore{Store: openRuleStateStore(t), writeErr: errors.New("full")}
 	router, target, now := outageRouter(t, store, time.Hour)
 	router.deliver(t.Context(), eventNotification{Watch: "removed", Kind: eventKindFiring})
-	router.Retain(eventNotifyScope{watches: map[string]bool{"kept": true}})
+	router.Retain(eventNotifyScope{watches: map[string]func() bool{"kept": nil}})
 	store.writeErr = nil
 	*now = now.Add(time.Hour)
 	router.remind(t.Context())

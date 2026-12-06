@@ -532,3 +532,31 @@ func TestServicePauseWithholdsIncidentReminders(t *testing.T) {
 		t.Fatal("recovery should close the original receipt")
 	}
 }
+
+func TestWatchPauseWithholdsIncidentReminders(t *testing.T) {
+	store := &failingEventNotifyStore{Store: openRuleStateStore(t)}
+	router, target, at := outageRouter(t, store, time.Minute)
+	monitor := newFakeStore()
+	w := &Watch{Name: "worker:progress", IsPaused: monitorPaused(monitor, watchMonitorKeys("worker:progress")...)}
+	router.Retain(eventNotifyScopeOf(nil, []*Watch{w}))
+	event := eventNotification{Watch: w.Name, Kind: eventKindFiring}
+	router.deliver(t.Context(), event)
+	monitor.active["worker"] = false
+	*at = at.Add(time.Hour)
+	router.remind(t.Context())
+	if len(target.messages) != 1 {
+		t.Fatal("a watch of a paused service sent a reminder")
+	}
+	monitor.active["worker"] = true
+	monitor.active[WatchMonitorKey(w.Name)] = false
+	router.remind(t.Context())
+	if len(target.messages) != 1 {
+		t.Fatal("a paused watch sent a reminder")
+	}
+	monitor.active[WatchMonitorKey(w.Name)] = true
+	event.Kind = eventKindRecovered
+	router.deliver(t.Context(), event)
+	if len(target.messages) != 2 {
+		t.Fatal("recovery should close the original receipt")
+	}
+}

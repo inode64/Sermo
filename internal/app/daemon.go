@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -1313,16 +1314,17 @@ func applyMonitorModeFor(store MonitorStore, label, key, mode string) string {
 // state every cycle so an operator's monitor/unmonitor takes effect without a
 // daemon restart. It fails open: on a missing row or a store error the service
 // is monitored, never silently dropped.
-func monitorPaused(store MonitorStore, name string) func() bool {
+func monitorPaused(store MonitorStore, keys ...string) func() bool {
 	if store == nil {
 		return func() bool { return false }
 	}
 	return func() bool {
-		active, found, err := store.Active(name)
-		if err != nil || !found {
-			return false
+		for _, key := range keys {
+			if active, found, err := store.Active(key); err == nil && found && !active {
+				return true
+			}
 		}
-		return !active
+		return false
 	}
 }
 
@@ -1331,6 +1333,16 @@ func monitorPaused(store MonitorStore, name string) func() bool {
 // key. The CLI and web use it to pause/resume a watch independently of any service.
 func WatchMonitorKey(name string) string {
 	return "watch:" + name
+}
+
+// watchMonitorKeys includes the parent service so its pause or notification
+// mute covers embedded watches without overwriting their independent state.
+func watchMonitorKeys(watch string) []string {
+	keys := []string{WatchMonitorKey(watch)}
+	if service, _, ok := strings.Cut(watch, serviceWatchNameSeparator); ok && service != "" {
+		keys = append(keys, service)
+	}
+	return keys
 }
 
 // metricSampler returns a per-cycle metric reader for a service, or nil when the

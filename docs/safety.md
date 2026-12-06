@@ -467,6 +467,11 @@ monitoring. See [CLI status](cli.md#service-target-resolution). Pausing only
 affects Sermo's monitoring; it does not stop the service itself, and manual
 `sermoctl` actions still work.
 
+The service's pause also suspends its embedded watches, including log and
+progress checks and version/configuration notifications. Their own monitor
+settings remain independent: resuming the service does not resume a watch
+that the operator paused separately. The watch list shows the inherited pause.
+
 A successful manual `stop` or `pause` from `sermoctl` or the web UI also pauses
 monitoring when the service was monitored. The state row records that the pause
 came from that manual action, so a later successful manual `start`, `restart`,
