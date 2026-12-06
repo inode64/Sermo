@@ -19,7 +19,9 @@
    work, release both on every path and keep contention nonblocking. A cascade
    releases those leases between members, so it cannot deadlock itself.
 5. Restart is stop/verify/reconcile/start/verify under the same lock and
-   deadline. A Docker target positively confirmed inactive only starts; an
+   deadline. Native start/restart/repair first proves the primary unit exists;
+   missing units or failed presence queries block before any mutation. An
+   explicit stop remains available. A Docker target positively confirmed inactive only starts; an
    inspect 404 may create a stopped target from a registered Compose source,
    then start its verified new ID. Original restart guards still apply, and
    the audit retains both requested and effective actions and any created ID.

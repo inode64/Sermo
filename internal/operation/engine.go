@@ -871,6 +871,9 @@ func (e Engine) checkNamedLocks(result *Result) bool {
 }
 
 func (e Engine) runPreflight(ctx context.Context, p plan, result *Result) bool {
+	if !e.checkPrimaryUnit(ctx, p, result) {
+		return false
+	}
 	if !p.preflight || e.Preflight == nil {
 		return true
 	}

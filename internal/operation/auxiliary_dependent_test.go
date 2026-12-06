@@ -16,7 +16,10 @@ type optionalManager struct {
 	cancel      context.CancelFunc
 }
 
-func (m *optionalManager) UnitExists(context.Context, string) (bool, error) {
+func (m *optionalManager) UnitExists(_ context.Context, unit string) (bool, error) {
+	if unit == "mysqld" {
+		return true, nil
+	}
 	if m.cancel != nil {
 		m.cancel()
 		return false, context.Canceled

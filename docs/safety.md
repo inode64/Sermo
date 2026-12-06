@@ -133,6 +133,10 @@ protection below. See [CLI conditional operations](cli.md#exit-codes).
 3. Run required preflight (start/restart/reload/resume/repair).
 4. Block if any guard blocks the action.
 5. Before start/restart, compare init state with fresh process evidence:
+   - Start/restart/repair first confirms the primary systemd unit or OpenRC
+     script still exists. Absence or a failed presence query blocks before
+     stopping processes, removing stale pidfiles or reconciling init state.
+     An explicit stop remains available after the unit has been removed.
    - An active service's restart also observes external deleted-executable
      candidates before stop. A known unkillable candidate blocks the restart
      while the current daemon is still running. Current unit members retain

@@ -11,7 +11,7 @@ import (
 	"sermo/internal/hostfs"
 )
 
-// UnitPresence distinguishes a missing optional companion from a failed query.
+// UnitPresence distinguishes a missing init unit from a failed query.
 type UnitPresence interface {
 	UnitExists(ctx context.Context, unit string) (bool, error)
 }

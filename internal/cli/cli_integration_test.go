@@ -31,6 +31,7 @@ case "$1" in
   stop) echo inactive > "$SERMO_FAKE_LOG.state" ;;
   show)
     if [ "$3" = "ActiveState" ]; then state; fi
+    if [ "$3" = "LoadState" ]; then echo loaded; fi
     ;;
   is-active) state ;;
 esac
