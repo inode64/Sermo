@@ -358,7 +358,8 @@ func TestWatchScheduleReportsTheNextCheckAndRefreshKeepsIt(t *testing.T) {
 	key := scheduleKey{name: "disk", checkType: "disk"}
 	var next time.Time
 	deadline := time.After(2 * time.Second)
-	for next.IsZero() {
+	// Until the first cycle ends, the cycler still reports that cycle's start.
+	for time.Until(next) <= 0 {
 		next = schedule.nextChecks()[key]
 		select {
 		case <-deadline:

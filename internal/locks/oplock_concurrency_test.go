@@ -95,7 +95,9 @@ func TestAcquireDoesNotWaitForReclamation(t *testing.T) {
 		if !isHeld(err) {
 			t.Fatalf("Acquire = %v, want held lock", err)
 		}
-	case <-time.After(time.Second):
+	// A blocking flock would wait until the deferred unlock, so the bound only
+	// has to outlast five fsynced attempts on a loaded runner.
+	case <-time.After(10 * time.Second):
 		t.Fatal("acquisition waited for the directory lock")
 	}
 	lf, err := readLockFile(path)

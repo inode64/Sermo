@@ -775,9 +775,11 @@ func (r *hangingUmountRunner) Mounts() ([]checks.Mount, error) {
 func TestWebBackendUmountEscalatesAfterCommandTimeout(t *testing.T) {
 	runner := &hangingUmountRunner{mounted: true}
 	b, warns := NewWebBackend(t.Context(), mountTestConfig(t), Deps{
-		ExecxRunner:      runner,
-		MountSampler:     runner.Mounts,
-		OperationTimeout: 20 * time.Millisecond,
+		ExecxRunner:  runner,
+		MountSampler: runner.Mounts,
+		// The hung umount spends one command slot of the five-slot budget; the
+		// other four must absorb a stalled CI runner before `umount -f` runs.
+		OperationTimeout: 250 * time.Millisecond,
 	})
 	if len(warns) != 0 {
 		t.Fatalf("unexpected warnings: %v", warns)

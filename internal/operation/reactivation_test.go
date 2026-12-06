@@ -69,7 +69,11 @@ func TestRestartWaitsForSystemdReplacementWithoutSignallingIt(t *testing.T) {
 			e.Sleep = func(time.Duration) {
 				waits.Add(1)
 				if tc.timeout {
-					<-ctx.Done()
+					// Hold the wait until the subtest ends: a sleep that returns
+					// once ctx expires can beat the cancellation ctx propagates to
+					// the operation's own deadline, and the wait then succeeds.
+					<-t.Context().Done()
+					return
 				}
 				if tc.cancel {
 					cancel()

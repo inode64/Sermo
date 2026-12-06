@@ -73,7 +73,10 @@ func TestLateSystemdReactivation(t *testing.T) {
 					cancel()
 				}
 				if tc.timeout {
-					<-ctx.Done()
+					// Hold the wait until the subtest ends: a sleep that returns
+					// once ctx expires can beat the cancellation ctx propagates to
+					// the operation's own deadline, and the wait then succeeds.
+					<-t.Context().Done()
 				}
 			}
 			old := process.Identity{PID: 100, PPID: 1, UID: 1001, Exe: "/opt/mysqld", ExeOK: true, StartTicks: 10, StartTicksOK: true}
