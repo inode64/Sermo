@@ -1164,6 +1164,9 @@ func TestCockpitCatalogMonitorsSocketActivationUnit(t *testing.T) {
 	if trust || !slices.Equal(candidates, []string{"cockpit.socket"}) {
 		t.Fatalf("Cockpit systemd candidates = %v, trust = %v, want [cockpit.socket] and false", candidates, trust)
 	}
+	if !AllowDependencies(resolved.Tree) {
+		t.Fatal("Cockpit must start the worker's wsinstance sockets and dynamic-user dependency")
+	}
 	// The static worker need not remain active: it stops before the
 	// socket, or systemd refuses to listen again while it runs, and starts after
 	// it, as socket activation would.

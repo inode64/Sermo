@@ -1335,6 +1335,9 @@ and the cockpit catalog to stop its socket-activated `cockpit.service` before
 Cockpit also checks the worker's last systemd result: two consecutive failed
 results request a guarded restart even if the socket still listens. An idle
 worker with a successful result remains healthy and this check does not wake it.
+Its operations allow dependency propagation so starting the worker also brings
+up its required wsinstance sockets and their dynamic user. An isolated start
+can otherwise fail because `/run/cockpit/wsinstance` does not exist.
 
 The `acpid` profile includes `acpid.socket` as an optional companion: it stops
 before the daemon and starts before it, while hosts without that unit and OpenRC
@@ -1638,7 +1641,7 @@ name: some-service
 allow_dependencies: true
 ```
 
-Only the packaged `nfs`, `pmlogger` and `pmie` services ship with it, because
+Only the packaged `nfs`, `pmlogger`, `pmie` and `cockpit` services ship with it, because
 the init graph is part of their lifecycle. For ordinary companion units,
 `also_service:` is the explicit form and remains preferable to relying on the
 init system's graph.

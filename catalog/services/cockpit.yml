@@ -7,6 +7,9 @@ description: Socket-activated web-based Linux server administration console.
 service:
   systemd:
     - cockpit.socket
+# The worker requires wsinstance sockets and their dynamic-user unit. Isolated
+# starts skip them and leave cockpit-tls without its runtime socket directory.
+allow_dependencies: true
 # Stopping the socket leaves a running worker behind, and systemd then refuses
 # to listen again ("Socket service cockpit.service already active, refusing"),
 # so the worker stops before the socket and starts after it.
