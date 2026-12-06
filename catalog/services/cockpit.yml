@@ -36,6 +36,19 @@ watches:
       host: ${host}
       port: ${port}
       timeout: 2s
+  worker:
+    check:
+      # The listening socket can stay active after cockpit-tls exits with an
+      # error. Result also accepts an idle worker without activating it.
+      type: service
+      backend: systemd
+      service: cockpit.service
+      expect_result: success
+      verify: true
+    for:
+      cycles: 2
+    then:
+      action: restart
   alert-if-memory-high:
     check:
       type: metric

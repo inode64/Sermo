@@ -1332,6 +1332,9 @@ to `false`; a string entry has those defaults. The networkd catalog uses this
 form to restore its `BindsTo` persistent-storage companion on systems providing it,
 and the cockpit catalog to stop its socket-activated `cockpit.service` before
 `cockpit.socket`: a worker left running makes systemd refuse to listen again.
+Cockpit also checks the worker's last systemd result: two consecutive failed
+results request a guarded restart even if the socket still listens. An idle
+worker with a successful result remains healthy and this check does not wake it.
 
 The `acpid` profile includes `acpid.socket` as an optional companion: it stops
 before the daemon and starts before it, while hosts without that unit and OpenRC

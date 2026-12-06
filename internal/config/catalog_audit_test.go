@@ -1164,7 +1164,7 @@ func TestCockpitCatalogMonitorsSocketActivationUnit(t *testing.T) {
 	if trust || !slices.Equal(candidates, []string{"cockpit.socket"}) {
 		t.Fatalf("Cockpit systemd candidates = %v, trust = %v, want [cockpit.socket] and false", candidates, trust)
 	}
-	// The static worker is operated, never monitored: it stops before the
+	// The static worker need not remain active: it stops before the
 	// socket, or systemd refuses to listen again while it runs, and starts after
 	// it, as socket activation would.
 	if units := AdditionalUnits(resolved.Tree, "systemd"); !slices.Equal(units, []AuxiliaryUnit{{Unit: "cockpit.service", StartAfterPrimary: true}}) {
@@ -1179,6 +1179,10 @@ func TestCockpitCatalogMonitorsSocketActivationUnit(t *testing.T) {
 	check := nested(t, resolved.Tree, "checks", "service")
 	if cfgval.String(check["type"]) != "service" || cfgval.String(check["expect"]) != "active" {
 		t.Fatalf("Cockpit service check = %v, want active socket service check", check)
+	}
+	worker := nested(t, resolved.Tree, "checks", "worker")
+	if cfgval.String(worker["service"]) != "cockpit.service" || cfgval.String(worker["expect_result"]) != "success" || worker["expect"] != nil {
+		t.Fatalf("Cockpit must detect a failed worker without requiring it to stay active: %v", worker)
 	}
 }
 
