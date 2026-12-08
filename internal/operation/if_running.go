@@ -38,6 +38,9 @@ func (e Engine) checkRunning(ctx context.Context, action string, result *Result)
 			return true
 		}
 	default:
+		if e.unitGone(ctx, status) {
+			return skipNotRunning(result)
+		}
 		result.Status, result.Message = ResultFailed, fmt.Sprintf("cannot determine running state: %s", status.Status)
 		return false
 	}

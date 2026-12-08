@@ -92,3 +92,14 @@ func TestExplicitStopOfARemovedUnitSucceeds(t *testing.T) {
 		t.Fatalf("result=%+v calls=%v, want a completed stop", result, h.mgr.calls)
 	}
 }
+
+func TestIfRunningSkipsAPositivelyAbsentUnit(t *testing.T) {
+	h := defaultHarness()
+	h.mgr.stopped = true
+	e := h.engine()
+	e.IfRunning = true
+	e.Manager = &goneUnitManager{fakeManager: h.mgr}
+	if result := e.Do(t.Context(), actionStop); result.Status != ResultSkipped {
+		t.Fatalf("result=%+v, want skipped", result)
+	}
+}
