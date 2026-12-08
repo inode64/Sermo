@@ -563,6 +563,11 @@ func validateDocument(cfg *Config, doc *Document) ([]Issue, bool) {
 	if !validDocumentName(doc.Name) {
 		issues = append(issues, Issue{Scope: scope, Msg: fmt.Sprintf("document name %q must be a simple name without path separators", doc.Name)})
 	}
+	// "<service>:<watch>" names a service's embedded watch, so a name holding
+	// the separator would be paused and muted with an unrelated service.
+	if strings.Contains(doc.Name, ":") {
+		issues = append(issues, Issue{Scope: scope, Msg: fmt.Sprintf("document name %q must not contain ':'", doc.Name)})
+	}
 	return issues, true
 }
 

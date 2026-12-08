@@ -3296,7 +3296,8 @@ watch (a `check:`, an optional `for`/`within` window, and a `then` block with a
 fire-and-forget `hook`, `recover_hook`, `notify`, `expand`, `remount`,
 `makestep` or a `db_queries` watch's `kill_query`, or a service `action`) —
 declared **inside the service document**. Events are labelled
-`<service>:<watch>`. Fire-and-forget entries reuse the host-watch runtime
+`<service>:<watch>`, so a service name, a host watch name and a check name
+must not contain `:`. Fire-and-forget entries reuse the host-watch runtime
 (firing/recovered windows, hooks, notifiers, dry-run); entries with
 `then.action` are desugared to `checks:` + `rules:`.
 

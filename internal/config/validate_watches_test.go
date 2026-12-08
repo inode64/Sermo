@@ -1866,3 +1866,36 @@ func TestValidateNetWatchRequiresOneInterface(t *testing.T) {
 	}
 	t.Fatalf("issues = %v, want the single-interface error", issues)
 }
+
+// "<service>:<watch>" names a service's embedded watch, so a host watch or a
+// service whose own name holds the separator is rejected.
+func TestValidateRejectsTheEmbeddedWatchSeparatorInNames(t *testing.T) {
+	assertWatchIssues(t, map[string]any{
+		"watches": map[string]any{
+			"db:disk": map[string]any{
+				"check": map[string]any{"type": "sqlite", "path": "/var/lib/app/app.db"},
+				"then":  map[string]any{"hook": map[string]any{"command": []any{"/usr/local/bin/sqlite.sh"}}},
+			},
+		},
+	}, "watch names must not contain ':'")
+
+	global := writeConfig(t, map[string]string{
+		"sermo.yml": `
+paths:
+  services: [ @ROOT@/services ]
+defaults:
+  policy: { cooldown: 5m }
+`,
+		"services/svc.yml": `
+name: "a:b"
+service: x
+`,
+	})
+	cfg, err := loadConfig(t, global)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !hasIssueContaining(Validate(cfg), `must not contain ':'`) {
+		t.Fatalf("service name a:b accepted: %v", Validate(cfg))
+	}
+}

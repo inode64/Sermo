@@ -5,6 +5,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"sermo/internal/cfgval"
 	"sermo/internal/checks"
@@ -21,6 +22,11 @@ func validateWatches(watches map[string]any, locksDir string, notifiers map[stri
 		if !ok {
 			add(validationMappingFormat, prefix)
 			continue
+		}
+		// "<service>:<watch>" names a service's embedded watch: a host watch
+		// holding the separator would follow that service's pause and mute.
+		if strings.Contains(name, ":") {
+			add("%s: watch names must not contain ':'", prefix)
 		}
 		validateWatchHeader(name, entry, add)
 		validateHostWatchFlags(name, entry, add)
