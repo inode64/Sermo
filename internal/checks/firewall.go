@@ -34,6 +34,9 @@ const (
 type FirewallRulesSample struct {
 	Backend string
 	Rules   uint64
+	// Unread names what could not be read when Rules is a partial sum: the
+	// count proves a loaded firewall but not that one below min_rules is short.
+	Unread string
 }
 
 // FirewallRulesSamplerFunc reads loaded nftables/iptables rules. The backend is
@@ -64,6 +67,9 @@ func (c firewallRulesCheck) Run(ctx context.Context) Result {
 	sample, err := sampler(ctx, c.backend, c.runner)
 	if err != nil {
 		return c.unavailableResult("firewall: "+execx.FormatContextOrError(err, c.timeout), start)
+	}
+	if sample.Unread != "" && sample.Rules < c.minRules {
+		return c.unavailableResult(fmt.Sprintf("firewall: %d rules read, below min %d, with %s", sample.Rules, c.minRules, sample.Unread), start)
 	}
 	ok := sample.Rules >= c.minRules
 	msg := fmt.Sprintf("firewall %s has %d rules (min %d)", sample.Backend, sample.Rules, c.minRules)
@@ -128,6 +134,9 @@ func defaultFirewallRulesSampler(ctx context.Context, backend string, runner exe
 		// Zero iptables rules stand only when nftables was read too: with its
 		// read failed, the rules may be in the tables that could not be read.
 		case err == nil && (iptables.Rules > 0 || nftErr == nil):
+			if nftErr != nil {
+				iptables.Unread = joinFirewallErrors([]error{nftErr, errors.New(iptables.Unread)}).Error()
+			}
 			return iptables, nil
 		case nftErr == nil && errors.Is(err, errIptablesNotInstalled):
 			return nft, nil
@@ -186,13 +195,19 @@ func sampleIptablesRules(ctx context.Context, runner execx.Runner) (FirewallRule
 	case read == 0 || (rules == 0 && read+missing < iptablesSaveCommandCount):
 		return FirewallRulesSample{}, joinFirewallErrors(errs)
 	}
-	return FirewallRulesSample{Backend: FirewallBackendIptables, Rules: rules}, nil
+	sample := FirewallRulesSample{Backend: FirewallBackendIptables, Rules: rules}
+	if read+missing < iptablesSaveCommandCount {
+		sample.Unread = joinFirewallErrors(errs).Error()
+	}
+	return sample, nil
 }
 
 func joinFirewallErrors(errs []error) error {
 	parts := make([]string, 0, len(errs))
 	for _, err := range errs {
-		parts = append(parts, err.Error())
+		if text := err.Error(); text != "" {
+			parts = append(parts, text)
+		}
 	}
 	return errors.New(strings.Join(parts, "; "))
 }

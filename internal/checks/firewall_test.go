@@ -205,6 +205,10 @@ func TestDefaultFirewallRulesSampler(t *testing.T) {
 			if err != nil {
 				t.Fatalf("defaultFirewallRulesSampler() error = %v", err)
 			}
+			if strings.Contains(tc.name, "failed family's peer") && got.Unread == "" {
+				t.Fatalf("sample = %+v, want the unread family named", got)
+			}
+			got.Unread = ""
 			if got != tc.want {
 				t.Fatalf("sample = %+v, want %+v", got, tc.want)
 			}
@@ -279,4 +283,23 @@ func firewallRunner(runs firewallRuns) *execxtest.Runner {
 		}
 	}
 	return &execxtest.Runner{ByLine: byLine, Errs: errs, Default: execx.Result{ExitCode: execx.ExitCodeRunFailure}, Err: fmt.Errorf("legacy firewall tool: %w", exec.ErrNotFound)}
+}
+
+// A family that could not be read leaves a sum below min_rules unproven.
+func TestFirewallPartialSumBelowMinIsUnavailable(t *testing.T) {
+	prev := nftablesRuleCounter
+	nftablesRuleCounter = func(context.Context) (uint64, error) { return 0, nil }
+	defer func() { nftablesRuleCounter = prev }()
+	runner := firewallRunner(firewallRuns{
+		"iptables-save":  {result: execx.Result{ExitCode: 4, Stderr: "Another app is currently holding the xtables lock\n"}},
+		"ip6tables-save": {result: execx.Result{Stdout: "-A INPUT -j ACCEPT\n-A INPUT -j DROP\n-A OUTPUT -j ACCEPT\n"}},
+	})
+	c := firewallRulesCheck{name: "fw", timeout: time.Second, backend: FirewallBackendIptables, minRules: 50, runner: runner}
+	if res := c.Run(context.Background()); !res.Unavailable {
+		t.Fatalf("IPv4 family unread: %q (ok=%v), want unavailable", res.Message, res.OK)
+	}
+	c.minRules = 1
+	if res := c.Run(context.Background()); res.Unavailable || !res.OK {
+		t.Fatalf("partial sum reaching min_rules: %q (ok=%v unavailable=%v), want healthy", res.Message, res.OK, res.Unavailable)
+	}
 }
