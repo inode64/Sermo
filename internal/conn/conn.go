@@ -635,6 +635,14 @@ func (r *textLineReader) Read(p []byte) (int, error) {
 		if line == "" {
 			return 0, err
 		}
+		// A line cut before its terminator is not a reply: textproto would
+		// take it for a complete one.
+		if err != nil && !strings.HasSuffix(line, "\n") {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			return 0, err
+		}
 		if r.total += len(line); r.total > maxTextExchangeBytes {
 			return 0, errTextExchangeTooLong
 		}

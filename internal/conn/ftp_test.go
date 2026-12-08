@@ -69,3 +69,19 @@ func TestFTPHandshakeBusyLogin(t *testing.T) {
 	}
 	assertHandshakeFails(t, ftpHandshake, "220 ready\r\n530 Permission denied\r\n", creds)
 }
+
+// A greeting cut before its line terminator is not a complete reply.
+func TestTextGreetingCutBeforeItsTerminatorIsAnError(t *testing.T) {
+	cut := func(reply string) rw {
+		return rw{in: strings.NewReader(reply), out: &bytes.Buffer{}}
+	}
+	if res, err := ftpHandshake(cut("220 ProFTPD Server"), Config{}); err == nil {
+		t.Errorf("ftp: truncated greeting read as healthy: %+v", res)
+	}
+	if res, err := nntpHandshake(cut("200 news server"), Config{}); err == nil {
+		t.Errorf("nntp: truncated greeting read as healthy: %+v", res)
+	}
+	if res, err := ftpHandshake(cut("421 Too many conn"), Config{}); err == nil {
+		t.Errorf("ftp: truncated refusal read as an answer: %+v", res)
+	}
+}
