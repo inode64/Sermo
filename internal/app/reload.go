@@ -11,10 +11,10 @@ import (
 	"sermo/internal/state"
 )
 
-// perPIDEdges is what a stateful process watcher has already reported, per PID.
-// A reload rebuilds the watcher, and without this memory every PID it reported
-// would run its hook, notification or kill again.
-type perPIDEdges interface {
+// watchEdges is what a stateful watcher has already reported, per PID or per
+// path. A reload rebuilds the watcher, and without this memory everything it
+// reported would run its hook, notification or kill again.
+type watchEdges interface {
 	// edgeMemory returns what the watcher replacing this one adopts.
 	edgeMemory() any
 	adoptEdgeMemory(memory any)

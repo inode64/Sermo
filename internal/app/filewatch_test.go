@@ -1040,3 +1040,51 @@ func TestFileWatchAbsentOKReportsHealthyUntilTheFileAppears(t *testing.T) {
 		t.Fatalf("a present file over its size threshold must remain unhealthy, got %+v", got)
 	}
 }
+
+// A reload rebuilds the watcher; a file already over its threshold and already
+// reported must not run its hook again.
+func TestFileWatchKeepsItsBaselineAcrossReload(t *testing.T) {
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.log")
+	marker := filepath.Join(dir, "hook.count")
+	writeSize(t, big, 5)
+	check := map[string]any{"type": "file", "paths": []any{big}, "size": map[string]any{"op": ">", "value": 10}}
+	entry := map[string]any{"check": check, "then": map[string]any{
+		"hook": map[string]any{"command": []any{"/bin/sh", "-c", "echo x >> " + marker}},
+	}}
+	hooks := func() int {
+		raw, _ := os.ReadFile(marker)
+		return strings.Count(string(raw), "x")
+	}
+	settling := NewSettling(nil)
+	build := func() *Watch {
+		w, warning := buildFileWatch("files", entry, check, Deps{Settling: settling, Emit: func(Event) {}}, time.Minute)
+		if warning != "" {
+			t.Fatal(warning)
+		}
+		return w
+	}
+
+	old := build()
+	settling.Reset([]string{settlingKeyForWatch(old)})
+	old.RunCycle(t.Context()) // observation
+	writeSize(t, big, 100)
+	old.RunCycle(t.Context()) // crosses the threshold: one hook
+	old.RunCycle(t.Context())
+	if got := hooks(); got != 1 {
+		t.Fatalf("before the reload: hooks = %d, want 1", got)
+	}
+
+	saved := captureWatchState([]*Watch{old})
+	fresh := build()
+	applyWatchState([]*Watch{fresh}, saved)
+	settling.Reset([]string{settlingKeyForWatch(fresh)})
+	if fresh.settled {
+		settling.MarkObservedBulk([]string{settlingKeyForWatch(fresh)})
+	}
+	fresh.RunCycle(t.Context())
+	fresh.RunCycle(t.Context())
+	if got := hooks(); got != 1 {
+		t.Fatalf("after the reload with the file untouched: hooks = %d, want 1", got)
+	}
+}

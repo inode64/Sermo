@@ -807,7 +807,9 @@ remediation cooldown/backoff and rule `for`/`within` windows are also persisted
 in `engine.state` and survive a full `sermod` process restart. A `process`,
 `process_policy` or `unowned_processes` watch keeps in memory what it already
 reported for each PID, so a reload does not report those PIDs again unless its
-`check` changed; a `sermod` restart starts over. Invalid config, or
+`check` changed, and a `file` watch keeps the baseline of each path, so a
+file already over its threshold is not reported again; a `sermod` restart
+starts over. Invalid config, or
 a config with no included services or watches, is rejected and the current
 generation keeps running; a `reload` or `error` event is recorded. Reload does
 not repeat `startup_delay` and does not mark `/readyz` as shutting down. A reload

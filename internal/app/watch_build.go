@@ -616,6 +616,7 @@ func buildFileWatch(name string, entry, checkEntry map[string]any, deps Deps, in
 	watch := newStatefulWatch(name, checks.CheckTypeFile, entry, deps, interval, fw.runCycle)
 	watch.FireOnFail = true
 	watch.Publish = fw.publish
+	watch.edges = fw
 	fw.observe = watch.observeResult
 	return watch, ""
 }

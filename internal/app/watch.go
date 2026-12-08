@@ -155,7 +155,7 @@ type Watch struct {
 	Cycle func(ctx context.Context)
 	// edges, on a stateful process watcher, is what a reload carries to the
 	// watcher that replaces it, as long as configID still names the same check.
-	edges    perPIDEdges
+	edges    watchEdges
 	configID string
 	// RecoverHook runs once on the failed-to-ok edge — when a firing watch stops
 	// firing — with the same env contract as Hook plus SERMO_EVENT=recovered.

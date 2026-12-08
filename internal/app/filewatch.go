@@ -110,6 +110,14 @@ type fileWatcher struct {
 	scanTimeout time.Duration
 }
 
+func (w *fileWatcher) edgeMemory() any { return w.baseline }
+
+func (w *fileWatcher) adoptEdgeMemory(memory any) {
+	if restored, ok := memory.(map[string]fileState); ok {
+		w.baseline = restored
+	}
+}
+
 // runCycle scans the watched paths, compares each against its baseline, and
 // fires one hook (and emits one event) per detected change or age breach. It is
 // the Watch.Cycle implementation for a file watch.
