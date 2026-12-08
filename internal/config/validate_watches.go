@@ -994,6 +994,9 @@ func validateProcessWatch(name string, check, entry map[string]any, defaultNotif
 		return
 	}
 	validateStatefulWatchEntry(name, checks.CheckTypeProcess, entry, add)
+	if _, err := checks.ProcessWatchCgroup(check); err != nil {
+		add("%s.%s", watchCheckPath(name), err.Error())
+	}
 	// The conditions are ANDed, so a misspelt predicate would silently widen
 	// what the watch fires on and may kill.
 	for key := range unknownBlockKeys(check, processWatchCheckKeys) {
@@ -1170,7 +1173,7 @@ func validateWatchKillOnlyIf(prefix string, then map[string]any, add addFunc) {
 // its conditions and the fields every watch check accepts. skip_when_idle is
 // listed because validateWatchSkipWhenIdle already rejects it with a reason.
 var processWatchCheckKeys = set(slices.Concat([]string{checks.CheckKeyType, checks.CheckKeyName, checks.CheckKeyCmd,
-	checks.CheckKeyUser, checks.CheckKeyFor, checks.CheckKeyGone, checks.CheckKeySummary, checks.CheckKeySeverity,
+	checks.CheckKeyUser, checks.CheckKeyCgroup, checks.CheckKeyFor, checks.CheckKeyGone, checks.CheckKeySummary, checks.CheckKeySeverity,
 	checks.CheckKeyLevels, checks.CheckKeyBands, checks.CheckKeySLA, checks.CheckKeySkipWhenIdle},
 	checks.ProcessWatchPredFields)...)
 

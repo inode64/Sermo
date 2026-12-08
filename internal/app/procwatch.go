@@ -16,23 +16,26 @@ import (
 	"sermo/internal/checks"
 	"sermo/internal/config"
 	"sermo/internal/metrics"
+	"sermo/internal/mounts"
 	"sermo/internal/notify"
 	"sermo/internal/process"
+	"sermo/internal/servicemgr"
 	"sermo/internal/severity"
 	"sermo/internal/state"
 	"sermo/internal/units"
 )
 
 // ProcMatch selects which processes a process watch tracks: by name (the exe
-// basename or its full resolved path), cmd regex and/or the owning user. All
+// basename or its full resolved path), cmd regex, owning user and cgroup. All
 // selects every process on the host; a watch that evaluates the whole process
 // table sets it explicitly, so an empty selector keeps matching nothing.
 type ProcMatch struct {
-	Name string
-	User string
-	Cmd  *regexp.Regexp
-	All  bool
-	PID  int // > 0: only this process, whatever its name or user; for re-verifying one PID
+	Name   string
+	User   string
+	Cmd    *regexp.Regexp
+	Cgroup string
+	All    bool
+	PID    int // > 0: only this process, whatever its name or user; for re-verifying one PID
 	// Replaced also matches Name against the previous path of a binary replaced
 	// on disk. It is for observing: a process matched this way has no resolved
 	// exe, so a kill re-check leaves it off.
@@ -549,7 +552,7 @@ func (w *procWatcher) doKill(ctx context.Context, info ProcInfo, msg string) {
 
 // matchingProcess re-samples the watch's selector and returns pid's current
 // sample if it is still among the matches — the identity re-check that defends
-// the escalated SIGKILL against PID reuse. It answers on name and user alone, so
+// the escalated SIGKILL against PID reuse. It checks the complete selector, so
 // callers acting on the result must also compare the start time (see
 // sameProcessAs). A transient sampling failure fails safe (no kill).
 func (w *procWatcher) matchingProcess(pid int) (ProcInfo, bool) {
@@ -758,6 +761,15 @@ func procMatchesWithLookup(m ProcMatch, id process.Identity, lookup *process.Use
 	}
 	if m.Name == "" && m.User == "" && m.Cmd == nil {
 		return false, true
+	}
+	if m.Cgroup != "" {
+		group, ok := servicemgr.UnifiedCgroupPath(id.Cgroup)
+		if !ok {
+			return false, false
+		}
+		if !mounts.PathUnder(group, m.Cgroup) {
+			return false, true
+		}
 	}
 	return process.MatchCommand(m.Cmd, id)
 }

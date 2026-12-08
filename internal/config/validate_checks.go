@@ -1282,6 +1282,9 @@ func validateStraysCheck(path string, entry map[string]any, add addFunc) {
 }
 
 func validateProcessCheck(path string, entry map[string]any, _ string, add addFunc) {
+	if _, present := entry[checks.CheckKeyCgroup]; present {
+		add("%s.cgroup requires a per-PID watch without state", path)
+	}
 	_, hasCmd, err := checks.ProcessCommandPattern(entry)
 	if err != nil {
 		add("%s.%s", path, err.Error())

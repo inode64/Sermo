@@ -636,7 +636,11 @@ func buildProcWatch(name string, entry, checkEntry map[string]any, deps Deps, in
 	if err != nil {
 		return nil, watchSubjectPrefix + name + ": " + err.Error()
 	}
-	match := ProcMatch{Name: pname, User: cfgval.AsString(checkEntry[checks.CheckKeyUser]), Cmd: cmd}
+	cgroup, err := checks.ProcessWatchCgroup(checkEntry)
+	if err != nil {
+		return nil, watchSubjectPrefix + name + ": " + err.Error()
+	}
+	match := ProcMatch{Name: pname, User: cfgval.AsString(checkEntry[checks.CheckKeyUser]), Cmd: cmd, Cgroup: cgroup}
 	actions, err := resolveWatchActions(entry, deps, watchActionOptions{
 		checkType:    checks.CheckTypeProcess,
 		parseKill:    true,

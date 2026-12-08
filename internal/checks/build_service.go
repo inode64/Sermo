@@ -3,6 +3,7 @@ package checks
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 
 	"sermo/internal/cfgval"
@@ -84,6 +85,9 @@ func buildMetricCheck(b base, entry map[string]any, deps Deps) (Check, string) {
 
 // buildProcessCheck builds a check on processes matching an exe/user/cmd selector.
 func buildProcessCheck(b base, entry map[string]any, deps Deps) (Check, string) {
+	if _, present := entry[CheckKeyCgroup]; present {
+		return nil, "process check cgroup requires a per-PID watch without state"
+	}
 	exe := cfgval.AsString(entry[CheckKeyExe])
 	exes := cfgval.StringList(entry[CheckKeyExeAny])
 	if exe != "" {
@@ -135,6 +139,20 @@ func ProcessCommandPattern(entry map[string]any) (*regexp.Regexp, bool, error) {
 		return nil, true, fmt.Errorf("cmd is not a valid regex: %w", err)
 	}
 	return re, true, nil
+}
+
+// ProcessWatchCgroup restricts per-PID observations to one unified cgroup
+// subtree. Health checks use a different observer and must reject this field.
+func ProcessWatchCgroup(entry map[string]any) (string, error) {
+	value, present := entry[CheckKeyCgroup]
+	if !present {
+		return "", nil
+	}
+	path, ok := value.(string)
+	if !ok || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", errors.New("cgroup must be a clean absolute path")
+	}
+	return path, nil
 }
 
 // buildStaleBinaryCheck builds a check reporting this service's processes whose

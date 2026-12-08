@@ -18,6 +18,9 @@ requirements](references/terminals.md) alongside the identity checks below.
 
 - A cmd-only selector may attribute a process for monitoring but never
   authorizes a signal, and `cmd` on an exe selector only narrows it.
+- A per-PID watch's `cgroup` filter narrows observation to a unified subtree;
+  unreadable membership makes the sample unavailable. It never grants signal
+  authority, and the fresh selector recheck must retain it before a native kill.
 - Signal delivery uses a pidfd bound before revalidating the discovered start
   time, exact exe and real UID. Missing pidfd support fails closed; never fall
   back to signaling a numeric PID after authorizing a process snapshot.

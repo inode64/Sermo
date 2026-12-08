@@ -4823,6 +4823,16 @@ authority: `then.kill` still requires an absolute executable `name` and `user`.
 For an operation guard on host-wide presence or absence, use the native
 [`process` condition](rules.md#rules) instead.
 
+An optional `cgroup: /user.slice` restricts the match to that cgroup v2 path
+and its descendants, so a user-launched server can be distinguished from the
+same executable inside a system service. The path must be absolute and clean.
+Missing or unreadable unified membership makes the sample unavailable, rather
+than reporting tracked processes gone. Per-PID watches are host-only because
+they match across services; service-scoped process monitoring uses
+`process_count` or `metric`. Whole-selector `state` checks and guards use a
+different observer and reject `cgroup`. It grants no signal authority;
+native kills recheck the complete selector and cgroup membership before delivery.
+
 ```yaml
 watches:
   hot-workers:
