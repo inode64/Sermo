@@ -171,7 +171,7 @@ Connection-protocol checks (MySQL, PostgreSQL, Redis, Docker, libvirt, etc.) are
 | `nebula` / `nebula-vpn` | health | a Nebula mesh-VPN node answers an unknown-tunnel packet with a `recv_error` on 4242/udp (see Database) |
 | `openvpn` / `ovpn` | health | an OpenVPN server answers a hard-reset-client with a hard-reset-server on 1194 (see Database) |
 | `rdp` / `ms-wbt-server` | health | a Remote Desktop server answers the X.224 connection negotiation (see Database) |
-| `guacd` / `guacamole` | health | the Guacamole proxy daemon answers a `select` with a Guacamole instruction (see Database) |
+| `guacd` / `guacamole` | health | the Guacamole proxy daemon answers a `select` with a complete `args` instruction (see Database) |
 | `asterisk` / `ami` | health | an Asterisk PBX sends its AMI `Asterisk Call Manager/<version>` greeting (see Database) |
 | `sieve` / `managesieve` | health | a ManageSieve server sends its capability greeting ending in `OK` (see Database) |
 | `mqtt`        | health | an MQTT broker accepts a CONNECT (CONNACK return code 0) (see Database) |
@@ -2390,10 +2390,15 @@ Protocols, in the order of the table above:
   MS-RDPBCGR; the negotiation precedes authentication, so no credentials.
 - `guacd` (alias `guacamole`) — default port 4822 (TCP). No auth. Opens the
   Guacamole handshake by sending a `select` instruction for a protocol (`query`,
-  default `vnc`) and verifies guacd replies with a well-formed Guacamole
-  instruction — an `args` reply (protocol available) or an `error` (e.g. plugin
-  missing) both prove guacd is up. Result data: the selected protocol and the reply
-  `opcode`.
+  default `vnc`) and requires a complete, correctly framed `args` reply proving
+  that the selected protocol plugin loaded. An `error` reply fails the check;
+  `SERVER_BUSY` (513) is busy evidence and cannot trigger remediation. Truncated
+  or unexpected instructions also fail. Result data: the selected protocol and
+  the reply `opcode`. This checks plugin availability, without authenticating or
+  connecting to a remote desktop. The probe sends `disconnect` after `args`.
+  Older guacd versions ignore this instruction during the handshake and log an
+  error; [GUACAMOLE-2369](https://github.com/apache/guacamole-server/commit/610559ed95619ee89c4eccdf2d9b148d4da41e4d)
+  makes that intentional disconnect quiet.
 - `asterisk` (alias `ami`) — default port 5038 (TCP); `tls` supported (AMI over
   TLS). No auth. On connect, Asterisk's Manager Interface sends an `Asterisk Call
   Manager/<version>` greeting before any login; reading it yields the manager

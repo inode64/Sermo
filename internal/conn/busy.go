@@ -45,6 +45,9 @@ func (b Busy) String() string {
 // answered before it says why.
 const busyFailurePrefix = "server busy: "
 
+// Guacamole's SERVER_BUSY is a live server refusing a new session.
+const guacdStatusServerBusy = "513"
+
 // OpenSSH sends one of these pre-identification refusals when connection
 // admission limits reject a client: the MaxStartups text up to 9.7, the other
 // from 9.8. Only a complete reply followed by EOF establishes that verdict; a

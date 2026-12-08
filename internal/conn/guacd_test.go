@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,31 +18,63 @@ func TestGuacInstruction(t *testing.T) {
 	}
 }
 
-func TestParseGuacInstruction(t *testing.T) {
-	if op, err := parseGuacInstruction("4.args,8.hostname,4.port;"); err != nil || op != "args" {
+func TestReadGuacInstruction(t *testing.T) {
+	if op, err := readGuacInstruction(strings.NewReader("4.args,8.hostname,4.port;")); err != nil || op[0] != "args" {
 		t.Fatalf("got %q/%v, want args/nil", op, err)
 	}
-	if op, err := parseGuacInstruction("5.error,21.Protocol \"x\" missing,3.515;"); err != nil || op != "error" {
+	if op, err := readGuacInstruction(strings.NewReader("5.error,20.Protocol \"x\" missing,3.515;")); err != nil || op[0] != "error" {
 		t.Fatalf("got %q/%v, want error/nil", op, err)
 	}
-	if _, err := parseGuacInstruction("garbage"); err == nil {
+	if _, err := readGuacInstruction(strings.NewReader("garbage")); err == nil {
 		t.Fatal("a non-Guacamole reply must error")
 	}
-	if _, err := parseGuacInstruction("9.args;"); err == nil {
+	if _, err := readGuacInstruction(strings.NewReader("9.args;")); err == nil {
 		t.Fatal("a length longer than the data must error")
 	}
-	// A hostile length overflows start+n; it must be refused, not panic.
-	if _, err := parseGuacInstruction("9223372036854775807.args;"); err == nil {
+	// An oversized wire length must be refused before allocating its payload.
+	if _, err := readGuacInstruction(strings.NewReader("9223372036854775807.args;")); err == nil {
 		t.Fatal("an overflowing length must error")
+	}
+}
+
+func TestGuacInstructionFraming(t *testing.T) {
+	want := []string{"args", "hôte;name", "", "a,b"}
+	encoded := guacInstruction(want...)
+	if !strings.Contains(encoded, "9.hôte;name") {
+		t.Fatalf("length is not a character count: %q", encoded)
+	}
+	got, err := readGuacInstruction(strings.NewReader(encoded))
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("read instruction = %q, %v; want %q", got, err, want)
+	}
+	for _, invalid := range []string{"-1.x;", "+4.args;", ".args;", "4.args,", "4.args,1.\xff;", strings.Repeat("1", maxGuacdReplyBytes)} {
+		if _, err := readGuacInstruction(strings.NewReader(invalid)); err == nil {
+			t.Errorf("invalid framing accepted (length %d)", len(invalid))
+		}
+	}
+}
+
+func TestGuacdBusyReply(t *testing.T) {
+	port := serveOnce(t, func(c net.Conn) {
+		_, _ = bufio.NewReader(c).ReadString(';')
+		_, _ = c.Write([]byte(guacInstruction("error", "Occupé; réessayer", "513")))
+	})
+	res, err := (guacdProtocol{}).Probe(context.Background(), Config{Host: "127.0.0.1", Port: port})
+	if err != nil || !res.Busy || res.Extra[ExtraKeyErrorCode] != "513" || !strings.Contains(res.Failure, "Occupé; réessayer") {
+		t.Fatalf("busy reply = %+v, %v", res, err)
 	}
 }
 
 func TestGuacdProbeAgainstFakeServer(t *testing.T) {
 	var gotSelect string
+	disconnected := make(chan string, 1)
 	port := serveOnce(t, func(c net.Conn) {
-		line, _ := bufio.NewReader(c).ReadString(';')
+		r := bufio.NewReader(c)
+		line, _ := r.ReadString(';')
 		gotSelect = line
 		_, _ = c.Write([]byte("4.args,8.hostname,4.port;"))
+		line, _ = r.ReadString(';')
+		disconnected <- line
 	})
 	res, err := guacdProtocol{}.Probe(context.Background(), Config{Host: "127.0.0.1", Port: port})
 	if err != nil {
@@ -52,6 +85,9 @@ func TestGuacdProbeAgainstFakeServer(t *testing.T) {
 	}
 	if !strings.HasPrefix(gotSelect, "6.select,3.vnc;") {
 		t.Fatalf("server received %q, want a select vnc instruction", gotSelect)
+	}
+	if got := <-disconnected; got != "10.disconnect;" {
+		t.Fatalf("probe did not close the handshake: %q", got)
 	}
 }
 
@@ -73,4 +109,26 @@ func TestGuacdProbeCustomProtocol(t *testing.T) {
 func TestGuacdProbeBoundsEndlessReply(t *testing.T) {
 	port := serveEndless(t, "4.args,")
 	assertProbeEndsBeforeDeadline(t, guacdProtocol{}, port)
+}
+
+func TestGuacdProbeRejectsUnusableReplies(t *testing.T) {
+	for _, reply := range []string{
+		"4.args",
+		"4.args,8.host;",
+		"4.argsx;",
+		"0.;",
+		"5.ready,2.id;",
+		guacInstruction("error", "Protocol missing", "256"),
+	} {
+		t.Run(reply, func(t *testing.T) {
+			port := serveOnce(t, func(c net.Conn) {
+				_, _ = bufio.NewReader(c).ReadString(';')
+				_, _ = c.Write([]byte(reply))
+			})
+			res, err := (guacdProtocol{}).Probe(context.Background(), Config{Host: "127.0.0.1", Port: port})
+			if err == nil && res.Failure == "" {
+				t.Fatalf("unusable reply reported healthy: %+v", res)
+			}
+		})
+	}
 }
