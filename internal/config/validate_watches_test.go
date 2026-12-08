@@ -1920,3 +1920,15 @@ func TestValidateRejectsNotifyOnInAMetricThen(t *testing.T) {
 		},
 	}, "notify_on is only valid on a raid or lvm watch")
 }
+
+// A misspelt then.kill key must not fall back to the default signal unnoticed.
+func TestValidateRejectsUnknownKillActionKeys(t *testing.T) {
+	assertWatchIssues(t, map[string]any{
+		"watches": map[string]any{
+			"runaway": map[string]any{
+				"check": map[string]any{"type": "process", "name": "/usr/bin/worker", "user": "www", "for": "5m"},
+				"then":  map[string]any{"kill": map[string]any{"signl": "KILL"}},
+			},
+		},
+	}, "then.kill.signl")
+}

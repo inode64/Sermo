@@ -680,11 +680,23 @@ func validateRaidNotifyOn(name, typ string, entry map[string]any, notifiers map[
 	}
 }
 
+var validKillActionKeys = map[string]struct{}{
+	WatchKillKeySignal:              {},
+	WatchKillKeyEscalate:            {},
+	WatchKillKeyTermTimeout:         {},
+	WatchKillKeyKillTimeout:         {},
+	process.StopPolicyKeyKillOnlyIf: {},
+}
+
 // validateKillAction checks a process watch's `then.kill` action: an optional
 // signal (TERM default, or KILL — validated by the same process.ParseKillSignal
 // the daemon uses), an optional boolean `escalate`, and the optional grace
 // durations that only apply when escalating.
 func validateKillAction(prefix string, kill map[string]any, add addFunc) {
+	// A misspelt key would silently send the default TERM without escalation.
+	for key := range unknownBlockKeys(kill, validKillActionKeys) {
+		add(validationNotSupportedFormat, thenKillPath(prefix)+"."+key)
+	}
 	if s := cfgval.String(kill[WatchKillKeySignal]); s != "" {
 		if _, err := process.ParseKillSignal(s); err != nil {
 			add("%s %q must be %s", thenKillPath(prefix)+"."+WatchKillKeySignal, s, process.KillSignalSummary)
