@@ -91,8 +91,9 @@ func activityError(e *Event) bool {
 	if e.Kind == eventKindCascade && rules.ActionType(e.Action).IsOperation() {
 		// Cascade keeps one kind for every outcome (the primary encodes
 		// failures via eventKindForResult), so gate on status here: blocked
-		// stays uncounted like suppressed primaries, any failure is an error.
-		return e.Status != eventStatusOK && e.Status != eventStatusBlocked
+		// and skipped (a target not operated) stay uncounted like suppressed
+		// primaries, any failure is an error.
+		return e.Status != eventStatusOK && e.Status != eventStatusBlocked && e.Status != string(operation.ResultSkipped)
 	}
 	return e.Kind == eventKindError && !e.advisoryError()
 }

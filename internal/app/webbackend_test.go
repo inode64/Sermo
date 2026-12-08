@@ -1015,6 +1015,7 @@ func TestWebBackendActivitySummaryCountsErrors(t *testing.T) {
 	events.Add(Event{Service: "db", Kind: eventKindCascade, Action: string(rules.ActionRestart), Status: eventStatusOK, Message: "cascade from web"})
 	events.Add(Event{Service: "cache", Kind: eventKindCascade, Action: string(rules.ActionRestart), Status: eventStatusBlocked, Message: "cascade from web"})
 	events.Add(Event{Service: "queue", Kind: eventKindCascade, Action: string(rules.ActionRestart), Status: eventStatusFailed, Message: "cascade from web"})
+	events.Add(Event{Service: "search", Kind: eventKindCascade, Action: string(rules.ActionRestart), Status: string(operation.ResultSkipped), Message: "not operated: web restart blocked"})
 	events.Add(Event{Watch: "storage-root", Kind: eventKindHook, Status: eventStatusOK})
 	events.Add(Event{Watch: "storage-root", Kind: eventKindExpand, Message: "grew vg0/data"})
 	events.Add(Event{Watch: "runaway", Kind: eventKindKillFailed, Message: "pid 42 survived"})
@@ -1025,8 +1026,8 @@ func TestWebBackendActivitySummaryCountsErrors(t *testing.T) {
 
 	b := &WebBackend{events: events}
 	got := b.ActivitySummary(context.Background())
-	// Only the error event and the failed cascade count as errors: successful
-	// and blocked operations, hooks, expands, kills, notifies and an advisory's
+	// Only the error event and the failed cascade count as errors: successful,
+	// blocked and skipped operations, hooks, expands, kills, notifies and an advisory's
 	// error do not.
 	if got.Errors != 2 {
 		t.Fatalf("ActivitySummary = %+v, want errors=2 (error event + failed cascade)", got)
