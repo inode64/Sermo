@@ -220,7 +220,7 @@ func (e Engine) resetStopped(ctx context.Context, requireAbsence bool, previous 
 	if e.Backend == string(servicemgr.BackendSystemd) && status.Status == servicemgr.StatusActive {
 		return fmt.Errorf("init state after reconciliation is active: %w", errProcessesAppeared)
 	}
-	if status.Status != servicemgr.StatusInactive {
+	if status.Status != servicemgr.StatusInactive && !e.unitGone(ctx, status) {
 		return fmt.Errorf("init state after reconciliation is %s, expected inactive", status.Status)
 	}
 	return nil
@@ -523,7 +523,7 @@ func (e Engine) waitGracefulStop(ctx context.Context, before process.Observation
 			// systemd records a daemon that died of the stop signal as failed
 			// (exit 143 without SuccessExitStatus). With every old generation
 			// proven gone that is a completed stop, not a reason to keep waiting.
-			return status.Status == servicemgr.StatusInactive || status.Status == servicemgr.StatusFailed, nil
+			return status.Status == servicemgr.StatusInactive || status.Status == servicemgr.StatusFailed || e.unitGone(ctx, status), nil
 		}
 		// A replacement may start while the old generation is still exiting.
 		// Keep waiting until that exception is fully verified; clearResiduals

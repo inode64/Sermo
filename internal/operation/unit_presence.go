@@ -31,3 +31,19 @@ func (e Engine) checkPrimaryUnit(ctx context.Context, p plan, result *Result) bo
 	}
 	return true
 }
+
+// unitGone reports a native unit the init system positively no longer has. A
+// unit removed while its service ran reads unknown, not inactive, once stopped:
+// with its processes proven gone that is a completed stop. A failed query
+// proves nothing.
+func (e Engine) unitGone(ctx context.Context, status servicemgr.ServiceStatus) bool {
+	if status.Status != servicemgr.StatusUnknown {
+		return false
+	}
+	probe, ok := e.Manager.(servicemgr.UnitPresence)
+	if !ok {
+		return false
+	}
+	present, err := probe.UnitExists(ctx, e.Unit)
+	return err == nil && !present
+}

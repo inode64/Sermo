@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"sermo/internal/servicemgr"
 )
 
 type primaryPresenceManager struct {
@@ -57,5 +59,36 @@ func TestPrimaryUnitPresenceAllowsRestartAndExplicitStop(t *testing.T) {
 				t.Fatalf("result=%+v calls=%v", result, h.mgr.calls)
 			}
 		})
+	}
+}
+
+// goneUnitManager is systemd after a running service's unit file was removed:
+// active until the stop, then is-active=inactive with LoadState=not-found,
+// which the systemd manager reports as unknown.
+type goneUnitManager struct {
+	*fakeManager
+}
+
+func (m *goneUnitManager) UnitExists(context.Context, string) (bool, error) { return false, nil }
+
+func (m *goneUnitManager) Status(ctx context.Context, s string) (servicemgr.ServiceStatus, error) {
+	if m.stopped {
+		return servicemgr.ServiceStatus{Status: servicemgr.StatusUnknown}, nil
+	}
+	return m.fakeManager.Status(ctx, s)
+}
+
+func (m *goneUnitManager) ResetState(_ context.Context, s string) error {
+	m.calls = append(m.calls, "reset "+s)
+	return nil
+}
+
+func TestExplicitStopOfARemovedUnitSucceeds(t *testing.T) {
+	h := defaultHarness()
+	e := h.engine()
+	e.Manager = &goneUnitManager{fakeManager: h.mgr}
+	result := e.Do(t.Context(), actionStop)
+	if !h.mgr.did("stop mysqld") || !result.OK() {
+		t.Fatalf("result=%+v calls=%v, want a completed stop", result, h.mgr.calls)
 	}
 }
