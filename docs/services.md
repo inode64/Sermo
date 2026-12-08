@@ -1819,7 +1819,9 @@ Operations from other tabs or clients can still hold the service lock; a refusal
 is reported rather than retried automatically.
 
 Whole-session close is offered only on a tmux or screen session row and
-terminates its windows, panes and programs. When pane listing reports no current
+terminates its windows, panes and programs. Tmux session names retain every
+space, including names made entirely of spaces; closing a session uses that
+exact name and revalidates its identity. When pane listing reports no current
 target, a separate successful empty session listing is required before Sermo
 offers to close an empty tmux server. Do not infer that a detached session is
 abandoned work.

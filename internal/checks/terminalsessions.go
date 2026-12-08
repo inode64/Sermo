@@ -354,7 +354,7 @@ func parseTmuxSessions(config TerminalSessionConfig, output string) ([]TerminalS
 	sessions := make([]TerminalSession, 0)
 	for line := range strings.SplitSeq(strings.Trim(output, "\r\n"), "\n") {
 		parts := strings.Split(line, "\t")
-		if len(parts) != tmuxSessionFieldCount || strings.TrimSpace(parts[tmuxSessionNameField]) == "" {
+		if len(parts) != tmuxSessionFieldCount || parts[tmuxSessionNameField] == "" {
 			return nil, fmt.Errorf("parse tmux session line %q", line)
 		}
 		attachedClients, err := strconv.Atoi(strings.TrimSpace(parts[tmuxSessionAttachedField]))

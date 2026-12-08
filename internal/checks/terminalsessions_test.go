@@ -600,11 +600,15 @@ func TestParseScreenSessionsWithADateColumn(t *testing.T) {
 // find a session the user named " pad ".
 func TestTmuxSessionNameKeepsItsSpaces(t *testing.T) {
 	config := TerminalSessionConfig{Multiplexer: TerminalMultiplexerTmux, User: "root"}
-	sessions, err := parseTmuxSessions(config, " pad \t0\t1\t100\t$0\t90\t201\t/dev/pts/3\n")
-	if err != nil || len(sessions) != 1 {
-		t.Fatalf("sessions=%v err=%v", sessions, err)
-	}
-	if got := tmuxSessionCloseArgs(config, sessions[0]); !slices.Equal(got, []string{"kill-session", "-t", "= pad "}) {
-		t.Errorf("close args = %q, want the session's exact name", got)
+	for _, name := range []string{" pad", "pad ", " pad ", "   "} {
+		t.Run(name, func(t *testing.T) {
+			sessions, err := parseTmuxSessions(config, name+"\t0\t1\t100\t$0\t90\t201\t/dev/pts/3\n")
+			if err != nil || len(sessions) != 1 {
+				t.Fatalf("sessions=%v err=%v", sessions, err)
+			}
+			if got := tmuxSessionCloseArgs(config, sessions[0]); !slices.Equal(got, []string{"kill-session", "-t", "=" + name}) {
+				t.Errorf("close args = %q, want the session's exact name", got)
+			}
+		})
 	}
 }
