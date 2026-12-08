@@ -142,6 +142,11 @@ func smtpSendWithTLSConfig(ctx context.Context, d emailDSN, from string, to []st
 		return err
 	}
 	if err := client.DialAndSendWithContext(ctx, m); err != nil {
+		// The server took the message with its 250 after DATA; a failed RSET,
+		// QUIT or close afterwards must not make the caller send it again.
+		if m.IsDelivered() {
+			return nil
+		}
 		return smtpFailure(fmt.Errorf("send email via %s: %w", d.addr(), err))
 	}
 	return nil
