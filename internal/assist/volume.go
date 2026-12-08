@@ -110,7 +110,9 @@ func askVolSettings(p *Prompt, env Env, label string) volSettings {
 	}
 	s.forCycles = p.AskInt("Require the condition for how many cycles first?", volumeDefaultForCycles)
 	s.notifiers = chooseNotifiers(p, env)
-	if p.Confirm("Auto-expand this volume when low? (requires an LVM volume)", false) {
+	// Growing a volume never lowers its used bytes: an expand on that condition
+	// would repeat every cooldown until the volume group is empty.
+	if s.metric != checks.LevelFieldUsedBytes && p.Confirm("Auto-expand this volume when low? (requires an LVM volume)", false) {
 		s.expand = true
 		s.expandBy = askSize(p, "Grow by how much each time (e.g. 5G)", volumeDefaultExpandBy)
 		s.cooldown = p.askPositiveDuration(

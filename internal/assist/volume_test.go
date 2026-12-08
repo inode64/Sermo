@@ -131,7 +131,7 @@ func TestVolumeAssistantFreeBytesNoExpand(t *testing.T) {
 
 func TestVolumeAssistantSizeRequiresSuffix(t *testing.T) {
 	// Select volume 1; size condition first tries unitless 100, then valid 100G.
-	script := strings.Join([]string{"1", "1", "", "4", "100", volumeDefaultUsedSize, "2", "1", "n", "n"}, "\n") + "\n"
+	script := strings.Join([]string{"1", "1", "", "4", "100", volumeDefaultUsedSize, "2", "1", "n"}, "\n") + "\n"
 	var out strings.Builder
 	p := NewPrompt(strings.NewReader(script), &out)
 	res, err := volumeAssistant{}.Run(p, testEnv())
@@ -318,5 +318,23 @@ func TestVolumeAssistantKeepsTargetsWhoseNamesCollide(t *testing.T) {
 	}
 	if paths["/"] != "storage-root" || paths["/mnt/a-b"] != "storage-mnt-a-b" {
 		t.Fatalf("watches = %v, want the first of each pair under its plain name", paths)
+	}
+}
+
+// Growing a volume does not lower its used bytes, so the wizard does not offer
+// an expand that could never clear a used-size condition.
+func TestVolumeAssistantUsedBytesOffersNoExpand(t *testing.T) {
+	script := strings.Join([]string{"1", "1", "", "4", volumeDefaultUsedSize, "2", "1", "n"}, "\n") + "\n"
+	var out strings.Builder
+	res, err := volumeAssistant{}.Run(NewPrompt(strings.NewReader(script), &out), testEnv())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	entry := res.Watches["storage-mnt-backup"].(map[string]any)
+	if _, expand := entryThen(entry)[config.WatchThenKeyExpand]; expand {
+		t.Fatalf("then.expand written on a used_bytes condition: %v", entry)
+	}
+	if strings.Contains(out.String(), "Auto-expand") {
+		t.Fatalf("wizard offered auto-expand on a used_bytes condition: %q", out.String())
 	}
 }
