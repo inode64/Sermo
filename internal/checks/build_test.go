@@ -793,3 +793,11 @@ func TestBuildMetricCheckScopeDefault(t *testing.T) {
 		t.Fatalf("explicit scope = %q, want host", got)
 	}
 }
+
+// A single port without quotes is a YAML integer, the form validation accepts.
+func TestBuildPortsCheckAcceptsAnIntegerPort(t *testing.T) {
+	c, w := buildPortsCheck(base{}, map[string]any{"ports": 443})
+	if w != "" || c == nil {
+		t.Fatalf("ports: 443 was not built: %q", w)
+	}
+}

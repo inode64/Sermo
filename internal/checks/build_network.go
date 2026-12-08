@@ -43,7 +43,7 @@ func buildPortsCheck(b base, entry map[string]any) (Check, string) {
 	if host == "" {
 		host = conn.DefaultHost
 	}
-	ports, err := ParsePortSpec(cfgval.AsString(entry[CheckKeyPorts]))
+	ports, err := ParsePortSpec(cfgval.String(entry[CheckKeyPorts]))
 	if err != nil {
 		return nil, "ports check: " + err.Error()
 	}
