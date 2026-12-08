@@ -4972,6 +4972,8 @@ failure doubles the wait up to one day. The comparison ignores numeric PID/TID
 fields and ISO timestamps. The audit retains their original values. A different
 failure starts at the policy
 cooldown again. Its error and recovery share the rule incident for notifications.
+A configuration reload keeps the wait of a rule it still has, so reloading
+does not rerun or re-announce a refused operation; a `sermod` restart drops it.
 An unchanged guard refusal is audited
 again after `policy.cooldown`, then after twice as long each time the same
 guard refuses for the same reason (30m, 1h, 2h… with a 30m cooldown), up to

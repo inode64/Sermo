@@ -102,6 +102,11 @@ type workerSnapshot struct {
 	libBaseline        *artifactBaselineState
 	checkEpisodes      map[string]checkEpisode
 	owedStart          *owedStart
+	// A refusal keeps its retry time and a held recovery its incident: without
+	// them every reload re-runs and re-announces a refused remediation, and an
+	// episode an undecided cycle ended never sends its recovery.
+	refusedRemediations map[string]remediationRefusal
+	restoredRules       map[string]heldRecovery
 }
 
 func captureWorkerState(workers []*Worker) map[string]workerSnapshot {
@@ -126,6 +131,8 @@ func captureWorkerState(workers []*Worker) map[string]workerSnapshot {
 		// A reload during the residuals' drain must not leave the service down
 		// for the cooldown.
 		snap.owedStart = w.owedStart
+		snap.refusedRemediations = maps.Clone(w.refusedRemediations)
+		snap.restoredRules = maps.Clone(w.restoredRules)
 		out[w.Service] = snap
 	}
 	return out
@@ -156,7 +163,24 @@ func applyWorkerState(workers []*Worker, saved map[string]workerSnapshot) {
 			w.checkEpisodes = snap.checkEpisodes
 		}
 		w.owedStart = snap.owedStart
+		w.refusedRemediations = keepRuleState(w.Rules, snap.refusedRemediations)
+		w.restoredRules = keepRuleState(w.Rules, snap.restoredRules)
 	}
+}
+
+// keepRuleState returns the per-rule state of the rules the new generation
+// still has; a rule the reload removed has nothing left to retry or recover.
+func keepRuleState[T any](current []rules.Rule, saved map[string]T) map[string]T {
+	var out map[string]T
+	for _, r := range current {
+		if v, ok := saved[r.Name]; ok {
+			if out == nil {
+				out = make(map[string]T, len(saved))
+			}
+			out[r.Name] = v
+		}
+	}
+	return out
 }
 
 // resetRemovedServiceMetrics drops the in-memory metric state of services the

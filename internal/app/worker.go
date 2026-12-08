@@ -1571,6 +1571,10 @@ func (w *Worker) restoreIncidents(open serviceIncidents) {
 			// The restored window sends the recovery itself.
 			continue
 		}
+		if _, kept := w.restoredRules[name]; kept {
+			// Carried across the reload with the level it notified at.
+			continue
+		}
 		w.holdRecovery(name, heldRecovery{severity: held})
 	}
 }

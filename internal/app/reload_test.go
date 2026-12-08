@@ -145,3 +145,37 @@ func TestCaptureAndApplyWatchStateKeepsMetricSlotsSeparate(t *testing.T) {
 		t.Fatalf("tx consecutive = %d, want 2", got)
 	}
 }
+
+// A reload keeps what a rule still owes: the wait of a refused remediation and
+// the recovery of an episode an undecided cycle ended. A removed rule owes
+// nothing.
+func TestApplyWorkerStateKeepsRefusalsAndHeldRecoveries(t *testing.T) {
+	retry := time.Now().Add(time.Hour)
+	old := &Worker{
+		Service: "web",
+		refusedRemediations: map[string]remediationRefusal{
+			"restart-if-down": {reason: "preflight failed", retryAt: retry, attempted: true, repeats: 2},
+			"removed-rule":    {reason: "blocked", retryAt: retry},
+		},
+		restoredRules: map[string]heldRecovery{
+			"restart-if-down": {severity: severity.Error, notified: severity.Critical},
+			"removed-rule":    {severity: severity.Error},
+		},
+	}
+	saved := captureWorkerState([]*Worker{old})
+
+	fresh := &Worker{Service: "web", Rules: []rules.Rule{{Name: "restart-if-down"}}}
+	applyWorkerState([]*Worker{fresh}, saved)
+	// The event_notify incident of the same rule must not replace the level
+	// the carried recovery notified at.
+	fresh.restoreIncidents(serviceIncidents{rules: map[string]severity.Level{"restart-if-down": severity.Error}})
+
+	want := remediationRefusal{reason: "preflight failed", retryAt: retry, attempted: true, repeats: 2}
+	if got := fresh.refusedRemediations; len(got) != 1 || got["restart-if-down"] != want {
+		t.Errorf("refusedRemediations = %+v, want only restart-if-down with its retry time", got)
+	}
+	held := heldRecovery{severity: severity.Error, notified: severity.Critical}
+	if got := fresh.restoredRules; len(got) != 1 || got["restart-if-down"] != held {
+		t.Errorf("restoredRules = %+v, want only restart-if-down with its notified level", got)
+	}
+}
