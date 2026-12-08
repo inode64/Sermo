@@ -799,6 +799,13 @@ func validateMetricWatchEntries(name, typ string, entry map[string]any, defaultN
 		validateMetricLevels(prefix, typ, key, entry, metric, add)
 		validateEmission(metric, prefix+"."+emission.Section, add)
 		validateHookBlock(prefix, metric, watchNativeActions{}, defaultNotify, add)
+		// The builder refuses notify_on outside a raid or lvm watch and would
+		// leave this metric unwatched.
+		if then, ok := metric[rules.RuleFieldThen].(map[string]any); ok {
+			if _, present := then[WatchThenKeyNotifyOn]; present {
+				add("%s is only valid on a raid or lvm watch", thenFieldPath(prefix, WatchThenKeyNotifyOn))
+			}
+		}
 		validateWindow(prefix, metric, add)
 	}
 }

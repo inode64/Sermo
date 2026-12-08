@@ -1899,3 +1899,24 @@ service: x
 		t.Fatalf("service name a:b accepted: %v", Validate(cfg))
 	}
 }
+
+// The builder refuses notify_on outside a raid or lvm watch, so validation
+// must not accept it inside a metric's then block.
+func TestValidateRejectsNotifyOnInAMetricThen(t *testing.T) {
+	assertWatchIssues(t, map[string]any{
+		"watches": map[string]any{
+			"swap": map[string]any{
+				"check": map[string]any{"type": "swap"},
+				"metrics": map[string]any{
+					"usage": map[string]any{
+						"used_pct": map[string]any{"op": ">=", "value": 80},
+						"then": map[string]any{
+							"notify_on": []any{"degraded"},
+							"hook":      map[string]any{"command": []any{"/x"}},
+						},
+					},
+				},
+			},
+		},
+	}, "notify_on is only valid on a raid or lvm watch")
+}
