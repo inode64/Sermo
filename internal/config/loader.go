@@ -16,6 +16,7 @@ import (
 
 	"sermo/internal/cfgval"
 	"sermo/internal/hostfs"
+	"sermo/internal/process"
 )
 
 // DefaultGlobalPath is the standard location of the global configuration.
@@ -192,7 +193,11 @@ func loadGlobal(path string) (Global, []Issue, error) {
 	// Watches keep theirs for resolveWatches: expanding them here as well would
 	// expand a ${...} inside an environment value a second time.
 	for key, value := range raw {
-		if key != sectionWatches {
+		switch key {
+		case sectionWatches:
+		case sectionDefaults:
+			expandDefaultsEnv(value)
+		default:
 			raw[key] = expandEnvTree(value)
 		}
 	}
@@ -272,6 +277,23 @@ func hasDocumentMarker(data []byte) bool {
 		}
 	}
 	return false
+}
+
+// expandDefaultsEnv resolves ${env:...} in the global defaults except where a
+// later pass resolves it: variables (collectVariables) and stop_policy, which
+// only reaches a service through its own expansion. Expanding those here too
+// would expand a ${...} inside an environment value a second time, and could
+// rewrite the selector that authorizes a kill.
+func expandDefaultsEnv(value any) {
+	defaults, ok := value.(map[string]any)
+	if !ok {
+		return
+	}
+	for key, v := range defaults {
+		if key != sectionVariables && key != process.SectionStopPolicy {
+			defaults[key] = expandEnvTree(v)
+		}
+	}
 }
 
 func parseGlobalConfigError(path string, err error) error {

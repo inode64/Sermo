@@ -154,3 +154,41 @@ checks:
 		t.Fatalf("service Authorization = %v, want %q", got, header)
 	}
 }
+
+// An environment value is data also when it arrives through the global
+// defaults: it is not expanded a second time per service.
+func TestDefaultsEnvValueIsNotExpandedAgain(t *testing.T) {
+	t.Setenv("SERMO_TEST_A", "x${env:SERMO_TEST_B}y")
+	t.Setenv("SERMO_TEST_B", "SECRET")
+	t.Setenv("SERMO_TEST_EXE", "/opt/${name}/bin")
+	global := writeConfig(t, map[string]string{
+		"sermo.yml": `
+paths:
+  services: [ @ROOT@/services ]
+defaults:
+  policy: { cooldown: 5m }
+  variables:
+    gtoken: "${env:SERMO_TEST_A}"
+  stop_policy:
+    kill_only_if:
+      users: [root]
+      exe_any: [ "${env:SERMO_TEST_EXE}" ]
+`,
+		"services/svc.yml": `
+name: svc
+service: x
+`,
+	})
+	cfg, err := loadConfig(t, global)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.globalVars()["gtoken"]; got != "x${env:SERMO_TEST_B}y" {
+		t.Errorf("defaults.variables.gtoken = %q, want the environment value verbatim", got)
+	}
+	resolved, _ := cfg.Resolve("svc")
+	exes := SectionMap(SectionMap(resolved.Tree, "stop_policy"), "kill_only_if")["exe_any"]
+	if list, _ := exes.([]any); len(list) != 1 || list[0] != "/opt/${name}/bin" {
+		t.Errorf("stop_policy.kill_only_if.exe_any = %v, want the environment value verbatim", exes)
+	}
+}
