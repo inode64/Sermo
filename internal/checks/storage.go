@@ -67,6 +67,10 @@ func (c storageCheck) Run(_ context.Context) Result {
 			res.Data = data
 			return res
 		}
+		mounts, mountErr = c.wakeAutomount(mounts, sampler)
+		if mountErr != nil {
+			return c.hungMount(mountErr, data, start)
+		}
 		var reason string
 		reason, info = c.mount.evaluate(mounts, c.path)
 		storageMountData(data, info != nil, info)
@@ -170,6 +174,24 @@ func (c storageCheck) mountFailure(message string, data map[string]any, start ti
 	}
 	res.Data = data
 	return res
+}
+
+// wakeAutomount handles a path whose table entry is only the trigger of an idle
+// automount point: statfs walks the path and has the automounter mount it, and
+// the table read after it tells an idle mount from one that cannot be mounted.
+// It returns the table to evaluate, or the error of a probe that hung.
+func (c storageCheck) wakeAutomount(mounts []Mount, sampler MountSamplerFunc) ([]Mount, error) {
+	at := MountAtPath(mounts, c.path)
+	if !c.mount.expectMount || at == nil || at.FSType != FSTypeAutofs {
+		return mounts, nil
+	}
+	if _, err := boundedUsage(c.usageFunc(), c.path, c.timeout); errors.Is(err, errStatfsHung) {
+		return nil, err
+	}
+	if fresh, err := sampler(); err == nil {
+		return fresh, nil
+	}
+	return mounts, nil
 }
 
 // assertsMounted reports whether the check requires path to be a mount. Such

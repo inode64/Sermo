@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -373,5 +374,45 @@ func TestStorageMissingMountRecordsTheFailure(t *testing.T) {
 	c := storageMount(mountCond{active: true, expectMount: true}, fakeMounts())
 	if res := c.Run(context.Background()); !res.OK || res.Data[DataKeyMountFailure] != MountFailureMissing {
 		t.Fatalf("result = ok %v data %v, want a missing mount failure", res.OK, res.Data)
+	}
+}
+
+// An automount point whose automount fails keeps only its autofs trigger in the
+// table: that is a missing mount, and nothing mounted for mounted: false.
+func TestStorageBareAutofsTriggerIsNotMounted(t *testing.T) {
+	trigger := Mount{Device: "systemd-1", MountPoint: "/data", FSType: FSTypeAutofs, Options: []string{"rw"}}
+	c := storageCheck{
+		name: "fs", path: "/data",
+		mount:        mountCond{active: true, expectMount: true},
+		mountSampler: fakeMounts(trigger),
+		usage:        func(string) (StorageStats, error) { return StorageStats{}, syscall.ENODEV },
+	}
+	res := c.Run(context.Background())
+	if !res.OK || res.Data[DataKeyMountFailure] != MountFailureMissing {
+		t.Errorf("mounted: true over a bare trigger: OK=%v failure=%v message=%q, want mount_failure=missing",
+			res.OK, res.Data[DataKeyMountFailure], res.Message)
+	}
+
+	c.mount = mountCond{active: true, expectMount: false}
+	if res := c.Run(context.Background()); res.OK {
+		t.Errorf("mounted: false over a bare trigger fired: %q", res.Message)
+	}
+}
+
+// An idle automount point is mounted by the probe itself and reads as mounted.
+func TestStorageIdleAutomountIsMountedByTheProbe(t *testing.T) {
+	trigger := Mount{Device: "systemd-1", MountPoint: "/data", FSType: FSTypeAutofs, Options: []string{"rw"}}
+	table := []Mount{trigger}
+	c := storageCheck{
+		name: "fs", path: "/data",
+		mount:        mountCond{active: true, expectMount: true},
+		mountSampler: func() ([]Mount, error) { return table, nil },
+		usage: func(string) (StorageStats, error) {
+			table = []Mount{trigger, dataMount}
+			return StorageStats{}, nil
+		},
+	}
+	if res := c.Run(context.Background()); res.OK || res.Data["fstype"] != "ext4" {
+		t.Errorf("idle automount: OK=%v data=%v message=%q, want mounted as ext4", res.OK, res.Data, res.Message)
 	}
 }

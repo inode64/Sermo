@@ -411,6 +411,10 @@ map) is mounted only while the real filesystem sits over its autofs trigger.
 The trigger alone reads as not mounted: `mount` runs `mount <path>`, and
 `umount` reports the path already unmounted instead of unmounting the
 automount point itself.
+A `storage` check with `mounted: true` first probes an idle automount point,
+which has the automounter mount it, and reports the mount missing only when the
+real filesystem still does not appear; with `mounted: false` the trigger alone
+is the expected, unmounted state.
 
 Normal unmount is conservative: Sermo first runs `umount <path>`. If the mount
 is still busy, `sermoctl umount --force` or the Web UI `force` checkbox permits

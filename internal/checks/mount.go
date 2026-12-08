@@ -60,6 +60,11 @@ func parseMountCond(entry map[string]any) mountCond {
 // reason when satisfied. info is the matching mount entry, nil when unmounted.
 func (m mountCond) evaluate(table []Mount, path string) (reason string, info *Mount) {
 	info = MountAtPath(table, path)
+	// An autofs trigger with no filesystem over it is an automount point that
+	// is not mounted.
+	if info != nil && info.FSType == FSTypeAutofs {
+		info = nil
+	}
 	if !m.expectMount && info != nil {
 		return "is mounted (want unmounted)", info
 	}
