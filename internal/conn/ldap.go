@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"time"
 
 	ldap "github.com/go-ldap/ldap/v3"
@@ -64,6 +65,14 @@ func ldapProbe(ctx context.Context, cfg Config) (Result, error) {
 		bindErr = l.Bind(cfg.User, cfg.Password)
 	} else {
 		_, bindErr = l.SimpleBind(&ldap.SimpleBindRequest{AllowEmptyPassword: true})
+	}
+
+	// busy(51) and unavailable(52) are the directory saying it cannot serve
+	// now: neither a healthy anonymous answer nor a crash.
+	if lerr, ok := errors.AsType[*ldap.Error](bindErr); ok &&
+		(lerr.ResultCode == ldap.LDAPResultBusy || lerr.ResultCode == ldap.LDAPResultUnavailable) {
+		return busyResult(Result{Extra: map[string]string{extraBind: mode}},
+			Busy{Code: strconv.Itoa(int(lerr.ResultCode)), Reason: lerr.Error()}), nil
 	}
 
 	bindOK := bindErr == nil

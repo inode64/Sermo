@@ -1720,6 +1720,7 @@ socket — is not busy, and a restart rule still fires for it.
 | `smtp` | reply 421 to the greeting, `EHLO` or `HELO`; with `user`, reply 421 or 454 to `AUTH`, or another refusal that says it is temporary |
 | `smtp_acceptance` | reply 421 at any stage |
 | `ftp` | greeting 421 or 120; with credentials, reply 421 to `USER` or `PASS`, or another refusal that says it is temporary |
+| `ldap` | bind result `busy` (51) or `unavailable` (52), with or without credentials |
 | `nntp` | greeting 400; with `user`, reply 400 to `AUTHINFO`, or another refusal that says it is temporary |
 | `imap`, `sieve` | a `BYE` (sieve also `NO`) instead of the greeting, when it says the refusal is temporary; for `imap` with credentials, also a `NO` or `BYE` to `LOGIN` |
 | `pop` | a `-ERR` to the greeting, or with `user` to `USER` or `PASS`, when it says the refusal is temporary |

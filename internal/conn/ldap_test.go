@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sermo/internal/netutil"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -93,5 +94,57 @@ func TestLDAPProbeHonorsDeadlineAfterSlowHandshake(t *testing.T) {
 	}
 	if elapsed > budget+200*time.Millisecond {
 		t.Fatalf("probe took %v, want it to end near its %v deadline", elapsed, budget)
+	}
+}
+
+// ldapResultServer answers every bind with the given LDAP result code.
+func ldapResultServer(t *testing.T, resultCode byte) (string, int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				buf := make([]byte, 512)
+				n, err := c.Read(buf)
+				if err != nil || n < 5 {
+					return
+				}
+				id := buf[4] // 30 LL 02 01 ID
+				_, _ = c.Write([]byte{0x30, 0x0c, 0x02, 0x01, id, 0x61, 0x07, 0x0a, 0x01, resultCode, 0x04, 0x00, 0x04, 0x00})
+				_ = c.SetReadDeadline(time.Now().Add(time.Second))
+				_, _ = c.Read(buf)
+			}()
+		}
+	}()
+	host, portText, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portText)
+	return host, port
+}
+
+// busy(51) and unavailable(52) mean the directory answered that it cannot
+// serve now: busy evidence with or without credentials, never healthy.
+func TestLDAPProbeBusyResultCodes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for _, code := range []byte{51, 52} {
+		host, port := ldapResultServer(t, code)
+		for _, cfg := range []Config{
+			{Host: host, Port: port, User: "cn=probe", Password: "x"},
+			{Host: host, Port: port},
+		} {
+			res, err := ldapProtocol{}.Probe(ctx, cfg)
+			if err != nil || !res.Busy {
+				t.Errorf("code %d user %q: res=%+v err=%v, want busy", code, cfg.User, res, err)
+			}
+		}
 	}
 }
