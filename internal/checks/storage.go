@@ -103,7 +103,11 @@ func (c storageCheck) Run(_ context.Context) Result {
 		if err := c.mountAnswers(); err != nil {
 			return c.hungMount(err, data, start)
 		}
-		res := c.result(false, c.path+" mounted as expected", start)
+		message := c.path + " mounted as expected"
+		if !c.mount.expectMount {
+			message = c.path + " not mounted as expected"
+		}
+		res := c.result(false, message, start)
 		res.Data = data
 		return res
 	}

@@ -394,8 +394,8 @@ func TestStorageBareAutofsTriggerIsNotMounted(t *testing.T) {
 	}
 
 	c.mount = mountCond{active: true, expectMount: false}
-	if res := c.Run(context.Background()); res.OK {
-		t.Errorf("mounted: false over a bare trigger fired: %q", res.Message)
+	if res := c.Run(context.Background()); res.OK || res.Message != "/data not mounted as expected" {
+		t.Errorf("mounted: false over a bare trigger: fired=%v message=%q", res.OK, res.Message)
 	}
 }
 
