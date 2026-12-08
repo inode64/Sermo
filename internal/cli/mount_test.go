@@ -358,3 +358,40 @@ func TestUmountCommandPausesStorageWatch(t *testing.T) {
 		t.Fatalf("state after mount = %+v found=%v err=%v", rec, found, err)
 	}
 }
+
+// Two holders mounted the storage; the first umount only releases one
+// reference and the filesystem stays mounted, so its storage watch keeps being
+// monitored.
+func TestUmountThatOnlyReleasesAReferenceKeepsStorageWatchMonitored(t *testing.T) {
+	global := writeMountConfig(t)
+	root := filepath.Dir(global)
+	mounted := false
+	var out bytes.Buffer
+	app := mountApp(t, &mounted, &out)
+	ctx := context.Background()
+
+	for range 2 {
+		if code := app.Run(ctx, []string{"--config", global, "mount", "mount-backup"}); code != exitSuccess {
+			t.Fatalf("mount exit = %d", code)
+		}
+	}
+	out.Reset()
+	if code := app.Run(ctx, []string{"--config", global, "umount", "mount-backup"}); code != exitSuccess {
+		t.Fatalf("umount exit = %d", code)
+	}
+	if !mounted || !strings.Contains(out.String(), "refcount=1") {
+		t.Fatalf("mounted=%v out=%q, want still mounted with refcount=1", mounted, out.String())
+	}
+	store, err := state.OpenContextWith(ctx, filepath.Join(root, "state", state.Filename), state.Options{})
+	if err != nil {
+		t.Fatalf("open state: %v", err)
+	}
+	defer store.Close()
+	rec, found, err := store.MonitorState("watch:mount-backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found && !rec.Active {
+		t.Fatalf("storage watch paused (source=%s) while the mount is still held: %q", rec.Source, out.String())
+	}
+}

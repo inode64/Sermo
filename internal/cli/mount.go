@@ -83,7 +83,7 @@ func (a App) runMountOperation(ctx context.Context, opts options, cfg *config.Co
 	controller.OnLockReclaimed = reclaims.mount
 	res, err := run(controller, spec)
 	a.flushLockReclaims(ctx, cfg, reclaims)
-	a.syncStorageMountMonitoring(ctx, cfg, spec.Name, action, err == nil && res.Status == mountctl.ResultOK)
+	a.syncStorageMountMonitoring(ctx, cfg, spec.Name, action, app.StorageMountChanged(action, res, err))
 	return a.printMountResult(opts, res, err)
 }
 

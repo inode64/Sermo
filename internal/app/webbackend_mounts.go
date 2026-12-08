@@ -460,7 +460,7 @@ func (b *WebBackend) MountAction(ctx context.Context, name, action string, opts 
 	}
 	b.invalidateMountUsage()
 	out := b.mountActionResult(spec, res, err)
-	b.syncStorageMountMonitoring(spec.Name, action, out.OK)
+	b.syncStorageMountMonitoring(spec.Name, action, StorageMountChanged(action, res, err))
 	return out
 }
 
