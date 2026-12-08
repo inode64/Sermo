@@ -26,6 +26,9 @@ const (
 	nntpStatusPasswordRequired    = 381
 	nntpStatusPostingAllowed      = 200
 	nntpStatusPostingProhibited   = 201
+	// nntpStatusServiceUnavailable is RFC 3977's "service not available or no
+	// longer available", sent at the connection limit like SMTP's 421.
+	nntpStatusServiceUnavailable = 400
 )
 
 func (nntpProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
@@ -39,6 +42,9 @@ func nntpHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 	tp, code, greeting, err := readTextGreeting(rw)
 	if err != nil {
 		return Result{}, err
+	}
+	if busy, ok := greetingBusy(code, greeting, nntpStatusServiceUnavailable); ok {
+		return busyResult(Result{Extra: map[string]string{extraGreeting: greeting}}, busy), nil
 	}
 	if code != nntpStatusPostingAllowed && code != nntpStatusPostingProhibited {
 		return Result{}, unexpectedGreeting(code, greeting)
@@ -57,6 +63,9 @@ func nntpHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 			if code, text, err = sendTextCommand(rw, tp, fmt.Sprintf(nntpCommandAuthInfoPassFormat, cfg.Password)); err != nil {
 				return Result{}, err
 			}
+		}
+		if busy, ok := loginRefusalBusy(code, text, nntpStatusServiceUnavailable); ok {
+			return busyResult(res, busy), nil
 		}
 		if code != nntpStatusAuthAccepted {
 			return Result{}, fmt.Errorf("auth failed: %d %s", code, text)

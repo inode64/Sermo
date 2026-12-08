@@ -111,9 +111,29 @@ func TestNNTPProbeAuthRejected(t *testing.T) {
 }
 
 func TestNNTPProbeBadGreeting(t *testing.T) {
-	port := serveNNTP(t, "400 service temporarily unavailable\r\n", nil)
+	port := serveNNTP(t, "502 access permanently denied\r\n", nil)
 	_, err := nntpProtocol{}.Probe(context.Background(), Config{Host: "127.0.0.1", Port: port})
 	if err == nil {
-		t.Fatal("a 4xx greeting must error")
+		t.Fatal("a 502 greeting must error")
+	}
+}
+
+// RFC 3977's 400 is the connection-limit answer of a live server.
+func TestNNTPProbeServiceUnavailableIsBusy(t *testing.T) {
+	port := serveNNTP(t, "400 too many connections, try later\r\n", nil)
+	res, err := nntpProtocol{}.Probe(context.Background(), Config{Host: "127.0.0.1", Port: port})
+	if err != nil || !res.Busy {
+		t.Fatalf("400 greeting = %+v, %v; want busy", res, err)
+	}
+	for name, replies := range map[string]map[string]string{
+		"400 to USER":       {"AUTHINFO USER": "400 server overloaded, try later\r\n"},
+		"400 to PASS":       {"AUTHINFO USER": "381 password required\r\n", "AUTHINFO PASS": "400 too many connections\r\n"},
+		"temporary refusal": {"AUTHINFO USER": "381 password required\r\n", "AUTHINFO PASS": "481 authentication temporarily unavailable\r\n"},
+	} {
+		port := serveNNTP(t, "200 ready\r\n", replies)
+		res, err := nntpProtocol{}.Probe(context.Background(), Config{Host: "127.0.0.1", Port: port, User: "joe", Password: "pw"})
+		if err != nil || !res.Busy {
+			t.Errorf("%s = %+v, %v; want busy", name, res, err)
+		}
 	}
 }
