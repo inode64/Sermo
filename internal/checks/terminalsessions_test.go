@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -592,5 +593,18 @@ func TestParseScreenSessionsWithADateColumn(t *testing.T) {
 		if s.State != want[s.Name] {
 			t.Errorf("session %s: state %q, want %q", s.Name, s.State, want[s.Name])
 		}
+	}
+}
+
+// tmux addresses a session by its exact name: kill-session -t "=pad" does not
+// find a session the user named " pad ".
+func TestTmuxSessionNameKeepsItsSpaces(t *testing.T) {
+	config := TerminalSessionConfig{Multiplexer: TerminalMultiplexerTmux, User: "root"}
+	sessions, err := parseTmuxSessions(config, " pad \t0\t1\t100\t$0\t90\t201\t/dev/pts/3\n")
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("sessions=%v err=%v", sessions, err)
+	}
+	if got := tmuxSessionCloseArgs(config, sessions[0]); !slices.Equal(got, []string{"kill-session", "-t", "= pad "}) {
+		t.Errorf("close args = %q, want the session's exact name", got)
 	}
 }

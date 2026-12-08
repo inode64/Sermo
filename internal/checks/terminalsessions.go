@@ -392,7 +392,9 @@ func parseTmuxSessions(config TerminalSessionConfig, output string) ([]TerminalS
 			state = TerminalSessionStateAttached
 		}
 		sessions = append(sessions, TerminalSession{
-			Multiplexer: TerminalMultiplexerTmux, Name: strings.TrimSpace(parts[tmuxSessionNameField]), User: config.User,
+			// The name is the close target: tmux matches it exactly, with any
+			// space the user put around it.
+			Multiplexer: TerminalMultiplexerTmux, Name: parts[tmuxSessionNameField], User: config.User,
 			State: state, Windows: windows, ActivityUnix: activity, Identity: sessionID + ":" + strconv.FormatInt(created, 10),
 			PIDs: pids, TTY: strings.TrimSpace(parts[tmuxSessionTTYField]),
 		})
