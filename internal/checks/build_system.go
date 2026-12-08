@@ -80,7 +80,7 @@ func buildTerminalSessionsCheck(b base, entry map[string]any, deps Deps) (Check,
 	config := TerminalSessionConfig{
 		Multiplexer:       cfgval.AsString(entry[CheckKeyMultiplexer]),
 		Binary:            cfgval.AsString(entry[CheckKeyBinary]),
-		User:              cfgval.AsString(entry[CheckKeyUser]),
+		User:              cfgval.String(entry[CheckKeyUser]),
 		Socket:            cfgval.AsString(entry[CheckKeySocket]),
 		ResidualProcesses: deps.TerminalResidualProcesses,
 	}
@@ -100,7 +100,7 @@ func buildProcessCountCheck(b base, entry map[string]any, deps Deps) (Check, str
 	return processCountCheck{
 		base:   b,
 		preds:  preds,
-		user:   cfgval.AsString(entry[CheckKeyUser]),
+		user:   cfgval.String(entry[CheckKeyUser]),
 		exe:    cfgval.AsString(entry[CheckKeyExe]),
 		exeDir: cfgval.AsString(entry[CheckKeyExeDir]),
 		count:  deps.ProcessCount,

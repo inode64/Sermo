@@ -1217,3 +1217,14 @@ func TestPidfileCandidatesPreserveUncertainty(t *testing.T) {
 		})
 	}
 }
+
+// A numeric UID written without quotes is a YAML integer; validation reads it
+// as a user, so the selector must keep it.
+func TestParseSelectorsKeepsANumericUser(t *testing.T) {
+	selectors, warnings := ParseSelectors(map[string]any{
+		"processes": map[string]any{"main": map[string]any{"exe": "/usr/sbin/x", "user": 1000}},
+	})
+	if len(warnings) != 0 || len(selectors) != 1 || selectors[0].User != "1000" {
+		t.Fatalf("selectors = %+v warnings = %v, want user 1000", selectors, warnings)
+	}
+}

@@ -65,3 +65,24 @@ func TestProcWatchCgroupBuilder(t *testing.T) {
 		t.Fatal("cgroup granted signal authority without exact exe and user")
 	}
 }
+
+// A numeric UID written without quotes must not widen the watch to every user
+// nor drop a then.kill watch that validation accepted.
+func TestProcessWatchKeepsANumericUser(t *testing.T) {
+	for name, then := range map[string]map[string]any{
+		"hook": {"hook": map[string]any{"command": []any{"/bin/true"}}},
+		"kill": {"kill": map[string]any{"signal": "TERM"}},
+	} {
+		entry := map[string]any{
+			"check": map[string]any{"type": "process", "name": "/usr/bin/worker", "user": 1000, "for": "5m"},
+			"then":  then,
+		}
+		watches, warnings := BuildWatches(cfgWithWatches(map[string]any{"w": entry}), Deps{}, time.Minute)
+		if len(watches) != 1 || len(warnings) != 0 {
+			t.Fatalf("%s: built %d watches, warnings %v", name, len(watches), warnings)
+		}
+		if got := watches[0].edges.(*procWatcher).match.User; got != "1000" {
+			t.Fatalf("%s: user = %q, want 1000", name, got)
+		}
+	}
+}

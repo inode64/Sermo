@@ -93,7 +93,7 @@ func buildProcessCheck(b base, entry map[string]any, deps Deps) (Check, string) 
 	if exe != "" {
 		exes = []string{exe}
 	}
-	user := cfgval.AsString(entry[CheckKeyUser])
+	user := cfgval.String(entry[CheckKeyUser])
 	cmd, _, err := ProcessCommandPattern(entry)
 	if err != nil {
 		return nil, "process check " + err.Error()

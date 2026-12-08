@@ -1391,7 +1391,7 @@ func parseCommandSelectors(tree map[string]any, build bool) ([]Selector, []Selec
 			Type:      SelectorCommandMatch,
 			Exe:       cfgval.AsString(entry[SelectorKeyExe]),
 			Cmd:       cfgval.AsString(entry[SelectorKeyCmd]),
-			User:      cfgval.AsString(entry[SelectorKeyUser]),
+			User:      cfgval.String(entry[SelectorKeyUser]),
 			Group:     cfgval.AsString(entry[SelectorKeyGroup]),
 			Delegated: delegated,
 		}
