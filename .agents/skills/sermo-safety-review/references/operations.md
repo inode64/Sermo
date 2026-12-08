@@ -35,8 +35,10 @@
    empty PID lookup alone proves nothing. A native init gets the postflight
    window to read the exit (a just-killed daemon is a zombie that OpenRC still
    reads as started), with the process table read again at every retry. A failed start requires a trusted
-   live process, active init and postflight. Never discard reset errors or infer
-   reload/resume success from liveness. systemd reset-failed does not deactivate
+   live process, active init and postflight. A reset error is accepted only
+   after process absence is proven and an unknown backend state is positively
+   identified as a removed unit (`unitGone`); OpenRC cannot zap a missing script.
+   Never infer reload/resume success from liveness. systemd reset-failed does not deactivate
    an active unit; OpenRC zap must never hide a surviving daemon.
 7. Accept systemd reactivation only after verifying old process generations
    exited across the complete process snapshot, including outside the current

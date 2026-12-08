@@ -67,9 +67,14 @@ func TestPrimaryUnitPresenceAllowsRestartAndExplicitStop(t *testing.T) {
 // which the systemd manager reports as unknown.
 type goneUnitManager struct {
 	*fakeManager
+	present     bool
+	presenceErr error
+	resetErr    error
 }
 
-func (m *goneUnitManager) UnitExists(context.Context, string) (bool, error) { return false, nil }
+func (m *goneUnitManager) UnitExists(context.Context, string) (bool, error) {
+	return m.present, m.presenceErr
+}
 
 func (m *goneUnitManager) Status(ctx context.Context, s string) (servicemgr.ServiceStatus, error) {
 	if m.stopped {
@@ -80,7 +85,34 @@ func (m *goneUnitManager) Status(ctx context.Context, s string) (servicemgr.Serv
 
 func (m *goneUnitManager) ResetState(_ context.Context, s string) error {
 	m.calls = append(m.calls, "reset "+s)
-	return nil
+	return m.resetErr
+}
+
+func TestRemovedUnitResetRequiresPositiveAbsence(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		present     bool
+		presenceErr error
+		wantOK      bool
+	}{
+		{name: "removed script", wantOK: true},
+		{name: "existing unit", present: true},
+		{name: "unreadable unit", presenceErr: errors.New("permission denied")},
+		{name: "query timeout", presenceErr: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := defaultHarness()
+			e := h.engine()
+			e.Manager = &goneUnitManager{
+				fakeManager: h.mgr, present: tc.present, presenceErr: tc.presenceErr,
+				resetErr: errors.New("init script unavailable"),
+			}
+			result := e.Do(t.Context(), actionStop)
+			if result.OK() != tc.wantOK || !h.mgr.did("reset mysqld") {
+				t.Fatalf("result=%+v calls=%v, want success=%v", result, h.mgr.calls, tc.wantOK)
+			}
+		})
+	}
 }
 
 func TestExplicitStopOfARemovedUnitSucceeds(t *testing.T) {

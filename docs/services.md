@@ -1247,7 +1247,10 @@ a daemon killed a moment ago is a zombie until its parent reaps it, and OpenRC
 still reads it as started meanwhile. A daemon that takes longer to exit than
 its init script waits therefore still restarts in one operation, with the
 init's error as a warning. A failed reset
-or an init state that remains inconsistent is an operation failure.
+or an init state that remains inconsistent is an operation failure, unless the
+backend positively confirms that the unit has been removed after process
+absence was proven. In particular, OpenRC cannot run `zap` without its init
+script; that missing script does not turn a completed stop into a failure.
 Stop-command, auxiliary-stop and stopped-artifact warnings stay in the result
 and audit event even if a later phase fails or times out. An error during
 residual rediscovery stops further signal escalation and blocks start.

@@ -210,10 +210,16 @@ func (e Engine) resetStopped(ctx context.Context, requireAbsence bool, previous 
 			return err
 		}
 	}
-	if err := e.Manager.ResetState(ctx, e.Unit); err != nil {
-		return fmt.Errorf("reset stopped init state: %w", err)
-	}
+	resetErr := e.Manager.ResetState(ctx, e.Unit)
 	status, err := e.Manager.Status(ctx, e.Unit)
+	if resetErr != nil {
+		// OpenRC cannot zap a removed script. With process absence already
+		// proven, a positively missing unit has no init state left to reset.
+		if err == nil && e.unitGone(ctx, status) {
+			return nil
+		}
+		return fmt.Errorf("reset stopped init state: %w", resetErr)
+	}
 	if err != nil {
 		return fmt.Errorf("verify reconciled init state: %w", err)
 	}
