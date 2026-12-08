@@ -571,3 +571,26 @@ func TestTmuxEmptyPaneListRequiresIndependentEmptySessionList(t *testing.T) {
 		})
 	}
 }
+
+// Debian, Ubuntu and Fedora patch screen -ls to print the creation date before
+// the state; the state is the last parenthesized column.
+func TestParseScreenSessionsWithADateColumn(t *testing.T) {
+	out := "There are screens on:\n" +
+		"\t1234.work\t(12/07/2026 10:00:00 AM)\t(Detached)\n" +
+		"\t1300.build\t(12/07/2026 10:05:00 AM)\t(Attached)\n" +
+		"\t1400.plain\t(Detached)\n" +
+		"3 Sockets in /run/screen/S-root.\n"
+	cfg := TerminalSessionConfig{Multiplexer: TerminalMultiplexerScreen, User: "root", StartTicks: func(int) (uint64, bool) { return 1, true }}
+	sessions, err := parseScreenSessions(cfg, out)
+	if err != nil || len(sessions) != 3 {
+		t.Fatalf("sessions=%v err=%v", sessions, err)
+	}
+	want := map[string]string{
+		"1234.work": TerminalSessionStateDetached, "1300.build": TerminalSessionStateAttached, "1400.plain": TerminalSessionStateDetached,
+	}
+	for _, s := range sessions {
+		if s.State != want[s.Name] {
+			t.Errorf("session %s: state %q, want %q", s.Name, s.State, want[s.Name])
+		}
+	}
+}

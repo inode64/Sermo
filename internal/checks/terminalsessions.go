@@ -62,7 +62,7 @@ const (
 )
 
 var (
-	screenSessionLine = regexp.MustCompile(`^\s*(\d+\.\S+)\s+\(([^)]+)\)`)
+	screenSessionLine = regexp.MustCompile(`^\s*(\d+\.\S+)\s+(?:\([^)]*\)\s+)*\(([^)]+)\)\s*$`)
 	// screenSocketSummary is the closing "N Socket(s) in DIR." line screen
 	// prints only after it has read its socket directory.
 	screenSocketSummary = regexp.MustCompile(`(?m)^\s*\d+ Sockets? in \S`)
