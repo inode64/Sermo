@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,7 +11,58 @@ import (
 	"sermo/internal/notify"
 	"sermo/internal/operation"
 	"sermo/internal/rules"
+	"sermo/internal/severity"
 )
+
+func TestRefusedRemediationKeepsItsIncidentAfterAnUndecidedCycle(t *testing.T) {
+	for _, reload := range []bool{false, true} {
+		for name, undecided := range undecidedHTTPCycles() {
+			for _, grade := range []struct {
+				first, resumed severity.Level
+				alerts         int
+			}{
+				{severity.Critical, severity.Error, 1},
+				{severity.Critical, severity.Critical, 1},
+				{severity.Warning, severity.Critical, 2},
+			} {
+				t.Run(fmt.Sprintf("%s/reload=%t/%s-to-%s", name, reload, grade.first, grade.resumed), func(t *testing.T) {
+					h := &workerHarness{cache: map[string]checks.Result{"http": {Check: "http", Severity: grade.first}}, opResult: operation.Result{Status: operation.ResultPreflightFailed}}
+					tree := alertThenRestartTree("http")
+					policy := rules.Policy{Cooldown: time.Minute}
+					ops := &fakeNotifier{name: "ops", typ: "email"}
+					w := h.worker(tree, policy, nil)
+					w.Notifiers = map[string]notify.Notifier{"ops": ops}
+					w.GlobalNotify = []string{"ops"}
+					w.RunCycle(t.Context())
+					h.cache = undecided
+					w.RunCycle(t.Context())
+					if reload {
+						fresh := h.worker(tree, policy, nil)
+						fresh.Notifiers, fresh.GlobalNotify = w.Notifiers, w.GlobalNotify
+						applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{w}))
+						w = fresh
+					}
+					h.cache = map[string]checks.Result{"http": {Check: "http", Severity: grade.resumed}}
+					w.RunCycle(t.Context())
+					w.RunCycle(t.Context())
+					if len(h.ops) != 1 || len(ops.msgs) != grade.alerts || h.countEvents(eventKindAlert) != grade.alerts {
+						t.Fatalf("resumed failure: operations=%v events=%v notifications=%v", h.ops, h.events, ops.msgs)
+					}
+					w.Now = func() time.Time { return t0.Add(time.Minute) }
+					w.RunCycle(t.Context())
+					if len(h.ops) != 2 || len(ops.msgs) != grade.alerts {
+						t.Fatalf("retry: operations=%v notifications=%v", h.ops, ops.msgs)
+					}
+					h.cache = map[string]checks.Result{"http": {Check: "http", OK: true}}
+					w.RunCycle(t.Context())
+					if len(ops.msgs) != grade.alerts+1 || ops.msgs[grade.alerts].Severity != severity.Critical {
+						t.Fatalf("recovery lost its original audience: notifications=%v", ops.msgs)
+					}
+				})
+			}
+		}
+	}
+}
 
 // Refusals wait before another attempt without consuming the executed-action
 // budget. Every actual attempt remains audited, with one alert per episode.

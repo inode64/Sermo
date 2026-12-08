@@ -5,6 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"sermo/internal/checks"
+	"sermo/internal/notify"
+	"sermo/internal/operation"
 	"sermo/internal/rules"
 	"sermo/internal/severity"
 )
@@ -177,5 +180,63 @@ func TestApplyWorkerStateKeepsRefusalsAndHeldRecoveries(t *testing.T) {
 	held := heldRecovery{severity: severity.Error, notified: severity.Critical}
 	if got := fresh.restoredRules; len(got) != 1 || got["restart-if-down"] != held {
 		t.Errorf("restoredRules = %+v, want only restart-if-down with its notified level", got)
+	}
+}
+
+func TestReloadDoesNotRetryOrReannounceARefusedRemediation(t *testing.T) {
+	h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{Status: operation.ResultPreflightFailed, Message: "preflight failed"}}
+	tree := alertThenRestartTree("http")
+	policy := rules.Policy{Cooldown: time.Minute}
+	ops := &fakeNotifier{name: "ops", typ: "email"}
+	w := h.worker(tree, policy, nil)
+	w.Notifiers = map[string]notify.Notifier{"ops": ops}
+	w.GlobalNotify = []string{"ops"}
+	w.RunCycle(t.Context())
+
+	fresh := h.worker(tree, policy, nil)
+	fresh.Notifiers, fresh.GlobalNotify = w.Notifiers, w.GlobalNotify
+	applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{w}))
+	at := t0.Add(30 * time.Second)
+	fresh.Now = func() time.Time { return at }
+	fresh.RunCycle(t.Context())
+	if len(h.ops) != 1 || h.countEvents(eventKindError) != 1 || len(ops.msgs) != 1 {
+		t.Fatalf("after reload: operations=%v events=%v notifications=%v", h.ops, h.events, ops.msgs)
+	}
+
+	at = t0.Add(time.Minute)
+	fresh.RunCycle(t.Context())
+	if len(h.ops) != 2 || h.countEvents(eventKindError) != 2 || len(ops.msgs) != 1 {
+		t.Fatalf("after retry time: operations=%v events=%v notifications=%v", h.ops, h.events, ops.msgs)
+	}
+}
+
+func TestReloadDeliversAHeldRecoveryOnce(t *testing.T) {
+	for name, undecided := range undecidedHTTPCycles() {
+		t.Run(name, func(t *testing.T) {
+			h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{Status: operation.ResultPreflightFailed}}
+			tree := alertThenRestartTree("http")
+			policy := rules.Policy{Cooldown: time.Minute}
+			ops := &fakeNotifier{name: "ops", typ: "email"}
+			w := h.worker(tree, policy, nil)
+			w.Notifiers = map[string]notify.Notifier{"ops": ops}
+			w.GlobalNotify = []string{"ops"}
+			w.RunCycle(t.Context())
+			h.cache = undecided
+			w.RunCycle(t.Context())
+
+			fresh := h.worker(tree, policy, nil)
+			fresh.Notifiers, fresh.GlobalNotify = w.Notifiers, w.GlobalNotify
+			applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{w}))
+			fresh.RunCycle(t.Context())
+			if h.ruleRecoveries("restart-on-stale-binary") != 0 || len(ops.msgs) != 1 {
+				t.Fatalf("undecided after reload: events=%v notifications=%v", h.events, ops.msgs)
+			}
+			h.cache = map[string]checks.Result{"http": {Check: "http", OK: true}}
+			fresh.RunCycle(t.Context())
+			fresh.RunCycle(t.Context())
+			if h.ruleRecoveries("restart-on-stale-binary") != 1 || len(ops.msgs) != 2 || len(h.ops) != 1 {
+				t.Fatalf("healthy after reload: operations=%v events=%v notifications=%v", h.ops, h.events, ops.msgs)
+			}
+		})
 	}
 }

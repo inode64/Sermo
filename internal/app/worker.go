@@ -1499,7 +1499,17 @@ func (w *Worker) fires(ctx context.Context, ev *rules.Evaluator, r rules.Rule, a
 	if held, restored := w.restoredRules[r.Name]; restored {
 		switch {
 		case step.Firing:
-			// The rule's own episode carries the incident from here.
+			// The window resumes the same incident after an undecided cycle;
+			// retain its audience and high-water mark before dropping the hold.
+			snapshot := window.Snapshot()
+			snapshot.Severity = severity.Max(step.Severity, held.severity)
+			snapshot.NotifiedSeverity = severity.Max(window.Notified(), held.notified)
+			*window = *rules.WindowStateFromSnapshot(snapshot)
+			closing = snapshot.Severity
+			if held.notified.Valid() {
+				wasFiring = true
+				step.Raised = step.Severity.Rank() > held.severity.Rank()
+			}
 			delete(w.restoredRules, r.Name)
 		case observedClear:
 			delete(w.restoredRules, r.Name)

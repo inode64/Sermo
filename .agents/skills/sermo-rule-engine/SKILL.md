@@ -35,7 +35,8 @@ policy state in `internal/rules/state.go`.
   released likewise by a fresh passing `configuration` check, rerun at most
   once a minute while it waits (`configurationRecheckInterval`). Every actual
   retry retains its result event; a refusal never suppresses severity escalation.
-  The episode-local delay resets on recovery or configuration reload.
+  The episode-local delay resets on observed recovery. Configuration reload
+  preserves it and any held recovery for rules that remain configured.
 - Cooldown, `max_actions`, `max_actions_window` and backoff are the per-service
   `policy`, not per-rule. The daemon consults the policy before the operation
   engine; a rule may keep firing while the policy suppresses execution.

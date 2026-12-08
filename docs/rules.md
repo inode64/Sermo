@@ -4974,6 +4974,10 @@ failure starts at the policy
 cooldown again. Its error and recovery share the rule incident for notifications.
 A configuration reload keeps the wait of a rule it still has, so reloading
 does not rerun or re-announce a refused operation; a `sermod` restart drops it.
+An undecided cycle (busy, skipped or unevaluable) retains the incident's severity
+and notification history. If the condition fires again, it continues that
+incident: with default emission, only a higher severity announces another alert,
+and recovery still reaches the audience of the original incident.
 An unchanged guard refusal is audited
 again after `policy.cooldown`, then after twice as long each time the same
 guard refuses for the same reason (30m, 1h, 2h… with a 30m cooldown), up to
@@ -4983,8 +4987,8 @@ acts. The reason is the guard's `message`; the observed readings it carries
 (another PID, a new latency) do not make a refusal new. Guards are still
 observed each cycle, so a changed reason is audited immediately and starts the
 spacing again, and a cleared guard releases the action. A more severe incident
-still alerts while waiting. These per-rule refusal delays end with the incident or a daemon
-reload/restart, which refreshes the configuration and refusal evidence. Manual
+still alerts while waiting. These per-rule refusal delays end with the incident
+or a daemon restart; a configuration reload preserves them. Manual
 operations remain immediately available through the normal safety checks.
 
 An executed attempt that fails arms the cooldown like a successful one, with
