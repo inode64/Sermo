@@ -293,6 +293,11 @@ func (w *Worker) RunCycle(ctx context.Context) {
 		return
 	}
 	w.renewal.observe(w.Service, cache, w.cycleRan, observationStart)
+	if !mode.observeOnly && w.operationSinceChecksBegan(now()) {
+		w.owedStart = nil
+		w.publishCycle(ctx, cache, true)
+		return
+	}
 	w.publishCycle(ctx, cache, mode.observeOnly)
 	if mode.observeOnly {
 		w.completeObserveCycle(settleKey, mode)
@@ -314,6 +319,16 @@ func (w *Worker) RunCycle(ctx context.Context) {
 	w.runAlerts(ctx, ev, at, evals)
 	w.publishRuleWindows(ctx, ev, at, evals)
 	w.persistRuleState()
+}
+
+// operationSinceChecksBegan reports an operation on the service that started
+// after this cycle read the marker: an operator's, or another service's
+// cascade. It took the service down under the checks, so their readings drive
+// no rule, alert or SLA sample. The marker stays for the next cycle's settling
+// observation.
+func (w *Worker) operationSinceChecksBegan(now time.Time) bool {
+	phase, running := w.operationSettlingState(now)
+	return running || phase != ""
 }
 
 func (w *Worker) monitoringPaused() bool {

@@ -2794,3 +2794,49 @@ func TestInlineServiceLeavesReadTheIdleStatus(t *testing.T) {
 		})
 	}
 }
+
+// An operator restart that starts and finishes while this cycle's checks run
+// leaves the marker in "settling". The cycle read the marker before the checks,
+// so it must not act on the down reading they took in the middle of it.
+func TestWorkerIgnoresReadingsTakenDuringAnOperation(t *testing.T) {
+	store := newFakeStore()
+	store.now = func() time.Time { return t0 }
+	h := &workerHarness{cache: failedCache("http")}
+	tree := map[string]any{"rules": map[string]any{
+		"restart-if-down": map[string]any{
+			"type": "remediation",
+			"if":   map[string]any{"failed": map[string]any{"check": "http"}},
+			"then": map[string]any{"action": "restart"},
+		},
+		"warn-down": map[string]any{
+			"type": "alert",
+			"if":   map[string]any{"failed": map[string]any{"check": "http"}},
+			"then": map[string]any{"action": "alert", "message": "http is down"},
+		},
+	}}
+	w := h.worker(tree, rules.Policy{Cooldown: time.Minute}, nil)
+	w.OperationSettling = store
+	w.Checks = func(context.Context, checks.Deps) map[string]checks.Result {
+		if err := store.SetOperationSettling("web", state.OperationSettlingSettling); err != nil {
+			t.Fatalf("SetOperationSettling: %v", err)
+		}
+		return h.cache
+	}
+	var slaRecorded bool
+	w.RecordCycle = func(_ context.Context, cycle cycleRecord) { slaRecorded = cycle.recordAvailability }
+
+	w.RunCycle(context.Background())
+
+	if len(h.ops) != 0 {
+		t.Errorf("worker restarted a service an operator had just restarted: ops=%v", h.ops)
+	}
+	if _, ok := h.eventOf(eventKindAlert); ok {
+		t.Errorf("alert emitted for a reading taken during the operation: %+v", h.events)
+	}
+	if slaRecorded {
+		t.Errorf("SLA sample recorded for a reading taken during the operation")
+	}
+	if _, found, _ := store.OperationSettling("web"); !found {
+		t.Errorf("the operation marker was cleared before its settling observation")
+	}
+}
