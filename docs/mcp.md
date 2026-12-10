@@ -70,8 +70,9 @@ runs:
 - An unknown argument, an argument the chosen action does not take (`for`
   without `mute`, `by` without `expand`, `force` with `mount`) and a missing
   required argument are refused.
-- A name never starts with `-` and holds no control character, so the CLI
-  cannot read it as a flag. A name that the CLI would read as a subcommand in
+- A name never starts with `-` and holds no control character, nor an
+  invisible format character such as U+200B or U+202E, so the CLI cannot read
+  it as a flag. A name that the CLI would read as a subcommand in
   its position is refused, such as `clear` as the service of `events` or
   `status` as the target of `mount_action`.
 - PIDs and statement ids are positive integers. Durations and sizes use the
@@ -340,11 +341,14 @@ words and the checked values; a request cannot name a program, a flag or an
 environment variable.
 
 Filtering is a precaution, not a guarantee. Below `backup`, command lines are
-cut to the executable as for a dashboard guest. `redact` replaces exact strings
-in every result and control characters are removed. Event messages, hook
-output and service names can still disclose more than intended. The block is
-readable by whoever reads `sermo.yml`: do not put real passwords or tokens in
-`redact`. A cloud-hosted client sends what it reads to its model provider:
+cut to the executable as for a dashboard guest. Control characters, invisible
+format characters (U+200B, U+202E) and the Unicode line and paragraph
+separators are removed first, so none can split a string `redact` must match.
+`redact` then replaces exact strings in every result: in text, JSON strings,
+object keys and numbers, a redacted number becoming the text `[REDACTED]`.
+Event messages, hook output and service names can still disclose more than
+intended. The block is readable by whoever reads `sermo.yml`: do not put real
+passwords or tokens in `redact`. A cloud-hosted client sends what it reads to its model provider:
 grant only the level the task needs.
 
 Treat every result as untrusted data. An event, a session or a hook's output

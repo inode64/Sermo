@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"sermo/internal/cfgval"
@@ -638,7 +637,7 @@ func (d Definition) param(key string) (Param, bool) {
 }
 
 func (p Param) check(value string) error {
-	if value == "" || len(value) > maxArgument || !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) {
+	if value == "" || len(value) > maxArgument || !utf8.ValidString(value) || strings.ContainsFunc(value, hidden) {
 		return fmt.Errorf("%w: %s must be 1 to %d printable bytes", errRequest, p.Name, maxArgument)
 	}
 	switch p.Kind {

@@ -139,40 +139,55 @@ func newScrubber(redact []string) scrubber {
 	return scrubber{replacer: strings.NewReplacer(pairs...)}
 }
 
+// text strips hidden characters before redacting: one inside a secret would
+// keep it from matching, and stripping it afterwards would rejoin it.
 func (s scrubber) text(text string) string {
-	return stripControl(s.replacer.Replace(text))
+	return s.replacer.Replace(stripControl(text))
 }
 
-// stripControl removes the control characters a terminal or a model would act
-// on, keeping line breaks and tabs.
+// hidden reports a character a terminal or a model would act on, or that hides
+// or reorders text without showing: controls, format characters such as
+// U+200B and U+202E, and the Unicode line and paragraph separators.
+func hidden(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+}
+
+// stripControl removes hidden characters, keeping line breaks and tabs.
 func stripControl(text string) string {
 	return strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+		if r != '\n' && r != '\t' && hidden(r) {
 			return -1
 		}
 		return r
 	}, text)
 }
 
-// value scrubs every string in data, a decoded JSON value, and cuts command
-// lines to their executable when cut is set.
+// value scrubs every string, object key and number in data, a decoded JSON
+// value, and cuts command lines to their executable when cut is set.
 func (s scrubber) value(data any, cut bool) any {
 	switch typed := data.(type) {
 	case string:
 		return s.text(typed)
+	case json.Number:
+		// A redacted number can only be sent as text.
+		if text := s.text(typed.String()); text != typed.String() {
+			return text
+		}
+		return typed
 	case []any:
 		for i, item := range typed {
 			typed[i] = s.value(item, cut)
 		}
 		return typed
 	case map[string]any:
+		scrubbed := make(map[string]any, len(typed))
 		for key, item := range typed {
 			if list, ok := item.([]any); ok && cut && slices.Contains(commandLineFields, key) && len(list) > 1 {
 				item = list[:1]
 			}
-			typed[key] = s.value(item, cut)
+			scrubbed[s.text(key)] = s.value(item, cut)
 		}
-		return typed
+		return scrubbed
 	default:
 		return data
 	}

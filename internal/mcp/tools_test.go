@@ -45,6 +45,7 @@ func TestCommandRefusesUnsafeOrInvalidArguments(t *testing.T) {
 		{tool: toolServiceStatus, args: map[string]string{"service": "web\n--json"}, want: "printable"},
 		{tool: toolServiceStatus, args: map[string]string{"service": "web\x00"}, want: "printable"},
 		{tool: toolServiceStatus, args: map[string]string{"service": "\xff"}, want: "printable"},
+		{tool: toolServiceStatus, args: map[string]string{"service": "web\u202e"}, want: "printable"},
 		{tool: toolServiceStatus, args: map[string]string{"service": strings.Repeat("a", maxArgument+1)}, want: "printable"},
 		{tool: toolServiceStatus, args: map[string]string{"service": ""}, want: "printable"},
 		{tool: toolServiceStatus, args: map[string]string{"service": "web", "config": "/tmp/x.yml"}, want: `service_status takes no argument "config"`},

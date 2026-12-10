@@ -122,7 +122,7 @@ func TestHandleAuditsEveryCall(t *testing.T) {
 
 func TestResultFiltersTheOutput(t *testing.T) {
 	policy := testPolicy()
-	policy.Redact = []string{"s3cret", "s3cret-longer"}
+	policy.Redact = []string{"s3cret", "s3cret-longer", "4242"}
 	for _, tc := range []struct {
 		check  func(*testing.T, *Result)
 		name   string
@@ -147,6 +147,25 @@ func TestResultFiltersTheOutput(t *testing.T) {
 				t.Helper()
 				if r.Text != "token [REDACTED] and [REDACTED][31m red" || r.Diagnostics != "warning [REDACTED]" || r.Data != nil {
 					t.Errorf("result = %+v", r)
+				}
+			},
+		},
+		{
+			name: "hidden characters neither split a secret nor reach the client", stdout: "s3\u200bcret, s3\x07cret\u202e and a\u2028b\n",
+			check: func(t *testing.T, r *Result) {
+				t.Helper()
+				if r.Text != "[REDACTED], [REDACTED] and ab" {
+					t.Errorf("result = %+v", r)
+				}
+			},
+		},
+		{
+			name: "JSON keys and numbers are redacted", stdout: `{"s3cret.example":{"port":4242,"count":7}}`,
+			check: func(t *testing.T, r *Result) {
+				t.Helper()
+				encoded, _ := json.Marshal(r.Data)
+				if string(encoded) != `{"[REDACTED].example":{"count":7,"port":"[REDACTED]"}}` {
+					t.Errorf("data = %s", encoded)
 				}
 			},
 		},
