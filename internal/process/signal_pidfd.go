@@ -67,6 +67,15 @@ func (s pidfdSignaler) signal(ctx context.Context, target Process, sig syscall.S
 	if err := s.send(fd, sig); err != nil {
 		return fmt.Errorf("signal pid %d via pidfd: %w", target.PID, err)
 	}
+	if sig == syscall.SIGTERM {
+		// A stopped process (SIGSTOP, a job-control stop) leaves SIGTERM pending
+		// until it runs again, so a stop waited out term_timeout and ended in
+		// SIGKILL, losing what a database would have saved on the way out.
+		// systemd sends SIGCONT after its stop signal for the same reason. The
+		// pidfd still names the generation just signalled; one that has already
+		// exited has nothing to resume.
+		_ = s.send(fd, syscall.SIGCONT)
+	}
 	return nil
 }
 

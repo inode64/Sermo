@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"errors"
+	"slices"
 	"syscall"
 	"testing"
 )
@@ -36,7 +37,8 @@ func TestPIDFDSignalChecksIdentity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			opened, closed, sent := false, false, false
+			opened, closed := false, false
+			var sent []syscall.Signal
 			sender := pidfdSignaler{
 				open: func(pid, flags int) (int, error) {
 					if pid != target.PID || flags != 0 {
@@ -66,21 +68,71 @@ func TestPIDFDSignalChecksIdentity(t *testing.T) {
 					return nil
 				},
 				send: func(fd int, sig syscall.Signal) error {
+					// TestPIDFDSignalResumesAfterTerm covers the SIGCONT that
+					// follows a delivered SIGTERM.
+					if sig == syscall.SIGCONT {
+						return nil
+					}
 					if fd != 7 || sig != syscall.SIGTERM {
 						t.Fatalf("send(%d, %v)", fd, sig)
 					}
-					sent = true
+					sent = append(sent, sig)
 					return tc.sendErr
 				},
 			}
 			err := sender.signal(ctx, target, syscall.SIGTERM)
-			if (err != nil) != tc.wantErr || sent != tc.wantSend || closed != opened {
+			if (err != nil) != tc.wantErr || (len(sent) == 1) != tc.wantSend || closed != opened {
 				t.Fatalf("err=%v sent=%v closed=%v opened=%v", err, sent, closed, opened)
 			}
 			for _, want := range []error{tc.openErr, tc.sendErr} {
 				if want != nil && !errors.Is(err, want) {
 					t.Fatalf("error %v does not preserve %v", err, want)
 				}
+			}
+		})
+	}
+}
+
+// A stopped process keeps SIGTERM pending until it runs again, so SIGTERM is
+// followed by SIGCONT on the same pidfd; no other signal is.
+func TestPIDFDSignalResumesAfterTerm(t *testing.T) {
+	target := Process{PID: 100, StartTicks: 42, UID: 110, Exe: testExe, ExeOK: true}
+	id := Identity{PID: 100, StartTicks: 42, StartTicksOK: true, UID: 110, Exe: testExe, ExeOK: true}
+	tests := []struct {
+		name    string
+		sig     syscall.Signal
+		termErr error
+		contErr error
+		want    []syscall.Signal
+		wantErr bool
+	}{
+		{name: "term then cont", sig: syscall.SIGTERM, want: []syscall.Signal{syscall.SIGTERM, syscall.SIGCONT}},
+		{name: "exited before cont", sig: syscall.SIGTERM, contErr: syscall.ESRCH, want: []syscall.Signal{syscall.SIGTERM, syscall.SIGCONT}},
+		{name: "failed term sends no cont", sig: syscall.SIGTERM, termErr: syscall.EPERM, want: []syscall.Signal{syscall.SIGTERM}, wantErr: true},
+		{name: "kill alone", sig: syscall.SIGKILL, want: []syscall.Signal{syscall.SIGKILL}},
+		{name: "hup alone", sig: syscall.SIGHUP, want: []syscall.Signal{syscall.SIGHUP}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent []syscall.Signal
+			sender := pidfdSignaler{
+				open:     func(int, int) (int, error) { return 7, nil },
+				close:    func(int) error { return nil },
+				identity: func(int) (Identity, bool) { return id, true },
+				send: func(fd int, sig syscall.Signal) error {
+					if fd != 7 {
+						t.Fatalf("send(%d, %v) on another pidfd", fd, sig)
+					}
+					sent = append(sent, sig)
+					if sig == syscall.SIGCONT {
+						return tc.contErr
+					}
+					return tc.termErr
+				},
+			}
+			err := sender.signal(context.Background(), target, tc.sig)
+			if (err != nil) != tc.wantErr || !slices.Equal(sent, tc.want) {
+				t.Fatalf("err=%v sent=%v, want err=%v sent=%v", err, sent, tc.wantErr, tc.want)
 			}
 		})
 	}

@@ -33,10 +33,10 @@ func TestPIDFDDeletedFileStaysPinnedThroughDelivery(t *testing.T) {
 					steps = append(steps, "identity")
 					return Identity{PID: p.PID, StartTicks: p.StartTicks, StartTicksOK: true, UID: p.UID, ExePrev: p.ExePrev, ExeFile: p.ExeFile}, true
 				},
-				send: func(int, syscall.Signal) error { steps = append(steps, "signal"); return nil },
+				send: func(_ int, sig syscall.Signal) error { steps = append(steps, "signal "+sig.String()); return nil },
 			}
 			err := sender.signal(t.Context(), p, syscall.SIGTERM)
-			want := []string{"pidfd", "pin executable", "identity", "signal", "release executable", "close pidfd"}
+			want := []string{"pidfd", "pin executable", "identity", "signal terminated", "signal continued", "release executable", "close pidfd"}
 			if failPin {
 				want = []string{"pidfd", "pin executable", "close pidfd"}
 			}

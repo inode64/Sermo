@@ -902,7 +902,9 @@ a name-only authority.
    UID; deleted executables require the additional file and ownership proof
    above, and protected PIDs are never killable), or when it is a proven member
    of the unit's control group. SIGTERM the
-   killable set, wait up to `term_timeout`, rediscover; SIGKILL what remains of the
+   killable set (each SIGTERM is followed by SIGCONT on the same pidfd, as systemd
+   does, so a stopped process acts on it instead of waiting for SIGKILL), wait up
+   to `term_timeout`, rediscover; SIGKILL what remains of the
    killable set, wait up to `kill_timeout`, rediscover. Each wait ends early when
    fresh discovery confirms that no residual remains. A residual that never matched
    is never signaled. SIGKILL never targets a replacement generation that
