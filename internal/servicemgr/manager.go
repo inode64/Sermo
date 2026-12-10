@@ -74,6 +74,15 @@ type StopTimeoutReporter interface {
 	StopTimeout(ctx context.Context, service string) (time.Duration, bool)
 }
 
+// FailureReporter is a Manager that can say why a unit is in its failed
+// state. systemd accepts a start and lets the main process die a moment later,
+// so the failed state alone hides whether it exited, was killed or timed out.
+type FailureReporter interface {
+	// FailureCause describes the unit's last failure for an operator, or ""
+	// when the init system recorded nothing useful or the query failed.
+	FailureCause(ctx context.Context, service string) string
+}
+
 // ExternalLifecycle provides the Manager surface shared by live external
 // backends (Docker containers, libvirt domains): restart is composed as
 // Stop+Start by the operation engine, reload capability is absent, and there
@@ -331,6 +340,41 @@ func (m systemdManager) StopTimeout(ctx context.Context, service string) (time.D
 		return 0, false
 	}
 	return parseSystemdTimespan(result.Stdout)
+}
+
+// FailureCause reads how the unit's main process ended (ExecMainCode is a
+// waitid code: exited, killed or dumped core) and systemd's Result, and
+// points at the journal, which holds the process's own explanation.
+func (m systemdManager) FailureCause(ctx context.Context, service string) string {
+	unit := systemdUnit(service)
+	// Without --value: several properties come back as KEY=VALUE lines.
+	result, err := execx.Run(ctx, m.runner, defaultDetectTimeout, cmdSystemctl, systemctlCmdShow, systemctlFlagProperty, systemctlPropertiesFailure, commandArgTerminator, unit)
+	if err != nil || result.ExitCode != 0 {
+		return ""
+	}
+	props := map[string]string{}
+	for line := range strings.Lines(result.Stdout) {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			props[key] = value
+		}
+	}
+	status := props[systemctlPropertyExecMainStatus]
+	var cause string
+	switch props[systemctlPropertyExecMainCode] {
+	case systemdExitedCode:
+		cause = "main process exited with status " + status
+	case systemdKilledCode:
+		cause = "main process was killed by signal " + status
+	case systemdDumpedCode:
+		cause = "main process dumped core on signal " + status
+	}
+	if outcome := props[systemctlPropertyResult]; outcome != "" && outcome != systemdResultSuccess {
+		cause = strings.TrimPrefix(cause+", systemd result "+outcome, ", ")
+	}
+	if cause == "" {
+		return ""
+	}
+	return cause + "; journalctl -u " + unit + " has its output"
 }
 
 // SupportsReload queries systemd's CanReload property, which is true exactly when

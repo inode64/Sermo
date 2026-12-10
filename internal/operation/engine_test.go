@@ -551,6 +551,34 @@ func TestServiceFailedAfterVerb(t *testing.T) {
 	}
 }
 
+// failureCauseManager is a backend that knows why its unit failed.
+type failureCauseManager struct {
+	*fakeManager
+	cause string
+}
+
+func (m failureCauseManager) FailureCause(context.Context, string) string { return m.cause }
+
+// The result carries what the backend knows of the failure, so "port already
+// in use" and "crashed" do not read the same; a backend that knows nothing
+// leaves the plain message.
+func TestServiceFailedAfterVerbCarriesTheCause(t *testing.T) {
+	for _, cause := range []string{"main process exited with status 1; journalctl -u mysqld.service has its output", ""} {
+		h := defaultHarness()
+		h.mgr.status = servicemgr.StatusFailed
+		e := h.engine()
+		e.Manager = failureCauseManager{fakeManager: h.mgr, cause: cause}
+		res := e.Do(context.Background(), actionResume)
+		want := "service failed after resume"
+		if cause != "" {
+			want += ": " + cause
+		}
+		if res.Status != ResultFailed || res.Message != want {
+			t.Fatalf("res = %+v, want failed with %q", res, want)
+		}
+	}
+}
+
 func TestStopReconcilesInitState(t *testing.T) {
 	h := defaultHarness()
 	res := h.engine().Do(context.Background(), actionStop)

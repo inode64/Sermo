@@ -94,6 +94,39 @@ func TestSystemdManagerStopTimeout(t *testing.T) {
 	}
 }
 
+// A failed unit's main process exit, signal or core dump and systemd's Result
+// name the failure; a query that fails or says nothing gives no cause.
+func TestSystemdManagerFailureCause(t *testing.T) {
+	const show = "systemctl show -p Result,ExecMainCode,ExecMainStatus -- postgres_exporter.service"
+	const journal = "; journalctl -u postgres_exporter.service has its output"
+	cases := []struct {
+		name   string
+		stdout string
+		exit   int
+		err    error
+		want   string
+	}{
+		{name: "exited", stdout: "Result=exit-code\nExecMainCode=1\nExecMainStatus=1\n", want: "main process exited with status 1, systemd result exit-code" + journal},
+		{name: "killed", stdout: "ExecMainStatus=9\nExecMainCode=2\nResult=signal\n", want: "main process was killed by signal 9, systemd result signal" + journal},
+		{name: "dumped", stdout: "Result=core-dump\nExecMainCode=3\nExecMainStatus=11\n", want: "main process dumped core on signal 11, systemd result core-dump" + journal},
+		{name: "start timeout", stdout: "Result=timeout\nExecMainCode=0\nExecMainStatus=0\n", want: "systemd result timeout" + journal},
+		{name: "nothing recorded", stdout: "Result=success\nExecMainCode=0\nExecMainStatus=0\n"},
+		{name: "query failed", stdout: "Result=exit-code\n", exit: 1},
+		{name: "query timed out", err: errors.New("systemctl timed out")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := systemdManager{runner: &execxtest.Runner{
+				ByLine: map[string]execx.Result{show: {Stdout: tc.stdout, ExitCode: tc.exit}},
+				Errs:   map[string]error{show: tc.err},
+			}}
+			if got := m.FailureCause(t.Context(), "postgres_exporter"); got != tc.want {
+				t.Fatalf("FailureCause() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // `systemctl is-active` prints "inactive" for a unit systemd cannot find, so a
 // misspelled or absent unit is otherwise reported as a permanent failure that
 // looks exactly like a real outage. LoadState is what separates the two.

@@ -70,6 +70,11 @@ const (
 	systemctlPropertyType        = "Type"
 	systemctlPropertyRemainAfter = "RemainAfterExit"
 	systemctlPropertyTriggeredBy = "TriggeredBy"
+	// The properties that say how a unit failed, queried together.
+	systemctlPropertyResult         = "Result"
+	systemctlPropertyExecMainCode   = "ExecMainCode"
+	systemctlPropertyExecMainStatus = "ExecMainStatus"
+	systemctlPropertiesFailure      = systemctlPropertyResult + "," + systemctlPropertyExecMainCode + "," + systemctlPropertyExecMainStatus
 	// systemctlPropertyTimeoutStop is how long systemd may spend on a stop job
 	// before its final SIGKILL.
 	systemctlPropertyTimeoutStop = "TimeoutStopUSec"
@@ -100,9 +105,16 @@ const (
 	// one.
 	systemdLoadStateNotFound = "not-found"
 	systemdValueYes          = "yes"
-	systemdTypeForking       = "forking"
-	systemdTypeOneshot       = "oneshot"
-	systemdPropertyYes       = "yes"
+	// ExecMainCode is the waitid si_code of the main process: CLD_EXITED,
+	// CLD_KILLED or CLD_DUMPED; ExecMainStatus is then its exit status or
+	// signal number.
+	systemdExitedCode    = "1"
+	systemdKilledCode    = "2"
+	systemdDumpedCode    = "3"
+	systemdResultSuccess = "success"
+	systemdTypeForking   = "forking"
+	systemdTypeOneshot   = "oneshot"
+	systemdPropertyYes   = "yes"
 )
 
 // The failed-unit listing (ListFailedUnits). `--plain` drops the status bullet

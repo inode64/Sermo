@@ -755,7 +755,7 @@ func (e Engine) ensureServiceHealthy(ctx context.Context, result *Result, action
 		return failPhase(ctx, result, timeoutDuring(action+" status"), "status after "+action+": ", err), true
 	}
 	if status.Status == servicemgr.StatusFailed {
-		result.Status, result.Message = ResultFailed, "service failed after "+action
+		result.Status, result.Message = ResultFailed, "service failed after "+action+e.failureCause(ctx)
 		return false, true
 	}
 	if want, ok := expectedStatusAfter[action]; ok && status.Status != want {
@@ -785,6 +785,20 @@ func (e Engine) ensureServiceHealthy(ctx context.Context, result *Result, action
 		}
 	}
 	return true, true
+}
+
+// failureCause is ": " and what the backend knows of why the unit failed, or
+// "" when it knows nothing. Without it an operator reading "service failed
+// after start" cannot tell a port already in use from a crash or a timeout.
+func (e Engine) failureCause(ctx context.Context) string {
+	reporter, ok := e.Manager.(servicemgr.FailureReporter)
+	if !ok {
+		return ""
+	}
+	if cause := reporter.FailureCause(ctx, e.Unit); cause != "" {
+		return ": " + cause
+	}
+	return ""
 }
 
 func (e Engine) runPostflight(ctx context.Context, p plan, result *Result) bool {

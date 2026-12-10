@@ -202,7 +202,9 @@ protection below. See [CLI conditional operations](cli.md#exit-codes).
    checks. A settling attempt never runs or caches a successful probe; losing
    readiness invalidates earlier postflight success. Verify required postflight for
    start/restart/reload/resume/repair. Reload/resume command errors remain errors:
-   a running process alone cannot prove those effects.
+   a running process alone cannot prove those effects. A unit systemd reports
+   failed after the action names how its main process ended (exit status,
+   signal or core dump) and systemd's result, and points at `journalctl -u`.
 
 An explicit service `operation_group` adds a shared, TTL-bounded operation lock
 under `<engine.runtime>/ops/groups/`, alongside each member's own operation
