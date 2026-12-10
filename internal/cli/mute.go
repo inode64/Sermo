@@ -107,11 +107,13 @@ func (a App) applyNotifyMute(ctx context.Context, opts options, cfg *config.Conf
 			_ = events.record(ctx, store)
 			return a.fail(opts, fmt.Sprintf("%s failed: %v", verb, err))
 		}
+		// The change is applied: its access line comes first, so an event
+		// store that fails cannot drop it.
+		message := sermoapp.NotificationMuteMessage(until, changed)
+		a.recordAccess(cfg, verb, key, accessStatusOK, message)
 		if err := events.record(ctx, store); err != nil {
 			return a.fail(opts, fmt.Sprintf("%s applied, but %v", verb, err))
 		}
-		message := sermoapp.NotificationMuteMessage(until, changed)
-		a.recordAccess(cfg, verb, key, accessStatusOK, message)
 		if opts.json {
 			payload[cliJSONKeyNotifications] = muteStatus(until, changed)
 			if !until.IsZero() {

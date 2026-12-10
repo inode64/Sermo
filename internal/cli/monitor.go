@@ -40,11 +40,14 @@ func (a App) runMonitor(ctx context.Context, opts options, pause bool) int {
 	}
 
 	return a.applyMonitorTransition(ctx, opts, cfg, service, sermoapp.Event{Service: service}, verb, pause,
-		func(err error) {
-			a.recordAccess(cfg, verb, service, accessStatusError, err.Error())
+		func(status string, err error) {
+			if err != nil {
+				a.recordAccess(cfg, verb, service, accessStatusError, err.Error())
+				return
+			}
+			a.recordAccess(cfg, verb, service, accessStatusOK, status)
 		},
 		func(store *state.Store, status string) int {
-			a.recordAccess(cfg, verb, service, accessStatusOK, status)
 			a.reportMonitor(opts, store, service, status)
 			return exitSuccess
 		},
@@ -54,7 +57,8 @@ func (a App) runMonitor(ctx context.Context, opts options, pause bool) int {
 // applyMonitorTransition opens the store, applies pause/resume for key, records
 // the event the same web request records for subject, and runs after on
 // success. failPrefix labels open/update failures ("monitor failed: …").
-// onUpdateErr is optional (service access-log on update failure).
+// audit, optional (the service access log), hears the change or its refusal
+// before the event is recorded, so an event store that fails cannot drop it.
 func (a App) applyMonitorTransition(
 	ctx context.Context,
 	opts options,
@@ -63,7 +67,7 @@ func (a App) applyMonitorTransition(
 	subject sermoapp.Event,
 	failPrefix string,
 	pause bool,
-	onUpdateErr func(error),
+	audit func(status string, err error),
 	after func(store *state.Store, status string) int,
 ) int {
 	return withStateStore(ctx, cfg, func(err error) int {
@@ -71,10 +75,10 @@ func (a App) applyMonitorTransition(
 	}, func(store *state.Store) int {
 		var events controlEvents
 		status, err := updateMonitorState(store, key, pause, events.subject(subject))
+		if audit != nil {
+			audit(status, err)
+		}
 		if err != nil {
-			if onUpdateErr != nil {
-				onUpdateErr(err)
-			}
 			// Best effort: the store that refused the change rarely takes its audit.
 			_ = events.record(ctx, store)
 			return a.fail(opts, fmt.Sprintf("%s failed: %v", failPrefix, err))
