@@ -317,7 +317,7 @@ operations need root.
 | `grants this client no tool` | The `mcp` block is missing or gives `none`: set `access`, or the client's `access`. |
 | `has no client "NAME"` | The `--client` of the forced command is not under `mcp.clients`. |
 | `the root helper failed` | The parentheses quote sudo or the helper. `sudo: a password is required` means no sudoers rule matches this account and client; `sudo -n -l` lists what they allow. Otherwise run the helper check in [Installation](#installation) as the MCP account: sudo rule, `sermo.yml`, paths owned by root, syslog. |
-| `sermo.yml does not load` or `the mcp block of sermo.yml is invalid` | Run `sermoctl config validate` as root. The helper does not quote a load error: it cites the lines around the mistake, and the reply reaches the client whatever its level. |
+| `sermo.yml does not load` or `the mcp block of sermo.yml is invalid` | Run `sermoctl config validate` as root. The helper does not pass a load error on: the reply reaches the client whatever its level. |
 | `refuse an untrusted path` | A file or directory on the way to `sermo.yml` or `sermoctl` is not root's or is writable by group or others. |
 | A tool is missing | The level does not reach it; restart the MCP session after raising it. |
 | `still running` | One call runs at a time per session; wait for its result. |

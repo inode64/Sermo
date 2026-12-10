@@ -1017,6 +1017,44 @@ func TestLoadRefusesASecondYAMLDocument(t *testing.T) {
 	}
 }
 
+// A parse error places the fault without quoting the file: the lines around
+// it can hold a secret, and the error reaches the reload event every
+// event_notify target receives.
+func TestLoadParseErrorQuotesNoSource(t *testing.T) {
+	const secret = "https://hooks.example/T0/S3cr3tWebhook"
+	broken := "notifiers:\n  ops: { type: slack, webhook: \"" + secret + "\" }\nbroken: [\n"
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{
+			name:  "sermo.yml",
+			files: map[string]string{"sermo.yml": baseGlobal + broken},
+			want:  "sermo.yml: [16:9] sequence end token ']' not found",
+		},
+		{
+			name:  "service document",
+			files: map[string]string{"sermo.yml": baseGlobal, "services/a.yml": "name: a\n" + broken},
+			want:  "services/a.yml: [4:9] sequence end token ']' not found",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadConfig(t, writeConfig(t, tc.files))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Load() error = %v, want %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "S3cr3t") || strings.Contains(err.Error(), "\n") {
+				t.Fatalf("Load() error quotes the file: %q", err)
+			}
+			if !IsInvalid(err) {
+				t.Fatalf("IsInvalid(%v) = false, want a configuration fault", err)
+			}
+		})
+	}
+}
+
 func TestIsInvalidSeparatesRejectedFromUnreadable(t *testing.T) {
 	dir := t.TempDir()
 	global := filepath.Join(dir, "sermo.yml")

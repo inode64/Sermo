@@ -858,7 +858,9 @@ rc-service sermod reload # OpenRC
 Both send `SIGHUP` to the init-tracked `sermod` process; they validate and swap
 the configuration in place rather than restarting the daemon. As with
 `sermoctl daemon reload`, an invalid configuration leaves the current generation
-running and is reported in Sermo's event log and daemon log. `sermod` claims
+running and is reported in Sermo's event log and daemon log. A YAML error names
+the file, line, column and fault without quoting the file's lines, which can hold
+a webhook or a token: the event reaches every `event_notify` target. `sermod` claims
 `SIGHUP` as soon as it starts: a reload requested while it is still building
 its workers (for example a `systemctl reload` right after a start) is applied
 once startup completes, and several such requests coalesce into one reload.

@@ -180,7 +180,7 @@ func loadGlobal(path string) (Global, []Issue, error) {
 	}
 	var raw map[string]any
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return Global{}, nil, parseGlobalConfigError(path, err)
+		return Global{}, nil, parseGlobalConfigError(path, withoutSource(err))
 	}
 	if err := singleDocument(data); err != nil {
 		return Global{}, nil, parseGlobalConfigError(path, err)
@@ -294,6 +294,18 @@ func expandDefaultsEnv(value any) {
 			defaults[key] = expandEnvTree(v)
 		}
 	}
+}
+
+// withoutSource drops the excerpt goccy/go-yaml appends to a parse error. It
+// quotes the lines around the fault, and those can hold a notifier webhook or
+// a token, while a load error travels beyond the operator's terminal: the
+// daemon log, the reload event every event_notify target receives, the
+// dashboard and MCP clients. The line and column still place the fault.
+func withoutSource(err error) error {
+	if parseErr, ok := errors.AsType[yaml.Error](err); ok {
+		return errors.New(parseErr.FormatError(false, false))
+	}
+	return err
 }
 
 func parseGlobalConfigError(path string, err error) error {
@@ -717,7 +729,7 @@ func loadDocument(path string) (*Document, error) {
 	}
 	var body map[string]any
 	if err := yaml.Unmarshal(data, &body); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+		return nil, fmt.Errorf("parse %s: %w", path, withoutSource(err))
 	}
 	if err := singleDocument(data); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
