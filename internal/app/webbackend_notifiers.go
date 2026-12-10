@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"sermo/internal/notify"
 	"sermo/internal/web"
 )
@@ -70,14 +69,9 @@ func (b *WebBackend) TestNotifier(ctx context.Context, name string) web.ActionRe
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := n.Send(sendCtx, notify.TestMessage()); err != nil {
-		msg := fmt.Sprintf("send test notification to %s: %v", name, err)
-		b.emitNotifierTestEvent(eventKindNotifyFail, eventStatusFailed, msg)
-		return web.ActionResult{OK: false, Message: msg}
-	}
-	msg := "test notification sent to " + name
-	b.emitNotifierTestEvent(eventKindNotify, eventStatusOK, msg)
-	return web.ActionResult{OK: true, Message: msg}
+	err := n.Send(sendCtx, notify.TestMessage())
+	msg := ReportNotifierTest(b.emit, name, err)
+	return web.ActionResult{OK: err == nil, Message: msg}
 }
 
 func (b *WebBackend) emitNotifierTestEvent(kind, status, message string) {

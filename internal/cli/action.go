@@ -209,7 +209,7 @@ func (a App) operateWithManualState(ctx context.Context, cfg *config.Config, res
 	prior := a.beginManualOperationSettling(cfg, actionStore, service, action)
 	result, err := runner.operate(ctx, resolved, service, action)
 	activeAfterPostflightFailure := runner.activeAfter(ctx, resolved, service, action, result, err)
-	a.finishManualOperationSettling(cfg, actionStore, service, action, result, err, activeAfterPostflightFailure, prior)
+	a.finishManualOperationSettling(ctx, cfg, actionStore, service, action, result, err, activeAfterPostflightFailure, prior)
 	return result, err
 }
 
@@ -238,12 +238,17 @@ func (a App) beginManualOperationSettling(cfg *config.Config, store *state.Store
 	return prior
 }
 
-func (a App) finishManualOperationSettling(cfg *config.Config, store *state.Store, service, action string, result operation.Result, opErr error, activeAfterPostflightFailure bool, prior string) {
+func (a App) finishManualOperationSettling(ctx context.Context, cfg *config.Config, store *state.Store, service, action string, result operation.Result, opErr error, activeAfterPostflightFailure bool, prior string) {
 	if store == nil {
 		return
 	}
 	change, err := app.CompleteManualOperation(store, store, service, action, result, opErr,
 		app.ManualOperationSources{Stop: state.SourceCLIManualStop, Restore: state.SourceCLI}, activeAfterPostflightFailure, prior)
+	var events controlEvents
+	app.ReportManualMonitorChange(events.subject(app.Event{Service: service}), action, change, err)
+	if recordErr := events.record(ctx, store); recordErr != nil {
+		fmt.Fprintf(a.Stderr, cliWarningFormat, recordErr.Error())
+	}
 	if err != nil {
 		msg := err.Error()
 		fmt.Fprintf(a.Stderr, cliWarningFormat, msg)

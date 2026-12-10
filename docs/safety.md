@@ -237,7 +237,8 @@ during traversal cannot redirect removal into another tree. A symlink at the
 final path is removed as a link; its target is preserved. Cleanup failures are
 retained as warnings in the operation result.
 
-The dashboard's **close SSH session** is a separate manual engine operation,
+The dashboard's **close SSH session** (also `sermoctl sessions close`, which
+sends the daemon the same request) is a separate manual engine operation,
 never a rule action or automatic remediation. It takes the same operation and
 named locks, guards, timeout and one-result event path, but does not restart or
 postflight the SSH daemon. For a connected session, immediately before the only signal, Sermo re-reads

@@ -196,18 +196,7 @@ func (b *WebBackend) ReleaseLock(_ context.Context, service, name string) web.Ac
 }
 
 func (b *WebBackend) emitLockReleaseEvent(service, name, kind, status, message string) {
-	rule := name
-	if rule == "" {
-		rule = lockReleaseDefaultRule
-	}
-	emitSafe(b.emit, Event{
-		Service: service,
-		Kind:    kind,
-		Rule:    rule,
-		Action:  eventActionReleaseLock,
-		Status:  status,
-		Message: message,
-	})
+	LockReleaseEmitter(service, name, b.emit)(eventActionReleaseLock, kind, status, message)
 }
 
 // lockToWebAt maps one runtime lock to its API view using the caller's shared

@@ -383,12 +383,13 @@ sermoctl umount mount-backup --kill-blockers
 sermoctl umount /mnt/backup
 sermoctl mount status mount-backup
 sermoctl mount list
+sermoctl mount alert mount-backup      # TTY alert to logged-in users keeping it busy
 ```
 
 The Web UI's **Mount units** panel exposes storage watches that have a `mount:`
 block. It can mount/unmount, show the same busy-process blockers before
 unmounting, send a native TTY alert to logged-in users who are blocking the
-mount, and let the operator choose `force`, `lazy` and `kill blockers` for that
+mount (`sermoctl mount alert`, through the daemon), and let the operator choose `force`, `lazy` and `kill blockers` for that
 single unmount attempt. The `kill blockers` option only signals current blockers
 that match `mount.stop_policy.kill_only_if`; every blocker remains visible in
 the confirmation table even when no kill policy is configured.
@@ -932,7 +933,8 @@ buttons:
 Button names use lowercase letters, digits, `-` and `_` (they ride the API
 path). Only the name and label reach the browser; the command stays
 server-side, admin-only, behind the same CSRF and generation gates as every
-action.
+action. `sermoctl button SERVICE BUTTON` presses one from the command line
+through the same daemon request.
 
 ### Per-check interval
 
@@ -1684,20 +1686,27 @@ accepted operation cannot switch targets during a concurrent reload.
   — close one freshly revalidated SSH terminal with `SIGTERM`; a residual
   `sudo` terminal also gets `SIGKILL` after the service's
   `stop_policy.term_timeout` if it survives (see
-  [safety](safety.md#the-operation-engine)).
+  [safety](safety.md#the-operation-engine)). Equivalent to
+  `sermoctl sessions close SERVICE ssh PID`.
 - `POST /api/services/{name}/smb-sessions/{check}/close?identity=IDENTITY`
   — close the selected Samba worker and all sessions it serves. Use the
   identity of a closable row from `GET /api/sessions`. Sermo refreshes the
-  worker’s session membership and refuses a stale selection.
+  worker’s session membership and refuses a stale selection. Equivalent to
+  `sermoctl sessions close SERVICE smb CHECK PID`.
 - `POST /api/services/{name}/terminal-sessions/{check}/close?multiplexer=TYPE&session=NAME&user=USER&identity=IDENTITY`
   — close one freshly revalidated tmux or screen session through its configured
   client. The operation requires the exact published generation identity and
-  shares the service lock, guards, timeout and event path.
+  shares the service lock, guards, timeout and event path. Equivalent to
+  `sermoctl sessions close SERVICE terminal CHECK NAME`.
 - `POST /api/services/{name}/terminal-sessions/{check}/close-empty`
   — close one freshly revalidated empty tmux server with an explicit configured
   socket. The server must still have zero sessions; Sermo invokes tmux's exact
   `kill-server` argv, verifies the namespace has disappeared and removes only
-  an unchanged stale socket left by tmux.
+  an unchanged stale socket left by tmux. Equivalent to
+  `sermoctl sessions close-empty SERVICE CHECK`.
+- `POST /api/services/{name}/button/{button}` — run one of the service's
+  [operator buttons](#operator-buttons-buttons). Equivalent to
+  `sermoctl button SERVICE BUTTON`.
 - `POST /api/services/{name}/db-queries/{watch}/kill?id=ID&identity=IDENTITY&mode=query|connection`
   — cancel one statement listed by the service's `db_queries` watch (`mode`
   defaults to `query`; `connection` closes the connection). `id` and `identity`
@@ -1733,7 +1742,9 @@ accepted operation cannot switch targets during a concurrent reload.
   requires a `replication` watch with `replication_control.start: true` (see
   [rules](rules.md#replication-replication)). `expand` grows by `then.expand.by`,
   or by `by=SIZE` within the watch's `expand_control.max` (see
-  [`then.expand`](#thenexpand--volume-growth-storage-watch)).
+  [`then.expand`](#thenexpand--volume-growth-storage-watch)). `expand` and
+  `replication-start` are also `sermoctl watch expand` and
+  `sermoctl watch replication-start`.
 - `POST /api/locks/{service}/release?name=NAME` — release an inactive
   stale/expired named runtime lock; active locks are refused.
 - `POST /api/events/clear?before=TIME` — clear the persisted event/activity log;
@@ -3032,7 +3043,8 @@ follow the watch's event emission policy (`on_change` by default,
 `every_cycle` when configured).
 
 When the web UI is enabled, a storage watch with `then.expand` also shows an
-**expand** action. It grows the volume behind the configured `check.path` by
+**expand** action, and `sermoctl watch expand WATCH` runs the same request from
+the command line. It grows the volume behind the configured `check.path` by
 `expand.by`; the request names neither a path nor a size.
 
 To let an administrator choose the size of a manual expansion, add
@@ -3044,13 +3056,13 @@ expand_control:
   max: 50G                            # a manual expand may ask for up to 50G
 ```
 
-The dashboard's expand action then asks for a size (empty keeps `expand.by`).
-A size above `max`, or without a `K`/`M`/`G`/`T` suffix, is refused and recorded
-as `expand-skipped`. The chosen size is still capped to the volume group's or
-thin pool's free space, like `expand.by`. `expand_control` alone, without
-`then.expand`, offers only the manual expansion: the watch never grows the
-volume by itself, and each request must name a size. The automatic action
-always uses `expand.by`.
+The dashboard's expand action then asks for a size (empty keeps `expand.by`),
+and `sermoctl watch expand WATCH --by 20G` sends one. A size above `max`, or
+without a `K`/`M`/`G`/`T` suffix, is refused and recorded as `expand-skipped`.
+The chosen size is still capped to the volume group's or thin pool's free space,
+like `expand.by`. `expand_control` alone, without `then.expand`, offers only the
+manual expansion: the watch never grows the volume by itself, and each request
+must name a size. The automatic action always uses `expand.by`.
 
 Manual and automatic expansions of the same `check.path` share one operation
 lock under `<engine.runtime>/ops`, and each is bounded by

@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"sermo/internal/app"
 	"sermo/internal/config"
 	"sermo/internal/locks"
 	"sermo/internal/operation"
@@ -41,7 +42,7 @@ func (a App) runLock(ctx context.Context, opts options) int {
 	case commandLockAcquire:
 		return a.runLockAcquire(opts, cfg, locker, opts.args[1:])
 	case commandLockRelease:
-		return a.runLockRelease(opts, cfg, locker, opts.args[1:])
+		return a.runLockRelease(ctx, opts, cfg, locker, opts.args[1:])
 	default:
 		return a.runLockWrap(ctx, opts, cfg, locker, reclaims, opts.args[0])
 	}
@@ -76,7 +77,7 @@ func (a App) runLockAcquire(opts options, cfg *config.Config, locker locks.Named
 	return exitSuccess
 }
 
-func (a App) runLockRelease(opts options, cfg *config.Config, locker locks.NamedLocker, args []string) int {
+func (a App) runLockRelease(ctx context.Context, opts options, cfg *config.Config, locker locks.NamedLocker, args []string) int {
 	if code := a.requireSingleServiceName(len(args) > 0, len(args), commandLock, "lock release"); code != exitSuccess {
 		return code
 	}
@@ -89,6 +90,7 @@ func (a App) runLockRelease(opts options, cfg *config.Config, locker locks.Named
 		// keeps blocking operations.
 		a.recordAccess(cfg, accessCommandLockRelease, service, accessStatusError, "no such lock "+id)
 		msg := fmt.Sprintf("no named lock %s to release", id)
+		a.recordLockRelease(ctx, cfg, service, opts.name, false, msg)
 		if opts.json {
 			writeJSON(a.Stdout, map[string]any{cliJSONKeyOK: false, cliJSONKeyService: service, cliJSONKeyLock: id, cliJSONKeyMessage: msg})
 		} else {
@@ -98,9 +100,12 @@ func (a App) runLockRelease(opts options, cfg *config.Config, locker locks.Named
 	}
 	if err := locker.Release(service, opts.name); err != nil {
 		a.recordAccess(cfg, accessCommandLockRelease, service, accessStatusError, err.Error())
-		return a.fail(opts, fmt.Sprintf("release failed: %v", err))
+		msg := fmt.Sprintf("release failed: %v", err)
+		a.recordLockRelease(ctx, cfg, service, opts.name, false, msg)
+		return a.fail(opts, msg)
 	}
 	a.recordAccess(cfg, accessCommandLockRelease, service, accessStatusOK, id)
+	a.recordLockRelease(ctx, cfg, service, opts.name, true, "released runtime lock "+id)
 	if opts.json {
 		writeJSON(a.Stdout, map[string]any{cliJSONKeyOK: true, cliJSONKeyService: service, cliJSONKeyLock: id})
 		return exitSuccess
@@ -279,4 +284,15 @@ func lockedCommandExitCode(exitErr *exec.ExitError) int {
 		return shellSignalExitBase + int(status.Signal())
 	}
 	return exitErr.ExitCode()
+}
+
+// recordLockRelease records a release request as the same web request records
+// it. Like a reclaim, the release already happened and was reported, so a
+// record that cannot be written only warns.
+func (a App) recordLockRelease(ctx context.Context, cfg *config.Config, service, name string, ok bool, message string) {
+	var events controlEvents
+	app.ReportControlOutcome(app.LockReleaseEmitter(service, name, events.add), app.ReleaseLockAction, ok, message)
+	if err := events.recordInState(ctx, cfg); err != nil {
+		fmt.Fprintf(a.Stderr, cliWarningFormat, "lock release not recorded: "+err.Error())
+	}
 }

@@ -29,7 +29,7 @@ var commandGroups = []commandGroup{
 	},
 	{
 		Title:    "Safe Service Operations",
-		Commands: []string{commandStart, commandStop, commandRestart, commandReload, commandPause, commandResume, commandRepair, commandMonitor, commandUnmonitor, commandPreflight, commandProcesses, commandSessions, commandLocks, commandLock},
+		Commands: []string{commandStart, commandStop, commandRestart, commandReload, commandPause, commandResume, commandRepair, commandMonitor, commandUnmonitor, commandMute, commandUnmute, commandButton, commandPreflight, commandProcesses, commandSessions, commandLocks, commandLock},
 	},
 	{
 		Title:    "Mounts",
@@ -121,11 +121,14 @@ var commandUsages = []commandUsage{
 			"sermoctl watch kill UNOWNED_WATCH PID [--escalate]",
 			"sermoctl watch pause RAID_WATCH --confirm MD_ARRAY",
 			"sermoctl watch resume RAID_WATCH",
+			"sermoctl watch expand STORAGE_WATCH [--by SIZE]",
+			"sermoctl watch replication-start REPLICATION_WATCH",
 		},
 		Flags: []string{
 			"--json          print the result as JSON",
 			"--escalate      with kill: follow SIGTERM with SIGKILL after the grace period",
 			"--for DURATION  with mute: how long the mute lasts, from 1m to 24h; default 1h",
+			"--by SIZE       with expand: grow by SIZE (e.g. 10G), up to expand_control.max",
 		},
 		Notes: []string{
 			"watch status reports the daemon's computed state (including starting",
@@ -158,12 +161,19 @@ var commandUsages = []commandUsage{
 			"the watch's dry_run and exits 75 when the daemon refuses.",
 			"pause/resume control a RAID reconstruction only when raid_control.pause_resume",
 			"is configured. pause requires the configured md array again in --confirm.",
+			"expand grows the logical volume behind a storage watch now, by then.expand.by,",
+			"or by --by SIZE when the watch sets expand_control.max; the daemon caps the",
+			"growth to the volume group or thin pool free space. replication-start starts",
+			"the replica a replication watch with replication_control.start reports",
+			"stopped. Both run in the daemon (sermod with web enabled), as the dashboard's",
+			"buttons do, and exit 75 when it refuses.",
 		},
 		Examples: []string{
 			"sermoctl watch status storage-root",
 			"sermoctl --json watch status load",
 			"sermoctl watch unmonitor mail-queue:deferred-backlog",
 			"sermoctl watch kill watch-unowned-processes 6593",
+			"sermoctl watch expand storage-data --by 20G",
 		},
 	},
 	{
@@ -363,6 +373,24 @@ var commandUsages = []commandUsage{
 		},
 	},
 	{
+		Name:    commandButton,
+		Summary: "Run one of a service's configured operator buttons.",
+		Usage: []string{
+			"sermoctl button SERVICE BUTTON",
+		},
+		Flags: []string{
+			"--json  print the result as JSON",
+		},
+		Notes: []string{
+			"Runs in the daemon (sermod with web enabled) exactly as the button in the",
+			"service panel: the same admin, lock and guard checks apply and the same",
+			"event is recorded. A refusal exits 75.",
+		},
+		Examples: []string{
+			"sermoctl button exim flush-queue",
+		},
+	},
+	{
 		Name:    commandPreflight,
 		Summary: "Run a service's preflight checks without changing service state.",
 		Usage: []string{
@@ -387,14 +415,18 @@ var commandUsages = []commandUsage{
 	},
 	{
 		Name:    commandSessions,
-		Summary: "List sessions and running statements; terminate a selected statement.",
+		Summary: "List sessions and running statements; close a session or terminate a statement.",
 		Usage: []string{
 			"sermoctl sessions [list] [SERVICE]",
 			"sermoctl sessions kill SERVICE WATCH ID [--connection]",
+			"sermoctl sessions close SERVICE ssh PID",
+			"sermoctl sessions close SERVICE smb CHECK PID",
+			"sermoctl sessions close SERVICE terminal CHECK NAME",
+			"sermoctl sessions close-empty SERVICE CHECK",
 		},
 		Flags: []string{
 			"--connection  close the statement's connection instead of cancelling the statement",
-			"--json        print the inventory, or the kill result, as JSON",
+			"--json        print the inventory, or the kill or close result, as JSON",
 		},
 		Notes: []string{
 			"Reads the running daemon's inventory (sermod with web enabled); sermoctl",
@@ -404,12 +436,20 @@ var commandUsages = []commandUsage{
 			"the daemon re-reads it and refuses if it changed or ended. The kill runs",
 			"through the service's operation engine: guards (blocks: kill_query) and locks",
 			"apply; panic mode holds back only the automatic kill. A refusal exits 75.",
+			"close ends one listed SSH terminal (by PID), SMB connection (by worker PID)",
+			"or tmux/screen session (by name), as the dashboard's close button does: it",
+			"sends the identity the inventory displayed and the daemon re-discovers the",
+			"session, refusing a recycled PID or a changed session. close-empty stops a",
+			"configured tmux server the inventory shows empty, once the daemon proves it",
+			"still holds no session. A refusal exits 75.",
 		},
 		Examples: []string{
 			"sermoctl sessions",
 			"sermoctl sessions mysql",
 			"sermoctl sessions kill mysql alert-if-query-long-running 4242",
 			"sermoctl sessions kill postgres alert-if-query-long-running 31337 --connection",
+			"sermoctl sessions close sshd ssh 51234",
+			"sermoctl sessions close shell terminal tmux-sessions build",
 		},
 	},
 	{
@@ -459,9 +499,13 @@ var commandUsages = []commandUsage{
 			"sermoctl mount TARGET",
 			"sermoctl mount status TARGET",
 			"sermoctl mount list",
+			"sermoctl mount alert TARGET",
 		},
 		Notes: []string{
 			"TARGET is a configured mount name or an absolute path with an /etc/fstab entry.",
+			"alert asks the daemon (sermod with web enabled) to send a console message to",
+			"the logged-in users whose processes keep a configured mount busy, as the",
+			"dashboard's alert button does before an umount.",
 		},
 		Examples: []string{
 			"sermoctl mount mount-backup",

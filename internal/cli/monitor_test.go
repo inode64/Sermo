@@ -89,7 +89,7 @@ func TestUpdateMonitorState(t *testing.T) {
 				}
 			}
 
-			status, err := updateMonitorState(store, key, tt.pause)
+			status, err := updateMonitorState(store, key, tt.pause, func(string, string, string, string) {})
 			if err != nil {
 				t.Fatal(err)
 			}

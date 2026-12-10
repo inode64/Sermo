@@ -51,6 +51,22 @@ func TestVersionFlagNotTriggeredAsFlagValue(t *testing.T) {
 	}
 }
 
+// Every command with its own help shows in the global usage; help itself is in
+// the usage header.
+func TestCommandGroupsListEveryCommand(t *testing.T) {
+	grouped := map[string]bool{commandHelp: true}
+	for _, group := range commandGroups {
+		for _, name := range group.Commands {
+			grouped[name] = true
+		}
+	}
+	for _, usage := range commandUsages {
+		if !grouped[usage.Name] {
+			t.Errorf("command %q has help but no group in the global usage", usage.Name)
+		}
+	}
+}
+
 func TestHelpTopics(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

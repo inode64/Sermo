@@ -9,16 +9,20 @@ import (
 
 	"sermo/internal/config"
 	"sermo/internal/notify"
+	"sermo/internal/state"
 )
 
 func TestNotifierTestSendsMarkedMessage(t *testing.T) {
 	notifier := &fakeReportNotifier{name: "ops"}
-	var stdout bytes.Buffer
+	var stdout, stderr bytes.Buffer
+	stateDir := t.TempDir()
 	app := hermeticApp(t, App{
-		Env:        func(string) string { return "" },
-		Stdout:     &stdout,
-		Stderr:     &bytes.Buffer{},
-		LoadConfig: func(string, ...config.Option) (*config.Config, error) { return &config.Config{}, nil },
+		Env:    func(string) string { return "" },
+		Stdout: &stdout,
+		Stderr: &stderr,
+		LoadConfig: func(string, ...config.Option) (*config.Config, error) {
+			return &config.Config{Global: config.Global{State: stateDir}}, nil
+		},
 		BuildNotifiers: func(*config.Config) (map[string]notify.Notifier, []string) {
 			return map[string]notify.Notifier{"ops": notifier}, nil
 		},
@@ -31,6 +35,11 @@ func TestNotifierTestSendsMarkedMessage(t *testing.T) {
 	}
 	if notifier.msg.Subject != notify.TestSubject || notifier.msg.Fields[notify.TestField] != "true" {
 		t.Fatalf("test message = %+v", notifier.msg)
+	}
+	// The dashboard's activity shows the test as it shows one sent from the web.
+	assertLastEvent(t, stateDir, state.EventRecord{Kind: "notify", Action: "test", Status: "ok", Message: "test notification sent to ops"})
+	if stderr.Len() != 0 {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 
@@ -60,7 +69,7 @@ func TestNotifierTestUsesEngineDefaultTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			notifier := &deadlineNotifier{name: "ops"}
-			cfg := &config.Config{Global: config.Global{Raw: map[string]any{
+			cfg := &config.Config{Global: config.Global{State: t.TempDir(), Raw: map[string]any{
 				config.SectionEngine: map[string]any{config.EngineKeyDefaultTimeout: "25s"},
 			}}}
 			app := hermeticApp(t, App{

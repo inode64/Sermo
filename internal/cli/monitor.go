@@ -39,7 +39,7 @@ func (a App) runMonitor(ctx context.Context, opts options, pause bool) int {
 		return code
 	}
 
-	return a.applyMonitorTransition(ctx, opts, cfg, service, verb, pause,
+	return a.applyMonitorTransition(ctx, opts, cfg, service, sermoapp.Event{Service: service}, verb, pause,
 		func(err error) {
 			a.recordAccess(cfg, verb, service, accessStatusError, err.Error())
 		},
@@ -51,14 +51,17 @@ func (a App) runMonitor(ctx context.Context, opts options, pause bool) int {
 	)
 }
 
-// applyMonitorTransition opens the store, applies pause/resume for key, and runs
-// after on success. failPrefix labels open/update failures ("monitor failed: …").
+// applyMonitorTransition opens the store, applies pause/resume for key, records
+// the event the same web request records for subject, and runs after on
+// success. failPrefix labels open/update failures ("monitor failed: …").
 // onUpdateErr is optional (service access-log on update failure).
 func (a App) applyMonitorTransition(
 	ctx context.Context,
 	opts options,
 	cfg *config.Config,
-	key, failPrefix string,
+	key string,
+	subject sermoapp.Event,
+	failPrefix string,
 	pause bool,
 	onUpdateErr func(error),
 	after func(store *state.Store, status string) int,
@@ -66,22 +69,29 @@ func (a App) applyMonitorTransition(
 	return withStateStore(ctx, cfg, func(err error) int {
 		return a.fail(opts, fmt.Sprintf("%s failed: %v", failPrefix, err))
 	}, func(store *state.Store) int {
-		status, err := updateMonitorState(store, key, pause)
+		var events controlEvents
+		status, err := updateMonitorState(store, key, pause, events.subject(subject))
 		if err != nil {
 			if onUpdateErr != nil {
 				onUpdateErr(err)
 			}
+			// Best effort: the store that refused the change rarely takes its audit.
+			_ = events.record(ctx, store)
 			return a.fail(opts, fmt.Sprintf("%s failed: %v", failPrefix, err))
+		}
+		if err := events.record(ctx, store); err != nil {
+			return a.fail(opts, fmt.Sprintf("%s applied, but %v", failPrefix, err))
 		}
 		return after(store, status)
 	})
 }
 
-// updateMonitorState persists a monitor/unmonitor request and reports whether
-// it paused an entry, resumed a paused entry, or found monitoring already on.
-// Service and watch commands use independent keys but share these semantics.
-func updateMonitorState(store *state.Store, key string, pause bool) (string, error) {
-	changed, err := sermoapp.ApplyMonitorTransition(store, key, !pause, state.SourceCLI)
+// updateMonitorState persists a monitor/unmonitor request, reports it through
+// emit, and says whether it paused an entry, resumed a paused entry, or found
+// monitoring already on. Service and watch commands use independent keys but
+// share these semantics.
+func updateMonitorState(store *state.Store, key string, pause bool, emit sermoapp.ControlEventEmitter) (string, error) {
+	changed, err := sermoapp.ApplyMonitorRequest(store, key, !pause, state.SourceCLI, emit)
 	if err != nil {
 		return "", fmt.Errorf("apply monitor transition: %w", err)
 	}

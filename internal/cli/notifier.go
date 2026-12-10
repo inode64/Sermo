@@ -54,7 +54,10 @@ func (a App) runNotifierMute(ctx context.Context, opts options, mute bool) int {
 	if _, known := cfg.Notifiers()[name]; !known {
 		return a.fail(opts, fmt.Sprintf("unknown notifier %q", name))
 	}
-	return a.applyNotifyMute(ctx, opts, cfg, sermoapp.NotifierMuteKey(name), "notifier "+name, "notifier "+verb, d, map[string]any{cliJSONKeyNotifier: name})
+	emit := func(events *controlEvents) sermoapp.ControlEventEmitter {
+		return sermoapp.NotifierEmitter(name, events.add)
+	}
+	return a.applyNotifyMute(ctx, opts, cfg, sermoapp.NotifierMuteKey(name), "notifier "+name, "notifier "+verb, d, emit, map[string]any{cliJSONKeyNotifier: name})
 }
 
 // runNotifierList prints every configured notifier with the mute that holds
@@ -149,8 +152,15 @@ func (a App) runNotifierTest(ctx context.Context, opts options) int {
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := n.Send(sendCtx, notify.TestMessage()); err != nil {
-		return a.fail(opts, fmt.Sprintf("send test notification to %s: %v", name, err))
+	sendErr := n.Send(sendCtx, notify.TestMessage())
+	var events controlEvents
+	message := sermoapp.ReportNotifierTest(events.add, name, sendErr)
+	// A test changes no state, so an unrecorded one is only worth a warning.
+	if err := events.recordInState(ctx, cfg); err != nil {
+		fmt.Fprintf(a.Stderr, cliWarningFormat, "notifier test not recorded: "+err.Error())
+	}
+	if sendErr != nil {
+		return a.fail(opts, message)
 	}
 	if opts.json {
 		writeJSON(a.Stdout, map[string]any{cliJSONKeyOK: true, cliJSONKeyTarget: name})

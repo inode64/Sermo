@@ -479,13 +479,7 @@ func (b *WebBackend) syncStorageMountMonitoring(storage, action string, resultOK
 		state.SourceWebMountUmount,
 		state.SourceWeb,
 	)
-	if err != nil {
-		b.emitWatchMonitorEvent(storage, action, eventKindError, "", err.Error())
-		return
-	}
-	if change.Changed {
-		b.emitWatchMonitorEvent(storage, change.Action, eventKindAction, eventStatusOK, change.Message)
-	}
+	ReportManualMonitorChange(SubjectEmitter(Event{Watch: storage}, b.emit), action, change, err)
 }
 
 // AlertMountUsers sends a native TTY warning to users currently blocking a mount.

@@ -28,7 +28,10 @@ const (
 // runWatch dispatches host-watch queries against the running daemon.
 func (a App) runWatch(ctx context.Context, opts options) int {
 	if len(opts.args) == 0 {
-		return a.commandUsageError(commandWatch, "watch requires subcommand status, monitor, unmonitor, mute, unmute, silence, probe, refresh, kill, pause or resume")
+		return a.commandUsageError(commandWatch, "watch requires subcommand status, monitor, unmonitor, mute, unmute, silence, probe, refresh, kill, pause, resume, expand or replication-start")
+	}
+	if opts.expandBy != "" && opts.args[0] != commandWatchExpand {
+		return a.commandUsageError(commandWatch, "--by is only supported by "+commandWatch+" "+commandWatchExpand)
 	}
 	switch opts.args[0] {
 	case commandStatus:
@@ -65,6 +68,10 @@ func (a App) runWatch(ctx context.Context, opts options) int {
 		return a.runWatchKill(ctx, opts)
 	case app.RaidControlPause, app.RaidControlResume:
 		return a.runWatchRAIDControl(ctx, opts, opts.args[0])
+	case commandWatchExpand:
+		return a.runWatchExpand(ctx, opts)
+	case commandWatchReplicationStart:
+		return a.runWatchReplicationStart(ctx, opts)
 	default:
 		return a.commandUsageError(commandWatch, fmt.Sprintf("unknown watch subcommand %q", opts.args[0]))
 	}
@@ -153,6 +160,11 @@ func (a App) runWatchRAIDControl(ctx context.Context, opts options, action strin
 	reclaims := a.newLockReclaimLog()
 	result := app.ControlRAID(ctx, cfg.Global.RuntimeDir(), array, action, timeout, reclaims.watch(opts.args[1]))
 	a.flushLockReclaims(ctx, cfg, reclaims)
+	var events controlEvents
+	app.ReportControlOutcome(events.subject(app.Event{Watch: opts.args[1]}), action, result.OK, result.Message)
+	if err := events.recordInState(ctx, cfg); err != nil {
+		return a.fail(opts, fmt.Sprintf("%s: %s, but %v", opts.args[1], result.Message, err))
+	}
 	if opts.json {
 		writeJSON(a.Stdout, map[string]any{cliJSONKeyWatch: opts.args[1], cliJSONKeyOK: result.OK, cliJSONKeyMessage: result.Message})
 	} else {
@@ -212,7 +224,7 @@ func (a App) runWatchMonitor(ctx context.Context, opts options, pause bool) int 
 		return a.fail(opts, unknownWatchMessage(cfg, name))
 	}
 	failPrefix := "watch " + verb
-	return a.applyMonitorTransition(ctx, opts, cfg, app.WatchMonitorKey(name), failPrefix, pause, nil,
+	return a.applyMonitorTransition(ctx, opts, cfg, app.WatchMonitorKey(name), app.Event{Watch: name}, failPrefix, pause, nil,
 		func(_ *state.Store, status string) int {
 			if opts.json {
 				writeJSON(a.Stdout, map[string]any{cliJSONKeyWatch: name, cliJSONKeyMonitoring: status})

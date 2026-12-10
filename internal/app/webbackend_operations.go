@@ -17,39 +17,20 @@ import (
 // so it survives daemon restarts. The running workers pick up the change within
 // the panic gate's refresh window.
 func (b *WebBackend) SetPanic(_ context.Context, on bool) web.ActionResult {
-	action := eventActionPanicOff
-	if on {
-		action = eventActionPanicOn
-	}
+	emit := SubjectEmitter(Event{}, b.emit)
 	if b.store == nil {
-		msg := "panic mode state is unavailable"
-		b.emitMonitorEvent("", action, eventKindError, "", msg)
-		return web.ActionResult{OK: false, Message: msg}
-	}
-	prior, found, err := b.store.Panic()
-	if err != nil {
-		msg := fmt.Sprintf("panic mode failed: %v", err)
-		b.emitMonitorEvent("", action, eventKindError, "", msg)
-		return web.ActionResult{OK: false, Message: msg}
-	}
-	if err := b.store.SetPanic(on, state.SourceWeb); err != nil {
-		msg := fmt.Sprintf("panic mode failed: %v", err)
-		b.emitMonitorEvent("", action, eventKindError, "", msg)
-		return web.ActionResult{OK: false, Message: msg}
-	}
-	if found && prior.On == on {
-		msg := "panic mode already on"
-		if !on {
-			msg = "panic mode already off"
+		action := eventActionPanicOff
+		if on {
+			action = eventActionPanicOn
 		}
-		b.emitMonitorEvent("", action, eventKindSuppressed, "", msg)
-		return web.ActionResult{OK: true, Message: msg}
+		msg := "panic mode state is unavailable"
+		emit(action, eventKindError, "", msg)
+		return web.ActionResult{OK: false, Message: msg}
 	}
-	msg := "panic mode enabled: hooks, alerts and automatic remediation suspended"
-	if !on {
-		msg = "panic mode disabled: normal operation resumed"
+	msg, err := ApplyPanicRequest(b.store, on, state.SourceWeb, emit)
+	if err != nil {
+		return web.ActionResult{OK: false, Message: err.Error()}
 	}
-	b.emitMonitorEvent("", action, eventKindAction, eventStatusOK, msg)
 	return web.ActionResult{OK: true, Message: msg}
 }
 
@@ -130,11 +111,7 @@ func (b *WebBackend) operationResultWithMonitor(ctx context.Context, name, actio
 	r := b.operationResult(ctx, name, action)
 	activeAfterPostflightFailure := b.activeAfterPostflightFailure(ctx, name, action, r)
 	change, err := CompleteManualOperation(b.store, b.operationSettling, name, action, r, nil, ManualOperationSources{Stop: state.SourceWebManualStop, Restore: state.SourceWeb}, activeAfterPostflightFailure, prior)
-	if err != nil {
-		b.emitMonitorEvent(name, action, eventKindError, "", err.Error())
-	} else if change.Changed {
-		b.emitMonitorEvent(name, change.Action, eventKindAction, eventStatusOK, change.Message)
-	}
+	ReportManualMonitorChange(SubjectEmitter(Event{Service: name}, b.emit), action, change, err)
 	return r
 }
 
@@ -240,11 +217,7 @@ func (b *WebBackend) ControlReplication(ctx context.Context, name string) web.Ac
 // action/ok on success, error/failed otherwise — and returns it as the API
 // result, so every control reports the same way.
 func (b *WebBackend) finishWatchControl(name, action string, ok bool, message string) web.ActionResult {
-	kind, status := eventKindAction, eventStatusOK
-	if !ok {
-		kind, status = eventKindError, eventStatusFailed
-	}
-	b.emitWatchMonitorEvent(name, action, kind, status, message)
+	ReportControlOutcome(SubjectEmitter(Event{Watch: name}, b.emit), action, ok, message)
 	return web.ActionResult{OK: ok, Message: message}
 }
 

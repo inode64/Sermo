@@ -19,9 +19,11 @@ const mountCommandTargetArgCount = 2
 
 func (a App) runMount(ctx context.Context, opts options) int {
 	if len(opts.args) == 0 {
-		return a.commandUsageError(commandMount, "mount requires a target, or subcommand status/list")
+		return a.commandUsageError(commandMount, "mount requires a target, or subcommand status/list/alert")
 	}
 	switch opts.args[0] {
+	case commandMountAlert:
+		return a.runMountAlert(ctx, opts)
 	case commandMountList:
 		if len(opts.args) > 1 {
 			return a.commandUsageError(commandMount, "mount list takes no arguments")
@@ -210,6 +212,11 @@ func (a App) syncStorageMountMonitoring(ctx context.Context, cfg *config.Config,
 		return 0
 	}, func(store *state.Store) int {
 		change, err := app.SyncStorageMountMonitoring(store, storage, action, resultOK, monitorMode, disabled, state.SourceCLIMountUmount, state.SourceCLI)
+		var events controlEvents
+		app.ReportManualMonitorChange(events.subject(app.Event{Watch: storage}), action, change, err)
+		if recordErr := events.record(ctx, store); recordErr != nil {
+			fmt.Fprintf(a.Stderr, cliWarningFormat, recordErr.Error())
+		}
 		if err != nil {
 			msg := err.Error()
 			fmt.Fprintf(a.Stderr, cliWarningFormat, msg)

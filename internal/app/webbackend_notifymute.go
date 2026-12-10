@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"sermo/internal/state"
-	"sermo/internal/web"
 )
 
 // SetServiceNotifyMute mutes a service's notifications for d, or unmutes them
@@ -30,21 +29,15 @@ func (b *WebBackend) SetWatchNotifyMute(_ context.Context, name string, d time.D
 // SetNotifierNotifyMute mutes one notifier for d, or unmutes it when d is
 // zero: nothing the daemon monitors reaches it meanwhile, whatever reports.
 func (b *WebBackend) SetNotifierNotifyMute(_ context.Context, name string, d time.Duration) error {
-	return b.setNotifyMute(b.notifiers[name] != nil, NotifierMuteKey(name), "unknown notifier "+name, d, func(action, kind, status, message string) {
-		b.emitMonitorSubjectEvent(Event{}, action, kind, status, "notifier "+name+": "+message)
-	})
+	return b.setNotifyMute(b.notifiers[name] != nil, NotifierMuteKey(name), "unknown notifier "+name, d, NotifierEmitter(name, b.emit))
 }
 
-// setNotifyMute applies one mute request. A refused request is audited as a
-// blocked action, like a refused alarm silence: an error event would itself
-// reach event_notify and page someone over an operator's own request.
-func (b *WebBackend) setNotifyMute(known bool, key, unknownMsg string, d time.Duration, emit monitorEventEmitter) error {
-	action := web.APIActionMute
-	if d == 0 {
-		action = web.APIActionUnmute
-	}
+// setNotifyMute applies one mute request. A request refused before it reaches
+// the store is audited as a blocked action, as ApplyNotifyMuteRequest audits one
+// the store refuses.
+func (b *WebBackend) setNotifyMute(known bool, key, unknownMsg string, d time.Duration, emit ControlEventEmitter) error {
 	refuse := func(msg string) error {
-		emit(action, eventKindAction, eventStatusBlocked, msg)
+		emit(notifyMuteAction(d), eventKindAction, eventStatusBlocked, msg)
 		return fmt.Errorf("%s", msg)
 	}
 	writer, ok := b.store.(NotifyMuteWriter)
@@ -54,17 +47,8 @@ func (b *WebBackend) setNotifyMute(known bool, key, unknownMsg string, d time.Du
 	case !ok:
 		return refuse("notification mute state is unavailable")
 	}
-	until, changed, err := ApplyNotificationMute(writer, key, d, state.SourceWeb, b.webNow())
-	if err != nil {
-		return refuse(err.Error())
-	}
-	msg := NotificationMuteMessage(until, changed)
-	if !changed {
-		emit(action, eventKindSuppressed, "", msg)
-		return nil
-	}
-	emit(action, eventKindAction, eventStatusOK, msg)
-	return nil
+	_, _, err := ApplyNotifyMuteRequest(writer, key, d, state.SourceWeb, b.webNow(), emit)
+	return err
 }
 
 // notifyMuteRecords reads every notification mute once for a list snapshot.

@@ -39,7 +39,10 @@ func (a App) runMute(ctx context.Context, opts options, mute bool) int {
 	if code != exitSuccess {
 		return code
 	}
-	return a.applyNotifyMute(ctx, opts, cfg, service, service, verb, d, map[string]any{cliJSONKeyService: service})
+	emit := func(events *controlEvents) sermoapp.ControlEventEmitter {
+		return events.subject(sermoapp.Event{Service: service})
+	}
+	return a.applyNotifyMute(ctx, opts, cfg, service, service, verb, d, emit, map[string]any{cliJSONKeyService: service})
 }
 
 // runWatchMute mutes or unmutes one watch's notifications by its name: a host
@@ -61,7 +64,10 @@ func (a App) runWatchMute(ctx context.Context, opts options, mute bool) int {
 	if !knownWatchName(cfg, name) {
 		return a.fail(opts, unknownWatchMessage(cfg, name))
 	}
-	return a.applyNotifyMute(ctx, opts, cfg, sermoapp.WatchMonitorKey(name), "watch "+name, "watch "+verb, d, map[string]any{cliJSONKeyWatch: name})
+	emit := func(events *controlEvents) sermoapp.ControlEventEmitter {
+		return events.subject(sermoapp.Event{Watch: name})
+	}
+	return a.applyNotifyMute(ctx, opts, cfg, sermoapp.WatchMonitorKey(name), "watch "+name, "watch "+verb, d, emit, map[string]any{cliJSONKeyWatch: name})
 }
 
 func muteVerb(mute bool) string {
@@ -89,14 +95,23 @@ func (a App) muteDuration(opts options, usage string, mute bool) (time.Duration,
 	return opts.muteFor, exitSuccess
 }
 
-func (a App) applyNotifyMute(ctx context.Context, opts options, cfg *config.Config, key, subject, verb string, d time.Duration, payload map[string]any) int {
+// applyNotifyMute applies one mute or unmute and records the event the same web
+// request records; emitFor fixes the event's subject on the collected events.
+func (a App) applyNotifyMute(ctx context.Context, opts options, cfg *config.Config, key, subject, verb string, d time.Duration,
+	emitFor func(*controlEvents) sermoapp.ControlEventEmitter, payload map[string]any,
+) int {
 	return withStateStore(ctx, cfg, func(err error) int {
 		return a.fail(opts, fmt.Sprintf("%s failed: %v", verb, err))
 	}, func(store *state.Store) int {
-		until, changed, err := sermoapp.ApplyNotificationMute(store, key, d, state.SourceCLI, time.Now())
+		var events controlEvents
+		until, changed, err := sermoapp.ApplyNotifyMuteRequest(store, key, d, state.SourceCLI, time.Now(), emitFor(&events))
 		if err != nil {
 			a.recordAccess(cfg, verb, key, accessStatusError, err.Error())
+			_ = events.record(ctx, store)
 			return a.fail(opts, fmt.Sprintf("%s failed: %v", verb, err))
+		}
+		if err := events.record(ctx, store); err != nil {
+			return a.fail(opts, fmt.Sprintf("%s applied, but %v", verb, err))
 		}
 		message := sermoapp.NotificationMuteMessage(until, changed)
 		a.recordAccess(cfg, verb, key, accessStatusOK, message)

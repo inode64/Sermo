@@ -91,6 +91,8 @@ sermoctl watch refresh [WATCH...]      # run an extra cycle of every enabled wat
 sermoctl watch kill UNOWNED_WATCH PID [--escalate]
 sermoctl watch pause RAID_WATCH --confirm MD_ARRAY
 sermoctl watch resume RAID_WATCH
+sermoctl watch expand STORAGE_WATCH [--by SIZE]     # grow its LVM volume now (see Dashboard controls)
+sermoctl watch replication-start REPLICATION_WATCH
 sermoctl start SERVICE [--no-cascade]
 sermoctl stop SERVICE [--no-cascade] [--if-running]
 sermoctl restart SERVICE [--no-cascade] [--if-running]
@@ -103,11 +105,17 @@ sermoctl mount TARGET                 # TARGET is a configured mount name or abs
 sermoctl umount TARGET [--force] [--lazy] [--kill-blockers]
 sermoctl mount status TARGET
 sermoctl mount list
+sermoctl mount alert TARGET           # TTY alert to logged-in users keeping a configured mount busy
 
 sermoctl preflight SERVICE
 sermoctl processes SERVICE
 sermoctl sessions [list] [SERVICE]     # SSH, tmux/screen, SMB and running database statements
 sermoctl sessions kill SERVICE WATCH ID [--connection]   # cancel one listed statement (or close its connection)
+sermoctl sessions close SERVICE ssh PID                   # close one listed session (see Sessions)
+sermoctl sessions close SERVICE smb CHECK PID
+sermoctl sessions close SERVICE terminal CHECK NAME
+sermoctl sessions close-empty SERVICE CHECK
+sermoctl button SERVICE BUTTON         # run one configured operator button
 sermoctl locks SERVICE
 sermoctl monitor SERVICE
 sermoctl unmonitor SERVICE
@@ -570,6 +578,56 @@ Exit codes: `0` cancelled, `75` refused by the daemon (statement changed or
 finished, guard, lock), `2` when the statement is not listed or cannot be
 killed, or the daemon cannot be reached. `--connection` is rejected by every
 other command.
+
+`sermoctl sessions close` ends one listed session, as the panel's close button
+does: an SSH terminal by its PID (an attributed session, or a terminal its
+source lists as unattributed but closable), an SMB connection by its worker PID,
+or a tmux/screen session by name. It sends the identity the inventory displayed;
+the daemon re-discovers the session and refuses a recycled PID or a changed
+session. A session name that several users or multiplexers share is refused:
+close that one from the dashboard. `sermoctl sessions close-empty SERVICE CHECK`
+stops a configured tmux server the inventory shows empty, once the daemon has
+proved it still holds no session.
+
+```bash
+sermoctl sessions close sshd ssh 51234
+sermoctl sessions close samba smb smb-sessions 4100
+sermoctl sessions close shell terminal tmux-sessions build
+sermoctl sessions close-empty shell tmux-sessions
+```
+
+The exit codes are those of `sessions kill`.
+
+## Dashboard controls
+
+Every control of the dashboard has a command, and both record the same event in
+the event log that `sermoctl events` and the dashboard's activity read.
+
+- `sermoctl` applies the controls on persisted state itself: `monitor` and
+  `unmonitor`, `mute` and `unmute` (of a service, watch or notifier), `panic
+  on|off`, `lock release`, `watch pause|resume`, `notifier test`, and the
+  monitoring change of a manual operation or `mount`/`umount`. The events it
+  records never notify: notifiers receive only what `sermod` emits, so a manual
+  control does not page anyone.
+- The controls that act through the running daemon are requests to it, which
+  needs `sermod` with `web.port` set: `watch expand`, `watch replication-start`,
+  `mount alert`, `button`, `sessions close|close-empty|kill`, `watch kill`,
+  `watch probe` and `watch silence`. The daemon applies the same administrator,
+  lock, guard and identity checks as for the dashboard, and records the event.
+
+```bash
+sermoctl watch expand storage-data             # grow by then.expand.by
+sermoctl watch expand storage-data --by 20G    # a chosen size, up to expand_control.max
+sermoctl watch replication-start mysql-replication
+sermoctl mount alert mount-backup
+sermoctl button exim flush-queue
+```
+
+`--by` takes a size with a `K`/`M`/`G`/`T` suffix and needs `expand_control` on
+the watch (see [`then.expand`](configuration.md#thenexpand--volume-growth-storage-watch)).
+The daemon caps the growth to the free space of the volume group or thin pool.
+Exit codes: `0` done, `75` refused by the daemon, `2` when the target is unknown
+or the daemon cannot be reached.
 
 ## Exit codes
 

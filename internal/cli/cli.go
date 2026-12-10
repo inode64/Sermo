@@ -85,6 +85,7 @@ const (
 	cliFlagConfirm    = "confirm"
 	cliFlagConnection = checks.DBQueryKillModeConnection
 	cliFlagCost       = "cost"
+	cliFlagBy         = web.APIQueryBy
 	cliFlagEscalate   = web.APIQueryEscalate
 	cliFlagFor        = web.APIQueryFor
 	cliFlagForce      = "force"
@@ -239,13 +240,14 @@ type options struct {
 	backend    servicemgr.Backend
 	json       bool
 	quiet      bool
-	noCascade  bool // --no-cascade: act on exactly this service, skip also_apply
-	ifRunning  bool // --if-running: omit stop/restart/reload when the service is not running
-	force      bool // --force: allow umount -f during `sermoctl umount`
-	lazy       bool // --lazy: allow umount -l during `sermoctl umount`
-	kill       bool // --kill-blockers: allow policy-gated signalling during `sermoctl umount`
-	connection bool // --connection: `sermoctl sessions kill` closes the connection instead of cancelling the statement
-	escalate   bool // --escalate: `sermoctl watch kill` follows SIGTERM with SIGKILL after the grace
+	noCascade  bool   // --no-cascade: act on exactly this service, skip also_apply
+	ifRunning  bool   // --if-running: omit stop/restart/reload when the service is not running
+	force      bool   // --force: allow umount -f during `sermoctl umount`
+	lazy       bool   // --lazy: allow umount -l during `sermoctl umount`
+	kill       bool   // --kill-blockers: allow policy-gated signalling during `sermoctl umount`
+	connection bool   // --connection: `sermoctl sessions kill` closes the connection instead of cancelling the statement
+	escalate   bool   // --escalate: `sermoctl watch kill` follows SIGTERM with SIGKILL after the grace
+	expandBy   string // --by: the size `sermoctl watch expand` grows by instead of then.expand.by
 	help       bool
 	version    bool // --version / -V
 	timeout    time.Duration
@@ -401,6 +403,7 @@ var commandHandlers = map[string]commandHandler{
 	commandPatterns:  func(a App, _ context.Context, opts options) int { return a.runPatterns(opts) },
 	commandServices:  App.runServices,
 	commandSessions:  App.runSessions,
+	commandButton:    App.runButton,
 	commandState:     App.runState,
 	commandLock:      App.runLock,
 	commandUnmonitor: func(a App, ctx context.Context, opts options) int { return a.runMonitor(ctx, opts, true) },
@@ -466,6 +469,9 @@ func (a App) prepareOptions(args []string) (options, int, bool) {
 	}
 	if opts.command != commandWatch && opts.escalate {
 		return options{}, a.commandUsageError(opts.command, "--escalate is only supported by "+commandWatch+" "+commandWatchKill), true
+	}
+	if opts.command != commandWatch && opts.expandBy != "" {
+		return options{}, a.commandUsageError(opts.command, "--by is only supported by "+commandWatch+" "+commandWatchExpand), true
 	}
 	return opts, exitSuccess, false
 }
@@ -582,6 +588,7 @@ func parseArgs(args []string) (options, error) {
 	fs.BoolVar(&opts.kill, cliFlagKill, false, "")
 	fs.BoolVar(&opts.connection, cliFlagConnection, false, "")
 	fs.BoolVar(&opts.escalate, cliFlagEscalate, false, "")
+	fs.StringVar(&opts.expandBy, cliFlagBy, "", "")
 	fs.BoolVar(&opts.series, cliFlagSeries, false, "")
 	fs.BoolVar(&opts.long, cliFlagLong, false, "")
 	fs.StringArrayVar(&notifyValues, cliFlagNotify, nil, "")

@@ -117,7 +117,7 @@ func (b *WebBackend) SetWatchMonitored(_ context.Context, name string, monitored
 // setMonitoredTarget rejects an unknown target with the emitted error and
 // otherwise flips its monitoring state; the lookup+emit shape shared by the
 // service and watch toggles.
-func (b *WebBackend) setMonitoredTarget(known bool, key, unknownMsg string, monitored bool, emit monitorEventEmitter) error {
+func (b *WebBackend) setMonitoredTarget(known bool, key, unknownMsg string, monitored bool, emit ControlEventEmitter) error {
 	if !known {
 		emit(monitorAction(monitored), eventKindError, "", unknownMsg)
 		return fmt.Errorf("%s", unknownMsg)
@@ -125,26 +125,15 @@ func (b *WebBackend) setMonitoredTarget(known bool, key, unknownMsg string, moni
 	return b.setMonitoringState(key, monitored, emit)
 }
 
-type monitorEventEmitter func(action, kind, status, message string)
-
-func (b *WebBackend) setMonitoringState(key string, monitored bool, emit monitorEventEmitter) error {
-	action := monitorAction(monitored)
+func (b *WebBackend) setMonitoringState(key string, monitored bool, emit ControlEventEmitter) error {
 	if b.store == nil {
 		msg := eventMessageMonitoringStateUnavailable
-		emit(action, eventKindError, "", msg)
+		emit(monitorAction(monitored), eventKindError, "", msg)
 		return fmt.Errorf("%s", msg)
 	}
-	changed, err := ApplyMonitorTransition(b.store, key, monitored, state.SourceWeb)
-	if err != nil {
-		msg := fmt.Sprintf("%s failed: %v", action, err)
-		emit(action, eventKindError, "", msg)
-		return fmt.Errorf("%s", msg)
+	if _, err := ApplyMonitorRequest(b.store, key, monitored, state.SourceWeb, emit); err != nil {
+		return fmt.Errorf("%s failed: %w", monitorAction(monitored), err)
 	}
-	if !changed {
-		emit(action, eventKindSuppressed, "", monitorMessage(monitored, eventMessageAlreadyMonitored, eventMessageAlreadyPaused))
-		return nil
-	}
-	emit(action, eventKindAction, eventStatusOK, monitorMessage(monitored, eventMessageMonitoringResumed, eventMessageMonitoringPaused))
 	return nil
 }
 
@@ -173,11 +162,7 @@ func (b *WebBackend) emitWatchMonitorEvent(watch, action, kind, status, message 
 // emitMonitorSubjectEvent fills the shared monitor-event fields onto an event
 // that already carries its subject (Service or Watch) and emits it.
 func (b *WebBackend) emitMonitorSubjectEvent(ev Event, action, kind, status, message string) {
-	ev.Kind = kind
-	ev.Action = action
-	ev.Status = status
-	ev.Message = message
-	emitSafe(b.emit, ev)
+	SubjectEmitter(ev, b.emit)(action, kind, status, message)
 }
 
 // SilenceWatchAlarm changes notification control, leaving monitoring and actions running.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"sermo/internal/locks"
+	"sermo/internal/state"
 )
 
 // selfStartTicks returns this process's start time so a fixture can name the
@@ -32,6 +33,7 @@ func writeLocksConfig(t *testing.T, root string) (string, string) {
 	mustWrite(t, global, `
 engine:
   runtime: `+root+`/run
+  state: `+root+`/state
 paths:
   services: [ `+root+`/services ]
 
@@ -177,10 +179,13 @@ func TestLockAcquireListRelease(t *testing.T) {
 		t.Fatalf("locks after acquire: code=%d out=%q", code, out)
 	}
 
-	code, out, _ = runLockCLI(t, "--config", global, "lock", "release", "mysql", "--name", "backup")
-	if code != exitSuccess || !strings.Contains(out, "released mysql.backup") {
-		t.Fatalf("lock release: code=%d out=%q", code, out)
+	code, out, errOut := runLockCLI(t, "--config", global, "lock", "release", "mysql", "--name", "backup")
+	if code != exitSuccess || !strings.Contains(out, "released mysql.backup") || errOut != "" {
+		t.Fatalf("lock release: code=%d out=%q stderr=%q", code, out, errOut)
 	}
+	// The release leaves the activity row the dashboard's release leaves.
+	assertLastEvent(t, filepath.Join(root, "state"), state.EventRecord{Service: "mysql", Kind: "action", Rule: "backup",
+		Action: "release-lock", Status: "ok", Message: "released runtime lock mysql.backup"})
 
 	code, out, _ = runLockCLI(t, "--config", global, "locks", "mysql")
 	if code != exitSuccess || !strings.Contains(out, "no named runtime locks") {

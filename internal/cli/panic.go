@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	sermoapp "sermo/internal/app"
 	"sermo/internal/state"
 )
 
@@ -47,11 +48,16 @@ func (a App) runPanic(ctx context.Context, opts options) int {
 			if on {
 				cmd = "panic on"
 			}
-			if err := store.SetPanic(on, state.SourceCLI); err != nil {
+			var events controlEvents
+			if _, err := sermoapp.ApplyPanicRequest(store, on, state.SourceCLI, events.subject(sermoapp.Event{})); err != nil {
 				a.recordAccess(cfg, cmd, "", accessStatusError, err.Error())
-				return a.fail(opts, fmt.Sprintf("panic failed: %v", err))
+				_ = events.record(ctx, store)
+				return a.fail(opts, err.Error())
 			}
 			a.recordAccess(cfg, cmd, "", accessStatusOK, "")
+			if err := events.record(ctx, store); err != nil {
+				return a.fail(opts, fmt.Sprintf("%s applied, but %v", cmd, err))
+			}
 		}
 
 		rec, found, err := store.Panic()

@@ -3,6 +3,7 @@ package web
 import (
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // Shared daemon HTTP contract used by the dashboard and sermoctl. Keep these
@@ -75,4 +76,76 @@ func WatchProcessKillPath(watch string, pid int) string {
 // its query string.
 func DBQueryKillPath(service, watch string) string {
 	return APIPathServices + "/" + url.PathEscape(service) + "/" + APISegmentDBQueries + "/" + url.PathEscape(watch) + "/" + APIActionKill
+}
+
+// SSHSessionClosePath is the close route of one SSH terminal the session
+// inventory lists, carrying the identity the inventory displayed.
+func SSHSessionClosePath(service string, pid int, startTicks uint64, terminal string, managedByLogind bool) string {
+	query := url.Values{}
+	query.Set(APIQueryStartTicks, strconv.FormatUint(startTicks, 10))
+	query.Set(apiQueryTerminal, terminal)
+	if managedByLogind {
+		query.Set(apiQueryManagedByLogind, strconv.FormatBool(true))
+	}
+	return servicePath(service, apiSegmentSessions, strconv.Itoa(pid), apiActionClose) + "?" + query.Encode()
+}
+
+// TerminalSessionClosePath is the close route of one tmux or screen session
+// the inventory lists, carrying the identity the inventory displayed.
+func TerminalSessionClosePath(session TerminalSession) string {
+	query := url.Values{}
+	query.Set(apiQueryMultiplexer, session.Multiplexer)
+	query.Set(apiQuerySession, session.Name)
+	query.Set(apiQueryUser, session.User)
+	query.Set(APIQueryIdentity, session.Identity)
+	return servicePath(session.Service, apiSegmentTerminalSessions, session.Check, apiActionClose) + "?" + query.Encode()
+}
+
+// EmptyTerminalSessionClosePath is the route that stops one configured tmux
+// server once the daemon proves it holds no session.
+func EmptyTerminalSessionClosePath(service, check string) string {
+	return servicePath(service, apiSegmentTerminalSessions, check, apiActionCloseEmpty)
+}
+
+// SMBSessionClosePath is the close route of one SMB connection the inventory
+// lists, carrying the identity the inventory displayed.
+func SMBSessionClosePath(session SMBSession) string {
+	return servicePath(session.Service, apiSegmentSMBSessions, session.Check, apiActionClose) + "?" +
+		url.Values{APIQueryIdentity: {session.Identity}}.Encode()
+}
+
+// ServiceButtonPath is the route of one configured operator button.
+func ServiceButtonPath(service, button string) string {
+	return servicePath(service, apiSegmentButton, button)
+}
+
+// WatchExpandPath is the manual expand route of a storage watch; an empty by
+// grows the volume by the configured then.expand.by.
+func WatchExpandPath(watch, by string) string {
+	path := APIPathWatches + "/" + url.PathEscape(watch) + "/" + apiActionExpand
+	if by == "" {
+		return path
+	}
+	return path + "?" + url.Values{APIQueryBy: {by}}.Encode()
+}
+
+// WatchReplicationStartPath is the manual start route of a replication watch.
+func WatchReplicationStartPath(watch string) string {
+	return APIPathWatches + "/" + url.PathEscape(watch) + "/" + apiActionReplicationStart
+}
+
+// MountAlertPath is the route that sends a console alert to the users holding
+// a mount busy.
+func MountAlertPath(name string) string {
+	return apiPathMounts + "/" + url.PathEscape(name) + "/" + apiActionAlert
+}
+
+// servicePath joins one or more segments under one service's API path,
+// escaping each.
+func servicePath(service string, segments ...string) string {
+	escaped := make([]string, len(segments))
+	for i, segment := range segments {
+		escaped[i] = url.PathEscape(segment)
+	}
+	return APIPathServices + "/" + url.PathEscape(service) + "/" + strings.Join(escaped, "/")
 }

@@ -41,11 +41,9 @@ type MonitorStateStore interface {
 type MonitorStore interface {
 	MonitorStateStore
 	Active(service string) (active, found bool, err error)
-	// Panic / SetPanic back the daemon-wide "panic mode" flag (a single global
-	// row, not keyed by service). Panic mode suppresses hooks, alerts and
-	// automatic remediation while keeping monitoring/status running.
-	Panic() (state.GlobalRecord, bool, error)
-	SetPanic(on bool, source string) error
+	// Panic mode suppresses hooks, alerts and automatic remediation while
+	// keeping monitoring/status running.
+	PanicStateStore
 }
 
 // OperationSettlingStore persists short-lived service operation transitions so
