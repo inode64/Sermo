@@ -194,13 +194,14 @@ Create a dedicated unprivileged account, `sermo-mcp` in these examples, with no
 other administrative rights. It needs no read access to `sermo.yml`: with
 `--sudo` the server asks the helper which tools to offer.
 
-Grant only the helper. In sudoers, `""` allows the command with no argument at
-all, so this account gets the `access` level and cannot name a client:
+Grant only the helper. sudo matches the arguments of a rule exactly, so this
+rule allows `sermoctl mcp-helper` with no other argument: the account gets the
+`access` level and cannot name a client:
 
 ```sudoers
 Defaults:sermo-mcp env_reset
 Defaults:sermo-mcp secure_path=/usr/sbin:/usr/bin:/sbin:/bin
-sermo-mcp ALL=(root) NOPASSWD: NOSETENV: /usr/bin/sermoctl mcp-helper ""
+sermo-mcp ALL=(root) NOPASSWD: NOSETENV: /usr/bin/sermoctl mcp-helper
 ```
 
 To give a client its own level, give it its own account and pin the client in
@@ -213,9 +214,12 @@ Defaults:sermo-oncall secure_path=/usr/sbin:/usr/bin:/sbin:/bin
 sermo-oncall ALL=(root) NOPASSWD: NOSETENV: /usr/bin/sermoctl mcp-helper --client=oncall
 ```
 
-A rule that lists `/usr/bin/sermoctl mcp-helper` without arguments allows any
-`--client`, and so every level in the block, to whoever can run it. Never grant
-`sermoctl *` or run `sudo sermoctl mcp`.
+Do not add `""` after `mcp-helper`: `""` means no argument only when it is the
+whole argument list, and there sudo refuses the call. A rule that lists
+`/usr/bin/sermoctl` without arguments, or a wildcard such as `--client=*`,
+allows any `--client`, and so every level in the block, to whoever can run it.
+Never grant `sermoctl *` or run `sudo sermoctl mcp`. As the MCP account,
+`sudo -n -l` lists what the rules allow.
 
 Check the file and install it:
 
