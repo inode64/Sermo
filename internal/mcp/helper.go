@@ -86,12 +86,12 @@ func (h Helper) Caller() Caller {
 
 // Handle answers one request.
 func (h Helper) Handle(ctx context.Context, request Request) Reply {
-	if h.Client != "" && !h.Policy.Names(h.Client) {
+	level, known := h.Policy.Level(h.Client)
+	if !known {
 		return Reply{Error: fmt.Sprintf("the mcp block of sermo.yml has no client %q", h.Client)}
 	}
-	level := h.Policy.Level(h.Client)
 	if request.Tool == "" {
-		return Reply{Tools: Granted(level)}
+		return Reply{Tools: granted(level)}
 	}
 	definition, known := Lookup(request.Tool)
 	if !known {
@@ -131,10 +131,10 @@ func (h Helper) audit(ctx context.Context, event string, request Request, exit i
 	return nil
 }
 
-// Granted lists the tools a level reaches.
-func Granted(level mcpaccess.Level) []string {
+// granted lists the tools a level reaches.
+func granted(level mcpaccess.Level) []string {
 	var tools []string
-	for _, definition := range Definitions() {
+	for _, definition := range definitions() {
 		if level > mcpaccess.None && definition.Level <= level {
 			tools = append(tools, definition.Name)
 		}
@@ -147,7 +147,7 @@ func Granted(level mcpaccess.Level) []string {
 func (h Helper) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	var request Request
 	readCtx, cancel := context.WithTimeout(ctx, cmp.Or(h.readTimeout, requestReadTimeout))
-	err := waitIO(readCtx, func() error { return decodeLimited(in, &request, MaxRequest) })
+	err := waitIO(readCtx, func() error { return decodeLimited(in, &request, maxRequest) })
 	cancel()
 	reply := Reply{Error: "invalid helper request"}
 	if err == nil {
@@ -196,11 +196,20 @@ func decodeLimited(in io.Reader, target any, limit int) error {
 	if len(content) > limit || !bytes.HasPrefix(bytes.TrimSpace(content), []byte("{")) {
 		return errDecode
 	}
+	if err := decodeOne(content, target); err != nil {
+		return fmt.Errorf("decode the MCP request: %w", err)
+	}
+	return nil
+}
+
+// decodeOne decodes the one JSON value content holds into target, keeping the
+// precision of every number and refusing unknown fields and anything after it.
+func decodeOne(content []byte, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	decoder.DisallowUnknownFields()
 	decoder.UseNumber()
 	if err := decoder.Decode(target); err != nil {
-		return fmt.Errorf("decode the MCP request: %w", err)
+		return fmt.Errorf("%w: %w", errDecode, err)
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return errDecode

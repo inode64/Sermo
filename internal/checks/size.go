@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -211,9 +210,9 @@ func sizeWalkFunc(ctx context.Context, root string, includeHidden bool, total *S
 // unitless values rejected — the same rules as every other size field
 // (free_bytes, expand.by).
 func parseSize(s string) (int64, error) {
-	n, ok := cfgval.ByteSize(s)
-	if !ok || n == 0 || n > math.MaxInt64 {
+	n, ok := cfgval.PositiveByteSize(s)
+	if !ok {
 		return 0, fmt.Errorf("size %q must be positive with a K/M/G/T suffix (e.g. 1G, 500M)", s)
 	}
-	return int64(n), nil
+	return n, nil
 }

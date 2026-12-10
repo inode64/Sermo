@@ -57,12 +57,9 @@ func (a App) runWatchMute(ctx context.Context, opts options, mute bool) int {
 	if code != exitSuccess {
 		return code
 	}
-	cfg, code := a.loadConfig(opts)
+	cfg, code := a.loadWatchTarget(opts, name)
 	if cfg == nil {
 		return code
-	}
-	if !knownWatchName(cfg, name) {
-		return a.fail(opts, unknownWatchMessage(cfg, name))
 	}
 	emit := func(events *controlEvents) sermoapp.ControlEventEmitter {
 		return events.subject(sermoapp.Event{Watch: name})

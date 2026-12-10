@@ -36,16 +36,13 @@ func (a App) runWatchExpand(ctx context.Context, opts options) int {
 	}
 	name := opts.args[1]
 	if opts.expandBy != "" {
-		if size, ok := cfgval.ByteSize(opts.expandBy); !ok || size == 0 {
+		if _, ok := cfgval.PositiveByteSize(opts.expandBy); !ok {
 			return a.commandUsageError(commandWatch, fmt.Sprintf("--by %q must be a positive size with a K/M/G/T suffix (e.g. 10G)", opts.expandBy))
 		}
 	}
-	cfg, code := a.loadConfig(opts)
+	cfg, code := a.loadWatchTarget(opts, name)
 	if cfg == nil {
 		return code
-	}
-	if !knownWatchName(cfg, name) {
-		return a.fail(opts, unknownWatchMessage(cfg, name))
 	}
 	payload := map[string]any{cliJSONKeyWatch: name}
 	if opts.expandBy != "" {
@@ -62,12 +59,9 @@ func (a App) runWatchReplicationStart(ctx context.Context, opts options) int {
 		return a.commandUsageError(commandWatch, "watch replication-start requires exactly one watch name")
 	}
 	name := opts.args[1]
-	cfg, code := a.loadConfig(opts)
+	cfg, code := a.loadWatchTarget(opts, name)
 	if cfg == nil {
 		return code
-	}
-	if !knownWatchName(cfg, name) {
-		return a.fail(opts, unknownWatchMessage(cfg, name))
 	}
 	return a.runDaemonControl(ctx, opts, cfg, commandWatch+" "+commandWatchReplicationStart, "start replication of "+name,
 		web.WatchReplicationStartPath(name), map[string]any{cliJSONKeyWatch: name})

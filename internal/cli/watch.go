@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -125,7 +124,7 @@ func (a App) runWatchProbe(ctx context.Context, opts options) int {
 // probeDaemonWatch reports a 409, a sample that failed, as an error carrying
 // the graded result, which runWatchProbe prints at its grade.
 func (a App) probeDaemonWatch(ctx context.Context, cfg *config.Config, watch string) (web.ActionResult, error) {
-	result, status, err := a.postDaemonAction(ctx, cfg, "probe", web.APIPathWatches+"/"+url.PathEscape(watch)+"/probe")
+	result, status, err := a.postDaemonAction(ctx, cfg, "probe", web.WatchProbePath(watch))
 	if err == nil && status == http.StatusConflict {
 		err = fmt.Errorf("probe failed (%d): %s", status, strings.TrimSpace(result.Message))
 	}
@@ -216,12 +215,9 @@ func (a App) runWatchMonitor(ctx context.Context, opts options, pause bool) int 
 	}
 	name := opts.args[1]
 
-	cfg, code := a.loadConfig(opts)
+	cfg, code := a.loadWatchTarget(opts, name)
 	if cfg == nil {
 		return code
-	}
-	if !knownWatchName(cfg, name) {
-		return a.fail(opts, unknownWatchMessage(cfg, name))
 	}
 	failPrefix := "watch " + verb
 	return a.applyMonitorTransition(ctx, opts, cfg, app.WatchMonitorKey(name), app.Event{Watch: name}, failPrefix, pause, nil,
@@ -275,6 +271,20 @@ func serviceEntryName(cfg *config.Config, name, section string) (service, entry 
 	return "", "", false
 }
 
+// loadWatchTarget loads the configuration and checks that name is one of its
+// watches. A nil config means the command already failed with the returned
+// code.
+func (a App) loadWatchTarget(opts options, name string) (*config.Config, int) {
+	cfg, code := a.loadConfig(opts)
+	if cfg == nil {
+		return nil, code
+	}
+	if !knownWatchName(cfg, name) {
+		return nil, a.fail(opts, unknownWatchMessage(cfg, name))
+	}
+	return cfg, exitSuccess
+}
+
 // knownWatchName reports whether name is a declared watch — a global `watches:`
 // entry, or a service-embedded watch "<service>:<watch>". Used to reject typos in
 // `watch monitor|unmonitor` (mirroring the web SetWatchMonitored "unknown watch"
@@ -294,12 +304,9 @@ func (a App) runWatchStatus(ctx context.Context, opts options) int {
 		return a.commandUsageError(commandWatch, "watch status requires exactly one watch name")
 	}
 	name := opts.args[1]
-	cfg, code := a.loadConfig(opts)
+	cfg, code := a.loadWatchTarget(opts, name)
 	if cfg == nil {
 		return code
-	}
-	if !knownWatchName(cfg, name) {
-		return a.fail(opts, unknownWatchMessage(cfg, name))
 	}
 	// Only the daemon observes watches. Without its answer the state is
 	// unknown, never ok: a monitoring script must not read a stopped daemon
@@ -372,13 +379,10 @@ func (a App) runWatchSilence(ctx context.Context, opts options) int {
 	if len(opts.args) != watchCommandTargetArgCount {
 		return a.commandUsageError(commandWatch, "watch silence requires exactly one watch name")
 	}
-	cfg, code := a.loadConfig(opts)
+	name := opts.args[1]
+	cfg, code := a.loadWatchTarget(opts, name)
 	if cfg == nil {
 		return code
-	}
-	name := opts.args[1]
-	if !knownWatchName(cfg, name) {
-		return a.fail(opts, unknownWatchMessage(cfg, name))
 	}
 	ctx, cancel := context.WithTimeout(ctx, opts.timeout)
 	defer cancel()
@@ -389,8 +393,7 @@ func (a App) runWatchSilence(ctx context.Context, opts options) int {
 	if !detail.Alarm.Active || detail.Alarm.Revision == "" {
 		return a.fail(opts, "watch silence: watch has no active alarm")
 	}
-	path := web.APIPathWatches + "/" + url.PathEscape(name) + "/" + web.APIActionSilence + "?" + web.APIQueryRevision + "=" + url.QueryEscape(detail.Alarm.Revision)
-	result, status, err := a.postDaemonAction(ctx, cfg, "watch silence", path)
+	result, status, err := a.postDaemonAction(ctx, cfg, "watch silence", web.WatchSilencePath(name, detail.Alarm.Revision))
 	if err != nil {
 		return a.fail(opts, "watch silence: "+err.Error())
 	}

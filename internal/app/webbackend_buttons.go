@@ -105,13 +105,13 @@ func (b *WebBackend) ServiceButton(ctx context.Context, service, button string) 
 		if line := output.FirstNonEmptyLine(res.Stderr); line != "" {
 			msg += ": " + line
 		}
-		b.emitMonitorEvent(service, action, eventKindError, eventStatusFailed, msg)
+		b.serviceEmitter(service)(action, eventKindError, eventStatusFailed, msg)
 		return web.ActionResult{Message: msg}
 	}
 	msg := found.label + ": ok"
 	if line := output.FirstNonEmptyLine(res.Stdout); line != "" {
 		msg += ": " + line
 	}
-	b.emitMonitorEvent(service, action, eventKindAction, eventStatusOK, msg)
+	b.serviceEmitter(service)(action, eventKindAction, eventStatusOK, msg)
 	return web.ActionResult{OK: true, Message: msg}
 }

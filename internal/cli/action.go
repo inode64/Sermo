@@ -244,11 +244,7 @@ func (a App) finishManualOperationSettling(ctx context.Context, cfg *config.Conf
 	}
 	change, err := app.CompleteManualOperation(store, store, service, action, result, opErr,
 		app.ManualOperationSources{Stop: state.SourceCLIManualStop, Restore: state.SourceCLI}, activeAfterPostflightFailure, prior)
-	var events controlEvents
-	app.ReportManualMonitorChange(events.subject(app.Event{Service: service}), action, change, err)
-	if recordErr := events.record(ctx, store); recordErr != nil {
-		fmt.Fprintf(a.Stderr, cliWarningFormat, recordErr.Error())
-	}
+	a.recordManualMonitorChange(ctx, store, app.Event{Service: service}, action, change, err)
 	if err != nil {
 		msg := err.Error()
 		fmt.Fprintf(a.Stderr, cliWarningFormat, msg)

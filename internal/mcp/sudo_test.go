@@ -20,7 +20,7 @@ func TestSudoCallerRunsTheFixedHelper(t *testing.T) {
 		{client: "oncall", want: "/usr/bin/sudo -n -- /usr/bin/sermoctl mcp-helper --client=oncall"},
 	} {
 		runner := &execxtest.Runner{Default: execx.Result{Stdout: `{"tools":["services"]}` + "\n"}}
-		reply, err := SudoCaller(runner, tc.client)(context.Background(), Request{Tool: ToolServices, Arguments: map[string]string{"limit": "5"}})
+		reply, err := SudoCaller(runner, tc.client)(context.Background(), Request{Tool: toolServices, Arguments: map[string]string{"limit": "5"}})
 		if err != nil || !slices.Equal(reply.Tools, []string{"services"}) {
 			t.Fatalf("SudoCaller() = %+v, %v", reply, err)
 		}

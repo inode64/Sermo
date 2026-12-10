@@ -162,7 +162,7 @@ mcp:
 		t.Fatalf("Validate() issues = %v, want none", issues)
 	}
 	policy := cfg.Global.MCPPolicy()
-	if policy.Level("") != mcpaccess.Read || policy.Level("oncall") != mcpaccess.Admin || policy.Redact[0] != "s3cret" {
+	if level, _ := policy.Level(""); level != mcpaccess.Read || policy.Clients["oncall"] != mcpaccess.Admin || policy.Redact[0] != "s3cret" {
 		t.Errorf("MCPPolicy() = %+v", policy)
 	}
 }

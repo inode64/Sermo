@@ -81,7 +81,7 @@ func (a App) flushLockReclaims(ctx context.Context, cfg *config.Config, log *loc
 // reclaim already happened and was reported, so a failed write only warns.
 func (a App) recordLockReclaims(ctx context.Context, store manualActionRecorder, reclaims ...app.LockReclaim) {
 	for _, r := range reclaims {
-		if err := recordManualActionEvent(ctx, store, app.LockReclaimEventRecord(r)); err != nil {
+		if err := recordManualActionEvent(ctx, store, app.ManualEventRecord(r.Event())); err != nil {
 			a.warnLockReclaimNotRecorded(err)
 		}
 	}

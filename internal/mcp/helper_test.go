@@ -45,8 +45,8 @@ func TestHandleListsTheToolsOfTheClient(t *testing.T) {
 		want   []string
 		err    string
 	}{
-		{client: "", want: Granted(mcpaccess.Read)},
-		{client: "oncall", want: Granted(mcpaccess.Admin)},
+		{client: "", want: granted(mcpaccess.Read)},
+		{client: "oncall", want: granted(mcpaccess.Admin)},
 		{client: "off"},
 		{client: "ghost", err: `the mcp block of sermo.yml has no client "ghost"`},
 	} {
@@ -64,15 +64,15 @@ func TestHandleRunsOnlyWhatTheLevelAllows(t *testing.T) {
 		err     string
 		ran     bool
 	}{
-		{request: Request{Tool: ToolServiceStatus, Arguments: map[string]string{"service": "web"}}, ran: true},
-		{request: Request{Tool: ToolSessions}, err: "tool sessions needs the access level backup; this client has read"},
-		{request: Request{Tool: ToolServiceAction, Arguments: map[string]string{"action": "restart", "service": "web"}}, client: "audit",
+		{request: Request{Tool: toolServiceStatus, Arguments: map[string]string{"service": "web"}}, ran: true},
+		{request: Request{Tool: toolSessions}, err: "tool sessions needs the access level backup; this client has read"},
+		{request: Request{Tool: toolServiceAction, Arguments: map[string]string{"action": "restart", "service": "web"}}, client: "audit",
 			err: "tool service_action needs the access level admin; this client has backup"},
-		{request: Request{Tool: ToolServiceAction, Arguments: map[string]string{"action": "restart", "service": "web"}}, client: "oncall", ran: true},
-		{request: Request{Tool: ToolServices}, client: "off", err: "tool services needs the access level read; this client has none"},
-		{request: Request{Tool: ToolServices}, client: "ghost", err: `has no client "ghost"`},
+		{request: Request{Tool: toolServiceAction, Arguments: map[string]string{"action": "restart", "service": "web"}}, client: "oncall", ran: true},
+		{request: Request{Tool: toolServices}, client: "off", err: "tool services needs the access level read; this client has none"},
+		{request: Request{Tool: toolServices}, client: "ghost", err: `has no client "ghost"`},
 		{request: Request{Tool: "shell"}, err: `unknown tool "shell"`},
-		{request: Request{Tool: ToolServiceStatus, Arguments: map[string]string{"service": "--config=/tmp/x"}}, err: "is not a valid name"},
+		{request: Request{Tool: toolServiceStatus, Arguments: map[string]string{"service": "--config=/tmp/x"}}, err: "is not a valid name"},
 	} {
 		runner := &recorder{stdout: `{"service":"web"}`}
 		reply := Helper{Policy: testPolicy(), Client: tc.client, Run: runner.run}.Handle(context.Background(), tc.request)
@@ -91,7 +91,7 @@ func TestHandleAuditsEveryCall(t *testing.T) {
 		return nil
 	}
 	runner := &recorder{exit: 75}
-	request := Request{Tool: ToolServiceAction, Arguments: map[string]string{"action": "stop", "service": "web"}}
+	request := Request{Tool: toolServiceAction, Arguments: map[string]string{"action": "stop", "service": "web"}}
 	reply := Helper{Policy: testPolicy(), Client: "oncall", Run: runner.run, Audit: audit}.Handle(context.Background(), request)
 	if reply.Result == nil || reply.Result.ExitCode != 75 || !slices.Equal(lines, []string{"start oncall service_action 0", "finish oncall service_action 75"}) {
 		t.Fatalf("reply = %+v, audit = %q", reply, lines)
@@ -205,7 +205,7 @@ func TestResultFiltersTheOutput(t *testing.T) {
 				client = "oncall-read"
 				policy.Clients[client] = mcpaccess.Read
 			}
-			reply := Helper{Policy: policy, Client: client, Run: runner.run}.Handle(context.Background(), Request{Tool: ToolServices})
+			reply := Helper{Policy: policy, Client: client, Run: runner.run}.Handle(context.Background(), Request{Tool: toolServices})
 			if reply.Result == nil || reply.Result.Command != "sermoctl --json services" || reply.Result.ExitCode != tc.exit {
 				t.Fatalf("reply = %+v", reply)
 			}
@@ -233,7 +233,7 @@ func TestServeAnswersOneRequest(t *testing.T) {
 		{name: "unknown field", input: `{"tool":"services","client":"oncall"}`, want: `{"error":"invalid helper request"}`},
 		{name: "two requests", input: `{"tool":"services"}{"tool":"services"}`, want: `{"error":"invalid helper request"}`},
 		{name: "arguments not strings", input: `{"tool":"events","arguments":{"limit":5}}`, want: `{"error":"invalid helper request"}`},
-		{name: "oversized", input: `{"tool":"services","arguments":{"service":"` + strings.Repeat("a", MaxRequest) + `"}}`, want: `{"error":"invalid helper request"}`},
+		{name: "oversized", input: `{"tool":"services","arguments":{"service":"` + strings.Repeat("a", maxRequest) + `"}}`, want: `{"error":"invalid helper request"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer

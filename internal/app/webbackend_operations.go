@@ -19,12 +19,8 @@ import (
 func (b *WebBackend) SetPanic(_ context.Context, on bool) web.ActionResult {
 	emit := SubjectEmitter(Event{}, b.emit)
 	if b.store == nil {
-		action := eventActionPanicOff
-		if on {
-			action = eventActionPanicOn
-		}
 		msg := "panic mode state is unavailable"
-		emit(action, eventKindError, "", msg)
+		emit(panicAction(on), eventKindError, "", msg)
 		return web.ActionResult{OK: false, Message: msg}
 	}
 	msg, err := ApplyPanicRequest(b.store, on, state.SourceWeb, emit)
@@ -106,7 +102,7 @@ func webActionResultFrom(r operation.Result) web.ActionResult {
 func (b *WebBackend) operationResultWithMonitor(ctx context.Context, name, action string) operation.Result {
 	prior, err := BeginOperationSettling(b.operationSettling, name, action)
 	if err != nil {
-		b.emitMonitorEvent(name, action, eventKindError, "", err.Error())
+		b.serviceEmitter(name)(action, eventKindError, "", err.Error())
 	}
 	r := b.operationResult(ctx, name, action)
 	activeAfterPostflightFailure := b.activeAfterPostflightFailure(ctx, name, action, r)
@@ -238,7 +234,7 @@ func (b *WebBackend) ControlRAID(ctx context.Context, name, action, confirmation
 	}
 	if action == RaidControlPause && confirmation != array {
 		msg := fmt.Sprintf("confirm RAID array %q before pausing reconstruction", array)
-		b.emitWatchMonitorEvent(name, RaidControlPause, eventKindSuppressed, eventStatusBlocked, msg)
+		b.watchEmitter(name)(RaidControlPause, eventKindSuppressed, eventStatusBlocked, msg)
 		return web.ActionResult{Message: msg}
 	}
 	result := ControlRAID(ctx, b.cfg.Global.RuntimeDir(), array, action, b.operationTimeout, watchLockReclaimEvent(b.emit, name))

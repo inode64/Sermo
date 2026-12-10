@@ -186,11 +186,11 @@ type NotifyMuteWriter interface {
 	ClearNotificationMute(key string) (bool, error)
 }
 
-// ApplyNotificationMute mutes key's notifications for d from now, or unmutes
+// applyNotificationMute mutes key's notifications for d from now, or unmutes
 // them when d is zero. It returns the mute's end (zero after an unmute) and,
 // for an unmute, whether a mute row was removed. A new mute replaces an
 // earlier one, shorter or not: the operator's last word wins.
-func ApplyNotificationMute(store NotifyMuteWriter, key string, d time.Duration, source string, now time.Time) (time.Time, bool, error) {
+func applyNotificationMute(store NotifyMuteWriter, key string, d time.Duration, source string, now time.Time) (time.Time, bool, error) {
 	if d == 0 {
 		removed, err := store.ClearNotificationMute(key)
 		if err != nil {

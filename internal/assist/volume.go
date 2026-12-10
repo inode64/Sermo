@@ -278,8 +278,8 @@ func askSize(p *Prompt, question, def string) string {
 // validSize reports whether s is a byte size with an explicit suffix (K/M/G/T,
 // with optional B/iB). The runtime does the authoritative parse.
 func validSize(s string) bool {
-	n, ok := cfgval.ByteSize(s)
-	return ok && n > 0
+	_, ok := cfgval.PositiveByteSize(s)
+	return ok
 }
 
 // watchName derives a stable watch name from a mount path, e.g. "/mnt/backup"

@@ -267,7 +267,7 @@ func validateGlobalEngine(cfg *Config, raw map[string]any, add addFunc) {
 	validatePositiveDurationField(engine, EngineKeyUserLookupTimeout, enginePathUserLookupTimeout, add)
 	validatePositiveIntField(engine, EngineKeyMaxParallelChecks, enginePathMaxParallelChecks, add)
 	if v, present := engine[EngineKeyStateCacheSize]; present {
-		if n, ok := cfgval.ByteSize(v); !ok || n == 0 {
+		if _, ok := cfgval.PositiveByteSize(v); !ok {
 			add("%s must be a positive size with a K/M/G suffix (e.g. 64M)", enginePathStateCacheSize)
 		}
 	}

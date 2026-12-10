@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"sermo/internal/config"
 	"sermo/internal/execx"
 	"sermo/internal/mcp"
-	"sermo/internal/process"
 )
 
 const (
@@ -22,11 +20,11 @@ const (
 	// commandMCPHelper answers one MCP request; `sermoctl mcp --sudo` runs it
 	// as root.
 	commandMCPHelper = mcp.HelperCommand
-)
 
-// sudoIdentity are the variables a command run by the root helper keeps: the
-// account behind sudo, for the access log and blocked-action notices.
-func sudoIdentity() []string { return []string{"SUDO_USER", "SUDO_UID", "LOGNAME", "USER"} }
+	// rootHelperConfigMessage refuses --config wherever it would reach the root
+	// helper.
+	rootHelperConfigMessage = "--config cannot choose the configuration of the root helper, which reads " + config.DefaultGlobalPath
+)
 
 // runMCP serves the tools the `mcp` block grants, as an unprivileged account;
 // --sudo sends each call to the root helper.
@@ -34,13 +32,13 @@ func (a App) runMCP(ctx context.Context, opts options) int {
 	if len(opts.args) > 0 {
 		return a.commandUsageError(commandMCP, "mcp takes no arguments")
 	}
-	if a.geteuid() == 0 || a.getuid() != a.geteuid() {
+	if a.geteuid() == rootUID || a.getuid() != a.geteuid() {
 		return a.fail(opts, "mcp: run it as an unprivileged account; --sudo runs each call through the restricted root helper")
 	}
 	var call mcp.Caller
 	if opts.sudo {
 		if opts.config != "" {
-			return a.commandUsageError(commandMCP, "--config cannot choose the configuration of the root helper, which reads "+config.DefaultGlobalPath)
+			return a.commandUsageError(commandMCP, rootHelperConfigMessage)
 		}
 		runner, ok := a.Runner.(execx.InputEnvRunner)
 		if !ok {
@@ -66,11 +64,7 @@ func (a App) runMCP(ctx context.Context, opts options) int {
 	if err != nil {
 		return a.fail(opts, "mcp: "+err.Error())
 	}
-	stdin := a.Stdin
-	if stdin == nil {
-		stdin = os.Stdin
-	}
-	if err := mcp.Serve(ctx, server, stdin, a.Stdout); err != nil {
+	if err := mcp.Serve(ctx, server, a.stdinReader(), a.Stdout); err != nil {
 		fmt.Fprintf(a.Stderr, "mcp: %v\n", err)
 		return exitRuntimeError
 	}
@@ -81,15 +75,15 @@ func (a App) runMCP(ctx context.Context, opts options) int {
 // through sudo it is the privilege boundary: it reads the system
 // configuration and checks the request against its mcp block again.
 func (a App) runMCPHelper(ctx context.Context, opts options) int {
-	if len(opts.args) > 0 || opts.sudo {
+	if len(opts.args) > 0 {
 		return a.commandUsageError(commandMCPHelper, "mcp-helper takes only --client; it reads one request on standard input")
 	}
 	if a.getuid() != a.geteuid() {
 		return a.fail(opts, "mcp-helper: setuid execution is not supported")
 	}
-	privileged := a.geteuid() == 0
+	privileged := a.geteuid() == rootUID
 	if privileged && opts.config != "" {
-		return a.commandUsageError(commandMCPHelper, "--config cannot choose the configuration of the root helper, which reads "+config.DefaultGlobalPath)
+		return a.commandUsageError(commandMCPHelper, rootHelperConfigMessage)
 	}
 	// A helper that cannot serve still answers, so the client reads why.
 	refuse := func(code int, err error) int {
@@ -109,11 +103,7 @@ func (a App) runMCPHelper(ctx context.Context, opts options) int {
 		defer closeAudit()
 		helper.Audit = audit
 	}
-	stdin := a.Stdin
-	if stdin == nil {
-		stdin = os.Stdin
-	}
-	if err := helper.Serve(ctx, stdin, a.Stdout); err != nil {
+	if err := helper.Serve(ctx, a.stdinReader(), a.Stdout); err != nil {
 		fmt.Fprintf(a.Stderr, "mcp-helper: %v\n", err)
 		return exitRuntimeError
 	}
@@ -141,7 +131,9 @@ func (a App) mcpHelper(opts options, privileged bool) (mcp.Helper, int, error) {
 	}
 	nested := a
 	if privileged {
-		nested.Env = keepEnv(a.Env, sudoIdentity())
+		// Only the account behind sudo reaches a nested command, for its access
+		// log entry.
+		nested.Env = keepEnv(a.Env, loginUserVariables())
 	}
 	run := func(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 		command := nested
@@ -170,12 +162,8 @@ func (a App) ownExecutable() (string, error) {
 	if a.executable != nil {
 		return a.executable()
 	}
-	self, ok := process.OSReader{}.Identity(os.Getpid())
-	exe := identityExecutable(self)
-	if !ok || exe == "" {
-		return "", errors.New("cannot read this sermoctl's own executable")
-	}
-	return exe, nil
+	_, exe, err := ownIdentity()
+	return exe, err
 }
 
 func (a App) getuid() int {

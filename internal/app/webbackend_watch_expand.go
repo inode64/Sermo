@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 
 	"sermo/internal/cfgval"
 	"sermo/internal/checks"
@@ -78,14 +77,14 @@ func (w *webWatch) manualExpandSize(by string) (int64, string) {
 	if w.expandMax <= 0 {
 		return 0, fmt.Sprintf("watch %q takes no chosen size: it has no expand_control.max", w.name)
 	}
-	size, ok := cfgval.ByteSize(by)
-	if !ok || size == 0 {
+	size, ok := cfgval.PositiveByteSize(by)
+	if !ok {
 		return 0, fmt.Sprintf("expand size %q must be a positive size with a K/M/G/T suffix (e.g. 10G)", by)
 	}
-	if size > math.MaxInt64 || int64(size) > w.expandMax {
+	if size > w.expandMax {
 		return 0, fmt.Sprintf("expand size %s is over the %s expand_control.max of watch %q", by, checks.HumanizeSignedBytes(w.expandMax), w.name)
 	}
-	return int64(size), ""
+	return size, ""
 }
 
 func (b *WebBackend) emitWatchExpandEvent(watch, kind, status, message string) {

@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -106,14 +105,14 @@ func handler(definition Definition, busy chan struct{}, call Caller) sdk.ToolHan
 	}
 }
 
-// parseArguments reads the call's arguments: one object of strings, within
-// the request bound.
+// parseArguments reads the call's arguments: one object of strings. The
+// transport already bounds the message and splits out this one value.
 func parseArguments(raw json.RawMessage) (map[string]string, error) {
 	args := map[string]string{}
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 {
 		return args, nil
 	}
-	if err := decodeLimited(bytes.NewReader(raw), &args, MaxRequest); err != nil {
+	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("%w: arguments must be an object of strings", errRequest)
 	}
 	return args, nil
@@ -125,7 +124,7 @@ func toolError(message string) *sdk.CallToolResult {
 
 // Serve runs server on the MCP stdio transport until the client leaves.
 func Serve(ctx context.Context, server *sdk.Server, in io.Reader, out io.Writer) error {
-	transport := &sdk.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}, MaxLineLength: MaxRequest}
+	transport := &sdk.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}, MaxLineLength: maxRequest}
 	if err := server.Run(ctx, transport); err != nil {
 		return fmt.Errorf("serve MCP on standard input and output: %w", err)
 	}

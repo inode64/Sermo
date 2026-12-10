@@ -16,7 +16,7 @@ const (
 	commandSessionsCloseEmpty = "close-empty"
 
 	sessionsCloseKindSSH      = web.SessionKindSSH
-	sessionsCloseKindSMB      = "smb"
+	sessionsCloseKindSMB      = web.SessionKindSMB
 	sessionsCloseKindTerminal = "terminal"
 
 	// sessionsCloseSSHArgCount is `close SERVICE ssh PID`.
@@ -108,9 +108,9 @@ func (a App) sessionsCloseTarget(ctx context.Context, opts options, name string)
 	if cfg == nil {
 		return nil, "", web.SessionInventory{}, code
 	}
-	service, ok := cfg.CanonicalServiceName(name)
-	if !ok {
-		return nil, "", web.SessionInventory{}, a.fail(opts, fmt.Sprintf("unknown service %q", name))
+	service, code := a.canonicalService(opts, cfg, name)
+	if service == "" {
+		return nil, "", web.SessionInventory{}, code
 	}
 	inventory, err := a.fetchDaemonSessions(ctx, cfg)
 	if err != nil {

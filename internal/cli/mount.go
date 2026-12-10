@@ -212,11 +212,7 @@ func (a App) syncStorageMountMonitoring(ctx context.Context, cfg *config.Config,
 		return 0
 	}, func(store *state.Store) int {
 		change, err := app.SyncStorageMountMonitoring(store, storage, action, resultOK, monitorMode, disabled, state.SourceCLIMountUmount, state.SourceCLI)
-		var events controlEvents
-		app.ReportManualMonitorChange(events.subject(app.Event{Watch: storage}), action, change, err)
-		if recordErr := events.record(ctx, store); recordErr != nil {
-			fmt.Fprintf(a.Stderr, cliWarningFormat, recordErr.Error())
-		}
+		a.recordManualMonitorChange(ctx, store, app.Event{Watch: storage}, action, change, err)
 		if err != nil {
 			msg := err.Error()
 			fmt.Fprintf(a.Stderr, cliWarningFormat, msg)

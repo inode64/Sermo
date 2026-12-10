@@ -562,7 +562,7 @@ func (b *WebBackend) operationSettlingPending(name string, records map[string]st
 		rec, found, err = b.operationSettling.OperationSettling(name)
 	}
 	if err != nil {
-		b.emitMonitorEvent(name, eventActionOperationSettling, eventKindError, "", err.Error())
+		b.serviceEmitter(name)(eventActionOperationSettling, eventKindError, "", err.Error())
 		return false
 	}
 	if !found {
@@ -575,7 +575,7 @@ func (b *WebBackend) operationSettlingPending(name string, records map[string]st
 			return true
 		}
 		if err := b.operationSettling.ClearOperationSettling(name); err != nil {
-			b.emitMonitorEvent(name, eventActionOperationSettling, eventKindError, "", err.Error())
+			b.serviceEmitter(name)(eventActionOperationSettling, eventKindError, "", err.Error())
 		}
 		return false
 	}
@@ -664,7 +664,7 @@ func (b *WebBackend) servicesWithLockReports(ctx context.Context, reports map[st
 			// One failed read answers for the whole list: report it once, and
 			// read no service's marker again, which repeated the same error for
 			// every service on every refresh.
-			b.emitMonitorEvent("", eventActionOperationSettling, eventKindError, "", err.Error())
+			b.serviceEmitter("")(eventActionOperationSettling, eventKindError, "", err.Error())
 			settling = map[string]state.OperationSettlingRecord{}
 		}
 	}

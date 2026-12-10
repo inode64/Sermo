@@ -42,10 +42,10 @@ const (
 
 // Keys of the `mcp` block.
 const (
-	KeyAccess    = "access"
-	KeyClients   = "clients"
-	KeyRedact    = "redact"
-	KeyMaxOutput = "max_output"
+	keyAccess    = "access"
+	keyClients   = "clients"
+	keyRedact    = "redact"
+	keyMaxOutput = "max_output"
 )
 
 // The output bound applies to stdout and stderr each, before redaction.
@@ -57,26 +57,26 @@ const (
 	maxClientName = 64
 )
 
-// Names lists the levels in order.
-func Names() []string { return []string{"none", "read", "backup", "write", "admin"} }
+// levelNames lists the levels in order.
+func levelNames() []string { return []string{"none", "read", "backup", "write", "admin"} }
 
-// ParseLevel reads a level from its name.
-func ParseLevel(name string) (Level, bool) {
-	index := slices.Index(Names(), name)
+// parseLevel reads a level from its name.
+func parseLevel(name string) (Level, bool) {
+	index := slices.Index(levelNames(), name)
 	return Level(index), index >= 0
 }
 
 func (l Level) String() string {
-	if names := Names(); l >= None && int(l) < len(names) {
+	if names := levelNames(); l >= None && int(l) < len(names) {
 		return names[l]
 	}
 	return fmt.Sprintf("level(%d)", int(l))
 }
 
-// ValidClientName reports whether name can name a client: lowercase letters,
+// validClientName reports whether name can name a client: lowercase letters,
 // digits, dots, dashes and underscores, starting with a letter or digit. The
 // name reaches the audit line and a forced SSH command unquoted.
-func ValidClientName(name string) bool {
+func validClientName(name string) bool {
 	if name == "" || len(name) > maxClientName {
 		return false
 	}
@@ -104,23 +104,18 @@ type Policy struct {
 	MaxOutput int
 }
 
-// Level is the access of client, or of the policy for no client. A client the
-// policy does not name gets none, so removing it revokes its next request.
-func (p Policy) Level(client string) Level {
+// Level is the access of client, or of the policy for no client, and whether
+// the policy names that client. A client it does not name gets none, so
+// removing it revokes its next request.
+func (p Policy) Level(client string) (Level, bool) {
 	if client == "" {
-		return p.Access
+		return p.Access, true
 	}
 	level, found := p.Clients[client]
 	if !found {
-		return None
+		return None, false
 	}
-	return level
-}
-
-// Names reports whether the policy defines the client called name.
-func (p Policy) Names(name string) bool {
-	_, found := p.Clients[name]
-	return found
+	return level, true
 }
 
 // FromConfig reads a block Check accepted. Without the block MCP offers
@@ -131,20 +126,20 @@ func FromConfig(raw any) Policy {
 	if !ok {
 		return policy
 	}
-	if level, ok := ParseLevel(cfgval.String(block[KeyAccess])); ok {
+	if level, ok := parseLevel(cfgval.String(block[keyAccess])); ok {
 		policy.Access = level
 	}
-	if clients, ok := block[KeyClients].(map[string]any); ok {
+	if clients, ok := block[keyClients].(map[string]any); ok {
 		policy.Clients = make(map[string]Level, len(clients))
 		for name, value := range clients {
 			entry, _ := value.(map[string]any)
-			if level, ok := ParseLevel(cfgval.String(entry[KeyAccess])); ok {
+			if level, ok := parseLevel(cfgval.String(entry[keyAccess])); ok {
 				policy.Clients[name] = level
 			}
 		}
 	}
-	policy.Redact, _ = cfgval.StrictStringArray(block[KeyRedact])
-	if size, ok := cfgval.ByteSize(block[KeyMaxOutput]); ok && size > 0 {
+	policy.Redact, _ = cfgval.StrictStringArray(block[keyRedact])
+	if size, ok := cfgval.ByteSize(block[keyMaxOutput]); ok && size > 0 {
 		policy.MaxOutput = int(min(size, maxMaxOutput))
 	}
 	return policy
@@ -160,35 +155,35 @@ func Check(prefix string, raw any) []string {
 	var issues []string
 	for _, key := range slices.Sorted(maps.Keys(block)) {
 		switch key {
-		case KeyAccess, KeyClients, KeyRedact, KeyMaxOutput:
+		case keyAccess, keyClients, keyRedact, keyMaxOutput:
 		default:
 			issues = append(issues, fmt.Sprintf("%s.%s is not supported", prefix, key))
 		}
 	}
-	if value, present := block[KeyAccess]; present {
-		issues = append(issues, checkLevel(prefix+"."+KeyAccess, value)...)
+	if value, present := block[keyAccess]; present {
+		issues = append(issues, checkLevel(prefix+"."+keyAccess, value)...)
 	}
-	if value, present := block[KeyClients]; present {
-		issues = append(issues, checkClients(prefix+"."+KeyClients, value)...)
+	if value, present := block[keyClients]; present {
+		issues = append(issues, checkClients(prefix+"."+keyClients, value)...)
 	}
-	if value, present := block[KeyRedact]; present {
+	if value, present := block[keyRedact]; present {
 		list, err := cfgval.StrictStringArray(value)
 		if err != nil || slices.Contains(list, "") {
-			issues = append(issues, prefix+"."+KeyRedact+" must be a list of non-empty strings")
+			issues = append(issues, prefix+"."+keyRedact+" must be a list of non-empty strings")
 		}
 	}
-	if value, present := block[KeyMaxOutput]; present {
+	if value, present := block[keyMaxOutput]; present {
 		size, ok := cfgval.ByteSize(value)
 		if !ok || size < minMaxOutput || size > maxMaxOutput {
-			issues = append(issues, fmt.Sprintf("%s.%s %q must be a size from 16K to 4M", prefix, KeyMaxOutput, cfgval.String(value)))
+			issues = append(issues, fmt.Sprintf("%s.%s %q must be a size from 16K to 4M", prefix, keyMaxOutput, cfgval.String(value)))
 		}
 	}
 	return issues
 }
 
 func checkLevel(field string, value any) []string {
-	if _, ok := ParseLevel(cfgval.String(value)); !ok {
-		return []string{fmt.Sprintf("%s %q must be one of %s", field, cfgval.String(value), strings.Join(Names(), ", "))}
+	if _, ok := parseLevel(cfgval.String(value)); !ok {
+		return []string{fmt.Sprintf("%s %q must be one of %s", field, cfgval.String(value), strings.Join(levelNames(), ", "))}
 	}
 	return nil
 }
@@ -201,7 +196,7 @@ func checkClients(field string, value any) []string {
 	var issues []string
 	for _, name := range slices.Sorted(maps.Keys(clients)) {
 		entryField := field + "." + name
-		if !ValidClientName(name) {
+		if !validClientName(name) {
 			issues = append(issues, entryField+": a client name uses lowercase letters, digits, dots, dashes and underscores, up to 64")
 			continue
 		}
@@ -211,18 +206,18 @@ func checkClients(field string, value any) []string {
 			continue
 		}
 		for _, key := range slices.Sorted(maps.Keys(entry)) {
-			if key != KeyAccess {
+			if key != keyAccess {
 				issues = append(issues, fmt.Sprintf("%s.%s is not supported", entryField, key))
 			}
 		}
 		// A client without its own level would get the policy's, which is not
 		// what naming it reads as.
-		level, present := entry[KeyAccess]
+		level, present := entry[keyAccess]
 		if !present {
-			issues = append(issues, entryField+"."+KeyAccess+" is required")
+			issues = append(issues, entryField+"."+keyAccess+" is required")
 			continue
 		}
-		issues = append(issues, checkLevel(entryField+"."+KeyAccess, level)...)
+		issues = append(issues, checkLevel(entryField+"."+keyAccess, level)...)
 	}
 	return issues
 }

@@ -8,9 +8,9 @@ import (
 	"sermo/internal/web"
 )
 
-// ManualEventRecord converts the event of a control sermoctl applied itself into
-// the row the daemon's event log persists for the same web request, so the
-// dashboard's activity shows both alike. Notifiers hear only the events sermod
+// ManualEventRecord converts the event of a control sermoctl applied itself, or
+// of a lock it reclaimed, into the row the daemon's event log persists for the
+// same web request or reclaim, so the dashboard's activity shows both alike. Notifiers hear only the events sermod
 // emits, so a control recorded by sermoctl never pages anyone.
 func ManualEventRecord(e Event) state.EventRecord {
 	return eventRecordFromLogged(LoggedEvent{Event: e})
@@ -49,7 +49,7 @@ func NotifierEmitter(name string, emit func(Event)) ControlEventEmitter {
 // for the caller to name its own command.
 func ApplyMonitorRequest(store MonitorStateStore, key string, monitored bool, source string, emit ControlEventEmitter) (bool, error) {
 	action := monitorAction(monitored)
-	changed, err := ApplyMonitorTransition(store, key, monitored, source)
+	changed, err := applyMonitorTransition(store, key, monitored, source)
 	if err != nil {
 		emit(action, eventKindError, "", fmt.Sprintf("%s failed: %v", action, err))
 		return false, err
@@ -68,7 +68,7 @@ func ApplyMonitorRequest(store MonitorStateStore, key string, monitored bool, so
 // reach event_notify and page someone over an operator's own request.
 func ApplyNotifyMuteRequest(writer NotifyMuteWriter, key string, d time.Duration, source string, now time.Time, emit ControlEventEmitter) (time.Time, bool, error) {
 	action := notifyMuteAction(d)
-	until, changed, err := ApplyNotificationMute(writer, key, d, source, now)
+	until, changed, err := applyNotificationMute(writer, key, d, source, now)
 	if err != nil {
 		emit(action, eventKindAction, eventStatusBlocked, err.Error())
 		return time.Time{}, false, err
@@ -100,10 +100,7 @@ type PanicStateStore interface {
 // reports it through emit and returns the outcome message; an error carries the
 // message of its error event.
 func ApplyPanicRequest(store PanicStateStore, on bool, source string, emit ControlEventEmitter) (string, error) {
-	action := eventActionPanicOff
-	if on {
-		action = eventActionPanicOn
-	}
+	action := panicAction(on)
 	prior, found, err := store.Panic()
 	if err == nil {
 		err = store.SetPanic(on, source)
@@ -127,6 +124,14 @@ func ApplyPanicRequest(store PanicStateStore, on bool, source string, emit Contr
 	}
 	emit(action, eventKindAction, eventStatusOK, msg)
 	return msg, nil
+}
+
+// panicAction is the event action of a request to turn panic mode on or off.
+func panicAction(on bool) string {
+	if on {
+		return eventActionPanicOn
+	}
+	return eventActionPanicOff
 }
 
 // ReportControlOutcome reports a manual control that either ran or failed (a
@@ -167,11 +172,11 @@ func ReportManualMonitorChange(emit ControlEventEmitter, action string, change M
 
 // ReportNotifierTest reports the delivery of an explicit test message through
 // one notifier and returns the outcome message.
-func ReportNotifierTest(emit func(Event), name string, sendErr error) string {
+func ReportNotifierTest(emit ControlEventEmitter, name string, sendErr error) string {
 	kind, status, msg := eventKindNotify, eventStatusOK, "test notification sent to "+name
 	if sendErr != nil {
 		kind, status, msg = eventKindNotifyFail, eventStatusFailed, fmt.Sprintf("send test notification to %s: %v", name, sendErr)
 	}
-	SubjectEmitter(Event{}, emit)(eventActionNotifierTest, kind, status, msg)
+	emit(eventActionNotifierTest, kind, status, msg)
 	return msg
 }

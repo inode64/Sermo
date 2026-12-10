@@ -107,7 +107,7 @@ func (b *WebBackend) refreshResult(watch, what string, outcome WatchRefreshOutco
 	if !ok {
 		status = eventStatusFailed
 	}
-	b.emitWatchMonitorEvent(watch, eventActionRefresh, eventKindAction, status, message)
+	b.watchEmitter(watch)(eventActionRefresh, eventKindAction, status, message)
 	return web.ActionResult{OK: ok, Message: message}
 }
 

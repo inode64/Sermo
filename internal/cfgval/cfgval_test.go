@@ -312,6 +312,27 @@ func TestInt(t *testing.T) {
 	}
 }
 
+// A size to act on or a limit must be above zero and fit an int64: from 2^63
+// bytes (8388608T) the cast to a signed count would wrap.
+func TestPositiveByteSize(t *testing.T) {
+	for _, tc := range []struct {
+		in   any
+		want int64
+		ok   bool
+	}{
+		{in: "10G", want: 10 << 30, ok: true},
+		{in: "8388607T", want: 8388607 << 40, ok: true},
+		{in: "0G"},
+		{in: "8388608T"},
+		{in: "1024"},
+		{in: nil},
+	} {
+		if got, ok := PositiveByteSize(tc.in); got != tc.want || ok != tc.ok {
+			t.Errorf("PositiveByteSize(%v) = %d, %v; want %d, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
 func TestByteSize(t *testing.T) {
 	cases := []struct {
 		in   any

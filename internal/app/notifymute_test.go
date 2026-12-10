@@ -74,22 +74,22 @@ func TestApplyNotificationMuteBoundsAndUnmute(t *testing.T) {
 	store := openMuteTestStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	for _, d := range []time.Duration{30 * time.Second, 25 * time.Hour} {
-		if _, _, err := ApplyNotificationMute(store, "web", d, state.SourceCLI, now); err == nil {
+		if _, _, err := applyNotificationMute(store, "web", d, state.SourceCLI, now); err == nil {
 			t.Fatalf("a %s mute must be refused", d)
 		}
 	}
-	until, changed, err := ApplyNotificationMute(store, "web", 4*time.Hour, state.SourceCLI, now)
+	until, changed, err := applyNotificationMute(store, "web", 4*time.Hour, state.SourceCLI, now)
 	if err != nil || !changed || !until.Equal(now.Add(4*time.Hour)) {
 		t.Fatalf("mute = %v %v %v", until, changed, err)
 	}
 	if got := NotificationMuteMessage(until, changed); !strings.HasPrefix(got, "notifications muted until ") {
 		t.Fatalf("message = %q", got)
 	}
-	until, changed, err = ApplyNotificationMute(store, "web", 0, state.SourceCLI, now)
+	until, changed, err = applyNotificationMute(store, "web", 0, state.SourceCLI, now)
 	if err != nil || !changed || !until.IsZero() || NotificationMuteMessage(until, changed) != "notifications unmuted" {
 		t.Fatalf("unmute = %v %v %v", until, changed, err)
 	}
-	_, changed, _ = ApplyNotificationMute(store, "web", 0, state.SourceCLI, now)
+	_, changed, _ = applyNotificationMute(store, "web", 0, state.SourceCLI, now)
 	if changed || NotificationMuteMessage(time.Time{}, changed) != "notifications were not muted" {
 		t.Fatalf("a second unmute must report nothing changed")
 	}

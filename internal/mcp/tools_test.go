@@ -24,7 +24,7 @@ func TestEveryToolBuildsItsCommand(t *testing.T) {
 			t.Errorf("%s %v = %q, %v; want %q", tc.Tool, tc.Args, got, err, want)
 		}
 	}
-	for _, definition := range Definitions() {
+	for _, definition := range definitions() {
 		if !covered[definition.Name] {
 			t.Errorf("tool %s has no command case", definition.Name)
 		}
@@ -39,43 +39,43 @@ func TestCommandRefusesUnsafeOrInvalidArguments(t *testing.T) {
 		tool string
 		want string
 	}{
-		{tool: ToolServiceStatus, want: "missing service"},
-		{tool: ToolServiceStatus, args: map[string]string{"service": "--config=/tmp/x.yml"}, want: `service "--config=/tmp/x.yml" is not a valid name`},
-		{tool: ToolServiceStatus, args: map[string]string{"service": "-h"}, want: "is not a valid name"},
-		{tool: ToolServiceStatus, args: map[string]string{"service": "web\n--json"}, want: "printable"},
-		{tool: ToolServiceStatus, args: map[string]string{"service": "web\x00"}, want: "printable"},
-		{tool: ToolServiceStatus, args: map[string]string{"service": "\xff"}, want: "printable"},
-		{tool: ToolServiceStatus, args: map[string]string{"service": strings.Repeat("a", maxArgument+1)}, want: "printable"},
-		{tool: ToolServiceStatus, args: map[string]string{"service": ""}, want: "printable"},
-		{tool: ToolServiceStatus, args: map[string]string{"service": "web", "config": "/tmp/x.yml"}, want: `service_status takes no argument "config"`},
-		{tool: ToolEvents, args: map[string]string{"service": "clear"}, want: `service "clear" is not a valid name`},
-		{tool: ToolEvents, args: map[string]string{"limit": "0"}, want: "limit must be 1 to 500"},
-		{tool: ToolEvents, args: map[string]string{"limit": "501"}, want: "limit must be 1 to 500"},
-		{tool: ToolSLA, args: map[string]string{"series": "true"}, want: "series needs a target"},
-		{tool: ToolSLA, args: map[string]string{"target": "web", "since": "24h"}, want: "since is only for series"},
-		{tool: ToolSLA, args: map[string]string{"target": "web", "series": "yes"}, want: `series must be "true" or "false"`},
-		{tool: ToolSLA, args: map[string]string{"target": "web", "series": "true", "since": "-1h"}, want: "positive duration"},
-		{tool: ToolInventory, args: map[string]string{"kind": "all"}, want: "kind must be one of apps, libs"},
-		{tool: ToolServiceControl, args: map[string]string{"action": "stop", "service": "web"}, want: "action must be one of monitor, unmonitor, mute, unmute"},
-		{tool: ToolServiceControl, args: map[string]string{"action": "unmonitor", "service": "web", "for": "1h"}, want: "for is only for action mute"},
-		{tool: ToolWatchControl, args: map[string]string{"action": "probe"}, want: "missing watch"},
-		{tool: ToolServiceAction, args: map[string]string{"action": "reload", "service": "web", "no_cascade": "true"}, want: "no_cascade is only for start, stop and restart"},
-		{tool: ToolServiceAction, args: map[string]string{"action": "start", "service": "web", "if_running": "true"}, want: "if_running is only for stop, restart and reload"},
-		{tool: ToolWatchAction, args: map[string]string{"action": "expand", "watch": "data", "by": "lots"}, want: "positive size"},
-		{tool: ToolWatchAction, args: map[string]string{"action": "resume", "watch": "data", "by": "20G"}, want: "by is only for expand"},
-		{tool: ToolWatchAction, args: map[string]string{"action": "pause", "watch": "raid"}, want: "pause needs confirm"},
-		{tool: ToolWatchAction, args: map[string]string{"action": "kill", "watch": "unowned"}, want: "kill needs pid"},
-		{tool: ToolWatchAction, args: map[string]string{"action": "kill", "watch": "unowned", "pid": "-1"}, want: "pid must be a positive integer"},
-		{tool: ToolWatchAction, args: map[string]string{"action": "kill", "watch": "unowned", "pid": "0"}, want: "pid must be a positive integer"},
-		{tool: ToolWatchAction, args: map[string]string{"action": "kill", "watch": "unowned", "pid": "12 34"}, want: "pid must be a positive integer"},
-		{tool: ToolWatchAction, args: map[string]string{"action": "expand", "watch": "data", "escalate": "true"}, want: "escalate is only for kill"},
-		{tool: ToolSessionClose, args: map[string]string{"service": "sshd", "kind": "ssh"}, want: "ssh needs pid"},
-		{tool: ToolSessionClose, args: map[string]string{"service": "sshd", "kind": "ssh", "pid": "1", "name": "x"}, want: "ssh takes no name"},
-		{tool: ToolSessionClose, args: map[string]string{"service": "shell", "kind": "empty", "check": "tmux", "pid": "4"}, want: "empty takes no pid"},
-		{tool: ToolQueryKill, args: map[string]string{"service": "mysql", "watch": "long-query"}, want: "missing id"},
-		{tool: ToolMountAction, args: map[string]string{"action": "mount", "target": "status"}, want: `target "status" is not a valid name`},
-		{tool: ToolMountAction, args: map[string]string{"action": "mount", "target": "/mnt/x", "force": "true"}, want: "force is only for umount"},
-		{tool: ToolPanic, args: map[string]string{"state": "status"}, want: "state must be one of on, off"},
+		{tool: toolServiceStatus, want: "missing service"},
+		{tool: toolServiceStatus, args: map[string]string{"service": "--config=/tmp/x.yml"}, want: `service "--config=/tmp/x.yml" is not a valid name`},
+		{tool: toolServiceStatus, args: map[string]string{"service": "-h"}, want: "is not a valid name"},
+		{tool: toolServiceStatus, args: map[string]string{"service": "web\n--json"}, want: "printable"},
+		{tool: toolServiceStatus, args: map[string]string{"service": "web\x00"}, want: "printable"},
+		{tool: toolServiceStatus, args: map[string]string{"service": "\xff"}, want: "printable"},
+		{tool: toolServiceStatus, args: map[string]string{"service": strings.Repeat("a", maxArgument+1)}, want: "printable"},
+		{tool: toolServiceStatus, args: map[string]string{"service": ""}, want: "printable"},
+		{tool: toolServiceStatus, args: map[string]string{"service": "web", "config": "/tmp/x.yml"}, want: `service_status takes no argument "config"`},
+		{tool: toolEvents, args: map[string]string{"service": "clear"}, want: `service "clear" is not a valid name`},
+		{tool: toolEvents, args: map[string]string{"limit": "0"}, want: "limit must be 1 to 500"},
+		{tool: toolEvents, args: map[string]string{"limit": "501"}, want: "limit must be 1 to 500"},
+		{tool: toolSLA, args: map[string]string{"series": "true"}, want: "series needs a target"},
+		{tool: toolSLA, args: map[string]string{"target": "web", "since": "24h"}, want: "since is only for series"},
+		{tool: toolSLA, args: map[string]string{"target": "web", "series": "yes"}, want: `series must be "true" or "false"`},
+		{tool: toolSLA, args: map[string]string{"target": "web", "series": "true", "since": "-1h"}, want: "positive duration"},
+		{tool: toolInventory, args: map[string]string{"kind": "all"}, want: "kind must be one of apps, libs"},
+		{tool: toolServiceControl, args: map[string]string{"action": "stop", "service": "web"}, want: "action must be one of monitor, unmonitor, mute, unmute"},
+		{tool: toolServiceControl, args: map[string]string{"action": "unmonitor", "service": "web", "for": "1h"}, want: "for is only for mute"},
+		{tool: toolWatchControl, args: map[string]string{"action": "probe"}, want: "missing watch"},
+		{tool: toolServiceAction, args: map[string]string{"action": "reload", "service": "web", "no_cascade": "true"}, want: "no_cascade is only for start, stop, restart"},
+		{tool: toolServiceAction, args: map[string]string{"action": "start", "service": "web", "if_running": "true"}, want: "if_running is only for stop, restart, reload"},
+		{tool: toolWatchAction, args: map[string]string{"action": "expand", "watch": "data", "by": "lots"}, want: "positive size"},
+		{tool: toolWatchAction, args: map[string]string{"action": "resume", "watch": "data", "by": "20G"}, want: "by is only for expand"},
+		{tool: toolWatchAction, args: map[string]string{"action": "pause", "watch": "raid"}, want: "pause needs confirm"},
+		{tool: toolWatchAction, args: map[string]string{"action": "kill", "watch": "unowned"}, want: "kill needs pid"},
+		{tool: toolWatchAction, args: map[string]string{"action": "kill", "watch": "unowned", "pid": "-1"}, want: "pid must be a positive integer"},
+		{tool: toolWatchAction, args: map[string]string{"action": "kill", "watch": "unowned", "pid": "0"}, want: "pid must be a positive integer"},
+		{tool: toolWatchAction, args: map[string]string{"action": "kill", "watch": "unowned", "pid": "12 34"}, want: "pid must be a positive integer"},
+		{tool: toolWatchAction, args: map[string]string{"action": "expand", "watch": "data", "escalate": "true"}, want: "escalate is only for kill"},
+		{tool: toolSessionClose, args: map[string]string{"service": "sshd", "kind": "ssh"}, want: "ssh needs pid"},
+		{tool: toolSessionClose, args: map[string]string{"service": "sshd", "kind": "ssh", "pid": "1", "name": "x"}, want: "ssh takes no name"},
+		{tool: toolSessionClose, args: map[string]string{"service": "shell", "kind": "empty", "check": "tmux", "pid": "4"}, want: "empty takes no pid"},
+		{tool: toolQueryKill, args: map[string]string{"service": "mysql", "watch": "long-query"}, want: "missing id"},
+		{tool: toolMountAction, args: map[string]string{"action": "mount", "target": "status"}, want: `target "status" is not a valid name`},
+		{tool: toolMountAction, args: map[string]string{"action": "mount", "target": "/mnt/x", "force": "true"}, want: "force is only for umount"},
+		{tool: toolPanic, args: map[string]string{"state": "status"}, want: "state must be one of on, off"},
 	} {
 		definition, _ := Lookup(tc.tool)
 		argv, err := definition.Command(tc.args)
@@ -86,36 +86,36 @@ func TestCommandRefusesUnsafeOrInvalidArguments(t *testing.T) {
 }
 
 func TestGrantedFollowsTheLevels(t *testing.T) {
-	if got := Granted(mcpaccess.None); len(got) != 0 {
-		t.Fatalf("Granted(none) = %v", got)
+	if got := granted(mcpaccess.None); len(got) != 0 {
+		t.Fatalf("granted(none) = %v", got)
 	}
-	read, backup, write, admin := Granted(mcpaccess.Read), Granted(mcpaccess.Backup), Granted(mcpaccess.Write), Granted(mcpaccess.Admin)
+	read, backup, write, admin := granted(mcpaccess.Read), granted(mcpaccess.Backup), granted(mcpaccess.Write), granted(mcpaccess.Admin)
 	for _, tc := range []struct {
 		granted []string
 		has     string
 		lacks   string
 	}{
-		{granted: read, has: ToolServiceStatus, lacks: ToolSessions},
-		{granted: read, has: ToolEvents, lacks: ToolConfigValidate},
-		{granted: read, has: ToolPanicStatus, lacks: ToolPreflight},
-		{granted: backup, has: ToolSessions, lacks: ToolServiceControl},
-		{granted: backup, has: ToolConfigValidate, lacks: ToolPreflight},
-		{granted: write, has: ToolPreflight, lacks: ToolButton},
-		{granted: write, has: ToolWatchControl, lacks: ToolServiceAction},
-		{granted: write, has: ToolMountAlert, lacks: ToolMountAction},
-		{granted: admin, has: ToolDaemonReload},
+		{granted: read, has: toolServiceStatus, lacks: toolSessions},
+		{granted: read, has: toolEvents, lacks: toolConfigValidate},
+		{granted: read, has: toolPanicStatus, lacks: toolPreflight},
+		{granted: backup, has: toolSessions, lacks: toolServiceControl},
+		{granted: backup, has: toolConfigValidate, lacks: toolPreflight},
+		{granted: write, has: toolPreflight, lacks: toolButton},
+		{granted: write, has: toolWatchControl, lacks: toolServiceAction},
+		{granted: write, has: toolMountAlert, lacks: toolMountAction},
+		{granted: admin, has: toolDaemonReload},
 	} {
 		if !slices.Contains(tc.granted, tc.has) || (tc.lacks != "" && slices.Contains(tc.granted, tc.lacks)) {
 			t.Errorf("granted %v: want %s and not %q", tc.granted, tc.has, tc.lacks)
 		}
 	}
-	if len(admin) != len(Definitions()) || !slices.IsSorted(admin) {
-		t.Errorf("Granted(admin) = %v, want every tool, sorted", admin)
+	if len(admin) != len(definitions()) || !slices.IsSorted(admin) {
+		t.Errorf("granted(admin) = %v, want every tool, sorted", admin)
 	}
 }
 
 func TestSchemaDescribesEveryParameter(t *testing.T) {
-	for _, definition := range Definitions() {
+	for _, definition := range definitions() {
 		schema := definition.Schema()
 		properties, _ := schema["properties"].(map[string]any)
 		if schema["type"] != "object" || schema["additionalProperties"] != false || len(properties) != len(definition.Params) {

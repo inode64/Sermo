@@ -4,22 +4,22 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"unicode"
 
+	"sermo/internal/execx"
 	"sermo/internal/mcpaccess"
 )
 
 const (
 	// replyLimit bounds one encoded helper reply, after redaction and JSON
-	// escaping have grown the captured streams.
-	replyLimit = 16 << 20
+	// escaping have grown the captured streams. It is what execx keeps of the
+	// helper's stdout, so a longer reply would never reach SudoCaller whole.
+	replyLimit = execx.MaxCommandOutput
 	// exitNotActive is sermoctl's answer for a service that is not running: a
 	// finding, not a failed request.
 	exitNotActive = 1
@@ -118,13 +118,8 @@ func decodeJSON(out string) (any, bool) {
 	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') {
 		return nil, false
 	}
-	decoder := json.NewDecoder(strings.NewReader(trimmed))
-	decoder.UseNumber()
 	var data any
-	if err := decoder.Decode(&data); err != nil {
-		return nil, false
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+	if decodeOne([]byte(trimmed), &data) != nil {
 		return nil, false
 	}
 	return data, true
@@ -145,7 +140,12 @@ func newScrubber(redact []string) scrubber {
 }
 
 func (s scrubber) text(text string) string {
-	text = s.replacer.Replace(text)
+	return stripControl(s.replacer.Replace(text))
+}
+
+// stripControl removes the control characters a terminal or a model would act
+// on, keeping line breaks and tabs.
+func stripControl(text string) string {
 	return strings.Map(func(r rune) rune {
 		if r != '\n' && r != '\t' && unicode.IsControl(r) {
 			return -1

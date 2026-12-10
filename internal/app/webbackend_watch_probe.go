@@ -190,13 +190,13 @@ func (b *WebBackend) ProbeWatch(ctx context.Context, name string) web.ActionResu
 	if !started {
 		return web.ActionResult{Message: "manual probe already running since " + startedAt.Format(time.RFC3339)}
 	}
-	b.emitWatchMonitorEvent(name, eventActionProbe, eventKindAction, eventStatusRunning, eventMessageManualProbeStarted)
+	b.watchEmitter(name)(eventActionProbe, eventKindAction, eventStatusRunning, eventMessageManualProbeStarted)
 	defer b.finishWatchProbe(name)
 	result, err := b.probeWatchResult(ctx, w)
 	duration := max(b.webNow().Sub(startedAt), 0)
 	if err != nil {
 		summary := w.checkType + ": " + err.Error()
-		b.emitWatchMonitorEvent(name, eventActionProbe, eventKindError, eventStatusFailed, manualProbeFailedMessage(summary, duration))
+		b.watchEmitter(name)(eventActionProbe, eventKindError, eventStatusFailed, manualProbeFailedMessage(summary, duration))
 		return web.ActionResult{Message: summary, Readings: watchErrorReadings(err.Error())}
 	}
 	if b.watchSnapshots != nil {
@@ -219,7 +219,7 @@ func (b *WebBackend) ProbeWatch(ctx context.Context, name string) web.ActionResu
 		kind, status, graded = eventKindError, eventStatusFailed, level
 		eventMessage = manualProbeFailedMessage(summary, duration)
 	}
-	b.emitMonitorSubjectEvent(Event{Watch: name, Severity: graded}, eventActionProbe, kind, status, eventMessage)
+	SubjectEmitter(Event{Watch: name, Severity: graded}, b.emit)(eventActionProbe, kind, status, eventMessage)
 	return web.ActionResult{OK: ok, Message: summary, Readings: readings, Severity: graded.String()}
 }
 

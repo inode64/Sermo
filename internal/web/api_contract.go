@@ -69,13 +69,13 @@ func RefreshPath(collection string, names ...string) string {
 // WatchProcessKillPath is the kill route of one process an unowned_processes
 // watch lists, without its query string.
 func WatchProcessKillPath(watch string, pid int) string {
-	return APIPathWatches + "/" + url.PathEscape(watch) + "/" + APISegmentProcesses + "/" + strconv.Itoa(pid) + "/" + APIActionKill
+	return watchPath(watch, APISegmentProcesses, strconv.Itoa(pid), APIActionKill)
 }
 
 // DBQueryKillPath is the kill route of one service's db_queries watch, without
 // its query string.
 func DBQueryKillPath(service, watch string) string {
-	return APIPathServices + "/" + url.PathEscape(service) + "/" + APISegmentDBQueries + "/" + url.PathEscape(watch) + "/" + APIActionKill
+	return servicePath(service, APISegmentDBQueries, watch, APIActionKill)
 }
 
 // SSHSessionClosePath is the close route of one SSH terminal the session
@@ -122,7 +122,7 @@ func ServiceButtonPath(service, button string) string {
 // WatchExpandPath is the manual expand route of a storage watch; an empty by
 // grows the volume by the configured then.expand.by.
 func WatchExpandPath(watch, by string) string {
-	path := APIPathWatches + "/" + url.PathEscape(watch) + "/" + apiActionExpand
+	path := watchPath(watch, apiActionExpand)
 	if by == "" {
 		return path
 	}
@@ -131,21 +131,40 @@ func WatchExpandPath(watch, by string) string {
 
 // WatchReplicationStartPath is the manual start route of a replication watch.
 func WatchReplicationStartPath(watch string) string {
-	return APIPathWatches + "/" + url.PathEscape(watch) + "/" + apiActionReplicationStart
+	return watchPath(watch, apiActionReplicationStart)
 }
 
 // MountAlertPath is the route that sends a console alert to the users holding
 // a mount busy.
 func MountAlertPath(name string) string {
-	return apiPathMounts + "/" + url.PathEscape(name) + "/" + apiActionAlert
+	return subjectPath(apiPathMounts, name, apiActionAlert)
 }
 
-// servicePath joins one or more segments under one service's API path,
-// escaping each.
+// WatchProbePath runs one watch's check now.
+func WatchProbePath(watch string) string {
+	return watchPath(watch, apiActionProbe)
+}
+
+// WatchSilencePath silences the alarm of one watch, only while its alarm still
+// has revision.
+func WatchSilencePath(watch, revision string) string {
+	return watchPath(watch, APIActionSilence) + "?" + url.Values{APIQueryRevision: {revision}}.Encode()
+}
+
 func servicePath(service string, segments ...string) string {
+	return subjectPath(APIPathServices, service, segments...)
+}
+
+func watchPath(watch string, segments ...string) string {
+	return subjectPath(APIPathWatches, watch, segments...)
+}
+
+// subjectPath joins one or more segments under the API path of one named
+// subject of collection, escaping the name and each segment.
+func subjectPath(collection, name string, segments ...string) string {
 	escaped := make([]string, len(segments))
 	for i, segment := range segments {
 		escaped[i] = url.PathEscape(segment)
 	}
-	return APIPathServices + "/" + url.PathEscape(service) + "/" + strings.Join(escaped, "/")
+	return collection + "/" + url.PathEscape(name) + "/" + strings.Join(escaped, "/")
 }

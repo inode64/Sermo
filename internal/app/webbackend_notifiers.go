@@ -46,22 +46,21 @@ func (b *WebBackend) Notifiers(_ context.Context) []web.Notifier {
 // enabled notifier. It is independent of watch/rule delivery and is bounded by
 // the daemon's normal default timeout.
 func (b *WebBackend) TestNotifier(ctx context.Context, name string) web.ActionResult {
-	configured := b.notifiers[name]
-	if configured == nil {
-		msg := "unknown notifier " + name
-		b.emitNotifierTestEvent(eventKindError, eventStatusFailed, msg)
+	emit := SubjectEmitter(Event{}, b.emit)
+	refuse := func(msg string) web.ActionResult {
+		emit(eventActionNotifierTest, eventKindError, eventStatusFailed, msg)
 		return web.ActionResult{OK: false, Message: msg}
 	}
+	configured := b.notifiers[name]
+	if configured == nil {
+		return refuse("unknown notifier " + name)
+	}
 	if !configured.enabled {
-		msg := "notifier " + name + " is disabled in configuration"
-		b.emitNotifierTestEvent(eventKindError, eventStatusFailed, msg)
-		return web.ActionResult{OK: false, Message: msg}
+		return refuse("notifier " + name + " is disabled in configuration")
 	}
 	n, ok := b.notifierRegistry[name]
 	if !ok {
-		msg := "notifier " + name + " is unavailable"
-		b.emitNotifierTestEvent(eventKindError, eventStatusFailed, msg)
-		return web.ActionResult{OK: false, Message: msg}
+		return refuse("notifier " + name + " is unavailable")
 	}
 	timeout := b.defaultTimeout
 	if timeout <= 0 {
@@ -70,15 +69,6 @@ func (b *WebBackend) TestNotifier(ctx context.Context, name string) web.ActionRe
 	sendCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	err := n.Send(sendCtx, notify.TestMessage())
-	msg := ReportNotifierTest(b.emit, name, err)
+	msg := ReportNotifierTest(emit, name, err)
 	return web.ActionResult{OK: err == nil, Message: msg}
-}
-
-func (b *WebBackend) emitNotifierTestEvent(kind, status, message string) {
-	emitSafe(b.emit, Event{
-		Kind:    kind,
-		Action:  eventActionNotifierTest,
-		Status:  status,
-		Message: message,
-	})
 }

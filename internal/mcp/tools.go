@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	// MaxRequest bounds an MCP input frame, a helper request and the
+	// maxRequest bounds an MCP input frame, a helper request and the
 	// arguments of one tool.
-	MaxRequest = 16 << 10
+	maxRequest = 16 << 10
 	// maxArgument bounds one argument value.
 	maxArgument = 256
 	// maxLimit bounds the events a request may list.
@@ -34,34 +34,34 @@ const (
 
 // Tool names.
 const (
-	ToolServices         = "services"
-	ToolServiceStatus    = "service_status"
-	ToolWatchStatus      = "watch_status"
-	ToolEvents           = "events"
-	ToolSLA              = "sla"
-	ToolLocks            = "locks"
-	ToolNotifiers        = "notifiers"
-	ToolMounts           = "mounts"
-	ToolPanicStatus      = "panic_status"
-	ToolInventory        = "inventory"
-	ToolPreflight        = "preflight"
-	ToolConfigValidate   = "config_validate"
-	ToolSessions         = "sessions"
-	ToolProcesses        = "processes"
-	ToolServiceControl   = "service_control"
-	ToolWatchControl     = "watch_control"
-	ToolNotifierControl  = "notifier_control"
-	ToolInventoryRefresh = "inventory_refresh"
-	ToolMountAlert       = "mount_alert"
-	ToolServiceAction    = "service_action"
-	ToolWatchAction      = "watch_action"
-	ToolSessionClose     = "session_close"
-	ToolQueryKill        = "query_kill"
-	ToolMountAction      = "mount_action"
-	ToolButton           = "button"
-	ToolPanic            = "panic"
-	ToolLockRelease      = "lock_release"
-	ToolDaemonReload     = "daemon_reload"
+	toolServices         = "services"
+	toolServiceStatus    = "service_status"
+	toolWatchStatus      = "watch_status"
+	toolEvents           = "events"
+	toolSLA              = "sla"
+	toolLocks            = "locks"
+	toolNotifiers        = "notifiers"
+	toolMounts           = "mounts"
+	toolPanicStatus      = "panic_status"
+	toolInventory        = "inventory"
+	toolPreflight        = "preflight"
+	toolConfigValidate   = "config_validate"
+	toolSessions         = "sessions"
+	toolProcesses        = "processes"
+	toolServiceControl   = "service_control"
+	toolWatchControl     = "watch_control"
+	toolNotifierControl  = "notifier_control"
+	toolInventoryRefresh = "inventory_refresh"
+	toolMountAlert       = "mount_alert"
+	toolServiceAction    = "service_action"
+	toolWatchAction      = "watch_action"
+	toolSessionClose     = "session_close"
+	toolQueryKill        = "query_kill"
+	toolMountAction      = "mount_action"
+	toolButton           = "button"
+	toolPanic            = "panic"
+	toolLockRelease      = "lock_release"
+	toolDaemonReload     = "daemon_reload"
 )
 
 // Parameter names, shared by the tools that take them.
@@ -190,26 +190,26 @@ func forParam() Param {
 	return Param{Name: paramFor, Description: "How long a mute lasts, 1m to 24h (default 1h). Only with action mute.", Kind: kindDuration}
 }
 
-// Definitions lists every tool; the policy decides which ones a client sees.
-func Definitions() []Definition {
+// definitions lists every tool; the policy decides which ones a client sees.
+func definitions() []Definition {
 	return slices.Concat(readDefinitions(), backupDefinitions(), writeDefinitions(), adminDefinitions())
 }
 
 func readDefinitions() []Definition {
 	return []Definition{
 		{
-			Name: ToolServices, Level: mcpaccess.Read,
+			Name: toolServices, Level: mcpaccess.Read,
 			Description: "List the configured services (init units, Docker containers, VMs) with their state.",
 			build:       fixed("services"),
 		},
 		{
-			Name: ToolServiceStatus, Level: mcpaccess.Read,
+			Name: toolServiceStatus, Level: mcpaccess.Read,
 			Description: "Read one service's state, the reason behind it, its checks and watches.",
 			Params:      []Param{serviceParam()},
 			build:       func(a map[string]string) ([]string, error) { return []string{wordStatus, a[paramService]}, nil },
 		},
 		{
-			Name: ToolWatchStatus, Level: mcpaccess.Read,
+			Name: toolWatchStatus, Level: mcpaccess.Read,
 			Description: "Read one watch's current sample, alarm and settings.",
 			Params:      []Param{watchParam()},
 			build: func(a map[string]string) ([]string, error) {
@@ -217,7 +217,7 @@ func readDefinitions() []Definition {
 			},
 		},
 		{
-			Name: ToolEvents, Level: mcpaccess.Read,
+			Name: toolEvents, Level: mcpaccess.Read,
 			Description: "List recent events, for the host or one service, with outcome and severity.",
 			Params: []Param{
 				nameParam(paramService, "Only the events of this service.", false, "clear"),
@@ -226,7 +226,7 @@ func readDefinitions() []Definition {
 			build: buildEvents,
 		},
 		{
-			Name: ToolSLA, Level: mcpaccess.Read,
+			Name: toolSLA, Level: mcpaccess.Read,
 			Description: "Read availability windows of every service and availability watch, or one; with series, its stored series.",
 			Params: []Param{
 				nameParam(paramTarget, "A service or availability watch; required with series.", false),
@@ -236,18 +236,18 @@ func readDefinitions() []Definition {
 			build: buildSLA,
 		},
 		{
-			Name: ToolLocks, Level: mcpaccess.Read,
+			Name: toolLocks, Level: mcpaccess.Read,
 			Description: "List a service's operation and named locks.",
 			Params:      []Param{serviceParam()},
 			build:       func(a map[string]string) ([]string, error) { return []string{"locks", a[paramService]}, nil },
 		},
 		{
-			Name: ToolNotifiers, Level: mcpaccess.Read,
+			Name: toolNotifiers, Level: mcpaccess.Read,
 			Description: "List the configured notifiers: type and enabled, disabled or muted.",
 			build:       fixed(wordNotifier, wordList),
 		},
 		{
-			Name: ToolMounts, Level: mcpaccess.Read,
+			Name: toolMounts, Level: mcpaccess.Read,
 			Description: "List the configured mounts, or read one by name or absolute path.",
 			Params:      []Param{nameParam(paramTarget, "A configured mount name or absolute path.", false)},
 			build: func(a map[string]string) ([]string, error) {
@@ -258,12 +258,12 @@ func readDefinitions() []Definition {
 			},
 		},
 		{
-			Name: ToolPanicStatus, Level: mcpaccess.Read,
+			Name: toolPanicStatus, Level: mcpaccess.Read,
 			Description: "Tell whether panic mode suspends hooks, alerts and automatic remediation.",
 			build:       fixed(wordPanic, wordStatus),
 		},
 		{
-			Name: ToolInventory, Level: mcpaccess.Read,
+			Name: toolInventory, Level: mcpaccess.Read,
 			Description: "List the installed catalog applications or libraries with their versions.",
 			Params:      []Param{choiceParam(paramKind, "apps or libs.", wordApps, wordLibs)},
 			build:       func(a map[string]string) ([]string, error) { return []string{a[paramKind]}, nil },
@@ -274,7 +274,7 @@ func readDefinitions() []Definition {
 func backupDefinitions() []Definition {
 	return []Definition{
 		{
-			Name: ToolSessions, Level: mcpaccess.Backup,
+			Name: toolSessions, Level: mcpaccess.Backup,
 			Description: "List SSH, tmux/screen and SMB sessions and running database statements: users, client addresses and SQL text.",
 			Params:      []Param{nameParam(paramService, "Only the sessions of this service.", false)},
 			build: func(a map[string]string) ([]string, error) {
@@ -282,13 +282,13 @@ func backupDefinitions() []Definition {
 			},
 		},
 		{
-			Name: ToolProcesses, Level: mcpaccess.Backup,
+			Name: toolProcesses, Level: mcpaccess.Backup,
 			Description: "List a service's processes with their full command lines, which can carry secrets.",
 			Params:      []Param{serviceParam()},
 			build:       func(a map[string]string) ([]string, error) { return []string{"processes", a[paramService]}, nil },
 		},
 		{
-			Name: ToolConfigValidate, Level: mcpaccess.Backup,
+			Name: toolConfigValidate, Level: mcpaccess.Backup,
 			Description: "Validate the whole Sermo configuration and list its issues, which can quote configured values.",
 			build:       fixed("config", "validate"),
 		},
@@ -298,7 +298,7 @@ func backupDefinitions() []Definition {
 func writeDefinitions() []Definition {
 	return []Definition{
 		{
-			Name: ToolServiceControl, Level: mcpaccess.Write,
+			Name: toolServiceControl, Level: mcpaccess.Write,
 			Description: "Pause or resume a service's monitoring and remediation, or mute its notifications. Reversible; stops no service.",
 			Params: []Param{
 				choiceParam(paramAction, "The control.", wordMonitor, wordUnmonitor, wordMute, wordUnmute),
@@ -309,7 +309,7 @@ func writeDefinitions() []Definition {
 			},
 		},
 		{
-			Name: ToolWatchControl, Level: mcpaccess.Write,
+			Name: toolWatchControl, Level: mcpaccess.Write,
 			Description: "Pause, resume, mute, unmute or silence a watch, take one probe sample, or refresh watches now (every one without watch).",
 			Params: []Param{
 				choiceParam(paramAction, "The control.", wordMonitor, wordUnmonitor, wordMute, wordUnmute, "silence", "probe", wordRefresh),
@@ -319,7 +319,7 @@ func writeDefinitions() []Definition {
 			build: buildWatchControl,
 		},
 		{
-			Name: ToolNotifierControl, Level: mcpaccess.Write,
+			Name: toolNotifierControl, Level: mcpaccess.Write,
 			Description: "Send a test message through a notifier, or mute or unmute everything it sends.",
 			Params: []Param{
 				choiceParam(paramAction, "The control.", "test", wordMute, wordUnmute),
@@ -331,19 +331,19 @@ func writeDefinitions() []Definition {
 			},
 		},
 		{
-			Name: ToolInventoryRefresh, Level: mcpaccess.Write,
+			Name: toolInventoryRefresh, Level: mcpaccess.Write,
 			Description: "Re-inspect every installed application or library now.",
 			Params:      []Param{choiceParam(paramKind, "apps or libs.", wordApps, wordLibs)},
 			build:       func(a map[string]string) ([]string, error) { return []string{a[paramKind], wordRefresh}, nil },
 		},
 		{
-			Name: ToolPreflight, Level: mcpaccess.Write,
+			Name: toolPreflight, Level: mcpaccess.Write,
 			Description: "Run a service's preflight checks, its configured commands included, without starting or stopping it.",
 			Params:      []Param{serviceParam()},
 			build:       func(a map[string]string) ([]string, error) { return []string{"preflight", a[paramService]}, nil },
 		},
 		{
-			Name: ToolMountAlert, Level: mcpaccess.Write,
+			Name: toolMountAlert, Level: mcpaccess.Write,
 			Description: "Send a console message to the logged-in users whose processes keep a configured mount busy.",
 			Params:      []Param{nameParam(paramTarget, "A configured mount name or absolute path.", true)},
 			build: func(a map[string]string) ([]string, error) {
@@ -356,7 +356,7 @@ func writeDefinitions() []Definition {
 func adminDefinitions() []Definition {
 	return []Definition{
 		{
-			Name: ToolServiceAction, Level: mcpaccess.Admin,
+			Name: toolServiceAction, Level: mcpaccess.Admin,
 			Description: "Start, stop, restart, reload, pause, resume or repair a service through Sermo's operation engine (guards, locks, preflight).",
 			Params: []Param{
 				choiceParam(paramAction, "The operation.", wordStart, wordStop, wordRestart, wordReload, wordPause, wordResume, "repair"),
@@ -367,7 +367,7 @@ func adminDefinitions() []Definition {
 			build: buildServiceAction,
 		},
 		{
-			Name: ToolWatchAction, Level: mcpaccess.Admin,
+			Name: toolWatchAction, Level: mcpaccess.Admin,
 			Description: "Grow a storage watch's volume, start a stopped replication, pause or resume a RAID resync, or kill a process an unowned-process watch lists.",
 			Params: []Param{
 				choiceParam(paramAction, "The operation.", wordExpand, wordReplication, wordPause, wordResume, wordKill),
@@ -380,7 +380,7 @@ func adminDefinitions() []Definition {
 			build: buildWatchAction,
 		},
 		{
-			Name: ToolSessionClose, Level: mcpaccess.Admin,
+			Name: toolSessionClose, Level: mcpaccess.Admin,
 			Description: "Close one session the sessions tool lists: an SSH terminal by PID, an SMB connection by worker PID, a tmux/screen session by name, or an empty tmux server.",
 			Params: []Param{
 				serviceParam(),
@@ -392,7 +392,7 @@ func adminDefinitions() []Definition {
 			build: buildSessionClose,
 		},
 		{
-			Name: ToolQueryKill, Level: mcpaccess.Admin,
+			Name: toolQueryKill, Level: mcpaccess.Admin,
 			Description: "Cancel one running database statement the sessions tool lists, or close its connection.",
 			Params: []Param{
 				serviceParam(), watchParam(),
@@ -405,7 +405,7 @@ func adminDefinitions() []Definition {
 			},
 		},
 		{
-			Name: ToolMountAction, Level: mcpaccess.Admin,
+			Name: toolMountAction, Level: mcpaccess.Admin,
 			Description: "Mount or unmount a configured fstab mount; umount can allow umount -f, -l and policy-gated blocker kills.",
 			Params: []Param{
 				choiceParam(paramAction, "mount or umount.", wordMount, wordUmount),
@@ -417,7 +417,7 @@ func adminDefinitions() []Definition {
 			build: buildMountAction,
 		},
 		{
-			Name: ToolButton, Level: mcpaccess.Admin,
+			Name: toolButton, Level: mcpaccess.Admin,
 			Description: "Run one of a service's configured operator buttons.",
 			Params:      []Param{serviceParam(), nameParam(paramButton, "The button name.", true)},
 			build: func(a map[string]string) ([]string, error) {
@@ -425,25 +425,21 @@ func adminDefinitions() []Definition {
 			},
 		},
 		{
-			Name: ToolPanic, Level: mcpaccess.Admin,
+			Name: toolPanic, Level: mcpaccess.Admin,
 			Description: "Turn panic mode on (suspend hooks, alerts and automatic remediation daemon-wide) or off.",
 			Params:      []Param{choiceParam(paramState, "on or off.", "on", "off")},
 			build:       func(a map[string]string) ([]string, error) { return []string{wordPanic, a[paramState]}, nil },
 		},
 		{
-			Name: ToolLockRelease, Level: mcpaccess.Admin,
+			Name: toolLockRelease, Level: mcpaccess.Admin,
 			Description: "Release a service's stale or expired named runtime lock.",
 			Params:      []Param{serviceParam(), nameParam(paramName, "The lock name; the service's default lock without it.", false)},
 			build: func(a map[string]string) ([]string, error) {
-				argv := []string{"lock", "release", a[paramService]}
-				if a[paramName] != "" {
-					argv = append(argv, "--name="+a[paramName])
-				}
-				return argv, nil
+				return appendOption([]string{"lock", "release", a[paramService]}, a[paramName], "--name"), nil
 			},
 		},
 		{
-			Name: ToolDaemonReload, Level: mcpaccess.Admin,
+			Name: toolDaemonReload, Level: mcpaccess.Admin,
 			Description: "Make sermod reload its configuration; services are not restarted.",
 			build:       fixed("daemon", "reload"),
 		},
@@ -468,33 +464,37 @@ func appendFlag(argv []string, value, flag string) []string {
 	return argv
 }
 
-func withFor(argv []string, a map[string]string) ([]string, error) {
-	if a[paramFor] == "" {
-		return argv, nil
+// appendOption adds flag=value when value is set.
+func appendOption(argv []string, value, flag string) []string {
+	if value == "" {
+		return argv
 	}
-	if a[paramAction] != wordMute {
-		return nil, fmt.Errorf("%w: for is only for action mute", errRequest)
-	}
-	return append(argv, "--for="+a[paramFor]), nil
+	return append(argv, flag+"="+value)
 }
 
-// onlyFor refuses params, set to anything but false, unless the action is
-// the one they belong to.
-func onlyFor(a map[string]string, action string, params ...string) error {
+func withFor(argv []string, a map[string]string) ([]string, error) {
+	if err := onlyFor(a, []string{wordMute}, paramFor); err != nil {
+		return nil, err
+	}
+	return appendOption(argv, a[paramFor], "--for"), nil
+}
+
+// onlyFor refuses params, set to anything but false, unless the action is one
+// of the actions they belong to.
+func onlyFor(a map[string]string, actions []string, params ...string) error {
+	if slices.Contains(actions, a[paramAction]) {
+		return nil
+	}
 	for _, param := range params {
-		if a[param] != "" && a[param] != argFalse && a[paramAction] != action {
-			return fmt.Errorf("%w: %s is only for %s", errRequest, param, action)
+		if a[param] != "" && a[param] != argFalse {
+			return fmt.Errorf("%w: %s is only for %s", errRequest, param, strings.Join(actions, ", "))
 		}
 	}
 	return nil
 }
 
 func buildEvents(a map[string]string) ([]string, error) {
-	argv := appendIf([]string{"events"}, a[paramService])
-	if a[paramLimit] != "" {
-		argv = append(argv, "--limit="+a[paramLimit])
-	}
-	return argv, nil
+	return appendOption(appendIf([]string{"events"}, a[paramService]), a[paramLimit], "--limit"), nil
 }
 
 func buildSLA(a map[string]string) ([]string, error) {
@@ -507,11 +507,7 @@ func buildSLA(a map[string]string) ([]string, error) {
 	if a[paramTarget] == "" {
 		return nil, fmt.Errorf("%w: series needs a target", errRequest)
 	}
-	argv := []string{"sla", "--series"}
-	if a[paramSince] != "" {
-		argv = append(argv, "--since="+a[paramSince])
-	}
-	return append(argv, a[paramTarget]), nil
+	return append(appendOption([]string{"sla", "--series"}, a[paramSince], "--since"), a[paramTarget]), nil
 }
 
 func buildWatchControl(a map[string]string) ([]string, error) {
@@ -522,36 +518,31 @@ func buildWatchControl(a map[string]string) ([]string, error) {
 }
 
 func buildServiceAction(a map[string]string) ([]string, error) {
-	action := a[paramAction]
-	argv := []string{action, a[paramService]}
-	if a[paramNoCascade] == argTrue {
-		if !slices.Contains([]string{wordStart, wordStop, wordRestart}, action) {
-			return nil, fmt.Errorf("%w: no_cascade is only for start, stop and restart", errRequest)
-		}
-		argv = append(argv, "--no-cascade")
+	if err := onlyFor(a, []string{wordStart, wordStop, wordRestart}, paramNoCascade); err != nil {
+		return nil, err
 	}
-	if a[paramIfRunning] == argTrue {
-		if !slices.Contains([]string{wordStop, wordRestart, wordReload}, action) {
-			return nil, fmt.Errorf("%w: if_running is only for stop, restart and reload", errRequest)
-		}
-		argv = append(argv, "--if-running")
+	if err := onlyFor(a, []string{wordStop, wordRestart, wordReload}, paramIfRunning); err != nil {
+		return nil, err
 	}
-	return argv, nil
+	argv := appendFlag([]string{a[paramAction], a[paramService]}, a[paramNoCascade], "--no-cascade")
+	return appendFlag(argv, a[paramIfRunning], "--if-running"), nil
 }
 
 func buildWatchAction(a map[string]string) ([]string, error) {
 	action := a[paramAction]
-	for param, owner := range map[string]string{paramBy: wordExpand, paramConfirm: wordPause, paramPID: wordKill, paramEscalate: wordKill} {
-		if err := onlyFor(a, owner, param); err != nil {
+	for _, err := range []error{
+		onlyFor(a, []string{wordExpand}, paramBy),
+		onlyFor(a, []string{wordPause}, paramConfirm),
+		onlyFor(a, []string{wordKill}, paramPID, paramEscalate),
+	} {
+		if err != nil {
 			return nil, err
 		}
 	}
 	argv := []string{wordWatch, action, a[paramWatch]}
 	switch action {
 	case wordExpand:
-		if a[paramBy] != "" {
-			argv = append(argv, "--by="+a[paramBy])
-		}
+		argv = appendOption(argv, a[paramBy], "--by")
 	case wordPause:
 		if a[paramConfirm] == "" {
 			return nil, fmt.Errorf("%w: pause needs confirm, the md array the watch reports", errRequest)
@@ -593,7 +584,7 @@ func buildSessionClose(a map[string]string) ([]string, error) {
 
 func buildMountAction(a map[string]string) ([]string, error) {
 	if a[paramAction] == wordMount {
-		if err := onlyFor(a, wordUmount, paramForce, paramLazy, paramKillBlockers); err != nil {
+		if err := onlyFor(a, []string{wordUmount}, paramForce, paramLazy, paramKillBlockers); err != nil {
 			return nil, err
 		}
 		return []string{wordMount, a[paramTarget]}, nil
@@ -606,12 +597,12 @@ func buildMountAction(a map[string]string) ([]string, error) {
 
 // Lookup finds a tool by name.
 func Lookup(tool string) (Definition, bool) {
-	definitions := Definitions()
-	index := slices.IndexFunc(definitions, func(d Definition) bool { return d.Name == tool })
+	all := definitions()
+	index := slices.IndexFunc(all, func(d Definition) bool { return d.Name == tool })
 	if index < 0 {
 		return Definition{}, false
 	}
-	return definitions[index], true
+	return all[index], true
 }
 
 // Command validates args and returns the sermoctl command line, without the
@@ -668,7 +659,7 @@ func (p Param) check(value string) error {
 			return fmt.Errorf("%w: %s must be a positive duration such as 30m or 2h", errRequest, p.Name)
 		}
 	case kindSize:
-		if size, ok := cfgval.ByteSize(value); !ok || size == 0 {
+		if _, ok := cfgval.PositiveByteSize(value); !ok {
 			return fmt.Errorf("%w: %s must be a positive size with a K/M/G/T suffix (e.g. 10G)", errRequest, p.Name)
 		}
 	case kindBool:

@@ -8,7 +8,6 @@ import (
 	"sermo/internal/locks"
 	"sermo/internal/mountctl"
 	"sermo/internal/severity"
-	"sermo/internal/state"
 )
 
 // Lock labels a LockReclaim names in its message.
@@ -100,7 +99,9 @@ func (r LockReclaim) Message() string {
 	return fmt.Sprintf("reclaimed stale %s (%s)", r.Lock, r.Reason)
 }
 
-func (r LockReclaim) event() Event {
+// Event is the warning event of the reclaim, the one sermod emits and sermoctl
+// records for its own reclaims.
+func (r LockReclaim) Event() Event {
 	return Event{
 		Service: r.Service,
 		Watch:   r.Watch,
@@ -110,12 +111,6 @@ func (r LockReclaim) event() Event {
 		Message:  r.Message(),
 		Notice:   true,
 	}
-}
-
-// LockReclaimEventRecord converts a reclaim into the persistent event shape
-// sermoctl records, matching the event sermod emits for the same reclaim.
-func LockReclaimEventRecord(r LockReclaim) state.EventRecord {
-	return eventRecordFromLogged(LoggedEvent{Event: r.event()})
 }
 
 // reclaimReason adapts a reclaim callback that already knows what its lock
@@ -135,7 +130,7 @@ func lockReclaimEvent[S any](emit func(Event), describe func(S, string) LockRecl
 	if emit == nil {
 		return nil
 	}
-	return func(subject S, reason string) { emit(describe(subject, reason).event()) }
+	return func(subject S, reason string) { emit(describe(subject, reason).Event()) }
 }
 
 // operationLockReclaimEvent adapts the daemon event log to OperationLocker.OnReclaim.
@@ -155,5 +150,5 @@ func watchLockReclaimEvent(emit func(Event), watch string) func(reason string) {
 	if emit == nil {
 		return nil
 	}
-	return func(reason string) { emit(WatchLockReclaim(watch, reason).event()) }
+	return func(reason string) { emit(WatchLockReclaim(watch, reason).Event()) }
 }

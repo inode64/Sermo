@@ -96,9 +96,9 @@ func (a App) runSessionsKill(ctx context.Context, opts options) int {
 	if cfg == nil {
 		return code
 	}
-	service, ok := cfg.CanonicalServiceName(opts.args[1])
-	if !ok {
-		return a.fail(opts, fmt.Sprintf("unknown service %q", opts.args[1]))
+	service, code := a.canonicalService(opts, cfg, opts.args[1])
+	if service == "" {
+		return code
 	}
 	inventory, err := a.fetchDaemonSessions(ctx, cfg)
 	if err != nil {
@@ -115,25 +115,8 @@ func (a App) runSessionsKill(ctx context.Context, opts options) int {
 	if opts.connection {
 		mode = checks.DBQueryKillModeConnection
 	}
-	killCtx, cancel := context.WithTimeout(ctx, daemonActionTimeout(opts, manualOperationTimeout(cfg, opts)))
-	defer cancel()
-	result, status, err := a.killDaemonDBQuery(killCtx, cfg, row, mode)
-	if err != nil {
-		return a.fail(opts, "sessions kill: "+err.Error())
-	}
-	if opts.json {
-		writeJSON(a.Stdout, map[string]any{
-			cliJSONKeyService: service, cliJSONKeyWatch: watch, web.APIQueryID: id, web.APIQueryMode: mode,
-			cliJSONKeyOK: result.OK, cliJSONKeyMessage: result.Message,
-		})
-	} else {
-		label := cliTextOK
-		if !result.OK {
-			label = cliTextFail
-		}
-		fmt.Fprintf(a.Stdout, "%s kill %s %d on %s:%s: %s\n", label, mode, id, service, watch, result.Message)
-	}
-	return daemonActionExit(result, status)
+	return a.runDaemonControl(ctx, opts, cfg, commandSessions+" "+commandSessionsKill, fmt.Sprintf("kill %s %d on %s:%s", mode, id, service, watch),
+		dbQueryKillPath(row, mode), map[string]any{cliJSONKeyService: service, cliJSONKeyWatch: watch, web.APIQueryID: id, web.APIQueryMode: mode})
 }
 
 // fetchDaemonSessions reads the daemon's session inventory. Unlike the
@@ -154,14 +137,14 @@ func (a App) fetchDaemonSessions(ctx context.Context, cfg *config.Config) (web.S
 	return inventory, nil
 }
 
-// killDaemonDBQuery posts the identity the inventory displayed. The daemon
+// dbQueryKillPath names the identity the inventory displayed; the daemon
 // answers 200 for a kill and 409 for a refusal, both with an ActionResult.
-func (a App) killDaemonDBQuery(ctx context.Context, cfg *config.Config, row web.DBQuerySession, mode string) (web.ActionResult, int, error) {
+func dbQueryKillPath(row web.DBQuerySession, mode string) string {
 	query := url.Values{}
 	query.Set(web.APIQueryID, strconv.FormatInt(row.ID, 10))
 	query.Set(web.APIQueryIdentity, row.Identity)
 	query.Set(web.APIQueryMode, mode)
-	return a.postDaemonAction(ctx, cfg, commandSessionsKill, web.DBQueryKillPath(row.Service, row.Watch)+"?"+query.Encode())
+	return web.DBQueryKillPath(row.Service, row.Watch) + "?" + query.Encode()
 }
 
 func findDBQuerySession(inventory web.SessionInventory, service, watch string, id int64) (web.DBQuerySession, bool) {

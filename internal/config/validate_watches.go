@@ -171,7 +171,7 @@ func validateExpandControl(name, typ string, entry map[string]any, add addFunc) 
 			add("%s.%s is not supported", prefix, key)
 		}
 	}
-	if limit, ok := cfgval.ByteSize(control[ExpandControlKeyMax]); !ok || limit == 0 {
+	if _, ok := cfgval.PositiveByteSize(control[ExpandControlKeyMax]); !ok {
 		add("%s %q must be a positive size with a K/M/G/T suffix (e.g. 50G)", prefix+"."+ExpandControlKeyMax, cfgval.String(control[ExpandControlKeyMax]))
 	}
 }
@@ -649,7 +649,7 @@ func validateWatchExpandAction(prefix string, then map[string]any, allowExpand b
 	case hasExpand && !allowExpand:
 		add("%s is only valid on a storage watch", thenFieldPath(prefix, WatchThenKeyExpand))
 	case hasExpand:
-		if by, ok := cfgval.ByteSize(expand[WatchExpandKeyBy]); !ok || by == 0 {
+		if _, ok := cfgval.PositiveByteSize(expand[WatchExpandKeyBy]); !ok {
 			add("%s %q must be a positive size with a K/M/G/T suffix (e.g. 5G)", thenFieldPath(prefix, WatchThenKeyExpand)+"."+WatchExpandKeyBy, cfgval.String(expand[WatchExpandKeyBy]))
 		}
 	}

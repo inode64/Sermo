@@ -98,20 +98,14 @@ func (b *WebBackend) MonitoringStatus(_ context.Context) web.MonitoringStatus {
 
 // SetMonitored enables or disables monitoring for a service.
 func (b *WebBackend) SetMonitored(_ context.Context, name string, monitored bool) error {
-	emit := func(action, kind, status, message string) {
-		b.emitMonitorEvent(name, action, kind, status, message)
-	}
 	_, known := b.entries[name]
-	return b.setMonitoredTarget(known, name, fmt.Sprintf(unknownServiceMessageFmt, name), monitored, emit)
+	return b.setMonitoredTarget(known, name, fmt.Sprintf(unknownServiceMessageFmt, name), monitored, b.serviceEmitter(name))
 }
 
 // SetWatchMonitored enables or disables monitoring for a host watch.
 func (b *WebBackend) SetWatchMonitored(_ context.Context, name string, monitored bool) error {
-	emit := func(action, kind, status, message string) {
-		b.emitWatchMonitorEvent(name, action, kind, status, message)
-	}
 	_, known := b.watches[name]
-	return b.setMonitoredTarget(known, WatchMonitorKey(name), fmt.Sprintf(unknownWatchMessageFmt, name), monitored, emit)
+	return b.setMonitoredTarget(known, WatchMonitorKey(name), fmt.Sprintf(unknownWatchMessageFmt, name), monitored, b.watchEmitter(name))
 }
 
 // setMonitoredTarget rejects an unknown target with the emitted error and
@@ -151,18 +145,14 @@ func monitorMessage(monitored bool, active, paused string) string {
 	return paused
 }
 
-func (b *WebBackend) emitMonitorEvent(service, action, kind, status, message string) {
-	b.emitMonitorSubjectEvent(Event{Service: service}, action, kind, status, message)
+// serviceEmitter reports a control outcome on one service.
+func (b *WebBackend) serviceEmitter(service string) ControlEventEmitter {
+	return SubjectEmitter(Event{Service: service}, b.emit)
 }
 
-func (b *WebBackend) emitWatchMonitorEvent(watch, action, kind, status, message string) {
-	b.emitMonitorSubjectEvent(Event{Watch: watch}, action, kind, status, message)
-}
-
-// emitMonitorSubjectEvent fills the shared monitor-event fields onto an event
-// that already carries its subject (Service or Watch) and emits it.
-func (b *WebBackend) emitMonitorSubjectEvent(ev Event, action, kind, status, message string) {
-	SubjectEmitter(ev, b.emit)(action, kind, status, message)
+// watchEmitter reports a control outcome on one watch.
+func (b *WebBackend) watchEmitter(watch string) ControlEventEmitter {
+	return SubjectEmitter(Event{Watch: watch}, b.emit)
 }
 
 // SilenceWatchAlarm changes notification control, leaving monitoring and actions running.
@@ -178,6 +168,6 @@ func (b *WebBackend) SilenceWatchAlarm(_ context.Context, name, revision string)
 	if err != nil {
 		result.Message, status = err.Error(), eventStatusBlocked
 	}
-	b.emitWatchMonitorEvent(name, web.APIActionSilence, eventKindAction, status, result.Message)
+	b.watchEmitter(name)(web.APIActionSilence, eventKindAction, status, result.Message)
 	return result
 }

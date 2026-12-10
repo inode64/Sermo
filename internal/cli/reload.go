@@ -117,16 +117,26 @@ type daemonExpectation struct {
 // process identity, failing closed when it cannot be read. A sermoctl whose
 // binary was replaced on disk still resolves through its previous path.
 func localDaemonExpectation() (daemonExpectation, error) {
-	self, ok := process.OSReader{}.Identity(os.Getpid())
-	exe := identityExecutable(self)
-	if !ok || exe == "" {
-		return daemonExpectation{}, errors.New("cannot read this sermoctl's own executable")
+	self, exe, err := ownIdentity()
+	if err != nil {
+		return daemonExpectation{}, err
 	}
 	exes := daemonExecutableCandidates(exe, filepath.EvalSymlinks)
 	if len(exes) == 0 {
 		return daemonExpectation{}, fmt.Errorf("no %s installed alongside %s", daemonProcessName, exe)
 	}
 	return daemonExpectation{exes: exes, uid: self.UID}, nil
+}
+
+// ownIdentity is this sermoctl's process identity and the executable it runs,
+// failing closed when either cannot be read.
+func ownIdentity() (process.Identity, string, error) {
+	self, ok := process.OSReader{}.Identity(os.Getpid())
+	exe := identityExecutable(self)
+	if !ok || exe == "" {
+		return process.Identity{}, "", errors.New("cannot read this sermoctl's own executable")
+	}
+	return self, exe, nil
 }
 
 // identityExecutable is the executable an identity runs: its resolved path, or

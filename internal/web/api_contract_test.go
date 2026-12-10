@@ -79,6 +79,14 @@ func TestRouteBuildersReachTheirHandlers(t *testing.T) {
 		t.Fatalf("replication starts = %v", b.replicationStarted)
 	}
 
+	post(WatchProbePath("db:replica"))
+	if !slices.Equal(b.watchProbed, []string{"db:replica"}) {
+		t.Fatalf("probes = %v", b.watchProbed)
+	}
+
+	// The fake refuses a silence without a revision, so a 200 proves it arrived.
+	post(WatchSilencePath("storage-root", "rev 1"))
+
 	var alert MountAlertResult
 	if err := json.Unmarshal(post(MountAlertPath("/srv/data")).Body.Bytes(), &alert); err != nil || alert.Name != "/srv/data" {
 		t.Fatalf("mount alert = %+v, %v", alert, err)

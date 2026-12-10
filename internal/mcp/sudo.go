@@ -13,11 +13,11 @@ import (
 )
 
 const (
-	// SudoPath is the sudo that runs the helper; a request never chooses it.
-	SudoPath = "/usr/bin/sudo"
-	// InstalledSermoctl is the exact program `mcp --sudo` asks sudo to run,
+	// sudoPath is the sudo that runs the helper; a request never chooses it.
+	sudoPath = "/usr/bin/sudo"
+	// installedSermoctl is the exact program `mcp --sudo` asks sudo to run,
 	// as the documented sudoers rule grants it.
-	InstalledSermoctl = "/usr/bin/sermoctl"
+	installedSermoctl = "/usr/bin/sermoctl"
 	// callCeiling outlasts the helper's own ceiling, which ends it first.
 	callCeiling = commandCeiling + time.Minute
 )
@@ -29,7 +29,7 @@ var errHelper = errors.New("the root helper failed")
 // so that line is the only trace of why.
 func helperFailure(stderr string) error {
 	const hint = "check the sudoers rule for sermoctl mcp-helper, sermo.yml and the local authpriv log"
-	if reason := newScrubber(nil).text(output.Observed(output.FirstNonEmptyLine(stderr))); reason != "" {
+	if reason := stripControl(output.Observed(output.FirstNonEmptyLine(stderr))); reason != "" {
 		return fmt.Errorf("%w (%s); %s", errHelper, reason, hint)
 	}
 	return fmt.Errorf("%w; %s", errHelper, hint)
@@ -45,7 +45,7 @@ func helperEnvironment() []string {
 // [--client=NAME]`, the root helper that checks it against the policy again.
 // The client is one argument, so a sudoers rule can pin it.
 func SudoCaller(runner execx.InputEnvRunner, client string) Caller {
-	args := []string{"-n", "--", InstalledSermoctl, HelperCommand}
+	args := []string{"-n", "--", installedSermoctl, HelperCommand}
 	if client != "" {
 		args = append(args, "--client="+client)
 	}
@@ -58,7 +58,7 @@ func SudoCaller(runner execx.InputEnvRunner, client string) Caller {
 		defer cancel()
 		// A helper that refuses to serve exits non-zero but still answers why;
 		// sudo's own failures leave no answer.
-		result, _ := runner.RunInputEnv(ctx, string(input)+"\n", helperEnvironment(), SudoPath, args...)
+		result, _ := runner.RunInputEnv(ctx, string(input)+"\n", helperEnvironment(), sudoPath, args...)
 		var reply Reply
 		if err := decodeLimited(strings.NewReader(result.Stdout), &reply, replyLimit); err != nil {
 			return Reply{}, helperFailure(result.Stderr)

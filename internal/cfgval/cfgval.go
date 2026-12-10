@@ -394,6 +394,16 @@ func ByteSize(v any) (uint64, bool) {
 	return uint64(bytes), true
 }
 
+// PositiveByteSize parses a ByteSize above zero that fits an int64: the form
+// every count of bytes to act on and every size limit takes.
+func PositiveByteSize(v any) (int64, bool) {
+	n, ok := ByteSize(v)
+	if !ok || n == 0 || n > math.MaxInt64 {
+		return 0, false
+	}
+	return int64(n), true
+}
+
 // Percent parses a percentage in the accepted Sermo config form: either a
 // number or the same number with a trailing percent suffix, bounded to 0..100.
 func Percent(v any) (float64, bool) {

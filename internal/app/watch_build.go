@@ -1090,11 +1090,11 @@ func parseExpand(then map[string]any, checkType string) (*ExpandSpec, error) {
 	}
 	// The same grammar as every *_bytes threshold: an explicit size suffix is
 	// required so a raw byte count is never confused with another unit.
-	n, ok := cfgval.ByteSize(raw[config.WatchExpandKeyBy])
-	if !ok || n == 0 || n > math.MaxInt64 {
+	n, ok := cfgval.PositiveByteSize(raw[config.WatchExpandKeyBy])
+	if !ok {
 		return nil, errors.New("then.expand requires a positive `by` size with a K/M/G/T suffix (e.g. 5G)")
 	}
-	return &ExpandSpec{By: int64(n)}, nil
+	return &ExpandSpec{By: n}, nil
 }
 
 // parseExpandControl reads the largest growth an admin may choose for one manual
@@ -1105,11 +1105,8 @@ func parseExpandControl(entry map[string]any, checkType string) int64 {
 	if !ok || !isStorageCheckType(checkType) {
 		return 0
 	}
-	limit, ok := cfgval.ByteSize(control[config.ExpandControlKeyMax])
-	if !ok || limit > math.MaxInt64 {
-		return 0
-	}
-	return int64(limit)
+	limit, _ := cfgval.PositiveByteSize(control[config.ExpandControlKeyMax])
+	return limit
 }
 
 func isStorageCheckType(typ string) bool {

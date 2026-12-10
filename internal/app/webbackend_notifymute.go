@@ -12,18 +12,14 @@ import (
 // when d is zero. Its service watches follow the service's mute.
 func (b *WebBackend) SetServiceNotifyMute(_ context.Context, name string, d time.Duration) error {
 	_, known := b.entries[name]
-	return b.setNotifyMute(known, name, fmt.Sprintf(unknownServiceMessageFmt, name), d, func(action, kind, status, message string) {
-		b.emitMonitorEvent(name, action, kind, status, message)
-	})
+	return b.setNotifyMute(known, name, fmt.Sprintf(unknownServiceMessageFmt, name), d, b.serviceEmitter(name))
 }
 
 // SetWatchNotifyMute mutes a watch's notifications for d, or unmutes them when
 // d is zero.
 func (b *WebBackend) SetWatchNotifyMute(_ context.Context, name string, d time.Duration) error {
 	_, known := b.watches[name]
-	return b.setNotifyMute(known, WatchMonitorKey(name), fmt.Sprintf(unknownWatchMessageFmt, name), d, func(action, kind, status, message string) {
-		b.emitWatchMonitorEvent(name, action, kind, status, message)
-	})
+	return b.setNotifyMute(known, WatchMonitorKey(name), fmt.Sprintf(unknownWatchMessageFmt, name), d, b.watchEmitter(name))
 }
 
 // SetNotifierNotifyMute mutes one notifier for d, or unmutes it when d is

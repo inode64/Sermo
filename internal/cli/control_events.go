@@ -35,6 +35,17 @@ func (c *controlEvents) record(ctx context.Context, store manualActionRecorder) 
 	return nil
 }
 
+// recordManualMonitorChange records the monitoring change a manual operation
+// made on subject, or the error that kept it from being applied. The operation
+// already ran, so a record that cannot be written only warns.
+func (a App) recordManualMonitorChange(ctx context.Context, store manualActionRecorder, subject app.Event, action string, change app.ManualMonitorChange, err error) {
+	var events controlEvents
+	app.ReportManualMonitorChange(events.subject(subject), action, change, err)
+	if recordErr := events.record(ctx, store); recordErr != nil {
+		fmt.Fprintf(a.Stderr, cliWarningFormat, recordErr.Error())
+	}
+}
+
 // recordInState opens the shared store and records the events in it, for a
 // command that holds no store open of its own.
 func (c *controlEvents) recordInState(ctx context.Context, cfg *config.Config) error {

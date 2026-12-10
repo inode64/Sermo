@@ -95,7 +95,7 @@ func (b *WebBackend) killUnownedProcess(ctx context.Context, w *webWatch, classi
 // unownedKillRefusal records a rejection before signalling is attempted. Once
 // attempted, the shared kill path owns both success and failure events.
 func (b *WebBackend) unownedKillRefusal(name, message string) web.ActionResult {
-	b.emitWatchMonitorEvent(name, unownedKillAction, eventKindError, eventStatusFailed, message)
+	b.watchEmitter(name)(unownedKillAction, eventKindError, eventStatusFailed, message)
 	return web.ActionResult{Message: message}
 }
 

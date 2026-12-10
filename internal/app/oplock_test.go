@@ -69,11 +69,11 @@ func TestLockReclaimEvents(t *testing.T) {
 		{name: "expansion", reclaim: ExpansionLockReclaim("data", "/srv", "expired"), watch: "data", message: "reclaimed stale expansion lock for /srv (expired)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := tc.reclaim.event()
+			e := tc.reclaim.Event()
 			if e.Service != tc.service || e.Watch != tc.watch || e.Kind != eventKindAlert || e.Severity != severity.Warning || !e.Notice || e.Message != tc.message {
 				t.Fatalf("event = %+v", e)
 			}
-			rec := LockReclaimEventRecord(tc.reclaim)
+			rec := ManualEventRecord(tc.reclaim.Event())
 			if rec.Service != tc.service || rec.Watch != tc.watch || rec.Kind != eventKindAlert || rec.Severity != severity.Warning.String() || rec.Message != tc.message {
 				t.Fatalf("record = %+v", rec)
 			}

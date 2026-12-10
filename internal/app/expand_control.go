@@ -46,7 +46,7 @@ func (e lockedVolumeExpander) ExpandPath(ctx context.Context, path string, by in
 	var reclaimed func(reason string)
 	if e.emit != nil {
 		watch, _ := ctx.Value(expandWatchKey{}).(string)
-		reclaimed = func(reason string) { e.emit(ExpansionLockReclaim(watch, path, reason).event()) }
+		reclaimed = func(reason string) { e.emit(ExpansionLockReclaim(watch, path, reason).Event()) }
 	}
 	var res volume.Result
 	var expandErr error

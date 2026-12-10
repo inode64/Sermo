@@ -50,22 +50,8 @@ func (a App) runWatchKill(ctx context.Context, opts options) int {
 	if opts.escalate {
 		query.Set(web.APIQueryEscalate, strconv.FormatBool(true))
 	}
-	killCtx, cancel := context.WithTimeout(ctx, daemonActionTimeout(opts, manualOperationTimeout(cfg, opts)))
-	defer cancel()
-	result, status, err := a.postDaemonAction(killCtx, cfg, commandWatch+" "+commandWatchKill, web.WatchProcessKillPath(name, pid)+"?"+query.Encode())
-	if err != nil {
-		return a.fail(opts, "watch kill: "+err.Error())
-	}
-	if opts.json {
-		writeJSON(a.Stdout, map[string]any{cliJSONKeyWatch: name, cliJSONKeyPID: pid, cliJSONKeyOK: result.OK, cliJSONKeyMessage: result.Message})
-	} else {
-		label := cliTextOK
-		if !result.OK {
-			label = cliTextFail
-		}
-		fmt.Fprintf(a.Stdout, "%s kill pid %d on %s: %s\n", label, pid, name, result.Message)
-	}
-	return daemonActionExit(result, status)
+	return a.runDaemonControl(ctx, opts, cfg, commandWatch+" "+commandWatchKill, fmt.Sprintf("kill pid %d on %s", pid, name),
+		web.WatchProcessKillPath(name, pid)+"?"+query.Encode(), map[string]any{cliJSONKeyWatch: name, cliJSONKeyPID: pid})
 }
 
 func findWatchProcess(watch web.Watch, pid int) (web.WatchProcess, bool) {

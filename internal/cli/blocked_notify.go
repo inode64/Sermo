@@ -53,8 +53,12 @@ func (a App) interactiveUser() (string, bool) {
 	return name, name != ""
 }
 
+// loginUserVariables name the account a command runs for, the one behind sudo
+// or doas first.
+func loginUserVariables() []string { return []string{"SUDO_USER", "DOAS_USER", "LOGNAME", "USER"} }
+
 func loginUser(env func(string) string) string {
-	for _, key := range []string{"SUDO_USER", "DOAS_USER", "LOGNAME", "USER"} {
+	for _, key := range loginUserVariables() {
 		if value := strings.TrimSpace(env(key)); value != "" {
 			return value
 		}

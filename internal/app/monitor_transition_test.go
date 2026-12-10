@@ -48,7 +48,7 @@ func TestApplyMonitorTransition(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := &transitionStore{record: state.MonitorRecord{Active: tt.active, Source: "original"}, found: tt.found}
-			changed, err := ApplyMonitorTransition(store, "web", tt.monitored, state.SourceCLI)
+			changed, err := applyMonitorTransition(store, "web", tt.monitored, state.SourceCLI)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -68,12 +68,12 @@ func TestApplyMonitorTransition(t *testing.T) {
 
 func TestApplyMonitorTransitionErrors(t *testing.T) {
 	readFailure := &transitionStore{readErr: errors.New("read failed")}
-	if _, err := ApplyMonitorTransition(readFailure, "web", false, state.SourceCLI); err == nil || readFailure.writes != 0 {
+	if _, err := applyMonitorTransition(readFailure, "web", false, state.SourceCLI); err == nil || readFailure.writes != 0 {
 		t.Fatalf("read failure = %v, writes=%d", err, readFailure.writes)
 	}
 
 	writeFailure := &transitionStore{found: true, record: state.MonitorRecord{Active: true}, writeErr: errors.New("write failed")}
-	if _, err := ApplyMonitorTransition(writeFailure, "web", false, state.SourceCLI); err == nil || writeFailure.writes != 1 {
+	if _, err := applyMonitorTransition(writeFailure, "web", false, state.SourceCLI); err == nil || writeFailure.writes != 1 {
 		t.Fatalf("write failure = %v, writes=%d", err, writeFailure.writes)
 	}
 }

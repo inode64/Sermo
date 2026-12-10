@@ -51,8 +51,8 @@ func TestServerOffersTheGrantedToolsWithTheirRisk(t *testing.T) {
 
 func checkGrantedTools(t *testing.T, version string) {
 	t.Helper()
-	granted := []string{ToolServiceAction, ToolServiceControl, ToolServiceStatus, ToolSessions}
-	client := connectVersion(t, version, granted, func(context.Context, Request) (Reply, error) { return Reply{}, nil })
+	tools := []string{toolServiceAction, toolServiceControl, toolServiceStatus, toolSessions}
+	client := connectVersion(t, version, tools, func(context.Context, Request) (Reply, error) { return Reply{}, nil })
 	listed, err := client.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -64,9 +64,9 @@ func checkGrantedTools(t *testing.T, version string) {
 		if hints == nil || hints.OpenWorldHint == nil || *hints.OpenWorldHint {
 			t.Fatalf("%s annotations = %+v", tool.Name, hints)
 		}
-		readOnly := tool.Name == ToolServiceStatus || tool.Name == ToolSessions
+		readOnly := tool.Name == toolServiceStatus || tool.Name == toolSessions
 		destructive := hints.DestructiveHint != nil && *hints.DestructiveHint
-		if hints.ReadOnlyHint != readOnly || destructive != (tool.Name == ToolServiceAction) || (readOnly && hints.DestructiveHint != nil) {
+		if hints.ReadOnlyHint != readOnly || destructive != (tool.Name == toolServiceAction) || (readOnly && hints.DestructiveHint != nil) {
 			t.Errorf("%s: read-only %v, destructive %v", tool.Name, hints.ReadOnlyHint, destructive)
 		}
 		if !strings.Contains(tool.Description, "Access level: ") {
@@ -74,15 +74,15 @@ func checkGrantedTools(t *testing.T, version string) {
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, granted) {
-		t.Errorf("tools = %v, want %v", names, granted)
+	if !slices.Equal(names, tools) {
+		t.Errorf("tools = %v, want %v", names, tools)
 	}
 }
 
 func TestServerCallsTheHelper(t *testing.T) {
 	var got Request
 	exit := 0
-	client := connect(t, []string{ToolServiceStatus}, func(_ context.Context, request Request) (Reply, error) {
+	client := connect(t, []string{toolServiceStatus}, func(_ context.Context, request Request) (Reply, error) {
 		got = request
 		return Reply{Result: &Result{Command: "sermoctl --json status web", ExitCode: exit, Data: map[string]any{"state": "inactive"}}}, nil
 	})
@@ -91,7 +91,7 @@ func TestServerCallsTheHelper(t *testing.T) {
 		isError bool
 	}{{exit: 0}, {exit: 1}, {exit: 75, isError: true}, {exit: 2, isError: true}} {
 		exit = tc.exit
-		result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: ToolServiceStatus, Arguments: map[string]any{"service": "web"}})
+		result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: toolServiceStatus, Arguments: map[string]any{"service": "web"}})
 		if err != nil || result.IsError != tc.isError || result.StructuredContent == nil {
 			t.Fatalf("exit %d: call = %+v, %v", tc.exit, result, err)
 		}
@@ -101,7 +101,7 @@ func TestServerCallsTheHelper(t *testing.T) {
 			t.Errorf("exit %d: content = %s, %v", tc.exit, text, err)
 		}
 	}
-	if got.Tool != ToolServiceStatus || got.Arguments["service"] != "web" {
+	if got.Tool != toolServiceStatus || got.Arguments["service"] != "web" {
 		t.Errorf("request = %+v", got)
 	}
 }
@@ -110,7 +110,7 @@ func TestServerCallsTheHelper(t *testing.T) {
 // it again.
 func TestServerRefusesInvalidArgumentsBeforeTheHelper(t *testing.T) {
 	var calls atomic.Int32
-	client := connect(t, []string{ToolServiceStatus, ToolEvents}, func(context.Context, Request) (Reply, error) {
+	client := connect(t, []string{toolServiceStatus, toolEvents}, func(context.Context, Request) (Reply, error) {
 		calls.Add(1)
 		return Reply{}, nil
 	})
@@ -118,10 +118,10 @@ func TestServerRefusesInvalidArgumentsBeforeTheHelper(t *testing.T) {
 		args map[string]any
 		tool string
 	}{
-		{tool: ToolServiceStatus, args: map[string]any{}},
-		{tool: ToolServiceStatus, args: map[string]any{"service": "--config=/tmp/x.yml"}},
-		{tool: ToolServiceStatus, args: map[string]any{"service": "web", "env": "PATH=/tmp"}},
-		{tool: ToolEvents, args: map[string]any{"limit": 5}},
+		{tool: toolServiceStatus, args: map[string]any{}},
+		{tool: toolServiceStatus, args: map[string]any{"service": "--config=/tmp/x.yml"}},
+		{tool: toolServiceStatus, args: map[string]any{"service": "web", "env": "PATH=/tmp"}},
+		{tool: toolEvents, args: map[string]any{"limit": 5}},
 	} {
 		result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: tc.tool, Arguments: tc.args})
 		if err == nil && !result.IsError {
@@ -143,8 +143,8 @@ func TestServerReportsHelperRefusals(t *testing.T) {
 		{err: errHelper, want: "the root helper failed"},
 		{reply: Reply{}, want: "The helper returned no result."},
 	} {
-		client := connect(t, []string{ToolSessions}, func(context.Context, Request) (Reply, error) { return tc.reply, tc.err })
-		result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: ToolSessions, Arguments: map[string]any{}})
+		client := connect(t, []string{toolSessions}, func(context.Context, Request) (Reply, error) { return tc.reply, tc.err })
+		result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: toolSessions, Arguments: map[string]any{}})
 		if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*sdk.TextContent).Text, tc.want) {
 			t.Errorf("call = %+v, %v; want a tool error containing %q", result, err, tc.want)
 		}
@@ -168,7 +168,7 @@ func callRequest(args string) *sdk.CallToolRequest {
 // One call runs at a time; a second one is refused rather than queued behind
 // an operation that may take minutes.
 func TestHandlerRunsOneCallAtATime(t *testing.T) {
-	definition, _ := Lookup(ToolServices)
+	definition, _ := Lookup(toolServices)
 	started, release := make(chan struct{}), make(chan struct{})
 	busy := make(chan struct{}, 1)
 	handle := handler(definition, busy, func(context.Context, Request) (Reply, error) {
@@ -202,9 +202,9 @@ func TestHandlerKeepsChangesRunningAfterTheClientLeaves(t *testing.T) {
 		tool, args string
 		cancelled  bool
 	}{
-		{tool: ToolServices, args: `{}`, cancelled: true},
-		{tool: ToolServiceControl, args: `{"action":"unmonitor","service":"web"}`},
-		{tool: ToolServiceAction, args: `{"action":"restart","service":"web"}`},
+		{tool: toolServices, args: `{}`, cancelled: true},
+		{tool: toolServiceControl, args: `{"action":"unmonitor","service":"web"}`},
+		{tool: toolServiceAction, args: `{"action":"restart","service":"web"}`},
 	} {
 		definition, _ := Lookup(tc.tool)
 		var sawCancel bool
