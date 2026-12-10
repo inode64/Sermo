@@ -327,12 +327,15 @@ unused-globals:
 # the lines it must not, and semgrep exits non-zero when a rule stops agreeing.
 # A rule that matches nothing is the same silent no-op that govet and revive
 # were here before, so it has to prove itself on every run.
+# --strict fails on a file semgrep only partly parses: its Go grammar lags the
+# language (1.189 cannot parse Go 1.27 generic methods) and would otherwise skip
+# that code with a warning --quiet hides.
 semgrep:
 	@echo "semgrep --test .semgrep/rules"
 	@out="$$($(LINT_PATH) $(SEMGREP) --test --config .semgrep/rules/ --metrics=off .semgrep/tests/ 2>&1)" \
 	  || { echo "$$out"; exit 1; }
 	@echo "semgrep .semgrep/rules"
-	@$(LINT_PATH) $(SEMGREP) --config .semgrep/rules/ --metrics=off --error --quiet $(SEMGREP_TARGETS)
+	@$(LINT_PATH) $(SEMGREP) --config .semgrep/rules/ --metrics=off --error --quiet --strict $(SEMGREP_TARGETS)
 
 # Verify module checksums and fail when the dependency manifests are not tidy.
 modules-check:

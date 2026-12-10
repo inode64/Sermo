@@ -105,3 +105,18 @@ func TestSplitTextTruncatesPastMaxParts(t *testing.T) {
 		t.Fatalf("TruncateText = %d units", TextLength(got))
 	}
 }
+
+func TestSplitTextNeverEmitsAnEmptyPartForALeadingBreak(t *testing.T) {
+	// The only line break that fits is the first byte: cutting there would
+	// send an empty message, so the long line is cut at the limit instead.
+	text := "\n" + strings.Repeat("x", MaxTextLength+10)
+	parts := SplitText(text, 5)
+	for i, p := range parts {
+		if p == "" || TextLength(p) > MaxTextLength {
+			t.Fatalf("part %d: %q (%d units)", i, p, TextLength(p))
+		}
+	}
+	if strings.Join(parts, "") != text {
+		t.Fatal("parts must rejoin into the original text")
+	}
+}

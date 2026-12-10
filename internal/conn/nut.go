@@ -269,14 +269,14 @@ func parseNUTVarLine(line string) (name, value string, ok bool) {
 	if !strings.HasPrefix(line, nutReplyVarPrefix) {
 		return "", "", false
 	}
-	firstQuote := strings.IndexByte(line, '"')
-	lastQuote := strings.LastIndexByte(line, '"')
-	if firstQuote < 0 || lastQuote <= firstQuote {
+	before, quoted, opened := strings.Cut(line, `"`)
+	value, _, closed := strings.CutLast(quoted, `"`)
+	if !opened || !closed {
 		return "", "", false
 	}
-	head := strings.Fields(line[:firstQuote]) // VAR <ups> <var>
+	head := strings.Fields(before) // VAR <ups> <var>
 	if len(head) < nutVarHeadMinFields {
 		return "", "", false
 	}
-	return head[nutVarNameIndex], line[firstQuote+1 : lastQuote], true
+	return head[nutVarNameIndex], value, true
 }

@@ -4,7 +4,6 @@ package virt
 import (
 	"cmp"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/digitalocean/go-libvirt"
 
@@ -174,7 +174,7 @@ type Client interface {
 	rpcSession
 	ConnectListAllDomains(needResults int32, flags libvirt.ConnectListAllDomainsFlags) ([]libvirt.Domain, uint32, error)
 	DomainLookupByName(name string) (libvirt.Domain, error)
-	DomainLookupByUUID(uuid libvirt.UUID) (libvirt.Domain, error)
+	DomainLookupByUUID(domainUUID libvirt.UUID) (libvirt.Domain, error)
 	DomainGetState(dom libvirt.Domain, flags uint32) (int32, int32, error)
 	DomainCreate(dom libvirt.Domain) error
 	DomainShutdown(dom libvirt.Domain) error
@@ -479,17 +479,14 @@ func statusFromDomainState(state libvirt.DomainState) servicemgr.Status {
 	}
 }
 
-// parseUUID accepts canonical UUIDs with hyphens or compact 32-hex strings.
+// parseUUID accepts the forms uuid.Parse does: canonical 8-4-4-4-12, compact
+// 32-hex, braced or urn:uuid:.
 func parseUUID(value string) (libvirt.UUID, error) {
-	var out libvirt.UUID
-	compact := strings.ReplaceAll(strings.TrimSpace(value), "-", "")
-	if len(compact) != len(out)*2 {
-		return out, errors.New("expected 32 hexadecimal digits")
+	u, err := uuid.Parse(strings.TrimSpace(value))
+	if err != nil {
+		return libvirt.UUID{}, fmt.Errorf("expected a UUID such as 12345678-90ab-cdef-1234-567890abcdef: %w", err)
 	}
-	if _, err := hex.Decode(out[:], []byte(compact)); err != nil {
-		return out, fmt.Errorf("decode UUID: %w", err)
-	}
-	return out, nil
+	return libvirt.UUID(u), nil
 }
 
 // validSocketPath reports whether path is a usable absolute local socket path.

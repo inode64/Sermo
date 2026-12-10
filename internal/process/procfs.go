@@ -84,12 +84,11 @@ func statFieldsAt(path string) ([]string, bool) {
 	if err != nil {
 		return nil, false
 	}
-	stat := string(data)
-	closeParen := strings.LastIndex(stat, ")")
-	if closeParen < 0 || closeParen+1 >= len(stat) {
+	_, afterComm, ok := strings.CutLast(string(data), ")")
+	if !ok || afterComm == "" {
 		return nil, false
 	}
-	return strings.Fields(stat[closeParen+1:]), true
+	return strings.Fields(afterComm), true
 }
 
 // procStatStartTimeIndex is starttime (stat field 22) in the post-comm fields.

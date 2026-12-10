@@ -174,9 +174,9 @@ func rpmErrorPath(rest string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	sep := strings.LastIndex(rest, ": ")
-	if sep <= 0 {
+	path, _, ok := strings.CutLast(rest, ": ")
+	if !ok || path == "" {
 		return "", false
 	}
-	return rest[:sep], true
+	return path, true
 }

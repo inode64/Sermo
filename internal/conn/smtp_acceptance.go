@@ -368,11 +368,11 @@ func ParseSMTPMailbox(value string) (address, domain string, err error) {
 	if err != nil || parsed.Name != "" || parsed.Address != value {
 		return "", "", errors.New("must be a bare email address")
 	}
-	at := strings.LastIndexByte(parsed.Address, '@')
-	if at <= 0 || at == len(parsed.Address)-1 {
+	local, host, ok := strings.CutLast(parsed.Address, "@")
+	if !ok || local == "" || host == "" {
 		return "", "", errors.New("must contain a local part and DNS domain")
 	}
-	domain = strings.ToLower(strings.TrimSuffix(parsed.Address[at+1:], "."))
+	domain = strings.ToLower(strings.TrimSuffix(host, "."))
 	if !validSMTPDomain(domain) {
 		return "", "", errors.New("domain must be a fully-qualified DNS name")
 	}

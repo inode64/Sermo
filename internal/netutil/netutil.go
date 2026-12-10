@@ -51,16 +51,15 @@ func redactUserinfoPassword(raw string) string {
 		return raw
 	}
 	start += len("//")
-	rest := raw[start:]
-	at := strings.LastIndexByte(rest, '@')
-	if at < 0 {
+	userinfo, hostPath, ok := strings.CutLast(raw[start:], "@")
+	if !ok {
 		return raw
 	}
-	colon := strings.IndexByte(rest[:at], ':')
-	if colon < 0 || strings.ContainsAny(rest[:colon], userinfoUsernameStop) {
+	colon := strings.IndexByte(userinfo, ':')
+	if colon < 0 || strings.ContainsAny(userinfo[:colon], userinfoUsernameStop) {
 		return raw
 	}
-	return raw[:start] + rest[:colon+1] + redactedMark + rest[at:]
+	return raw[:start] + userinfo[:colon+1] + redactedMark + "@" + hostPath
 }
 
 // URLErrorCause unwraps a *url.Error to its underlying cause, dropping the URL

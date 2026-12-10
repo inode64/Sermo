@@ -113,8 +113,8 @@ func SplitText(text string, maxParts int) []string {
 			return append(parts, head+TruncatedMarker)
 		}
 		head := prefixWithin(text, MaxTextLength)
-		if i := strings.LastIndexByte(head, '\n'); i > 0 {
-			head = head[:i]
+		if wholeLines, _, ok := strings.CutLast(head, "\n"); ok && wholeLines != "" {
+			head = wholeLines
 		}
 		parts = append(parts, head)
 		text = strings.TrimPrefix(text[len(head):], "\n")

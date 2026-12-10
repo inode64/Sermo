@@ -230,7 +230,7 @@ make build      # genera bin/sermoctl y bin/sermod
 make test       # ejecuta las pruebas
 ```
 
-Requiere Go 1.27.4+. Dependencias de runtime: `systemctl` o `rc-service` en el host.
+Requiere Go 1.27.5+. Dependencias de runtime: `systemctl` o `rc-service` en el host.
 
 **`sermod` se ejecuta como root.** Gestiona servicios que pertenecen a distintos usuarios y
 accede a áreas privilegiadas (control de servicios, envío de señales a procesos de otros usuarios,

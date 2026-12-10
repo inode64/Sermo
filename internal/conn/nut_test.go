@@ -29,6 +29,20 @@ func TestParseNUTVarLine(t *testing.T) {
 	if _, _, ok := parseNUTVarLine("END LIST VAR myups"); ok {
 		t.Error("a non-VAR line must not parse")
 	}
+	// The value runs to the last quote, so quotes inside it survive.
+	for line, want := range map[string]string{
+		`VAR myups ups.alarm "say "hi" now"`: `say "hi" now`,
+		`VAR myups ups.alarm ""`:             "",
+	} {
+		if name, val, ok := parseNUTVarLine(line); !ok || name != "ups.alarm" || val != want {
+			t.Errorf("parseNUTVarLine(%q) = (%q,%q,%v), want (ups.alarm, %q, true)", line, name, val, ok, want)
+		}
+	}
+	for _, line := range []string{`VAR myups ups.status "OL`, `VAR myups ups.status OL`, `VAR "OL"`} {
+		if _, _, ok := parseNUTVarLine(line); ok {
+			t.Errorf("parseNUTVarLine(%q) parsed, want rejection", line)
+		}
+	}
 }
 
 func TestNUTHandshakeBoundsAnEndlessList(t *testing.T) {

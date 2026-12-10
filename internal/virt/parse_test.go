@@ -2,6 +2,8 @@ package virt
 
 import (
 	"testing"
+
+	"github.com/digitalocean/go-libvirt"
 )
 
 func TestControlPortParsingConsistently(t *testing.T) {
@@ -58,17 +60,21 @@ func TestControlPortParsingConsistently(t *testing.T) {
 	}
 }
 
-// parseUUID accepts hyphenated or compact 32-hex strings and rejects anything
-// else (wrong length, or right length but non-hex).
+// parseUUID accepts every spelling uuid.Parse does, all decoding to the same
+// bytes, and rejects anything else (wrong length, non-hex, misplaced hyphens).
 func TestParseUUID(t *testing.T) {
 	const compact = "1234567890abcdef1234567890abcdef"
+	want := libvirt.UUID{0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef}
 	for _, ok := range []string{
 		"12345678-90ab-cdef-1234-567890abcdef",
+		"12345678-90AB-CDEF-1234-567890ABCDEF",
+		"{12345678-90ab-cdef-1234-567890abcdef}",
+		"urn:uuid:12345678-90ab-cdef-1234-567890abcdef",
 		compact,
 		"  " + compact + "  ",
 	} {
-		if _, err := parseUUID(ok); err != nil {
-			t.Errorf("parseUUID(%q) unexpected error %v", ok, err)
+		if got, err := parseUUID(ok); err != nil || got != want {
+			t.Errorf("parseUUID(%q) = %x, %v; want %x", ok, got, err, want)
 		}
 	}
 	for _, bad := range []string{
@@ -76,6 +82,7 @@ func TestParseUUID(t *testing.T) {
 		"too-short",
 		compact[:30],
 		"zz34567890abcdef1234567890abcdef", // 32 chars but non-hex prefix
+		"1234-567890ab-cdef-1234-567890abcdef",
 	} {
 		if _, err := parseUUID(bad); err == nil {
 			t.Errorf("parseUUID(%q) = nil error, want failure", bad)
