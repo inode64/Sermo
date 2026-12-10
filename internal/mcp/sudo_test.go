@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"sermo/internal/execx"
@@ -44,22 +45,28 @@ func TestSudoCallerReadsOnlyAHelperReply(t *testing.T) {
 		err    error
 		name   string
 		stdout string
+		stderr string
+		reason string
 		want   Reply
 		broken bool
 	}{
 		{name: "refused with a reason", stdout: `{"error":"tool sessions needs the access level backup"}`, err: failed,
 			want: Reply{Error: "tool sessions needs the access level backup"}},
-		{name: "sudo asked for a password", err: failed, broken: true},
+		{name: "sudo asked for a password", stderr: "sudo: a password is required\n", err: failed, broken: true,
+			reason: "the root helper failed (sudo: a password is required); check"},
+		{name: "control characters in the message", stderr: "\n sudo: \x1b[31mno\x1b[0m\nsecond line\n", err: failed, broken: true,
+			reason: "the root helper failed (sudo: [31mno[0m); check"},
+		{name: "no message", err: failed, broken: true, reason: "the root helper failed; check"},
 		{name: "not a reply", stdout: "sudo: a terminal is required\n", broken: true},
 		{name: "unknown field", stdout: `{"tools":[],"shell":"x"}`, broken: true},
 		{name: "two replies", stdout: `{"tools":[]}{"tools":[]}`, broken: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runner := &execxtest.Runner{Default: execx.Result{Stdout: tc.stdout}, Err: tc.err}
+			runner := &execxtest.Runner{Default: execx.Result{Stdout: tc.stdout, Stderr: tc.stderr}, Err: tc.err}
 			reply, err := SudoCaller(runner, "")(context.Background(), Request{})
 			if tc.broken {
-				if !errors.Is(err, errHelper) {
-					t.Errorf("SudoCaller() = %+v, %v; want %v", reply, err, errHelper)
+				if !errors.Is(err, errHelper) || !strings.HasPrefix(err.Error(), tc.reason) {
+					t.Errorf("SudoCaller() = %+v, %v; want %v starting %q", reply, err, errHelper, tc.reason)
 				}
 				return
 			}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"sermo/internal/execx"
+	"sermo/internal/output"
 )
 
 const (
@@ -21,7 +22,18 @@ const (
 	callCeiling = commandCeiling + time.Minute
 )
 
-var errHelper = errors.New("the root helper failed; check the sudoers rule for sermoctl mcp-helper, sermo.yml and the local authpriv log")
+var errHelper = errors.New("the root helper failed")
+
+// helperFailure reports a call the helper did not answer with the first line
+// sudo or the helper wrote: sudo -n logs nothing when its rule does not match,
+// so that line is the only trace of why.
+func helperFailure(stderr string) error {
+	const hint = "check the sudoers rule for sermoctl mcp-helper, sermo.yml and the local authpriv log"
+	if reason := newScrubber(nil).text(output.Observed(output.FirstNonEmptyLine(stderr))); reason != "" {
+		return fmt.Errorf("%w (%s); %s", errHelper, reason, hint)
+	}
+	return fmt.Errorf("%w; %s", errHelper, hint)
+}
 
 // helperEnvironment is all the helper inherits; sudo's env_reset clears the
 // rest again.
@@ -49,7 +61,7 @@ func SudoCaller(runner execx.InputEnvRunner, client string) Caller {
 		result, _ := runner.RunInputEnv(ctx, string(input)+"\n", helperEnvironment(), SudoPath, args...)
 		var reply Reply
 		if err := decodeLimited(strings.NewReader(result.Stdout), &reply, replyLimit); err != nil {
-			return Reply{}, errHelper
+			return Reply{}, helperFailure(result.Stderr)
 		}
 		return reply, nil
 	}
