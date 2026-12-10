@@ -362,6 +362,7 @@ func TestSourceAPIUsesSharedContractValues(t *testing.T) {
 		`export const apiQueryLimit = "` + APIQueryLimit + `";`,
 		`export const apiQueryStartTicks = "` + APIQueryStartTicks + `";`,
 		`const apiQueryEscalate = "` + APIQueryEscalate + `";`,
+		`export const apiQueryBy = "` + APIQueryBy + `";`,
 		`const apiSuffixDBQueries = "/` + APISegmentDBQueries + `";`,
 		`const apiSuffixProcesses = "/` + APISegmentProcesses + `";`,
 		`const apiActionKill = "` + APIActionKill + `";`,

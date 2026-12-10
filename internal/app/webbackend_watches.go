@@ -107,8 +107,11 @@ func (b *WebBackend) applyWatchRuntimeView(view *web.Watch, w *webWatch, activit
 	if !alarm.SilencedAt.IsZero() {
 		view.Alarm.SilencedAt = alarm.SilencedAt.UTC().Format(time.RFC3339)
 	}
-	if w.expand != nil {
-		view.Expand = &web.WatchExpand{ByBytes: w.expand.By}
+	if w.expand != nil || w.expandMax > 0 {
+		view.Expand = &web.WatchExpand{MaxBytes: w.expandMax}
+		if w.expand != nil {
+			view.Expand.ByBytes = w.expand.By
+		}
 	}
 	var changedAt time.Time
 	if !w.disabled {

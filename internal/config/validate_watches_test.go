@@ -1106,6 +1106,29 @@ func TestValidateReplicationControlBlock(t *testing.T) {
 		"watches.bad-key.replication_control.start is required")
 }
 
+func TestValidateExpandControlBlock(t *testing.T) {
+	storage := map[string]any{"type": "storage", "path": "/data", "free_pct": map[string]any{"op": "<", "value": 10}}
+	assertNoWatchIssues(t, map[string]any{"watches": map[string]any{"data": map[string]any{
+		"check":          storage,
+		"expand_control": map[string]any{"max": "50G"},
+	}}})
+
+	assertWatchIssues(t, map[string]any{"watches": map[string]any{
+		"on-raid":   map[string]any{"check": map[string]any{"type": "raid"}, "expand_control": map[string]any{"max": "50G"}},
+		"scalar":    map[string]any{"check": storage, "expand_control": "50G"},
+		"bad-key":   map[string]any{"check": storage, "expand_control": map[string]any{"max": "50G", "min": "1G"}},
+		"unitless":  map[string]any{"check": storage, "expand_control": map[string]any{"max": "50"}},
+		"zero":      map[string]any{"check": storage, "expand_control": map[string]any{"max": "0G"}},
+		"no-bounds": map[string]any{"check": storage, "expand_control": map[string]any{}},
+	}},
+		"watches.on-raid.expand_control is only valid on a storage watch",
+		"watches.scalar.expand_control must be a mapping",
+		"watches.bad-key.expand_control.min is not supported",
+		`watches.unitless.expand_control.max "50" must be a positive size with a K/M/G/T suffix (e.g. 50G)`,
+		`watches.zero.expand_control.max "0G" must be a positive size with a K/M/G/T suffix (e.g. 50G)`,
+		`watches.no-bounds.expand_control.max "" must be a positive size with a K/M/G/T suffix (e.g. 50G)`)
+}
+
 func TestValidateStorageMountWatch(t *testing.T) {
 	// A storage watch can carry a mount condition (mount + space in one entry).
 	assertNoWatchIssues(t, watchConfig("data-mount", map[string]any{"type": "storage", "path": "/data", "mounted": true}))

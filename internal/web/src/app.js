@@ -4,7 +4,7 @@ import {
   apiActionSuffix, apiActivityPath, apiApplicationsPath, apiDaemonPath, apiHeaderGeneration,
   apiEventsRecentPath, apiHostPath, apiLibrariesPath, apiLocksPath,
   apiHeaderConfirm, apiMountsPath, apiNotifiersPath,
-  apiQueryBefore, apiQueryBeforeID,
+  apiQueryBefore, apiQueryBeforeID, apiQueryBy,
   apiQueryFor, apiQueryForce, apiQueryKill, apiQueryKind, apiQueryLazy, apiQueryLimit, apiQueryName, apiQueryNoCascade,
   apiQueryOnlyErrors, apiQueryService, apiQuerySince, apiQueryStatus,
   apiQueryWatch, apiReloadPath, notifierAPI, notifierTestAPI,
@@ -5410,8 +5410,10 @@ function watchHasNotify(w) {
   return notifierNames(w).length > 0 || (w && Number(w.notifier_count || 0) > 0);
 }
 
+// watchHasExpand: a storage watch grows by then.expand.by, or by a size an
+// admin chooses up to expand_control.max.
 function watchHasExpand(w) {
-  return !!(w && w.expand && Number(w.expand.by_bytes) > 0);
+  return !!(w && w.expand && (Number(w.expand.by_bytes) > 0 || Number(w.expand.max_bytes) > 0));
 }
 
 // watchStateText reads the server-computed health state, including stale
@@ -5797,8 +5799,9 @@ function watchActionsCell(w) {
   const replicationBtn = (w.can_control_replication && me.can_act)
     ? watchActionButton(w, actionReplicationStart, "start replication")
     : nothing;
-  const expandBtn = (w.expand && Number(w.expand.by_bytes) > 0 && me.can_act)
-    ? watchActionButton(w, actionExpand, `${actionExpand} ${fmtBytes(w.expand.by_bytes)}`)
+  // A chosen size is asked for in the dialog, which the ellipsis announces.
+  const expandBtn = (watchHasExpand(w) && me.can_act)
+    ? watchActionButton(w, actionExpand, Number(w.expand.max_bytes) > 0 ? `${actionExpand}…` : `${actionExpand} ${fmtBytes(w.expand.by_bytes)}`)
     : nothing;
   const monitorBtn = me.can_act
     ? (w.monitored
@@ -7687,7 +7690,12 @@ async function actWatch(name, action) {
   const generation = dashboardGeneration;
   const alarmRevision = (allWatches || []).find((w) => w.name === name)?.alarm?.revision || "";
   let headers = {};
-  if (action === actionExpand && !(await confirmWatchExpand(name))) return;
+  let query = action === actionSilence ? `?revision=${encodeURIComponent(alarmRevision)}` : "";
+  if (action === actionExpand) {
+    const expand = await confirmWatchExpand(name);
+    if (!expand) return;
+    if (expand.by) query = `?${new URLSearchParams({ [apiQueryBy]: expand.by }).toString()}`;
+  }
   if (action === actionPause) {
     const w = (allWatches || []).find((item) => item && item.name === name) || {};
     if (!(await confirmWatchRAIDPause(name, w.raid_array || ""))) return;
@@ -7703,7 +7711,7 @@ async function actWatch(name, action) {
     if (toggleKey) renderWatches();
     setStatus("");
     if (action === actionProbe) beginWatchProbe(name);
-    const suffix = apiActionSuffix(action) + (action === actionSilence ? `?revision=${encodeURIComponent(alarmRevision)}` : "");
+    const suffix = apiActionSuffix(action, query);
     const res = await fetch(watchAPI(name, suffix), targetPostOptions(headers, generation));
     const { body, failed, status } = await actionResult(res);
     if (action === actionProbe) {
@@ -8007,20 +8015,41 @@ async function actMount(name, action) {
   load();
 }
 
+// confirmWatchExpand resolves to null when cancelled, else to { by }: the size
+// the admin chose, or "" for then.expand.by. The daemon bounds a chosen size by
+// expand_control.max and caps any growth to the free space of the volume group
+// or thin pool.
 async function confirmWatchExpand(name) {
   const w = (allWatches || []).find((item) => item && item.name === name) || {};
-  const by = w.expand && Number(w.expand.by_bytes) > 0 ? fmtBytes(w.expand.by_bytes) : "the configured amount";
+  const configured = w.expand && Number(w.expand.by_bytes) > 0 ? fmtBytes(w.expand.by_bytes) : "";
+  const max = w.expand && Number(w.expand.max_bytes) > 0 ? fmtBytes(w.expand.max_bytes) : "";
   const path = w.storage && w.storage.path ? ` on ${w.storage.path}` : "";
-  return promptConfirm({
+  if (!max) {
+    const ok = await promptConfirm({
+      title: `Expand ${name}?`,
+      message: `Expand "${name}"${path} by ${configured || "the configured amount"}?`,
+      okLabel: actionExpand,
+      danger: true,
+    });
+    return ok ? { by: "" } : null;
+  }
+  const input = {
+    label: `Grow by, up to ${max}`,
+    placeholder: configured ? `${configured} if empty` : "e.g. 10G",
+  };
+  const ok = await promptConfirm({
     title: `Expand ${name}?`,
-    message: `Expand "${name}"${path} by ${by}?`,
+    message: `Grow the volume behind "${name}"${path}. Write the size with a K, M, G or T suffix; the growth stops at the free space of its volume group or thin pool.`,
     okLabel: actionExpand,
     danger: true,
+    input,
   });
+  return ok ? { by: input.value } : null;
 }
 
 let promptConfirmResolve = null;
 let promptConfirmChoice = null;
+let promptConfirmInput = null;
 // promptConfirmChoiceChange relabels the OK button for the open dialog's
 // choice; the checkbox's one listener calls it (no inline handlers: CSP).
 let promptConfirmChoiceChange = null;
@@ -8031,6 +8060,8 @@ let promptConfirmChoiceChange = null;
 // statement, a command line). opts.choice = { label, okLabel } adds one
 // checkbox that turns the OK button into opts.choice.okLabel while ticked;
 // when confirmed, opts.choice.checked holds what the operator chose.
+// opts.input = { label, placeholder } adds one text field; when confirmed,
+// opts.input.value holds its trimmed text.
 function promptConfirm(opts) {
   const dlg = $("#simple-confirm");
   const title = $("#simple-confirm-title");
@@ -8072,10 +8103,21 @@ function promptConfirm(opts) {
       choice.dataset.choiceBound = "1";
     }
   }
+  const inputWrap = $("#simple-confirm-input-wrap");
+  const input = $("#simple-confirm-input");
+  const inputLabel = $("#simple-confirm-input-label");
+  promptConfirmInput = o.input || null;
+  if (inputWrap && input) {
+    inputWrap.hidden = !o.input;
+    input.value = "";
+    input.placeholder = o.input ? o.input.placeholder || "" : "";
+    if (inputLabel) inputLabel.textContent = o.input ? o.input.label : "";
+  }
   return new Promise((resolve) => {
     promptConfirmResolve = resolve;
     dlg.oncancel = () => closePromptConfirm(false);
     dlg.showModal();
+    if (o.input && input) input.focus();
   });
 }
 
@@ -8087,6 +8129,9 @@ function closePromptConfirm(ok) {
   const choice = $("#simple-confirm-choice");
   if (promptConfirmChoice) promptConfirmChoice.checked = !!ok && !!choice && choice.checked;
   promptConfirmChoice = null;
+  const input = $("#simple-confirm-input");
+  if (promptConfirmInput) promptConfirmInput.value = ok && input ? input.value.trim() : "";
+  promptConfirmInput = null;
   if (resolve) resolve(!!ok);
 }
 

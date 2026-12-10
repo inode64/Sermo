@@ -1803,6 +1803,7 @@ then:
   notify: [team-slack]
   notify_interval: 2h  # re-send a reminder while it stays firing
   expand: { by: 5G }  # grow by up to 5G, capped to VG free
+expand_control: { max: 50G }  # a manual expand may choose its size, up to 50G
 policy:  # pace the expand action (full policy extras)
   cooldown: 30m
   max_actions: 3

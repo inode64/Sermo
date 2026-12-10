@@ -62,6 +62,7 @@ type fakeBackend struct {
 	notifierMutes               map[string]time.Duration
 	panic                       bool
 	watchExpanded               []string
+	watchExpandBy               []string
 	watchProbed                 []string
 	refreshed                   []string
 	raidControlled              []string
@@ -396,8 +397,9 @@ func (f *fakeBackend) SetPanic(_ context.Context, on bool) ActionResult {
 	f.panic = on
 	return ActionResult{OK: true}
 }
-func (f *fakeBackend) ExpandWatch(_ context.Context, name string) ActionResult {
+func (f *fakeBackend) ExpandWatch(_ context.Context, name, by string) ActionResult {
 	f.watchExpanded = append(f.watchExpanded, name)
+	f.watchExpandBy = append(f.watchExpandBy, by)
 	return ActionResult{OK: true, Message: "expanded"}
 }
 func (f *fakeBackend) ProbeWatch(_ context.Context, name string) ActionResult {

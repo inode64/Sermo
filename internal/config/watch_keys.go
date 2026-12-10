@@ -36,6 +36,15 @@ const (
 	ReplicationControlKeyStart = "start"
 )
 
+// WatchKeyExpandControl lets an admin expand a storage watch's volume by a size
+// chosen at the request, up to a configured maximum.
+const WatchKeyExpandControl = "expand_control"
+
+// Expand control keys bound the operator-chosen manual growth.
+const (
+	ExpandControlKeyMax = "max"
+)
+
 // Watch then-block keys shared by validation, builders and web projections.
 const (
 	WatchThenKeyHook           = "hook"

@@ -43,6 +43,8 @@ export const apiQueryService = "service";
 export const apiQuerySince = "since";
 export const apiQueryStartTicks = "start_ticks";
 const apiQueryEscalate = "escalate";
+// apiQueryBy carries the size an admin chose for a manual expand.
+export const apiQueryBy = "by";
 export const apiQueryManagedByLogind = "managed_by_logind";
 export const apiQueryStatus = "status";
 export const apiQueryTerminal = "terminal";

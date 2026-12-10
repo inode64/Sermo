@@ -1731,7 +1731,9 @@ accepted operation cannot switch targets during a concurrent reload.
   read-only except for SMART, where it starts a short self-test (see below).
   `pause`/`resume` require the RAID control block below; `replication-start`
   requires a `replication` watch with `replication_control.start: true` (see
-  [rules](rules.md#replication-replication)).
+  [rules](rules.md#replication-replication)). `expand` grows by `then.expand.by`,
+  or by `by=SIZE` within the watch's `expand_control.max` (see
+  [`then.expand`](#thenexpand--volume-growth-storage-watch)).
 - `POST /api/locks/{service}/release?name=NAME` — release an inactive
   stale/expired named runtime lock; active locks are refused.
 - `POST /api/events/clear?before=TIME` — clear the persisted event/activity log;
@@ -3030,8 +3032,25 @@ follow the watch's event emission policy (`on_change` by default,
 `every_cycle` when configured).
 
 When the web UI is enabled, a storage watch with `then.expand` also shows an
-**expand** action. That manual action uses the same configured `check.path` and
-`expand.by` values from YAML; the browser does not send a path or size.
+**expand** action. It grows the volume behind the configured `check.path` by
+`expand.by`; the request names neither a path nor a size.
+
+To let an administrator choose the size of a manual expansion, add
+`expand_control` with the largest growth one request may ask for:
+
+```yaml
+# /etc/sermo/storages/expand-backup.yml (continued)
+expand_control:
+  max: 50G                            # a manual expand may ask for up to 50G
+```
+
+The dashboard's expand action then asks for a size (empty keeps `expand.by`).
+A size above `max`, or without a `K`/`M`/`G`/`T` suffix, is refused and recorded
+as `expand-skipped`. The chosen size is still capped to the volume group's or
+thin pool's free space, like `expand.by`. `expand_control` alone, without
+`then.expand`, offers only the manual expansion: the watch never grows the
+volume by itself, and each request must name a size. The automatic action
+always uses `expand.by`.
 
 Manual and automatic expansions of the same `check.path` share one operation
 lock under `<engine.runtime>/ops`, and each is bounded by
@@ -3388,8 +3407,8 @@ fires when its **threshold** is met (mark an embedded condition check
 The generated rule takes the entry's `dry_run` and `emission`, so a watch can
 rehearse its action on a service that otherwise acts for real. `dry_run` is
 refused with `action: block`, because a guard refuses operations in dry-run mode
-too. `monitor`, `policy`, `metrics`, `mount`, `raid_control` and
-`replication_control` belong to the watch runtime and are refused on an entry
+too. `monitor`, `policy`, `metrics`, `mount`, `raid_control`,
+`replication_control` and `expand_control` belong to the watch runtime and are refused on an entry
 that becomes a check or rule, because no watch is left to read them; use
 `enabled: false` to turn such an entry off, and the service's `policy` to pace it.
 

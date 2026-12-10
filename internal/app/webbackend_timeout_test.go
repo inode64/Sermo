@@ -91,7 +91,7 @@ func TestWebBackendExpandWatchTimeoutFallbacks(t *testing.T) {
 				operationTimeout: tc.operationTimeout,
 			}
 			started := time.Now()
-			result := backend.ExpandWatch(t.Context(), "storage-data")
+			result := backend.ExpandWatch(t.Context(), "storage-data", "")
 			finished := time.Now()
 			if !result.OK {
 				t.Fatalf("ExpandWatch() = %+v, want success", result)

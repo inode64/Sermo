@@ -48,6 +48,11 @@ const (
 	APISegmentProcesses = "processes"
 	APIQueryStartTicks  = "start_ticks"
 	APIQueryEscalate    = "escalate"
+
+	// APIQueryBy is the operator-chosen growth of a manual storage expand,
+	// POST /api/watches/{watch}/expand?by=SIZE, written as then.expand.by is.
+	// Without it the expand grows by the configured then.expand.by.
+	APIQueryBy = "by"
 )
 
 // RefreshPath is the refresh route of a collection (APIPathApplications,

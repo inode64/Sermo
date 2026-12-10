@@ -2273,6 +2273,62 @@ test("a replication watch offers its manual start behind confirmation", async ({
   await expect.poll(() => startURL && startURL.pathname).toBe("/api/watches/db-replication/replication-start");
 });
 
+// expand_control lets the admin choose the size: the dialog asks for it, an
+// empty field keeps then.expand.by, and a watch without the block confirms its
+// configured size with no field at all.
+test("watch expand asks for a size only when expand_control allows one", async ({ page }) => {
+  const gib = 1024 ** 3;
+  await page.route("**/api/watches", (route) => route.fulfill({ json: [
+    { name: "storage-data", check_type: "storage", category: "storage", enabled: true, monitored: true, state: "ok",
+      storage: { path: "/data" }, expand: { by_bytes: 5 * gib, max_bytes: 50 * gib } },
+    { name: "storage-backup", check_type: "storage", category: "storage", enabled: true, monitored: true, state: "ok",
+      storage: { path: "/backup" }, expand: { by_bytes: 5 * gib } },
+  ] }));
+  await page.reload();
+  const posts = [];
+  await page.route("**/api/watches/*/expand**", (route) => {
+    const url = new URL(route.request().url());
+    posts.push(url.pathname + url.search);
+    return route.fulfill({ json: { ok: true, message: "expanded" } });
+  });
+  const dialog = page.locator("#simple-confirm");
+  const size = page.locator("#simple-confirm-input");
+
+  const chosen = page.locator('#wat-row-storage-data [data-watch-action="expand"]');
+  await expect(chosen).toHaveText("expand…");
+  await chosen.click();
+  await expect(dialog).toBeVisible();
+  await expect(size).toBeFocused();
+  await expect(size).toHaveAccessibleName(/Grow by, up to 50/);
+  await expect(size).toHaveAttribute("placeholder", /5.*if empty/);
+  const accessibility = await new AxeBuilder({ page }).include("#simple-confirm").withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  expect(accessibility.violations).toEqual([]);
+  await size.fill(" 20G ");
+  await page.locator("#simple-confirm-ok").click();
+  await expect.poll(() => posts).toEqual(["/api/watches/storage-data/expand?by=20G"]);
+
+  await chosen.click();
+  await expect(size).toHaveValue("");
+  await page.locator("#simple-confirm-ok").click();
+  await expect.poll(() => posts.length).toBe(2);
+  expect(posts[1]).toBe("/api/watches/storage-data/expand");
+
+  // Cancelling sends nothing, whatever the field holds.
+  await chosen.click();
+  await size.fill("30G");
+  await dialog.getByRole("button", { name: "Cancel confirmation" }).click();
+  await expect(dialog).toBeHidden();
+
+  const configured = page.locator('#wat-row-storage-backup [data-watch-action="expand"]');
+  await expect(configured).toHaveText(/expand 5/);
+  await configured.click();
+  await expect(page.locator("#simple-confirm-input-wrap")).toBeHidden();
+  await expect(page.locator("#simple-confirm-message")).toContainText("/backup");
+  await page.locator("#simple-confirm-ok").click();
+  await expect.poll(() => posts.length).toBe(3);
+  expect(posts[2]).toBe("/api/watches/storage-backup/expand");
+});
+
 // A boolean state renders as an SLA-style band, never a line chart: a line
 // through 0/1 draws slopes that never happened. The band reuses the service SLA
 // panel wholesale, a warning-severity band caps its failing colour at amber, and

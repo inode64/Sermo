@@ -1097,6 +1097,21 @@ func parseExpand(then map[string]any, checkType string) (*ExpandSpec, error) {
 	return &ExpandSpec{By: int64(n)}, nil
 }
 
+// parseExpandControl reads the largest growth an admin may choose for one manual
+// expand of a storage watch, in the size grammar of then.expand.by. Zero means
+// the watch offers no chosen size.
+func parseExpandControl(entry map[string]any, checkType string) int64 {
+	control, ok := entry[config.WatchKeyExpandControl].(map[string]any)
+	if !ok || !isStorageCheckType(checkType) {
+		return 0
+	}
+	limit, ok := cfgval.ByteSize(control[config.ExpandControlKeyMax])
+	if !ok || limit > math.MaxInt64 {
+		return 0
+	}
+	return int64(limit)
+}
+
 func isStorageCheckType(typ string) bool {
 	return typ == checks.CheckTypeStorage
 }

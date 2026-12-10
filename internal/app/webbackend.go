@@ -136,6 +136,7 @@ type webWatch struct {
 	// does, so a check that grades its own finding still can.
 	declared           severity.Level
 	expand             *ExpandSpec
+	expandMax          int64 // expand_control.max, the largest growth an admin may choose; zero offers only then.expand.by
 	raidControl        bool
 	replicationControl bool
 	// serviceScoped marks a watch declared inside a service's `watches:` section
@@ -636,6 +637,7 @@ func newWebWatch(name string, entry map[string]any, globalNotify []string, defau
 		severity:           watchSeverityFor(ctype, entry, checkMap(entry)),
 		declared:           checks.DeclaredSeverity(entry, checkMap(entry)),
 		expand:             expand,
+		expandMax:          parseExpandControl(entry, ctype),
 		raidControl:        raidControl,
 		replicationControl: replicationControl,
 		serviceScoped:      serviceScoped,

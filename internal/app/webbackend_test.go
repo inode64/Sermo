@@ -2189,7 +2189,7 @@ func TestWebBackendExpandWatchExpands(t *testing.T) {
 				t.Fatalf("unexpected warnings: %v", warns)
 			}
 
-			res := b.ExpandWatch(context.Background(), "storage-data")
+			res := b.ExpandWatch(context.Background(), "storage-data", "")
 			if !res.OK {
 				t.Fatalf("ExpandWatch = %+v, want success", res)
 			}
@@ -2200,6 +2200,76 @@ func TestWebBackendExpandWatchExpands(t *testing.T) {
 				t.Fatalf("events = %+v, want successful expand event", events)
 			}
 		})
+	}
+}
+
+// An admin may choose the growth only within expand_control.max; without a
+// size the manual expand grows by then.expand.by. Every refusal is audited and
+// never reaches the expander.
+func TestWebBackendExpandWatchChosenSize(t *testing.T) {
+	storageCheck := map[string]any{"type": "storage", "path": "/data/app", "used_pct": map[string]any{"op": ">=", "value": 90}}
+	cfg := cfgWithWatches(map[string]any{
+		"configured": map[string]any{"check": storageCheck, "then": map[string]any{"expand": map[string]any{"by": "5G"}}},
+		"chosen": map[string]any{
+			"check":          storageCheck,
+			"then":           map[string]any{"expand": map[string]any{"by": "5G"}},
+			"expand_control": map[string]any{"max": "20G"},
+		},
+		"chosen-only": map[string]any{"check": storageCheck, "expand_control": map[string]any{"max": "20G"}},
+	})
+	for _, tc := range []struct {
+		name, watch, by string
+		wantCall        string
+		wantRefusal     string
+	}{
+		{name: "configured size", watch: "chosen", wantCall: "/data/app:5368709120"},
+		{name: "chosen size", watch: "chosen", by: "10G", wantCall: "/data/app:10737418240"},
+		{name: "chosen size at max", watch: "chosen-only", by: "20G", wantCall: "/data/app:21474836480"},
+		{name: "over max", watch: "chosen", by: "21G", wantRefusal: "over the 20 GiB expand_control.max"},
+		{name: "unitless size", watch: "chosen", by: "10", wantRefusal: "must be a positive size"},
+		{name: "zero size", watch: "chosen", by: "0G", wantRefusal: "must be a positive size"},
+		{name: "no control", watch: "configured", by: "10G", wantRefusal: "has no expand_control.max"},
+		{name: "control without size", watch: "chosen-only", wantRefusal: "choose one up to 20 GiB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exp := &fakeExpander{res: volume.Result{VG: "vg0", LV: "data", GrewBytes: 1 << 30}}
+			var events []Event
+			b, warns := NewWebBackend(t.Context(), cfg, Deps{
+				VolumeExpander: exp, Runtime: t.TempDir(), OperationTimeout: time.Second,
+				Emit: func(e Event) { events = append(events, e) },
+			})
+			if len(warns) != 0 {
+				t.Fatalf("unexpected warnings: %v", warns)
+			}
+			res := b.ExpandWatch(context.Background(), tc.watch, tc.by)
+			if tc.wantRefusal != "" {
+				if res.OK || !strings.Contains(res.Message, tc.wantRefusal) || len(exp.calls) != 0 {
+					t.Fatalf("ExpandWatch = %+v calls=%v, want refusal %q", res, exp.calls, tc.wantRefusal)
+				}
+				if len(events) != 1 || events[0].Kind != eventKindExpandSkipped || events[0].Status != eventStatusBlocked {
+					t.Fatalf("events = %+v, want one blocked expand", events)
+				}
+				return
+			}
+			if !res.OK || !slices.Equal(exp.calls, []string{tc.wantCall}) {
+				t.Fatalf("ExpandWatch = %+v calls=%v, want %s", res, exp.calls, tc.wantCall)
+			}
+		})
+	}
+
+	b, _ := NewWebBackend(t.Context(), cfg, Deps{VolumeExpander: &fakeExpander{}, Runtime: t.TempDir()})
+	views := map[string]*web.WatchExpand{}
+	for _, w := range b.Watches(t.Context()) {
+		views[w.Name] = w.Expand
+	}
+	if got := views["chosen"]; got == nil || got.ByBytes != 5<<30 || got.MaxBytes != 20<<30 {
+		t.Fatalf("chosen expand view = %+v", got)
+	}
+	if got := views["chosen-only"]; got == nil || got.ByBytes != 0 || got.MaxBytes != 20<<30 {
+		t.Fatalf("chosen-only expand view = %+v", got)
+	}
+	if got := views["configured"]; got == nil || got.MaxBytes != 0 {
+		t.Fatalf("configured expand view = %+v", got)
 	}
 }
 
@@ -2260,10 +2330,10 @@ func TestWebBackendExpandWatchRefusesConcurrentExpansion(t *testing.T) {
 		t.Fatalf("unexpected warnings: %v", warns)
 	}
 	first := make(chan web.ActionResult, 1)
-	go func() { first <- b.ExpandWatch(context.Background(), "storage-data") }()
+	go func() { first <- b.ExpandWatch(context.Background(), "storage-data", "") }()
 	<-exp.entered
 
-	second := b.ExpandWatch(context.Background(), "storage-data")
+	second := b.ExpandWatch(context.Background(), "storage-data", "")
 	if second.OK || !strings.Contains(second.Message, "already in progress") {
 		close(exp.released)
 		t.Fatalf("second ExpandWatch = %+v, want in-progress refusal", second)
@@ -2318,7 +2388,7 @@ func TestWebBackendExpandWatchRejectsUnconfiguredAction(t *testing.T) {
 		t.Fatalf("unexpected warnings: %v", warns)
 	}
 
-	res := b.ExpandWatch(context.Background(), "storage-data")
+	res := b.ExpandWatch(context.Background(), "storage-data", "")
 	if res.OK || !strings.Contains(res.Message, "no then.expand") {
 		t.Fatalf("ExpandWatch = %+v, want missing expand rejection", res)
 	}

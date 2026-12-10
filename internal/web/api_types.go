@@ -323,9 +323,13 @@ type WatchReading struct {
 	Good bool `json:"good,omitempty"`
 }
 
-// WatchExpand is the configured manual/automatic storage growth action.
+// WatchExpand is the configured storage growth: ByBytes is then.expand.by,
+// which the automatic action and a manual expand without a size use; MaxBytes
+// is expand_control.max, the largest size an admin may choose instead. Either
+// may be zero, not both.
 type WatchExpand struct {
-	ByBytes int64 `json:"by_bytes"`
+	ByBytes  int64 `json:"by_bytes"`
+	MaxBytes int64 `json:"max_bytes,omitempty"`
 }
 
 // SwapWatchInfo is live swap usage for a swap host watch, mirroring the
@@ -951,8 +955,9 @@ type Backend interface {
 	SetNotifierNotifyMute(ctx context.Context, name string, d time.Duration) error
 	// SilenceWatchAlarm acknowledges the current watch alarm revision.
 	SilenceWatchAlarm(ctx context.Context, name, revision string) ActionResult
-	// ExpandWatch runs a configured storage watch's `then.expand` action on demand.
-	ExpandWatch(ctx context.Context, name string) ActionResult
+	// ExpandWatch grows a storage watch's volume on demand: by then.expand.by
+	// when by is empty, else by the chosen size within expand_control.max.
+	ExpandWatch(ctx context.Context, name, by string) ActionResult
 	// ProbeWatch runs a fresh, isolated read-only sample of a supported host watch.
 	ProbeWatch(ctx context.Context, name string) ActionResult
 	// RefreshApplications runs every installed application's watch cycle now

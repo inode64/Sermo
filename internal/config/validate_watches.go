@@ -76,6 +76,7 @@ func validateWatches(watches map[string]any, locksDir string, notifiers map[stri
 			watchTypeLabel: "replication",
 			key:            ReplicationControlKeyStart,
 		}, add)
+		validateExpandControl(name, typ, entry, add)
 		validateWatchMountBlock(name, typ, entry, add)
 		switch typ {
 		case checks.CheckTypeStorage:
@@ -145,6 +146,33 @@ func validateWatchControl(name, typ string, entry, check map[string]any, spec wa
 		add("%s.%s is required", prefix, spec.key)
 	} else if _, ok := value.(bool); !ok {
 		add(validationBooleanFormat, prefix+"."+spec.key)
+	}
+}
+
+// validateExpandControl checks the bound of an operator-chosen manual expand.
+// Its size grammar is then.expand.by's.
+func validateExpandControl(name, typ string, entry map[string]any, add addFunc) {
+	prefix := watchFieldPath(name, WatchKeyExpandControl)
+	value, present := entry[WatchKeyExpandControl]
+	if !present {
+		return
+	}
+	control, ok := value.(map[string]any)
+	if !ok {
+		add(validationMappingFormat, prefix)
+		return
+	}
+	if typ != checks.CheckTypeStorage {
+		add("%s is only valid on a storage watch", prefix)
+		return
+	}
+	for key := range control {
+		if key != ExpandControlKeyMax {
+			add("%s.%s is not supported", prefix, key)
+		}
+	}
+	if limit, ok := cfgval.ByteSize(control[ExpandControlKeyMax]); !ok || limit == 0 {
+		add("%s %q must be a positive size with a K/M/G/T suffix (e.g. 50G)", prefix+"."+ExpandControlKeyMax, cfgval.String(control[ExpandControlKeyMax]))
 	}
 }
 
@@ -384,6 +412,7 @@ func validateWatchThenAction(prefix, action string, then map[string]any, report 
 // dropped here would leave the generated remediation acting as if never written.
 var unpromotedWatchKeys = [...]string{
 	keyMonitor, sectionPolicy, sectionMetrics, keyMount, WatchKeyRAIDControl, WatchKeyReplicationControl,
+	WatchKeyExpandControl,
 }
 
 // ruleWindowKeys shape only the rule a then.action generates. A check-only

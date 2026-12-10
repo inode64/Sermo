@@ -137,7 +137,7 @@ var validHostWatchKeys = set(
 	keyInterval, keyDryRun, keyMonitor, keyEnabled, keyDelete, keyEnableIf,
 	emission.Section, sectionPolicy, WatchKeySeverity,
 	keyDisplayName, keyDescription, keyCategory,
-	WatchKeyRAIDControl, WatchKeyReplicationControl, keyMount,
+	WatchKeyRAIDControl, WatchKeyReplicationControl, WatchKeyExpandControl, keyMount,
 )
 
 // validServiceWatchKeys are the keys of a service watch entry: a host watch's,

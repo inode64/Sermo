@@ -84,7 +84,7 @@ func (s *Server) handleWatchAction(w http.ResponseWriter, r *http.Request) {
 			var res ActionResult
 			switch action {
 			case apiActionExpand:
-				res = backend.ExpandWatch(ctx, name)
+				res = backend.ExpandWatch(ctx, name, r.URL.Query().Get(APIQueryBy))
 			case apiActionProbe:
 				res = backend.ProbeWatch(ctx, name)
 			case APIActionSilence:
