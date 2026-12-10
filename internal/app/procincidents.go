@@ -147,11 +147,11 @@ func (t *pidIncidents) offenders() persistedstate.ProcessOffenders {
 		if key.startTicks == 0 {
 			continue
 		}
-		var last int64
+		var lastNano int64
 		if !st.lastNotify.IsZero() {
-			last = st.lastNotify.UnixNano()
+			lastNano = st.lastNotify.UnixNano()
 		}
-		out.Processes = append(out.Processes, persistedstate.ProcessIncarnation{PID: key.pid, StartTicks: key.startTicks, LastNotify: last})
+		out.Processes = append(out.Processes, persistedstate.ProcessIncarnation{PID: key.pid, StartTicks: key.startTicks, LastNotify: lastNano})
 	}
 	slices.SortFunc(out.Processes, func(a, b persistedstate.ProcessIncarnation) int {
 		return cmp.Or(cmp.Compare(a.PID, b.PID), cmp.Compare(a.StartTicks, b.StartTicks))

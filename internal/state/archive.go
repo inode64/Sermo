@@ -168,11 +168,11 @@ func (r Retention) archiveFor(from, now time.Time) archive {
 // floor is explicit because Go integer division truncates toward zero, which
 // would round pre-epoch instants the wrong way.
 func alignBucket(t time.Time, res int64) int64 {
-	secs := t.UTC().Unix()
-	if secs < 0 {
-		secs -= res - 1
+	unixSec := t.UTC().Unix()
+	if unixSec < 0 {
+		unixSec -= res - 1
 	}
-	return secs / res * res
+	return unixSec / res * res
 }
 
 // Archive table names. They are compile-time literals, never operator input.

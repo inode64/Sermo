@@ -33,13 +33,13 @@ linters:
     - errchkjson  # json.Marshal/Encode error dropped while the value can fail to encode
     - errname  # sentinel Err* and *Error type naming
     - errorlint  # error wrapping (%w) and errors.Is/As correctness
-    - exhaustive  # enum switches missing cases (check/watch/backend type dispatch)
+    - exhaustive  # enum switches and enum-keyed map literals missing members (check/watch/backend type dispatch)
     - exptostd  # experimental APIs that now have a standard-library equivalent
     - fatcontext  # context accumulated inside loops
     - forbidigo  # ban production anti-patterns (fmt.Print*, os.Exit, time.Sleep, …)
     - forcetypeassert  # prevent panics when values with static type any are asserted
     - gocheckcompilerdirectives  # malformed //go: directives (typos that silently no-op)
-    - gochecknoinits  # package initialization is forbidden outside static protocol registration
+    - gochecknoinits  # package initialization needs a //nolint naming why a var initializer cannot work
     - gochecksumtype  # exhaustive switches over documented sum types
     - gocognit  # cognitive complexity; documented exceptions preserve ordered contracts
     - goconst  # repeated production strings above the project constant threshold
@@ -66,7 +66,7 @@ linters:
     - mirror  # bytes.Index vs bytes.IndexByte, …
     - misspell
     - mnd  # require names for domain numbers (timeouts, units, protocol fields, exit codes)
-    - nakedret  # naked returns hide which value is returned in long functions
+    - nakedret  # naked returns hide which value is returned (no length allowance, see settings)
     - nilaway  # module plugin: nil-flow analysis over production code (see settings.custom)
     - nilerr
     - nilnil  # nil values paired with nil errors must be explicitly justified
@@ -143,6 +143,11 @@ linters:
     maintidx:
       # A lower score is harder to maintain; the current clean floor is 20.
       under: 20
+    nakedret:
+      # The default only reports functions over 30 lines. Named results stay
+      # for defer paths, but no function returns them bare (measured: 0), so
+      # the allowance is dropped rather than waiting for a long one to appear.
+      max-func-lines: 0
     depguard:
       rules:
         # Baseline: stdlib + module imports unless a scoped deny rule matches.
@@ -224,6 +229,14 @@ linters:
       # A default: arm is an explicit statement that the remaining cases are
       # handled; only flag switches with neither all cases nor a default.
       default-signifies-exhaustive: true
+      # Map literals keyed by an enum are name and dispatch tables; a member
+      # added later must reach them like it reaches a switch. typeswitch stays
+      # off: its 6 production reports are switches over open interfaces
+      # (net.Addr, ast.Node, types.Type), and gochecksumtype already owns the
+      # closed sum types.
+      check:
+        - switch
+        - mapliteral
     gocritic:
       # Everything gocritic ships, minus the two checks that fight this
       # codebase's value semantics: hugeParam/unnamedResult would push pointer
@@ -247,6 +260,8 @@ linters:
           msg: operator diagnostics use slog or internal/cli output, not fmt.Print*
         - pattern: ^log\.(Print|Fatal|Panic).*
           msg: use log/slog; the standard log package is not used in production code
+        - pattern: ^(print|println)$
+          msg: the print/println builtins write unstructured text to stderr; use slog
         - pattern: ^os\.Exit$
           msg: only cmd entrypoints and the web bundle builder may call os.Exit
         - pattern: ^time\.Sleep$
@@ -347,6 +362,24 @@ linters:
       # scoped out by the `_test\.go$` exclusion rule like every other linter.
       # golangci-lint rejects an unknown rule name (exit 7), so a typo here
       # cannot silently switch a rule off.
+      #
+      # golangci-lint drops every revive failure below confidence 0.8 and reads
+      # 0 as "unset". Rules report part of their findings lower (error-strings'
+      # capitalization check at 0.6, time-date at 0.5), and those parts never
+      # ran. The list below is the policy, so every failure of a listed rule
+      # reports; a rule not worth that is left off the list instead.
+      confidence: 0.1
+      #
+      # Measured and left off (production findings at confidence 0.1):
+      # optimize-operands-order (153; revive rates it 0.3 itself, because
+      # moving a call across && or || changes which side effects run),
+      # modifies-parameter (283, mostly normalizing an argument to its
+      # default), multiline-if-init (17) and confusing-results (27) are
+      # layout preferences, confusing-naming (31) flags paired exported and
+      # unexported wrappers, unsecure-url-scheme (3) only finds XML namespace
+      # and JSON schema identifiers that must stay http://, and
+      # unchecked-type-assertion (175) repeats forcetypeassert for the
+      # deliberate `v, _ := x.(T)` form.
       rules:
         # revive's default set.
         - name: blank-imports
@@ -424,7 +457,6 @@ linters:
         - name: useless-break
         - name: unnecessary-stmt
         - name: unnecessary-format
-        - name: optimize-operands-order
         - name: early-return
         - name: use-any
         - name: comment-spacings
@@ -449,6 +481,18 @@ linters:
         - name: use-waitgroup-go
         - name: time-date
         - name: redundant-build-tag
+        # A Unix timestamp held in an int64 carries its unit in its name
+        # (unixSec, lastNano), so seconds and nanoseconds cannot be mixed
+        # unnoticed. deep-exit keeps os.Exit in main, where no deferred cleanup
+        # (pidfile, state store) is skipped; call-to-gc keeps a forced
+        # collection out of the daemon cycle. The rest pin naming already true
+        # tree-wide.
+        - name: epoch-naming
+        - name: deep-exit
+        - name: call-to-gc
+        - name: use-slices-concat
+        - name: unexported-naming
+        - name: import-alias-naming
     prealloc:
       # Off by default; simple and range-loops are already on. Classic
       # index-loop appends get the same capacity hint as range appends.
@@ -636,11 +680,6 @@ linters:
       # field width that makes each one the encoding rather than a loss — so a new
       # unchecked conversion in those files is caught again, and nolintlint fails
       # the build if one of the suppressions stops being necessary.
-
-      # Los protocolos se registran intencionadamente durante init.
-      - linters:
-          - gochecknoinits
-        path: '^internal/conn/'
 
       # Decoders of foreign wire formats mirror the remote side's key spelling:
       # PHP-FPM's status JSON uses space-separated keys and Docker's API uses

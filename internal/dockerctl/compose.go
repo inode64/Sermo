@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"sermo/internal/execx"
@@ -240,7 +241,7 @@ func (s ComposeSpec) checkFiles() error {
 	if err != nil || !info.IsDir() {
 		return fmt.Errorf("%s.directory is unavailable: %s", composePath, s.Directory)
 	}
-	for _, file := range append(append([]string{}, s.Files...), s.EnvFiles...) {
+	for _, file := range slices.Concat(s.Files, s.EnvFiles) {
 		info, err := hostfs.StatTarget(file)
 		if err != nil || !info.Mode().IsRegular() {
 			return fmt.Errorf("compose source is not an available regular file: %s", file)

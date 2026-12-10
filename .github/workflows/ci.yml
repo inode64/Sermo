@@ -36,16 +36,16 @@ jobs:
       - name: Install analyzers
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
-          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           # Go 1.27.2 writes export data v5; keep the analyzers' readers
           # compatible and goimports and deadcode on the same x/tools release.
-          go install golang.org/x/tools/cmd/goimports@v0.52.0
-          go install golang.org/x/tools/cmd/deadcode@v0.52.0
+          go install golang.org/x/tools/cmd/goimports@v0.54.0
+          go install golang.org/x/tools/cmd/deadcode@v0.54.0
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           go install github.com/google/yamlfmt/cmd/yamlfmt@v0.21.0
           npm ci
-          pip install 'yamllint==1.38.0' 'ruff==0.17.3' 'semgrep==1.183.0' 'mypy==2.4.1'
+          pip install 'yamllint==1.38.0' 'ruff==0.17.6' 'semgrep==1.189.0' 'mypy==2.4.1'
           # The runner images ship shellcheck; apt update alone costs minutes
           # when the mirror is unreachable.
           command -v shellcheck >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck; }

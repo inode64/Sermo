@@ -130,7 +130,7 @@ func TLSClientConfig(host string) *tls.Config {
 func TLSClientConfigForMode(host, mode string) *tls.Config {
 	tc := TLSClientConfig(host)
 	if NormalizeTLS(mode) == TLSModeSkipVerify {
-		tc.InsecureSkipVerify = true
+		tc.InsecureSkipVerify = true //nolint:gosec // G402: reached only when the operator configured tls: skip-verify; every other mode verifies.
 	}
 	return tc
 }

@@ -120,7 +120,7 @@ func (c *coredumpCheck) crashedSince(since time.Time) string {
 		at, pid int64
 		comm    string
 	}
-	threshold := since.Add(-coredumpNameSlack).UnixMicro()
+	thresholdMicro := since.Add(-coredumpNameSlack).UnixMicro()
 	var crashes []crash
 	for _, name := range names {
 		m := coredumpFileName.FindStringSubmatch(name)
@@ -129,7 +129,7 @@ func (c *coredumpCheck) crashedSince(since time.Time) string {
 		}
 		at, atErr := strconv.ParseInt(m[3], 10, 64)
 		pid, pidErr := strconv.ParseInt(m[2], 10, 64)
-		if atErr != nil || pidErr != nil || at < threshold {
+		if atErr != nil || pidErr != nil || at < thresholdMicro {
 			continue
 		}
 		crashes = append(crashes, crash{at: at, pid: pid, comm: m[1]})

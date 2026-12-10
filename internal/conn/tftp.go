@@ -150,11 +150,8 @@ func parseTFTPReply(b []byte) (opcode, errCode int, msg string, err error) {
 	opcode = int(b[tftpReplyOpcodeHighOffset])<<tftpWireByteShift | int(b[tftpReplyOpcodeLowOffset])
 	if opcode == tftpERROR {
 		errCode = int(b[tftpErrorCodeHighOffset])<<tftpWireByteShift | int(b[tftpErrorCodeLowOffset])
-		if i := bytes.IndexByte(b[tftpErrorMessageOffset:], tftpWireZeroByte); i >= 0 {
-			msg = string(b[tftpErrorMessageOffset : tftpErrorMessageOffset+i])
-		} else {
-			msg = string(b[tftpErrorMessageOffset:])
-		}
+		text, _, _ := bytes.Cut(b[tftpErrorMessageOffset:], []byte{tftpWireZeroByte})
+		msg = string(text)
 	}
 	return opcode, errCode, msg, nil
 }

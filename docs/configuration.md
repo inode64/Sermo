@@ -867,8 +867,8 @@ Only one `sermod` instance may run per `<engine.runtime>` directory (default
 process logs a warning, exits with status **1**, and does not start a second
 monitor loop.
 
-The daemon writes `<engine.runtime>/sermod.pid` (default `/run/sermo/sermod.pid`)
-at startup to make `sermoctl daemon reload` reliable. Before signalling, the CLI
+The daemon writes `<engine.runtime>/sermod.pid` (default `/run/sermo/sermod.pid`,
+mode `0600`) at startup to make `sermoctl daemon reload` reliable. Before signalling, the CLI
 checks that the PID is still a `sermod` process (its `/proc/<pid>/exe` basename
 is `sermod`); a pidfile left behind by a killed daemon whose PID now belongs to
 another program is skipped, never signalled. If no pidfile names a live

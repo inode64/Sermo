@@ -57,7 +57,7 @@ const (
 const (
 	instanceLockFilename = "sermod.lock"
 	daemonEventLogLimit  = 1000
-	daemonPIDFileMode    = 0o644
+	daemonPIDFileMode    = 0o600
 	daemonRuntimeDirMode = 0o700
 	// daemonWebTokenFileMode keeps the runtime token owner-only: reading it is
 	// equivalent to holding the admin password.

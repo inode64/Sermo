@@ -149,9 +149,9 @@ func (n *EventNotifier) Emit(e Event) {
 	case n.queue <- eventNotification{Event: e, alarmEpoch: epoch}:
 	default:
 		n.queueDropped.Add(1)
-		now := time.Now().UnixNano()
-		last := n.queueLogAt.Load()
-		if now-last >= int64(eventNotifyLogInterval) && n.queueLogAt.CompareAndSwap(last, now) {
+		nowNano := time.Now().UnixNano()
+		lastNano := n.queueLogAt.Load()
+		if nowNano-lastNano >= int64(eventNotifyLogInterval) && n.queueLogAt.CompareAndSwap(lastNano, nowNano) {
 			n.logger.Error("event notification queue full", "dropped", n.queueDropped.Swap(0))
 		}
 	}

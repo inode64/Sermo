@@ -335,7 +335,7 @@ func (s *Store) pruneArchives(ctx context.Context, now time.Time) (int64, error)
 	// the previously visited resolution. The coarsest has no consumer.
 	var consumerRes int64
 	for _, stored := range slices.Backward(ladder[:]) {
-		before := now.Add(-stored.Retention).Unix()
+		beforeSec := now.Add(-stored.Retention).Unix()
 		if consumerRes > 0 {
 			watermark, err := s.rollupWatermark(ctx, consumerRes)
 			if err != nil {
@@ -345,10 +345,10 @@ func (s *Store) pruneArchives(ctx context.Context, now time.Time) (int64, error)
 			// watermark and replaces them, so their source rows must survive it:
 			// flooring at the watermark alone lets a retention shorter than that
 			// window overwrite a complete coarse bucket with a partial sum.
-			before = min(before, watermark-rollupRefreshBuckets*consumerRes)
+			beforeSec = min(beforeSec, watermark-rollupRefreshBuckets*consumerRes)
 		}
 		for _, table := range archiveTables {
-			n, err := s.pruneArchive(ctx, table, stored.Res, before)
+			n, err := s.pruneArchive(ctx, table, stored.Res, beforeSec)
 			pruned += n
 			if err != nil {
 				return pruned, err
@@ -366,10 +366,10 @@ func (s *Store) pruneArchives(ctx context.Context, now time.Time) (int64, error)
 // be gone, not to be consolidated first.
 func (s *Store) pruneBefore(ctx context.Context, before time.Time) (MaintainResult, error) {
 	var out MaintainResult
-	cutoff := before.Unix()
+	cutoffSec := before.Unix()
 	for _, stored := range s.retention.archives() {
 		for _, table := range archiveTables {
-			n, err := s.pruneArchive(ctx, table, stored.Res, cutoff)
+			n, err := s.pruneArchive(ctx, table, stored.Res, cutoffSec)
 			out.Archives += n
 			if err != nil {
 				return out, err

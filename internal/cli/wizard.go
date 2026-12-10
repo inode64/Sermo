@@ -744,7 +744,7 @@ func writeConfigDocs(globalPath, pathKey, relDir, targetDir, noun string, docs m
 	if err != nil {
 		return nil, "", err
 	}
-	if err := os.MkdirAll(targetDir, wizardConfigDirMode); err != nil {
+	if err := os.MkdirAll(targetDir, wizardConfigDirMode); err != nil { //nolint:gosec // G301: matches the 0755 config tree `make install` creates under SERMO_CONFDIR.
 		return nil, "", fmt.Errorf("create %s: %w", targetDir, err)
 	}
 	for _, file := range files {

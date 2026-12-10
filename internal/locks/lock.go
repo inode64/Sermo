@@ -16,7 +16,7 @@ import (
 type State string
 
 const (
-	lockDirMode  = 0o755
+	lockDirMode  = 0o700
 	lockFileMode = 0o644
 
 	lockIdentifierService = "service"

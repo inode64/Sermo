@@ -29,6 +29,21 @@ func TestParseTFTPReply(t *testing.T) {
 	if err != nil || op != 5 || code != 1 || msg != "File not found" {
 		t.Fatalf("ERROR parse: op=%d code=%d msg=%q err=%v", op, code, msg, err)
 	}
+	// A server that omits the terminating NUL still gets its whole message
+	// reported, and an ERROR with no message at all parses to an empty one.
+	for _, tc := range []struct {
+		data []byte
+		want string
+	}{
+		{append([]byte{0, 5, 0, 2}, "Access violation"...), "Access violation"},
+		{[]byte{0, 5, 0, 2}, ""},
+		{[]byte{0, 5, 0, 2, 0}, ""},
+	} {
+		op, code, msg, err := parseTFTPReply(tc.data)
+		if err != nil || op != 5 || code != 2 || msg != tc.want {
+			t.Fatalf("ERROR parse %q: op=%d code=%d msg=%q err=%v, want msg %q", tc.data, op, code, msg, err, tc.want)
+		}
+	}
 	// Too short.
 	if _, _, _, err := parseTFTPReply([]byte{0, 5}); err == nil {
 		t.Fatal("short reply must error")

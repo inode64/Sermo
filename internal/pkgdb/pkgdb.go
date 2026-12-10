@@ -51,11 +51,11 @@ const (
 
 // String returns the operator-facing name of the answer.
 func (o Ownership) String() string {
-	names := map[Ownership]string{Owned: "owned", NotOwned: "not_owned"}
+	names := map[Ownership]string{Unknown: "unknown", Owned: "owned", NotOwned: "not_owned"}
 	if name, ok := names[o]; ok {
 		return name
 	}
-	return "unknown"
+	return names[Unknown]
 }
 
 // Options configures an Index.
