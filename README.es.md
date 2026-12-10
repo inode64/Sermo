@@ -251,6 +251,9 @@ Los comandos de `sermoctl` de solo lectura (status, config, etc.) no necesitan r
 layout `services/apps/libs/patterns`), los ejemplos, un `sermo.yml` de ejemplo, la plantilla de
 notificación por defecto, la config de tmpfiles.d, y tanto la unidad de systemd como el
 script de init de OpenRC (con sus rutas de binario/config reescritas para coincidir).
+Los dos vuelven a arrancar `sermod` cinco segundos después de que muera: la unidad de
+systemd con `Restart=on-failure` y el script de OpenRC mediante `supervise-daemon`,
+que se rinde tras más de cinco muertes en un minuto.
 El script de OpenRC escribe su log en `/var/log/sermod.log`, e `install-openrc`
 añade la regla de logrotate que lo rota en el sitio (`copytruncate`):
 

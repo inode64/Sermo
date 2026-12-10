@@ -234,7 +234,10 @@ Read-only `sermoctl` commands (status, config, etc.) do not need root.
 staging, and installs the binaries, the full catalog (keeping the
 `services/apps/libs/patterns` layout), the examples, a sample `sermo.yml`, the
 default notification template, the tmpfiles.d config, and both the systemd unit and the
-OpenRC init script (with their binary/config paths rewritten to match). The
+OpenRC init script (with their binary/config paths rewritten to match). Both
+bring `sermod` back five seconds after it dies: the systemd unit with
+`Restart=on-failure`, the OpenRC script through `supervise-daemon`, which gives
+up after more than five deaths within a minute. The
 OpenRC script logs to `/var/log/sermod.log`, and `install-openrc` adds the
 logrotate rule that rotates it in place (`copytruncate`):
 

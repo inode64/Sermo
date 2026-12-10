@@ -12,7 +12,16 @@ description="Sermo service supervisor"
 
 command="/usr/bin/sermod"
 command_args="run --config /etc/sermo/sermo.yml"
-command_background="yes"
+# supervise-daemon brings sermod back when it dies, as Restart=on-failure and
+# RestartSec=5s do in the systemd unit: under start-stop-daemon a crashed
+# sermod stayed down and the host went unwatched until someone noticed. More
+# than five deaths within a minute (a configuration that no longer loads) end
+# the respawns instead of looping.
+supervisor="supervise-daemon"
+respawn_delay=5
+respawn_max=5
+respawn_period=60
+# The supervisor's own pidfile; sermod writes its PID to /run/sermo/sermod.pid.
 pidfile="/run/sermod.pid"
 retry="${SERMOD_RETRY:-TERM/30/KILL/5}"
 
@@ -40,8 +49,7 @@ start_pre() {
 
 reload() {
 	ebegin "Reloading ${RC_SVCNAME} configuration"
-	# Match both the init-managed pidfile and the exact daemon executable before
-	# sending HUP, so a stale pidfile cannot target an unrelated process.
-	start-stop-daemon --signal HUP --pidfile "${pidfile}" --exec "${command}"
+	# The supervisor delivers HUP to the sermod it runs, never to another PID.
+	supervise-daemon "${RC_SVCNAME}" --signal HUP
 	eend $?
 }

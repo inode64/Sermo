@@ -465,8 +465,9 @@ func run(args []string) int {
 
 	// Write a pidfile under the runtime directory so sermoctl daemon reload (and
 	// operators) can reliably signal the running daemon for config reload.
-	// This augments the pidfile managed by OpenRC (/run/sermod.pid) and
-	// systemd's $MAINPID. Best-effort; failure is only logged.
+	// This augments systemd's $MAINPID and OpenRC's /run/sermod.pid, which
+	// names supervise-daemon rather than sermod. Best-effort; failure is only
+	// logged.
 	{
 		pidPath := filepath.Join(rt, config.DaemonPIDFilename)
 		if err := os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())+"\n"), daemonPIDFileMode); err != nil {

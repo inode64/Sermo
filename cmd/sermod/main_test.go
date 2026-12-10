@@ -114,7 +114,9 @@ func TestRepoDevConfigHasMonitorTargets(t *testing.T) {
 	}
 }
 
-func TestPackagedServicesExposeDaemonReload(t *testing.T) {
+// Both packaged services reload sermod in place and bring it back after it
+// dies; a crashed sermod nobody restarts leaves the host unwatched.
+func TestPackagedServicesReloadAndRespawnTheDaemon(t *testing.T) {
 	root := repoRoot(t)
 	tests := []struct {
 		name string
@@ -126,6 +128,7 @@ func TestPackagedServicesExposeDaemonReload(t *testing.T) {
 			path: filepath.Join(root, "packaging", "systemd", "sermod.service"),
 			want: []string{
 				"ExecReload=/bin/kill -HUP $MAINPID",
+				"Restart=on-failure",
 			},
 		},
 		{
@@ -133,7 +136,10 @@ func TestPackagedServicesExposeDaemonReload(t *testing.T) {
 			path: filepath.Join(root, "packaging", "openrc", "sermod"),
 			want: []string{
 				"reload()",
-				"start-stop-daemon --signal HUP --pidfile \"${pidfile}\" --exec \"${command}\"",
+				"supervise-daemon \"${RC_SVCNAME}\" --signal HUP",
+				"supervisor=\"supervise-daemon\"",
+				"respawn_max=",
+				"respawn_period=",
 			},
 		},
 	}
