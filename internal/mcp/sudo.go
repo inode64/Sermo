@@ -54,7 +54,11 @@ func SudoCaller(runner execx.InputEnvRunner, client string) Caller {
 		if err != nil {
 			return Reply{}, fmt.Errorf("encode the MCP request: %w", err)
 		}
-		ctx, cancel := context.WithTimeout(ctx, callCeiling)
+		// The account cannot signal the root helper, and sudo cannot relay the
+		// SIGKILL that would end it: cancelling would leave the helper running
+		// while this session takes another call. The call waits for the
+		// helper, which bounds itself, so the session keeps one call at a time.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callCeiling)
 		defer cancel()
 		// A helper that refuses to serve exits non-zero but still answers why;
 		// sudo's own failures leave no answer.

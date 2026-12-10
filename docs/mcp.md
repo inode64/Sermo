@@ -182,7 +182,9 @@ A command whose stdout or stderr exceeds `max_output` returns no output, with
 
 When the client stops waiting, a `read` or `backup` call is cancelled. A
 `write` or `admin` call runs to its end: a restart cancelled halfway could
-leave a service stopped. The command's own timeout still bounds it.
+leave a service stopped. With `--sudo` every call runs to its end, because the
+MCP account cannot signal the root helper; the session takes no other call
+until it ends. The command's own timeout still bounds it.
 
 ## Installation
 

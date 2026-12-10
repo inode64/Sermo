@@ -37,6 +37,18 @@ func TestSudoCallerRunsTheFixedHelper(t *testing.T) {
 	}
 }
 
+// A client that stops waiting does not end the root helper's call: killing
+// sudo would leave the helper running while the session takes another call.
+func TestSudoCallerWaitsForTheHelper(t *testing.T) {
+	runner := &execxtest.Runner{RespectContext: true, Default: execx.Result{Stdout: `{"tools":["services"]}` + "\n"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	reply, err := SudoCaller(runner, "")(ctx, Request{})
+	if err != nil || !slices.Equal(reply.Tools, []string{"services"}) || !runner.SawDeadline() {
+		t.Errorf("SudoCaller() after cancel = %+v, %v; deadline %v", reply, err, runner.SawDeadline())
+	}
+}
+
 // A helper that refuses to serve exits non-zero but answers why; sudo's own
 // failure, or anything that is not one reply, reads as a broken helper.
 func TestSudoCallerReadsOnlyAHelperReply(t *testing.T) {
