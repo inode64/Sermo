@@ -104,6 +104,14 @@ func TestTrustedPathRefusesWhatAnotherAccountCanChange(t *testing.T) {
 			change: func(tree map[string]fakeEntry) {
 				tree["/etc/sermo"] = fakeEntry{mode: fs.ModeSymlink | 0o777, target: "../srv/shared"}
 			}},
+		{name: "symlink before a target's ..", path: "/etc/sermo/sermo.yml", want: "/home/ops must be owned by root",
+			change: func(tree map[string]fakeEntry) {
+				tree["/opt"] = fakeEntry{mode: fs.ModeDir | 0o755}
+				tree["/opt/real"] = fakeEntry{mode: fs.ModeDir | 0o755}
+				tree["/opt/real/sermo.yml"] = fakeEntry{mode: 0o640}
+				tree["/opt/link"] = fakeEntry{mode: fs.ModeSymlink | 0o777, target: "/home/ops/sub"}
+				tree["/etc/sermo"] = fakeEntry{mode: fs.ModeSymlink | 0o777, target: "/opt/link/../real"}
+			}},
 		{name: "symlink loop", path: "/etc/sermo/sermo.yml", want: "too many symlinks",
 			change: func(tree map[string]fakeEntry) {
 				tree["/etc/sermo"] = fakeEntry{mode: fs.ModeSymlink | 0o777, target: "/etc/sermo"}

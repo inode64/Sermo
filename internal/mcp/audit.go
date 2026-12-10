@@ -65,54 +65,51 @@ type pathChecker struct {
 	readlink func(string) (string, error)
 }
 
+// trusted checks path from "/" one entry at a time, as the kernel resolves it:
+// a symlink is replaced by its target, and ".." returns to the parent of the
+// directory reached so far, which holds no symlink. Cleaning a target instead
+// would skip the entry before its "..", itself perhaps a symlink.
 func (c pathChecker) trusted(path string) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("%s: not an absolute path", path)
 	}
-	pending := filepath.Clean(path)
-	for range maxSymlinkHops {
-		next, err := c.walk(pending)
-		if err != nil || next == "" {
-			return err
-		}
-		pending = next
+	if _, err := c.checkEntry("/"); err != nil {
+		return err
 	}
-	return fmt.Errorf("%s: too many symlinks", path)
-}
-
-// walk checks path from "/" one entry at a time, as the kernel resolves it.
-// At the first symlink it returns the path with that link replaced by its
-// target, to walk again; "" when every entry is checked.
-func (c pathChecker) walk(path string) (string, error) {
-	current := "/"
-	if _, err := c.checkEntry(current); err != nil {
-		return "", err
-	}
-	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	for i, part := range parts {
-		if part == "" {
+	current, pending, hops := "/", strings.Split(path, "/"), 0
+	for len(pending) > 0 {
+		part := pending[0]
+		pending = pending[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			current = filepath.Dir(current)
 			continue
 		}
 		next := filepath.Join(current, part)
 		symlink, err := c.checkEntry(next)
 		if err != nil {
-			return "", err
+			return err
 		}
-		if symlink {
-			target, err := c.readlink(next)
-			if err != nil {
-				return "", fmt.Errorf("check %s: %w", next, err)
-			}
-			// current holds no symlink, so a relative target and its ".."
-			// resolve lexically from it.
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(current, target)
-			}
-			return filepath.Join(append([]string{target}, parts[i+1:]...)...), nil
+		if !symlink {
+			current = next
+			continue
 		}
-		current = next
+		hops++
+		if hops > maxSymlinkHops {
+			return fmt.Errorf("%s: too many symlinks", path)
+		}
+		target, err := c.readlink(next)
+		if err != nil {
+			return fmt.Errorf("check %s: %w", next, err)
+		}
+		if filepath.IsAbs(target) {
+			current = "/"
+		}
+		pending = append(strings.Split(target, "/"), pending...)
 	}
-	return "", nil
+	return nil
 }
 
 // checkEntry checks one entry and reports whether it is a symlink.
