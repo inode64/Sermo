@@ -14,8 +14,8 @@ import (
 const (
 	// SudoPath is the sudo that runs the helper; a request never chooses it.
 	SudoPath = "/usr/bin/sudo"
-	// InstalledSermoctl is the exact program the sudoers rule grants, and
-	// the one the root helper checks that only root can change.
+	// InstalledSermoctl is the exact program `mcp --sudo` asks sudo to run,
+	// as the documented sudoers rule grants it.
 	InstalledSermoctl = "/usr/bin/sermoctl"
 	// callCeiling outlasts the helper's own ceiling, which ends it first.
 	callCeiling = commandCeiling + time.Minute

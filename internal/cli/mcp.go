@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"sermo/internal/config"
 	"sermo/internal/execx"
 	"sermo/internal/mcp"
+	"sermo/internal/process"
 )
 
 const (
@@ -119,11 +121,15 @@ func (a App) runMCPHelper(ctx context.Context, opts options) int {
 }
 
 // mcpHelper builds the helper from the configuration. A privileged helper
-// first checks that only root can change that configuration and this
-// program.
+// first checks that only root can change the program running as root, wherever
+// the sudoers rule put it, and the configuration it reads.
 func (a App) mcpHelper(opts options, privileged bool) (mcp.Helper, int, error) {
 	if privileged {
-		for _, path := range []string{config.DefaultGlobalPath, mcp.InstalledSermoctl} {
+		self, err := a.ownExecutable()
+		if err != nil {
+			return mcp.Helper{}, exitRuntimeError, err
+		}
+		for _, path := range []string{self, config.DefaultGlobalPath} {
 			if err := mcp.TrustedPath(path); err != nil {
 				return mcp.Helper{}, exitConfigInvalid, fmt.Errorf("refuse an untrusted path: %w", err)
 			}
@@ -156,6 +162,20 @@ func keepEnv(env func(string) string, names []string) func(string) string {
 		}
 		return ""
 	}
+}
+
+// ownExecutable is the program this process runs, as the kernel resolved it:
+// the path the root helper must trust, whatever path sudo was given.
+func (a App) ownExecutable() (string, error) {
+	if a.executable != nil {
+		return a.executable()
+	}
+	self, ok := process.OSReader{}.Identity(os.Getpid())
+	exe := identityExecutable(self)
+	if !ok || exe == "" {
+		return "", errors.New("cannot read this sermoctl's own executable")
+	}
+	return exe, nil
 }
 
 func (a App) getuid() int {

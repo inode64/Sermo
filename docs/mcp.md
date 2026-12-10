@@ -185,10 +185,10 @@ leave a service stopped. The command's own timeout still bounds it.
 
 Install `sermoctl` at `/usr/bin/sermoctl` (`make install`). The root helper
 refuses to run unless no account but root can change `/etc/sermo/sermo.yml`,
-`/usr/bin/sermoctl` or anything their paths walk through. Each directory on
-the way, each symlink and the directory a symlink leads to must be owned by
-root, and none but a symlink may be writable by group or others. Do not
-install `sermoctl` setuid.
+the program it runs from, wherever the sudoers rule put it, or anything their
+paths walk through. Each directory on the way, each symlink and the directory a
+symlink leads to must be owned by root, and none but a symlink may be writable
+by group or others. Do not install `sermoctl` setuid.
 
 Create a dedicated unprivileged account, `sermo-mcp` in these examples, with no
 other administrative rights. It needs no read access to `sermo.yml`: with

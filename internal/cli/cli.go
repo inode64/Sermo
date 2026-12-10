@@ -240,6 +240,9 @@ type App struct {
 	// `mcp-helper` check. nil reads the process's own.
 	uid  func() int
 	euid func() int
+	// executable reports the program this process runs, which the root MCP
+	// helper checks. nil reads the process's own identity.
+	executable func() (string, error)
 }
 
 type options struct {

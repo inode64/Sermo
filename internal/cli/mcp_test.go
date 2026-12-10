@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"sermo/internal/config"
 	"sermo/internal/execx"
 	"sermo/internal/execx/execxtest"
 	"sermo/internal/mcp"
@@ -163,6 +164,34 @@ func TestMCPHelperExplainsAFailedLoad(t *testing.T) {
 	code := app.Run(context.Background(), []string{"--config", t.TempDir() + "/missing.yml", "mcp-helper"})
 	var reply mcp.Reply
 	if err := json.Unmarshal(stdout.Bytes(), &reply); err != nil || code != exitRuntimeError || !strings.Contains(reply.Error, "run sermoctl config validate") {
+		t.Errorf("exit %d, reply %q (%v), stderr %q", code, stdout.String(), err, stderr.String())
+	}
+}
+
+// The root helper trusts the program actually running as root, wherever the
+// sudoers rule put it: a copy in a directory others can write is refused
+// before any configuration is read.
+func TestMCPRootHelperRefusesAnUntrustedProgram(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	program := dir + "/sermoctl"
+	if err := os.WriteFile(program, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	app := hermeticApp(t, App{Env: func(string) string { return "" }, Stdout: &stdout, Stderr: &stderr, Stdin: strings.NewReader(`{}`)})
+	app.uid, app.euid = asUser(0, 0)
+	app.executable = func() (string, error) { return program, nil }
+	app.LoadConfig = func(string, ...config.Option) (*config.Config, error) {
+		t.Error("the helper read a configuration before trusting its program")
+		return nil, errHostSeam
+	}
+	code := app.Run(context.Background(), []string{"mcp-helper"})
+	var reply mcp.Reply
+	if err := json.Unmarshal(stdout.Bytes(), &reply); err != nil || code != exitConfigInvalid ||
+		!strings.Contains(reply.Error, "refuse an untrusted path") || !strings.Contains(reply.Error, "must be owned by root") {
 		t.Errorf("exit %d, reply %q (%v), stderr %q", code, stdout.String(), err, stderr.String())
 	}
 }
