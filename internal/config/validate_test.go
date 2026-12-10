@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 
 	"sermo/internal/emission"
@@ -112,6 +113,24 @@ security:
 // The mcp block grants MCP clients their level; a typo in it must not leave a
 // client a level nobody meant, so every problem is reported and a valid block
 // resolves to its policy.
+// The helper serves only a block it can read whole: a redact list written as a
+// string would otherwise hide nothing.
+func TestMCPPolicyRefusesAnInvalidBlock(t *testing.T) {
+	if policy, err := (Global{Raw: map[string]any{}}).MCPPolicy(); err != nil || policy.Access != mcpaccess.None {
+		t.Errorf("MCPPolicy() without the block = %+v, %v", policy, err)
+	}
+	for _, block := range []any{
+		nil,
+		map[string]any{"access": "read", "redact": "s3cret"},
+		map[string]any{"access": "read", "redact": []any{"s3cret", 12345}},
+	} {
+		_, err := (Global{Raw: map[string]any{SectionMCP: block}}).MCPPolicy()
+		if err == nil || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("MCPPolicy(%v) error = %v, want a refusal that names no redacted value", block, err)
+		}
+	}
+}
+
 func TestValidateGlobalMCP(t *testing.T) {
 	global := writeConfig(t, map[string]string{
 		"sermo.yml": `
@@ -161,7 +180,10 @@ mcp:
 	if issues := Validate(cfg); len(issues) != 0 {
 		t.Fatalf("Validate() issues = %v, want none", issues)
 	}
-	policy := cfg.Global.MCPPolicy()
+	policy, err := cfg.Global.MCPPolicy()
+	if err != nil {
+		t.Fatalf("MCPPolicy() error = %v", err)
+	}
 	if level, _ := policy.Level(""); level != mcpaccess.Read || policy.Clients["oncall"] != mcpaccess.Admin || policy.Redact[0] != "s3cret" {
 		t.Errorf("MCPPolicy() = %+v", policy)
 	}

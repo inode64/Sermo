@@ -127,9 +127,22 @@ func (a App) mcpHelper(opts options, privileged bool) (mcp.Helper, int, error) {
 	}
 	cfg, err := a.LoadConfig(opts.globalPath())
 	if err != nil {
-		return mcp.Helper{}, configLoadExit(err), fmt.Errorf("load %s: %w; run sermoctl config validate", opts.globalPath(), err)
+		// A parse error quotes the lines around it, secrets included, and the
+		// refusal reaches the MCP client whatever its level; as root, through
+		// sudo, so does stderr.
+		if !privileged {
+			fmt.Fprintf(a.Stderr, "load %s: %v\n", opts.globalPath(), err)
+		}
+		return mcp.Helper{}, configLoadExit(err), fmt.Errorf("%s does not load; run sermoctl config validate", opts.globalPath())
+	}
+	policy, err := cfg.Global.MCPPolicy()
+	if err != nil {
+		return mcp.Helper{}, exitConfigInvalid, fmt.Errorf("%w; run sermoctl config validate", err)
 	}
 	nested := a
+	// The command reads the configuration checked here, not a later edit whose
+	// load error would reach the client.
+	nested.LoadConfig = func(string, ...config.Option) (*config.Config, error) { return cfg, nil }
 	if privileged {
 		// Only the account behind sudo reaches a nested command, for its access
 		// log entry.
@@ -143,7 +156,7 @@ func (a App) mcpHelper(opts options, privileged bool) (mcp.Helper, int, error) {
 		}
 		return command.Run(ctx, argv)
 	}
-	return mcp.Helper{Policy: cfg.Global.MCPPolicy(), Client: opts.mcpClient, Run: run}, exitSuccess, nil
+	return mcp.Helper{Policy: policy, Client: opts.mcpClient, Run: run}, exitSuccess, nil
 }
 
 // keepEnv returns an environment that answers only names.

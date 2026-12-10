@@ -155,7 +155,9 @@ mcp:
 Client names use lowercase letters, digits, dots, dashes and underscores, start
 with a letter or digit and have at most 64 characters. A client that the block
 does not name gets no tool. `sermoctl config validate` reports an unknown key,
-an unknown level and a client without `access`.
+an unknown level, a client without `access` and a `redact` that is not a list of
+strings. The helper serves nothing while the block has one of these problems, so
+a `redact` list it cannot read never lets output through unredacted.
 
 With `--sudo` the helper loads `sermo.yml` again for every call. Lowering a level
 or removing a client therefore applies to the next call. The tool list is fixed
@@ -312,6 +314,7 @@ operations need root.
 | `grants this client no tool` | The `mcp` block is missing or gives `none`: set `access`, or the client's `access`. |
 | `has no client "NAME"` | The `--client` of the forced command is not under `mcp.clients`. |
 | `the root helper failed` | The parentheses quote sudo or the helper. `sudo: a password is required` means no sudoers rule matches this account and client; `sudo -n -l` lists what they allow. Otherwise run the helper check in [Installation](#installation) as the MCP account: sudo rule, `sermo.yml`, paths owned by root, syslog. |
+| `sermo.yml does not load` or `the mcp block of sermo.yml is invalid` | Run `sermoctl config validate` as root. The helper does not quote a load error: it cites the lines around the mistake, and the reply reaches the client whatever its level. |
 | `refuse an untrusted path` | A file or directory on the way to `sermo.yml` or `sermoctl` is not root's or is writable by group or others. |
 | A tool is missing | The level does not reach it; restart the MCP session after raising it. |
 | `still running` | One call runs at a time per session; wait for its result. |
@@ -319,7 +322,8 @@ operations need root.
 | `exit_code: 75` | Sermo refused the action; the reason is in the result. Resolve the cause instead of retrying. |
 
 The MCP server returns a generic message when the helper gives no reply. The
-direct check shows the helper's own error on stderr.
+direct check shows the helper's own error on stderr, except a configuration that
+does not load: only `sermoctl config validate`, run as root, shows that error.
 
 ## Security boundaries
 

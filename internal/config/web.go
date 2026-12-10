@@ -33,9 +33,17 @@ func (b WebBind) HostPort() string {
 }
 
 // MCPPolicy is what the `mcp` block grants MCP clients; without the block it
-// grants nothing.
-func (g Global) MCPPolicy() mcpaccess.Policy {
-	return mcpaccess.FromConfig(g.Raw[SectionMCP])
+// grants nothing. A block with any problem is refused, not read in part: a
+// redact list FromConfig could not read would hide nothing.
+func (g Global) MCPPolicy() (mcpaccess.Policy, error) {
+	block, present := g.Raw[SectionMCP]
+	if !present {
+		return mcpaccess.FromConfig(nil), nil
+	}
+	if issues := mcpaccess.Check(SectionMCP, block); len(issues) > 0 {
+		return mcpaccess.Policy{}, fmt.Errorf("the %s block of sermo.yml is invalid: %s", SectionMCP, strings.Join(issues, "; "))
+	}
+	return mcpaccess.FromConfig(block), nil
 }
 
 // WebBind resolves and validates the configured web listener endpoint.

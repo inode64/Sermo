@@ -156,15 +156,27 @@ func TestMCPHelperRunsToolsThroughSermoctl(t *testing.T) {
 }
 
 // A helper that cannot load its configuration still answers, so the client
-// reads why instead of a broken pipe.
+// reads why instead of a broken pipe, but not the parse error: it quotes the
+// lines around it, which any client, whatever its level, would read.
 func TestMCPHelperExplainsAFailedLoad(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	app := hermeticApp(t, App{Env: func(string) string { return "" }, Stdout: &stdout, Stderr: &stderr, Stdin: strings.NewReader(`{}`)})
-	app.uid, app.euid = asUser(1000, 1000)
-	code := app.Run(context.Background(), []string{"--config", t.TempDir() + "/missing.yml", "mcp-helper"})
-	var reply mcp.Reply
-	if err := json.Unmarshal(stdout.Bytes(), &reply); err != nil || code != exitRuntimeError || !strings.Contains(reply.Error, "run sermoctl config validate") {
-		t.Errorf("exit %d, reply %q (%v), stderr %q", code, stdout.String(), err, stderr.String())
+	dir := t.TempDir()
+	broken := dir + "/sermo.yml"
+	if err := os.WriteFile(broken, []byte("notifiers:\n  hook: { type: slack, webhook: \"https://hooks.example/T0/S3cr3t\" }\nbroken: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dir + "/missing.yml", broken} {
+		var stdout, stderr bytes.Buffer
+		app := hermeticApp(t, App{Env: func(string) string { return "" }, Stdout: &stdout, Stderr: &stderr, Stdin: strings.NewReader(`{}`)})
+		app.uid, app.euid = asUser(1000, 1000)
+		code := app.Run(context.Background(), []string{"--config", path, "mcp-helper"})
+		var reply mcp.Reply
+		if err := json.Unmarshal(stdout.Bytes(), &reply); err != nil || code == exitSuccess ||
+			reply.Error != path+" does not load; run sermoctl config validate" {
+			t.Errorf("%s: exit %d, reply %q (%v), stderr %q", path, code, stdout.String(), err, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "load "+path+":") {
+			t.Errorf("%s: stderr %q, want the load error for the operator", path, stderr.String())
+		}
 	}
 }
 
