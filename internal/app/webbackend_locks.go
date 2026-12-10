@@ -176,23 +176,8 @@ func (b *WebBackend) ReleaseLock(_ context.Context, service, name string) web.Ac
 	}
 	locker := locks.NewNamedLocker(locks.RuntimeLocksDir(b.cfg.Global.RuntimeDir()))
 	locker.Proc = lockProcProber
-	lk, err := locker.ReleaseInactive(service, name)
-	if err != nil {
-		msg := err.Error()
-		if lk.State == locks.StateActive {
-			b.emitLockReleaseEvent(service, name, eventKindSuppressed, eventStatusBlocked, msg)
-		} else {
-			b.emitLockReleaseEvent(service, name, eventKindError, eventStatusFailed, msg)
-		}
-		return web.ActionResult{OK: false, Message: msg}
-	}
-	id := service
-	if name != "" {
-		id += "." + name
-	}
-	msg := "released inactive runtime lock " + id
-	b.emitLockReleaseEvent(service, name, eventKindAction, eventStatusOK, msg)
-	return web.ActionResult{OK: true, Message: msg}
+	result, _ := ReleaseInactiveLock(locker, service, name, LockReleaseEmitter(service, name, b.emit))
+	return result
 }
 
 func (b *WebBackend) emitLockReleaseEvent(service, name, kind, status, message string) {

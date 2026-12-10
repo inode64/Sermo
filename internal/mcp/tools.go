@@ -431,10 +431,10 @@ func adminDefinitions() []Definition {
 		},
 		{
 			Name: toolLockRelease, Level: mcpaccess.Admin,
-			Description: "Release a service's stale or expired named runtime lock.",
+			Description: "Release a service's stale or expired named runtime lock; an active lock, such as a running backup's, is refused.",
 			Params:      []Param{serviceParam(), nameParam(paramName, "The lock name; the service's default lock without it.", false)},
 			build: func(a map[string]string) ([]string, error) {
-				return appendOption([]string{"lock", "release", a[paramService]}, a[paramName], "--name"), nil
+				return appendOption([]string{"lock", "release", a[paramService], "--inactive"}, a[paramName], "--name"), nil
 			},
 		},
 		{

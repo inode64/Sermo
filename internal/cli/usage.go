@@ -516,16 +516,18 @@ var commandUsages = []commandUsage{
 		Usage: []string{
 			"sermoctl lock SERVICE [--name NAME] --reason REASON --ttl DURATION -- COMMAND...",
 			"sermoctl lock acquire SERVICE [--name NAME] --reason REASON --ttl DURATION",
-			"sermoctl lock release SERVICE [--name NAME]",
+			"sermoctl lock release SERVICE [--name NAME] [--inactive]",
 		},
 		Flags: []string{
 			"--name NAME        optional lock name",
+			"--inactive         release only a stale or expired lock, as the dashboard does",
 			"--reason REASON    required reason stored with the lock",
 			"--ttl DURATION     required lock lifetime",
 		},
 		Notes: []string{
 			"acquire and the wrapper require a configured SERVICE. release exits 1",
-			"when the lock does not exist.",
+			"when the lock does not exist; release --inactive exits 75 when it is",
+			"active.",
 			"The wrapper holds the lock until COMMAND exits: SIGTERM and SIGHUP are",
 			"forwarded to COMMAND; SIGINT and SIGQUIT are not (a terminal already",
 			"delivers them to COMMAND) and never end sermoctl early.",

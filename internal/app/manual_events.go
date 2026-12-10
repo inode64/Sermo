@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"sermo/internal/locks"
 	"sermo/internal/state"
 	"sermo/internal/web"
 )
@@ -153,6 +154,25 @@ func LockReleaseEmitter(service, name string, emit func(Event)) ControlEventEmit
 		rule = lockReleaseDefaultRule
 	}
 	return SubjectEmitter(Event{Service: service, Rule: rule}, emit)
+}
+
+// ReleaseInactiveLock releases a stale or expired named runtime lock, as the
+// dashboard does, and reports the request through emit. An active lock still
+// stands for work in progress, such as a running backup: it is refused and
+// reported as blocked, and active is true.
+func ReleaseInactiveLock(locker locks.NamedLocker, service, name string, emit ControlEventEmitter) (web.ActionResult, bool) {
+	lk, err := locker.ReleaseInactive(service, name)
+	switch {
+	case err != nil && lk.State == locks.StateActive:
+		emit(eventActionReleaseLock, eventKindSuppressed, eventStatusBlocked, err.Error())
+		return web.ActionResult{Message: err.Error()}, true
+	case err != nil:
+		emit(eventActionReleaseLock, eventKindError, eventStatusFailed, err.Error())
+		return web.ActionResult{Message: err.Error()}, false
+	}
+	msg := "released inactive runtime lock " + locks.LockID(service, name)
+	emit(eventActionReleaseLock, eventKindAction, eventStatusOK, msg)
+	return web.ActionResult{OK: true, Message: msg}, false
 }
 
 // ReleaseLockAction is the event action of a named runtime lock release.

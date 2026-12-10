@@ -95,6 +95,7 @@ const (
 	cliFlagHash       = "hash"
 	cliFlagHelp       = commandHelp
 	cliFlagIfRunning  = "if-running"
+	cliFlagInactive   = "inactive"
 	cliFlagJSON       = "json"
 	cliFlagKill       = "kill-blockers"
 	cliFlagLazy       = "lazy"
@@ -251,6 +252,7 @@ type options struct {
 	quiet      bool
 	noCascade  bool   // --no-cascade: act on exactly this service, skip also_apply
 	ifRunning  bool   // --if-running: omit stop/restart/reload when the service is not running
+	inactive   bool   // --inactive: lock release refuses an active lock
 	force      bool   // --force: allow umount -f during `sermoctl umount`
 	lazy       bool   // --lazy: allow umount -l during `sermoctl umount`
 	kill       bool   // --kill-blockers: allow policy-gated signalling during `sermoctl umount`
@@ -475,6 +477,9 @@ func (a App) prepareOptions(args []string) (options, int, bool) {
 	if opts.command != commandUmount && (opts.force || opts.lazy || opts.kill) {
 		return options{}, a.commandUsageError(opts.command, "--force, --lazy and --kill-blockers are only supported by umount"), true
 	}
+	if opts.command != commandLock && opts.inactive {
+		return options{}, a.commandUsageError(opts.command, "--inactive is only supported by "+commandLock+" "+commandLockRelease), true
+	}
 	if opts.command != commandMCP && opts.sudo {
 		return options{}, a.commandUsageError(opts.command, "--sudo is only supported by "+commandMCP), true
 	}
@@ -608,6 +613,7 @@ func parseArgs(args []string) (options, error) {
 	fs.BoolVarP(&opts.quiet, cliFlagQuiet, "q", false, "")
 	fs.BoolVar(&opts.noCascade, cliFlagNoCascade, false, "")
 	fs.BoolVar(&opts.ifRunning, cliFlagIfRunning, false, "")
+	fs.BoolVar(&opts.inactive, cliFlagInactive, false, "")
 	fs.BoolVar(&opts.force, cliFlagForce, false, "")
 	fs.BoolVar(&opts.lazy, cliFlagLazy, false, "")
 	fs.BoolVar(&opts.kill, cliFlagKill, false, "")

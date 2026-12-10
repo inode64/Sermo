@@ -232,6 +232,41 @@ func TestLockReleaseReportsMissingLock(t *testing.T) {
 	}
 }
 
+// --inactive releases what the dashboard would: an active lock, such as a
+// running backup's, stays and exits 75 with the dashboard's blocked event; an
+// expired one goes.
+func TestLockReleaseInactiveRefusesAnActiveLock(t *testing.T) {
+	root := t.TempDir()
+	global, locksDir := writeLocksConfig(t, root)
+	if code, out, _ := runLockCLI(t, "--config", global, "lock", "acquire", "mysql", "--name", "backup", "--reason", "x", "--ttl", "1h"); code != exitSuccess {
+		t.Fatalf("acquire: code=%d out=%q", code, out)
+	}
+	code, out, _ := runLockCLI(t, "--config", global, "lock", "release", "mysql", "--name", "backup", "--inactive")
+	if code != exitBlocked || !strings.Contains(out, "lock mysql.backup is active; refusing release") {
+		t.Fatalf("release of an active lock: code=%d out=%q", code, out)
+	}
+	assertLastEvent(t, filepath.Join(root, "state"), state.EventRecord{Service: "mysql", Kind: "suppressed", Rule: "backup",
+		Action: "release-lock", Status: "blocked", Message: "lock mysql.backup is active; refusing release"})
+	if code, out, _ := runLockCLI(t, "--config", global, "locks", "mysql"); code != exitSuccess || !strings.Contains(out, "mysql.backup active") {
+		t.Fatalf("active lock disappeared: code=%d out=%q", code, out)
+	}
+
+	writeLockFixture(t, locksDir, "mysql\\old.lock", map[string]any{
+		"service": "mysql", "name": "old", "reason": "x", "owner_pid": 0,
+		"created_at": time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339),
+		"expires_at": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
+	})
+	code, out, _ = runLockCLI(t, "--config", global, "lock", "release", "mysql", "--name", "old", "--inactive")
+	if code != exitSuccess || !strings.Contains(out, "released inactive runtime lock mysql.old") {
+		t.Fatalf("release of an expired lock: code=%d out=%q", code, out)
+	}
+
+	code, _, stderr := runLockCLI(t, "--config", global, "lock", "acquire", "mysql", "--reason", "x", "--ttl", "1h", "--inactive")
+	if code != exitUsage || !strings.Contains(stderr, "--inactive is only supported by lock release") {
+		t.Fatalf("acquire --inactive: code=%d stderr=%q", code, stderr)
+	}
+}
+
 // A service removed from the config can still have its leftover lock released.
 func TestLockReleaseAcceptsUnconfiguredLeftover(t *testing.T) {
 	root := t.TempDir()

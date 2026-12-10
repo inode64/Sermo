@@ -157,7 +157,7 @@ sermoctl state compact [--before TIME]  # consolidates and prunes stored history
 
 sermoctl lock SERVICE [--name NAME] --reason REASON --ttl DURATION -- COMMAND...
 sermoctl lock acquire SERVICE [--name NAME] --reason REASON --ttl DURATION
-sermoctl lock release SERVICE [--name NAME]
+sermoctl lock release SERVICE [--name NAME] [--inactive]
 
 sermoctl wizard
 sermoctl wizard service|docker|vm|mount|volume|net|uplink
@@ -608,8 +608,8 @@ the event log that `sermoctl events` and the dashboard's activity read.
 
 - `sermoctl` applies the controls on persisted state itself: `monitor` and
   `unmonitor`, `mute` and `unmute` (of a service, watch or notifier), `panic
-  on|off`, `lock release`, `watch pause|resume`, `notifier test`, and the
-  monitoring change of a manual operation or `mount`/`umount`. The events it
+  on|off`, `lock release --inactive`, `watch pause|resume`, `notifier test`,
+  and the monitoring change of a manual operation or `mount`/`umount`. The events it
   records never notify: notifiers receive only what `sermod` emits, so a manual
   control does not page anyone.
 - The controls that act through the running daemon are requests to it, which
@@ -691,10 +691,14 @@ service (a name or alias `status` accepts): the engine checks locks by the
 canonical service name, so a lock on a mistyped name would protect nothing.
 `lock release` also accepts a service that is no longer configured, to clean up
 its leftover lock; when no such lock exists (for example a mistyped `--name`) it
-prints `no named lock SERVICE[.NAME] to release` and exits `1`. With `--json`,
-`lock acquire` prints `{"ok":true,"service":…,"lock":…,"path":…}` and
-`lock release` prints `{"ok":true|false,"service":…,"lock":…}` (plus `message`
-when nothing was released); `locks --json` and `mount list --json` print an
+prints `no named lock SERVICE[.NAME] to release` and exits `1`. Without
+`--inactive` it removes the lock even while it is active, so the holder of `lock
+acquire` can release it when its work ends. With `--inactive` it releases only
+a stale or expired lock, as the dashboard's release does: an active lock, such
+as one a running backup holds, is refused with exit `75` and a blocked event.
+With `--json`, `lock acquire` prints `{"ok":true,"service":…,"lock":…,"path":…}`
+and `lock release` prints `{"ok":true|false,"service":…,"lock":…}` (plus
+`message` when nothing was released or with `--inactive`); `locks --json` and `mount list --json` print an
 empty array rather than `null` when there is nothing to list.
 
 `sermoctl lock SERVICE --reason R --ttl D -- COMMAND...` holds the named lock

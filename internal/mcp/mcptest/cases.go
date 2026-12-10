@@ -63,8 +63,8 @@ const cases = `
 - mount_action action=umount target=mount-backup force=true lazy=true kill_blockers=true | sermoctl umount mount-backup --force --lazy --kill-blockers
 - button service=exim button=flush-queue                                                 | sermoctl button exim flush-queue
 - panic state=on                                                                         | sermoctl panic on
-- lock_release service=postgres-main                                                     | sermoctl lock release postgres-main
-- lock_release service=postgres-main name=maintenance                                    | sermoctl lock release postgres-main --name=maintenance
+- lock_release service=postgres-main                                                     | sermoctl lock release postgres-main --inactive
+- lock_release service=postgres-main name=maintenance                                    | sermoctl lock release postgres-main --inactive --name=maintenance
 - daemon_reload                                                                          | sermoctl daemon reload
 `
 

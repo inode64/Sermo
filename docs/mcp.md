@@ -60,7 +60,7 @@ reaches. All argument values are strings, booleans included (`"true"` or
 | `mount_action` | `admin` | `sermoctl mount TARGET`, or `sermoctl umount TARGET` with `force`, `lazy`, `kill_blockers` |
 | `button` | `admin` | `sermoctl button SERVICE BUTTON` |
 | `panic` | `admin` | `sermoctl panic on` or `off` |
-| `lock_release` | `admin` | `sermoctl lock release SERVICE [--name NAME]` |
+| `lock_release` | `admin` | `sermoctl lock release SERVICE --inactive [--name NAME]`: an active lock, such as a running backup's, is refused |
 | `daemon_reload` | `admin` | `sermoctl daemon reload`: sermod reloads its configuration; services keep running |
 
 Each tool's input schema lists its arguments, their choices and which are
