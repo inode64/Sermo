@@ -10,6 +10,7 @@ import (
 	"sermo/internal/cfgval"
 	"sermo/internal/checks"
 	"sermo/internal/emission"
+	"sermo/internal/mcpaccess"
 	"sermo/internal/process"
 	"sermo/internal/rules"
 	"sermo/internal/servicemgr"
@@ -93,6 +94,7 @@ var validGlobalKeys = set(
 	sectionDefaults,
 	emission.Section,
 	SectionWeb,
+	SectionMCP,
 	pathKeyNotifiers,
 	sectionNotify,
 	SectionEventNotify,
@@ -223,6 +225,7 @@ func validateGlobal(cfg *Config) []Issue {
 	validateGlobalPaths(cfg, raw, add)
 	validateGlobalSecurity(raw, add)
 	validateGlobalWebAndEmission(raw, add)
+	validateGlobalMCP(raw, add)
 	validateTelegramBot(raw, add)
 	validateGlobalDefaults(cfg, raw, add)
 
@@ -399,6 +402,15 @@ func validateGlobalSecurity(raw map[string]any, add addFunc) {
 	for _, key := range rejectedSecurityToggles {
 		if _, present := security[key]; present {
 			add("%s is a hard safety invariant and cannot be configured", securityFieldPath(key))
+		}
+	}
+}
+
+// validateGlobalMCP checks the mcp block through its owner, mcpaccess.
+func validateGlobalMCP(raw map[string]any, add addFunc) {
+	if block, present := raw[SectionMCP]; present {
+		for _, issue := range mcpaccess.Check(SectionMCP, block) {
+			add("%s", issue)
 		}
 	}
 }

@@ -170,6 +170,10 @@ const (
 	ServiceRestartNoticeKeyMessage = "message"
 )
 
+// SectionMCP is the top-level block of what MCP clients may do through
+// sermoctl; internal/mcpaccess owns its keys and validation.
+const SectionMCP = "mcp"
+
 // Web block and field keys.
 const (
 	// SectionWeb is the top-level web dashboard configuration block.

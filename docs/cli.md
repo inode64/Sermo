@@ -162,6 +162,9 @@ sermoctl lock release SERVICE [--name NAME]
 sermoctl wizard
 sermoctl wizard service|docker|vm|mount|volume|net|uplink
 sermoctl wizard docker --json          # read-only discovery and validated Compose recovery references
+
+sermoctl mcp [--sudo] [--client NAME]  # serve sermoctl to an MCP client on stdio (see docs/mcp.md)
+sermoctl mcp-helper [--client NAME]    # one MCP request as root; what `mcp --sudo` runs through sudo
 ```
 
 The `sermoctl events` table names outcomes in **EVENT**, such as `Recovered`,

@@ -209,6 +209,16 @@ telegram_bot:
   allowed_chats: [123456789, -1001234567890]
   poll_interval: 30s
 
+# What MCP clients may do through `sermoctl mcp` (docs/mcp.md). Without this
+# block no tool is offered. Levels: none, read, backup, write, admin.
+mcp:
+  access: read  # a server started without --client
+  clients:  # --client NAME; pin it in the account's sudoers rule
+    oncall: { access: admin }
+    audit: { access: backup }
+  redact: ["internal.example.com"]  # exact strings replaced in every result
+  max_output: 256K  # per command, stdout and stderr each (16K-4M)
+
 # Host watches: one entry per concern. This reference groups several examples
 # only to keep the schema readable; real config stores each watch as its own
 # `name:` document under any directory listed in paths.watches. Storage checks

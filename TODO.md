@@ -164,7 +164,7 @@ per cycle from `/proc/<pid>/io`, CPU per cycle, seconds to `/readyz`).
 - [ ] Sermo metrics export (Prometheus / OpenMetrics scrape endpoint — distinct
       from *monitoring* a Prometheus server; log/slog, JSON file, syslog and
       webhook sinks are likewise pending)
-- [ ] Server MCP or gRPC API
+- [ ] gRPC API (MCP is served by `sermoctl mcp`; see docs/mcp.md)
 - [ ] PolicyKit (polkit) integration beyond basic catalog service
 - [ ] Native systemd D-Bus backend for service control (the command-based
       backend works today)

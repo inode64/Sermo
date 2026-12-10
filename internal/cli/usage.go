@@ -47,6 +47,10 @@ var commandGroups = []commandGroup{
 		Title:    "Emergency",
 		Commands: []string{commandPanic},
 	},
+	{
+		Title:    "MCP",
+		Commands: []string{commandMCP, commandMCPHelper},
+	},
 }
 
 var commandUsages = []commandUsage{
@@ -370,6 +374,46 @@ var commandUsages = []commandUsage{
 			"sermoctl panic on",
 			"sermoctl panic status",
 			"sermoctl panic off",
+		},
+	},
+	{
+		Name:    commandMCP,
+		Summary: "Serve sermoctl to an MCP client, within the access level sermo.yml grants.",
+		Usage: []string{
+			"sermoctl mcp [--sudo] [--client NAME]",
+		},
+		Flags: []string{
+			"--sudo         run each call through `sudo -n -- /usr/bin/sermoctl mcp-helper`",
+			"--client NAME  apply the access level mcp.clients gives NAME",
+		},
+		Notes: []string{
+			"Speaks MCP on standard input and output; there is no network listener.",
+			"Runs as an unprivileged account and refuses root. The mcp block of sermo.yml",
+			"grants none, read, backup, write or admin; without it no tool is offered.",
+			"Each tool is one sermoctl command, with the same guards, locks and events.",
+			"See docs/mcp.md for the tools, the sudoers rule and SSH forced commands.",
+		},
+		Examples: []string{
+			"sermoctl mcp --sudo",
+			"sermoctl mcp --sudo --client oncall",
+		},
+	},
+	{
+		Name:    commandMCPHelper,
+		Summary: "Answer one MCP request as root; sermoctl mcp --sudo runs it.",
+		Usage: []string{
+			"sermoctl mcp-helper [--client NAME]",
+		},
+		Flags: []string{
+			"--client NAME  apply the access level mcp.clients gives NAME; a sudoers rule can pin it",
+		},
+		Notes: []string{
+			"Reads one JSON request on standard input and writes one JSON reply. Run by",
+			"root, it reads only /etc/sermo/sermo.yml, checks the request against its",
+			"mcp block again, refuses setuid and records each call in the authpriv log.",
+		},
+		Examples: []string{
+			`printf '%s\n' '{"tool":"services"}' | sudo -n -- /usr/bin/sermoctl mcp-helper`,
 		},
 	},
 	{

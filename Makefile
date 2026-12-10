@@ -7,7 +7,7 @@ TOOL_GO_PACKAGES := ./tools/...
 # Test-support packages are imported only from _test files, so no product
 # entrypoint reaches them; production-deadcode and unused-globals skip them and
 # every other gate still analyzes them.
-TEST_SUPPORT_GO_PACKAGES := sermo/internal/execx/execxtest
+TEST_SUPPORT_GO_PACKAGES := sermo/internal/execx/execxtest sermo/internal/mcp/mcptest
 PRODUCT_ANALYSIS_PACKAGES = $(filter-out $(TEST_SUPPORT_GO_PACKAGES),$(shell go list $(PRODUCT_GO_PACKAGES)))
 GO_PACKAGES := $(PRODUCT_GO_PACKAGES) $(TOOL_GO_PACKAGES)
 

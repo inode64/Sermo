@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"sermo/internal/emission"
+	"sermo/internal/mcpaccess"
 )
 
 func TestValidateDocumentAliases(t *testing.T) {
@@ -105,6 +106,64 @@ security:
 		if !hasIssue(issues, want) {
 			t.Errorf("missing issue containing %q in %v", want, issues)
 		}
+	}
+}
+
+// The mcp block grants MCP clients their level; a typo in it must not leave a
+// client a level nobody meant, so every problem is reported and a valid block
+// resolves to its policy.
+func TestValidateGlobalMCP(t *testing.T) {
+	global := writeConfig(t, map[string]string{
+		"sermo.yml": `
+engine: { runtime: /run/sermo }
+paths: { services: [ "@ROOT@/services" ] }
+defaults: { policy: { cooldown: 5m } }
+mcp:
+  access: everything
+  clients:
+    oncall: { acess: admin }
+  max_output: 1K
+  listen: ":9000"
+`,
+	})
+	cfg, err := loadConfig(t, global)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	issues := Validate(cfg)
+	for _, want := range []string{
+		`mcp.access "everything" must be one of none, read, backup, write, admin`,
+		"mcp.clients.oncall.acess is not supported",
+		"mcp.clients.oncall.access is required",
+		`mcp.max_output "1K" must be a size from 16K to 4M`,
+		"mcp.listen is not supported",
+	} {
+		if !hasIssue(issues, want) {
+			t.Errorf("missing issue containing %q in %v", want, issues)
+		}
+	}
+
+	global = writeConfig(t, map[string]string{
+		"sermo.yml": `
+engine: { runtime: /run/sermo }
+paths: { services: [ "@ROOT@/services" ] }
+defaults: { policy: { cooldown: 5m } }
+mcp:
+  access: read
+  clients: { oncall: { access: admin } }
+  redact: [ s3cret ]
+`,
+	})
+	cfg, err = loadConfig(t, global)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if issues := Validate(cfg); len(issues) != 0 {
+		t.Fatalf("Validate() issues = %v, want none", issues)
+	}
+	policy := cfg.Global.MCPPolicy()
+	if policy.Level("") != mcpaccess.Read || policy.Level("oncall") != mcpaccess.Admin || policy.Redact[0] != "s3cret" {
+		t.Errorf("MCPPolicy() = %+v", policy)
 	}
 }
 

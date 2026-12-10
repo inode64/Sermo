@@ -87,6 +87,9 @@ Take MariaDB during a backup. If the packaged profile detects a backup process s
 - An optional **interactive Telegram report bot** (read-only): ask it `/status`,
   `/services`, `/sla` and it replies with live reports — long polling only, no
   inbound port, answering allow-listed chats.
+- **MCP access** for AI assistants over stdio or SSH, with no new port: each
+  tool is a `sermoctl` command, and a level in `sermo.yml` (`read`, `backup`,
+  `write` or `admin`) decides which ones each client gets. [MCP](docs/mcp.md)
 - A **daemon-wide panic switch** to pause all automatic remediation instantly.
 - A **notification mute** per service, watch or notifier, from 1 minute to 24
   hours, for a maintenance window or a channel that must stay quiet:
@@ -323,6 +326,8 @@ Daemon flags (`--verbose`) are in
   policy.
 - [Services](docs/services.md) — writing and overriding services.
 - [CLI](docs/cli.md) — commands, flags and exit codes.
+- [MCP](docs/mcp.md) — tools, access levels, the root helper and SSH access
+  for MCP clients.
 - [Safety](docs/safety.md) — requirements for service operations, process identity and signalling.
 - [Web dashboard](docs/configuration.md#web-ui) — enabling the dashboard, its
   access model and what it shows.

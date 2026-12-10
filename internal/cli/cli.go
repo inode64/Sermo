@@ -86,6 +86,8 @@ const (
 	cliFlagConnection = checks.DBQueryKillModeConnection
 	cliFlagCost       = "cost"
 	cliFlagBy         = web.APIQueryBy
+	cliFlagClient     = "client"
+	cliFlagSudo       = "sudo"
 	cliFlagEscalate   = web.APIQueryEscalate
 	cliFlagFor        = web.APIQueryFor
 	cliFlagForce      = "force"
@@ -234,6 +236,10 @@ type App struct {
 	// NotifyBlockedAction delivers best-effort terminal notices for blocked
 	// manual actions that should alert the interactive operator.
 	NotifyBlockedAction func(context.Context, operation.Result, string) error
+	// uid and euid report the real and effective user, which `mcp` and
+	// `mcp-helper` check. nil reads the process's own.
+	uid  func() int
+	euid func() int
 }
 
 type options struct {
@@ -248,6 +254,8 @@ type options struct {
 	connection bool   // --connection: `sermoctl sessions kill` closes the connection instead of cancelling the statement
 	escalate   bool   // --escalate: `sermoctl watch kill` follows SIGTERM with SIGKILL after the grace
 	expandBy   string // --by: the size `sermoctl watch expand` grows by instead of then.expand.by
+	sudo       bool   // --sudo: `sermoctl mcp` sends each call to the root helper
+	mcpClient  string // --client: the mcp client whose access level applies
 	help       bool
 	version    bool // --version / -V
 	timeout    time.Duration
@@ -464,6 +472,12 @@ func (a App) prepareOptions(args []string) (options, int, bool) {
 	if opts.command != commandUmount && (opts.force || opts.lazy || opts.kill) {
 		return options{}, a.commandUsageError(opts.command, "--force, --lazy and --kill-blockers are only supported by umount"), true
 	}
+	if opts.command != commandMCP && opts.sudo {
+		return options{}, a.commandUsageError(opts.command, "--sudo is only supported by "+commandMCP), true
+	}
+	if opts.command != commandMCP && opts.command != commandMCPHelper && opts.mcpClient != "" {
+		return options{}, a.commandUsageError(opts.command, "--client is only supported by "+commandMCP+" and "+commandMCPHelper), true
+	}
 	if opts.command != commandSessions && opts.connection {
 		return options{}, a.commandUsageError(opts.command, "--connection is only supported by "+commandSessions+" kill"), true
 	}
@@ -477,6 +491,14 @@ func (a App) prepareOptions(args []string) (options, int, bool) {
 }
 
 func (a App) dispatchCommand(ctx context.Context, opts options) int {
+	// The MCP commands run other commands through Run, so commandHandlers,
+	// whose initializer cannot refer back to itself, does not hold them.
+	switch opts.command {
+	case commandMCP:
+		return a.runMCP(ctx, opts)
+	case commandMCPHelper:
+		return a.runMCPHelper(ctx, opts)
+	}
 	if handler, ok := commandHandlers[opts.command]; ok {
 		return handler(a, ctx, opts)
 	}
@@ -589,6 +611,8 @@ func parseArgs(args []string) (options, error) {
 	fs.BoolVar(&opts.connection, cliFlagConnection, false, "")
 	fs.BoolVar(&opts.escalate, cliFlagEscalate, false, "")
 	fs.StringVar(&opts.expandBy, cliFlagBy, "", "")
+	fs.BoolVar(&opts.sudo, cliFlagSudo, false, "")
+	fs.StringVar(&opts.mcpClient, cliFlagClient, "", "")
 	fs.BoolVar(&opts.series, cliFlagSeries, false, "")
 	fs.BoolVar(&opts.long, cliFlagLong, false, "")
 	fs.StringArrayVar(&notifyValues, cliFlagNotify, nil, "")

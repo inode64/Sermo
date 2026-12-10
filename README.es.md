@@ -94,6 +94,9 @@ Piensa en MariaDB durante una copia de seguridad. Si el perfil del catálogo det
   pregúntale `/status`, `/services`, `/sla` y responde con informes en vivo —
   solo long polling, sin puerto de entrada, respondiendo a los chats de la lista
   permitida.
+- **Acceso MCP** para asistentes de IA por stdio o SSH, sin puerto nuevo: cada
+  herramienta es una orden de `sermoctl`, y un nivel en `sermo.yml` (`read`,
+  `backup`, `write` o `admin`) decide cuáles recibe cada cliente. [MCP](docs/mcp.md)
 - Un **interruptor de pánico** a nivel de daemon para pausar toda la remediación
   automática al instante.
 - Una **pausa de notificaciones** (`mute`) por servicio, vigilancia o
@@ -339,6 +342,8 @@ Los flags del daemon (`--verbose`) están en
   remediación.
 - [Services](docs/services.md) — escritura y override de servicios.
 - [CLI](docs/cli.md) — comandos, flags y códigos de salida.
+- [MCP](docs/mcp.md) — herramientas, niveles de acceso, el helper de root y el
+  acceso por SSH para clientes MCP.
 - [Seguridad](docs/safety.md) — requisitos para operar un servicio, verificar procesos y enviar señales.
 - [Web dashboard](docs/configuration.md#web-ui) — qué significa cada panel,
   badge y gráfica del dashboard.

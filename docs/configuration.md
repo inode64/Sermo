@@ -66,6 +66,7 @@ file’s `kind:` declaration.
   - [Default selection and precedence](#default-selection-and-precedence)
   - [Fleet-wide event alerts](#fleet-wide-event-alerts)
 - [Telegram report bot](#telegram-report-bot)
+- [MCP access (mcp:)](#mcp-access-mcp)
 - [Host watches](#host-watches)
   - [then.expand — volume growth (storage watch)](#thenexpand--volume-growth-storage-watch)
   - [then.remount — repair a hung, stale or missing mount (storage watch)](#thenremount--repair-a-hung-stale-or-missing-mount-storage-watch)
@@ -2626,6 +2627,37 @@ first time requires a restart** (the same rule the web UI follows for its port).
 On startup, after a reload that changes the `token`, and when a bot with
 `enabled: false` is enabled again, the bot discards the commands already queued
 for that token, so it never replays old requests.
+
+## MCP access (`mcp:`)
+
+The optional top-level **`mcp`** block sets what MCP clients, such as AI
+assistants, may do through `sermoctl mcp`. Each MCP tool is one `sermoctl`
+command, with the same guards, locks and events. Without the block no tool is
+offered.
+
+```yaml
+mcp:
+  access: read                 # level of a server started without --client
+  clients:
+    oncall: { access: admin }  # `sermoctl mcp --client oncall`
+  redact: ["internal.example.com"]
+  max_output: 256K
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `access` | `none` | `none`, `read`, `backup`, `write` or `admin`, each including the ones before it |
+| `clients.NAME.access` | required | The level of the client `NAME`, which replaces `access` |
+| `redact` | none | Exact strings replaced by `[REDACTED]` in every result |
+| `max_output` | `256K` | Bound on a command's stdout and stderr each, `16K` to `4M` |
+
+`read` reports state with command lines cut to the executable; `backup` adds
+sessions, full command lines and configuration validation; `write` adds
+reversible controls (monitoring, mutes, silences, probes, preflight, refreshes,
+notifier tests, mount alerts); `admin` adds service operations, session closes,
+expansion, mounts, buttons, panic mode, lock release and daemon reload. The
+tools of each level, the root helper, its sudoers rule and SSH access are in
+[docs/mcp.md](mcp.md). sermod does not read this block.
 
 ## Host watches
 

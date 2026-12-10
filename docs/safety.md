@@ -585,6 +585,11 @@ Because the daemon runs as root:
   [behind a reverse proxy](configuration.md#behind-a-reverse-proxy-required-to-expose-it).
   Keep `web.address` on loopback; never publish the port directly. The daemon logs
   a warning if the UI runs without authentication.
+- **MCP** (`sermoctl mcp`) adds no operation of its own: each tool is one
+  `sermoctl` command, so these invariants apply unchanged. Through sudo, a
+  root helper rechecks every call against the `mcp` block of
+  `/etc/sermo/sermo.yml` before building a fixed command line from validated
+  values. Only `admin` reaches service operations. See [MCP](mcp.md).
 - **No shell, no name-based kills, no SIGKILL by default** — see the hard
   invariants above; these bound what even a misconfiguration can do.
 

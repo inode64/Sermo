@@ -1,0 +1,71 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"sermo/internal/execx"
+	"sermo/internal/execx/execxtest"
+)
+
+func TestSudoCallerRunsTheFixedHelper(t *testing.T) {
+	for _, tc := range []struct {
+		client string
+		want   string
+	}{
+		{want: "/usr/bin/sudo -n -- /usr/bin/sermoctl mcp-helper"},
+		{client: "oncall", want: "/usr/bin/sudo -n -- /usr/bin/sermoctl mcp-helper --client=oncall"},
+	} {
+		runner := &execxtest.Runner{Default: execx.Result{Stdout: `{"tools":["services"]}` + "\n"}}
+		reply, err := SudoCaller(runner, tc.client)(context.Background(), Request{Tool: ToolServices, Arguments: map[string]string{"limit": "5"}})
+		if err != nil || !slices.Equal(reply.Tools, []string{"services"}) {
+			t.Fatalf("SudoCaller() = %+v, %v", reply, err)
+		}
+		calls := runner.Calls()
+		if len(calls) != 1 || calls[0].Line() != tc.want {
+			t.Fatalf("calls = %q, want %q", runner.Lines(), tc.want)
+		}
+		if calls[0].Input != `{"arguments":{"limit":"5"},"tool":"services"}`+"\n" || !slices.Equal(calls[0].Env, helperEnvironment()) {
+			t.Errorf("input = %q, env = %q", calls[0].Input, calls[0].Env)
+		}
+		if !runner.SawDeadline() {
+			t.Error("the helper ran without a deadline")
+		}
+	}
+}
+
+// A helper that refuses to serve exits non-zero but answers why; sudo's own
+// failure, or anything that is not one reply, reads as a broken helper.
+func TestSudoCallerReadsOnlyAHelperReply(t *testing.T) {
+	failed := errors.New("exit status 1")
+	for _, tc := range []struct {
+		err    error
+		name   string
+		stdout string
+		want   Reply
+		broken bool
+	}{
+		{name: "refused with a reason", stdout: `{"error":"tool sessions needs the access level backup"}`, err: failed,
+			want: Reply{Error: "tool sessions needs the access level backup"}},
+		{name: "sudo asked for a password", err: failed, broken: true},
+		{name: "not a reply", stdout: "sudo: a terminal is required\n", broken: true},
+		{name: "unknown field", stdout: `{"tools":[],"shell":"x"}`, broken: true},
+		{name: "two replies", stdout: `{"tools":[]}{"tools":[]}`, broken: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &execxtest.Runner{Default: execx.Result{Stdout: tc.stdout}, Err: tc.err}
+			reply, err := SudoCaller(runner, "")(context.Background(), Request{})
+			if tc.broken {
+				if !errors.Is(err, errHelper) {
+					t.Errorf("SudoCaller() = %+v, %v; want %v", reply, err, errHelper)
+				}
+				return
+			}
+			if err != nil || reply.Error != tc.want.Error {
+				t.Errorf("SudoCaller() = %+v, %v; want %+v", reply, err, tc.want)
+			}
+		})
+	}
+}

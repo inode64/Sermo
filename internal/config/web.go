@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"sermo/internal/cfgval"
+	"sermo/internal/mcpaccess"
 	"sermo/internal/netutil"
 )
 
@@ -29,6 +30,12 @@ type WebBind struct {
 // HostPort formats the bind for listeners and URLs, including IPv6 brackets.
 func (b WebBind) HostPort() string {
 	return netutil.JoinHostPort(b.Host, b.Port)
+}
+
+// MCPPolicy is what the `mcp` block grants MCP clients; without the block it
+// grants nothing.
+func (g Global) MCPPolicy() mcpaccess.Policy {
+	return mcpaccess.FromConfig(g.Raw[SectionMCP])
 }
 
 // WebBind resolves and validates the configured web listener endpoint.

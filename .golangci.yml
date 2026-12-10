@@ -322,6 +322,8 @@ linters:
         - module: github.com/gosnmp/gosnmp
         - module: github.com/jackc/pgx/v5
         - module: github.com/mdlayher/netlink
+        # Official MCP SDK for sermoctl mcp; linked into sermoctl only.
+        - module: github.com/modelcontextprotocol/go-sdk
         - module: github.com/quic-go/quic-go
         - module: github.com/spf13/pflag
         - module: github.com/vishvananda/netlink
