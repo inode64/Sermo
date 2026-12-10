@@ -59,6 +59,30 @@ func serviceButtons(tree map[string]any) []serviceButton {
 	return out
 }
 
+// buttonTimeout bounds one run of an operator button: its own timeout, else
+// the operation timeout.
+func buttonTimeout(button serviceButton, operationTimeout time.Duration) time.Duration {
+	if button.timeout > 0 {
+		return button.timeout
+	}
+	return operation.ResolveTimeout(operationTimeout, nil)
+}
+
+// ButtonBudget is how long the daemon may run the button of service: sermoctl
+// waits as long, so a button with a timeout above the operation timeout is not
+// reported failed while it still runs. An unknown button gets the operation
+// timeout; the daemon refuses it at once.
+func ButtonBudget(cfg *config.Config, service, button string, operationTimeout time.Duration) time.Duration {
+	for _, resolution := range cfg.ResolveServices([]string{service}) {
+		for _, candidate := range serviceButtons(resolution.Resolved.Tree) {
+			if candidate.name == button {
+				return buttonTimeout(candidate, operationTimeout)
+			}
+		}
+	}
+	return operation.ResolveTimeout(operationTimeout, nil)
+}
+
 // serviceButtonViews projects the configured buttons into the payload: name
 // and label only — the command stays server-side.
 func serviceButtonViews(buttons []serviceButton) []web.ServiceButton {
@@ -91,10 +115,7 @@ func (b *WebBackend) ServiceButton(ctx context.Context, service, button string) 
 	if found == nil || e.disabled {
 		return web.ActionResult{Message: fmt.Sprintf("service %q has no button %q configured", service, button)}
 	}
-	timeout := found.timeout
-	if timeout <= 0 {
-		timeout = operation.ResolveTimeout(b.operationTimeout, nil)
-	}
+	timeout := buttonTimeout(*found, b.operationTimeout)
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	runner := execx.RunnerOrDefault(b.execRunner)

@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"time"
 
+	"sermo/internal/app"
 	"sermo/internal/cfgval"
 	"sermo/internal/config"
 	"sermo/internal/web"
@@ -112,7 +114,8 @@ func (a App) runButton(ctx context.Context, opts options) int {
 		return code
 	}
 	button := opts.args[1]
-	return a.runDaemonControl(ctx, opts, cfg, commandButton, fmt.Sprintf("button %s of %s", button, service),
+	return a.runDaemonControlWithin(ctx, opts, cfg, app.ButtonBudget(cfg, service, button, manualOperationTimeout(cfg, opts)),
+		commandButton, fmt.Sprintf("button %s of %s", button, service),
 		web.ServiceButtonPath(service, button), map[string]any{cliJSONKeyService: service, cliJSONKeyButton: button})
 }
 
@@ -120,7 +123,13 @@ func (a App) runButton(ctx context.Context, opts options) int {
 // budget and reports its outcome: label names the request in errors, subject
 // the target in the result line, payload the target in --json.
 func (a App) runDaemonControl(ctx context.Context, opts options, cfg *config.Config, label, subject, path string, payload map[string]any) int {
-	opCtx, cancel := context.WithTimeout(ctx, daemonActionTimeout(opts, manualOperationTimeout(cfg, opts)))
+	return a.runDaemonControlWithin(ctx, opts, cfg, manualOperationTimeout(cfg, opts), label, subject, path, payload)
+}
+
+// runDaemonControlWithin is runDaemonControl for a control the daemon may work
+// on for budget.
+func (a App) runDaemonControlWithin(ctx context.Context, opts options, cfg *config.Config, budget time.Duration, label, subject, path string, payload map[string]any) int {
+	opCtx, cancel := context.WithTimeout(ctx, daemonActionTimeout(opts, budget))
 	defer cancel()
 	result, status, err := a.postDaemonAction(opCtx, cfg, label, path)
 	if err != nil {

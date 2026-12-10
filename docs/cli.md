@@ -26,6 +26,7 @@ Web UI, which a service's `stop_policy` or, for a `stop` or `restart`, its
 systemd unit's `TimeoutStopSec=` may raise. `sessions kill` waits for the same
 budget (a statement kill runs through the daemon's operation engine), and
 `watch probe` for the check's own `timeout`, else `engine.default_timeout`;
+`button` for the button's own `timeout`, else `engine.operation_timeout`;
 `apps refresh`, `libs refresh` and `watch refresh` wait for
 `engine.operation_timeout`, the budget the daemon gives the refreshed cycles.
 An explicit `--timeout` replaces any of these waits. Any other request to the

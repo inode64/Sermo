@@ -139,6 +139,33 @@ func TestMaxOperationTimeoutRaisesForButtonTimeout(t *testing.T) {
 	}
 }
 
+// sermoctl button waits as long as the daemon may run the button: its own
+// timeout, else the operation timeout.
+func TestButtonBudgetIsTheButtonTimeout(t *testing.T) {
+	cfg := &config.Config{Services: map[string]*config.Document{
+		"web": {Body: map[string]any{
+			"name": "web",
+			"buttons": map[string]any{
+				"flush": map[string]any{"command": []any{"/usr/bin/true"}, "timeout": "5m"},
+				"quick": map[string]any{"command": []any{"/usr/bin/true"}},
+			},
+		}},
+	}}
+	for _, tc := range []struct {
+		service, button string
+		want            time.Duration
+	}{
+		{"web", "flush", 5 * time.Minute},
+		{"web", "quick", 90 * time.Second},
+		{"web", "ghost", 90 * time.Second},
+		{"ghost", "flush", 90 * time.Second},
+	} {
+		if got := ButtonBudget(cfg, tc.service, tc.button, 90*time.Second); got != tc.want {
+			t.Errorf("ButtonBudget(%s, %s) = %v, want %v", tc.service, tc.button, got, tc.want)
+		}
+	}
+}
+
 // The web runs an also_apply cascade synchronously: every member operates in
 // turn under its own timeout, and a blocked member is retried once after
 // cascadeBlockedRetryDelay. The HTTP write deadline must cover the whole group.
