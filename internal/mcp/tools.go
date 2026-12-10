@@ -405,7 +405,7 @@ func adminDefinitions() []Definition {
 		},
 		{
 			Name: toolMountAction, Level: mcpaccess.Admin,
-			Description: "Mount or unmount a configured fstab mount; umount can allow umount -f, -l and policy-gated blocker kills.",
+			Description: "Mount or unmount an fstab mount, by its sermo.yml mount name or its path; umount can allow umount -f, -l and policy-gated blocker kills.",
 			Params: []Param{
 				choiceParam(paramAction, "mount or umount.", wordMount, wordUmount),
 				nameParam(paramTarget, "A configured mount name or absolute path.", true, wordStatus, wordList, wordAlert),

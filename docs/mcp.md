@@ -43,7 +43,7 @@ reaches. All argument values are strings, booleans included (`"true"` or
 | `notifiers` | `read` | `sermoctl notifier list` |
 | `mounts` | `read` | `sermoctl mount list`, or `sermoctl mount status TARGET` with `target` |
 | `panic_status` | `read` | `sermoctl panic status` |
-| `inventory` | `read` | `sermoctl apps` or `sermoctl libs`; required `kind`: `apps` or `libs` |
+| `inventory` | `read` | `sermoctl apps` or `sermoctl libs`; required `kind`: `apps` or `libs`. Like those commands it runs the catalog's version commands, with `--sudo` as root |
 | `sessions` | `backup` | `sermoctl sessions list [SERVICE]`: SSH, tmux/screen and SMB sessions, running SQL |
 | `processes` | `backup` | `sermoctl processes SERVICE`, with full command lines |
 | `config_validate` | `backup` | `sermoctl config validate`; its issues can quote configured values |
@@ -129,7 +129,7 @@ The levels are those of glus and netbrida, `none`, `read`, `backup`, `write` and
 | Level | What it adds |
 | --- | --- |
 | `none` | No tool. |
-| `read` | State: services, watches, events, availability, locks, notifiers, mounts, inventories and panic mode. Command lines (`cmdline`, `hook_command`) are cut to the executable, as the dashboard shows them to a guest. |
+| `read` | State: services, watches, events, availability, locks, notifiers, mounts, inventories and panic mode. Command lines (`cmdline`, `hook_command`) are cut to the executable, as the dashboard shows them to a guest. Inventories run the catalog's version commands, as `sermoctl apps` does. |
 | `backup` | What can carry accounts or secrets: sessions with users, client addresses and SQL text; full command lines; configuration validation. |
 | `write` | Reversible controls that stop no service: monitoring, notification mutes, alarm silences, probes, preflight checks, refreshes, notifier tests and mount alerts. Probes and preflight run their configured commands. |
 | `admin` | Operations that change or interrupt service: lifecycle actions, session closes and statement kills, volume expansion, replication start, RAID resync control, unowned-process kills, mounts, buttons, panic mode, lock release and daemon reload. |

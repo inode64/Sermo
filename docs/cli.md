@@ -617,7 +617,9 @@ the event log that `sermoctl events` and the dashboard's activity read.
   needs `sermod` with `web.port` set: `watch expand`, `watch replication-start`,
   `mount alert`, `button`, `sessions close|close-empty|kill`, `watch kill`,
   `watch probe` and `watch silence`. The daemon applies the same administrator,
-  lock, guard and identity checks as for the dashboard, and records the event.
+  lock, guard and identity checks as for the dashboard, and records the event;
+  `mount alert` only writes to the blocking users' terminals and records none,
+  from either.
 
 ```bash
 sermoctl watch expand storage-data             # grow by then.expand.by
