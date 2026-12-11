@@ -42,6 +42,7 @@ const commandArgTerminator = "--"
 // systemctl subcommands, flags and properties used by service-manager probes.
 const (
 	systemctlCmdCat             = "cat"
+	systemctlCmdDaemonReload    = "daemon-reload"
 	systemctlCmdIsActive        = "is-active"
 	systemctlCmdIsSystemRunning = "is-system-running"
 	systemctlCmdListUnits       = "list-units"
@@ -78,6 +79,9 @@ const (
 	// systemctlPropertyTimeoutStop is how long systemd may spend on a stop job
 	// before its final SIGKILL.
 	systemctlPropertyTimeoutStop = "TimeoutStopUSec"
+	// systemctlPropertyNeedDaemonReload is "yes" when the unit file or its
+	// drop-ins changed on disk after systemd loaded them.
+	systemctlPropertyNeedDaemonReload = "NeedDaemonReload"
 )
 
 // systemd tokens consumed from command output or used to normalize unit names.

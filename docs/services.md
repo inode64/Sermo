@@ -1193,6 +1193,11 @@ starts stopped containers and recreates missing ones with a registered source.
 one lock, one timeout, required preflight, guards, process identity verification,
 postflight and one auditable result. Sermo does not invoke the init backend's
 `restart` command.
+On systemd, a start or reload first reads the unit's `NeedDaemonReload`. When
+a package upgrade has replaced the unit file or its drop-ins, Sermo runs
+`systemctl daemon-reload` before it, so the service comes back with the new
+definition. The stop of a restart keeps the definition that started the
+running process. A failed query or daemon-reload does not block the start.
 Docker targets already confirmed stopped use only the start phase; missing Docker
 targets require the registered creation definition described above. Guards still
 evaluate the original restart request, including its implied stop/start blocks.

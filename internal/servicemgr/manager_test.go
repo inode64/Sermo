@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -306,6 +307,7 @@ func TestSystemdManagerActionsUseRunner(t *testing.T) {
 	// Isolated by default: a start or stop must not propagate through the
 	// dependency graph, so restarting one service cannot restart others.
 	want := []string{
+		"systemctl show -p NeedDaemonReload --value -- nginx.service",
 		"systemctl start --job-mode=ignore-dependencies -- nginx.service",
 		"systemctl stop --job-mode=ignore-dependencies -- nginx.service",
 		"systemctl stop --job-mode=ignore-dependencies -- nginx.service",
@@ -317,6 +319,56 @@ func TestSystemdManagerActionsUseRunner(t *testing.T) {
 		if rec.Lines()[i] != want[i] {
 			t.Errorf("call[%d] = %q, want %q", i, rec.Lines()[i], want[i])
 		}
+	}
+}
+
+// A package upgrade replaces a unit file without telling systemd. The start
+// and the reload load it first, so they run the new definition; the stop of a
+// restart keeps the loaded one. A failed daemon-reload does not keep the
+// service down.
+func TestSystemdManagerLoadsChangedUnitFileBeforeStartAndReload(t *testing.T) {
+	const (
+		need   = "systemctl show -p NeedDaemonReload --value -- rspamd.service"
+		reload = "systemctl daemon-reload"
+		start  = "systemctl start --job-mode=ignore-dependencies -- rspamd.service"
+	)
+	cases := []struct {
+		name      string
+		stdout    string
+		queryErr  error
+		reloadErr error
+		want      []string
+	}{
+		{name: "changed", stdout: "yes\n", want: []string{need, reload, start}},
+		{name: "unchanged", stdout: "no\n", want: []string{need, start}},
+		{name: "query fails", queryErr: errors.New("systemctl timed out"), want: []string{need, start}},
+		{name: "daemon-reload fails", stdout: "yes\n", reloadErr: errors.New("exit 1"), want: []string{need, reload, start}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &execxtest.Runner{
+				ByLine: map[string]execx.Result{need: {Stdout: tc.stdout}},
+				Errs:   map[string]error{need: tc.queryErr, reload: tc.reloadErr},
+			}
+			m := systemdManager{runner: rec}
+			if err := m.Stop(t.Context(), "rspamd"); err != nil {
+				t.Fatalf("Stop() error = %v", err)
+			}
+			if err := m.Start(t.Context(), "rspamd"); err != nil {
+				t.Fatalf("Start() error = %v", err)
+			}
+			want := append([]string{"systemctl stop --job-mode=ignore-dependencies -- rspamd.service"}, tc.want...)
+			if got := rec.Lines(); !slices.Equal(got, want) {
+				t.Fatalf("calls = %q, want %q", got, want)
+			}
+		})
+	}
+	rec := &execxtest.Runner{ByLine: map[string]execx.Result{need: {Stdout: "yes\n"}}}
+	if err := (systemdManager{runner: rec}).Reload(t.Context(), "rspamd"); err != nil {
+		t.Fatalf("Reload() error = %v", err)
+	}
+	if want := []string{need, reload, "systemctl reload -- rspamd.service"}; !slices.Equal(rec.Lines(), want) {
+		t.Fatalf("reload calls = %q, want %q", rec.Lines(), want)
 	}
 }
 
@@ -401,6 +453,7 @@ func TestManagerNonStateVerbsCarryNoIsolationFlag(t *testing.T) {
 		t.Fatalf("ResetState() error = %v", err)
 	}
 	want := []string{
+		"systemctl show -p NeedDaemonReload --value -- nginx.service",
 		"systemctl reload -- nginx.service",
 		"systemctl show -p ActiveState --value -- nginx.service",
 		"systemctl reset-failed -- nginx.service",

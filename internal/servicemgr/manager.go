@@ -298,6 +298,7 @@ func (m systemdManager) unitNotFound(ctx context.Context, unit string) bool {
 }
 
 func (m systemdManager) Start(ctx context.Context, service string) error {
+	m.loadChangedUnitFile(ctx, service)
 	return m.action(ctx, actionStart, service)
 }
 
@@ -306,7 +307,24 @@ func (m systemdManager) Stop(ctx context.Context, service string) error {
 }
 
 func (m systemdManager) Reload(ctx context.Context, service string) error {
+	m.loadChangedUnitFile(ctx, service)
 	return m.action(ctx, actionReload, service)
+}
+
+// loadChangedUnitFile runs `systemctl daemon-reload` when systemd reports that
+// the unit file or its drop-ins changed on disk since it loaded them. A package
+// upgrade replaces the unit without telling systemd, and the start or reload
+// that follows would otherwise run the definition systemd still holds.
+// The stop half of a restart keeps the loaded definition, the one that started
+// the running process. A failed query or daemon-reload leaves that previous
+// behavior and is not an error: it must not keep a service the operation has
+// just stopped from starting again.
+func (m systemdManager) loadChangedUnitFile(ctx context.Context, service string) {
+	result, err := runSystemctlShow(ctx, m.runner, defaultDetectTimeout, systemctlPropertyNeedDaemonReload, systemdUnit(service))
+	if err != nil || !strings.EqualFold(strings.TrimSpace(result.Stdout), systemdValueYes) {
+		return
+	}
+	_, _ = m.runner.Run(ctx, cmdSystemctl, systemctlCmdDaemonReload)
 }
 
 func (m systemdManager) ResetState(ctx context.Context, service string) error {
