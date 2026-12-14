@@ -1077,10 +1077,11 @@ func TestUncertainWarningsDropsProvenAbsences(t *testing.T) {
 	warnings := []string{
 		`pidfile "/run/x.pid" (pidfile) is absent`,
 		`pidfile "/run/y.pid" (pidfile) references pid 42 which is not running`,
+		`pidfile "/run/e.pid" (pidfile) is empty`,
 		`pidfile "/run/z.pid" (pidfile): read pidfile /run/z.pid: permission denied`,
 	}
 	got := UncertainWarnings(warnings)
-	if len(got) != 1 || got[0] != warnings[2] {
+	if len(got) != 1 || got[0] != warnings[3] {
 		t.Fatalf("UncertainWarnings = %v, want only the unreadable pidfile", got)
 	}
 }
@@ -1192,6 +1193,11 @@ func TestPidfileCandidatesPreserveUncertainty(t *testing.T) {
 	if err := os.WriteFile(live, []byte("100"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// rpc.statd leaves its pidfile empty when rpcbind refuses its registration.
+	empty := filepath.Join(dir, "empty.pid")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name    string
 		paths   []string
@@ -1202,6 +1208,8 @@ func TestPidfileCandidatesPreserveUncertainty(t *testing.T) {
 		{"error then dead", []string{unreadable, dead}, nil, false},
 		{"missing then error", []string{missing, unreadable}, nil, false},
 		{"all absent", []string{missing, dead}, nil, true},
+		{"empty is absent", []string{empty}, nil, true},
+		{"empty then error", []string{empty, unreadable}, nil, false},
 		{"live fallback", []string{unreadable, live}, nil, true},
 		{"backend evidence", []string{unreadable, missing}, []int{100}, true},
 	} {

@@ -878,6 +878,9 @@ a name-only authority.
    observation fails closed. A later
    absent or stale pidfile candidate cannot erase an earlier read error; a live
    candidate or backend process still supplies positive discovery evidence.
+   An empty pidfile names no process and counts as absent, not as a read error:
+   a daemon that died after creating it (rpc.statd refused by rpcbind) would
+   otherwise block every later start of its service.
    Docker's stop request shares this grace period (10 seconds when omitted or
    zero), so an unresponsive container cannot consume the whole operation deadline
    before residual handling. A request timeout is retained as a warning; an

@@ -24,6 +24,30 @@ func TestReadPidfilePostgresFormat(t *testing.T) {
 	}
 }
 
+// An empty pidfile names no process; callers tell it apart from an unreadable
+// or malformed one by its sentinel.
+func TestReadPidfileEmpty(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{"empty": "", "blank": " \n\n"} {
+		t.Run(name, func(t *testing.T) {
+			pidfile := filepath.Join(dir, name+".pid")
+			if err := os.WriteFile(pidfile, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := ReadPidfile(pidfile); !errors.Is(err, ErrEmptyPidfile) {
+				t.Fatalf("ReadPidfile(%q) = %d, %v; want ErrEmptyPidfile", content, got, err)
+			}
+		})
+	}
+	garbage := filepath.Join(dir, "garbage.pid")
+	if err := os.WriteFile(garbage, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadPidfile(garbage); err == nil || errors.Is(err, ErrEmptyPidfile) {
+		t.Fatalf("ReadPidfile(garbage) error = %v, want an invalid-pid error", err)
+	}
+}
+
 // A pidfile path that turns out to be a FIFO must fail at once instead of
 // blocking the discovery cycle until some writer opens it.
 func TestReadPidfileRefusesFIFOWithoutBlocking(t *testing.T) {

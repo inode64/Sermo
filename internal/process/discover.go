@@ -218,12 +218,19 @@ func addPidfileSelectors(selectors []Selector, snapshot map[int]Identity, found 
 		for _, path := range sel.Paths {
 			pid, err := hostfs.ReadPidfile(path)
 			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
+				switch {
+				case errors.Is(err, fs.ErrNotExist):
 					// A missing pidfile is a proven absence, not an uncertainty:
 					// after a stop it is the expected healthy state. The stable
 					// suffix lets UncertainWarnings tell the two apart.
 					lastWarn = fmt.Sprintf("pidfile %q (%s)%s", path, sel.Name, pidfileAbsentSuffix)
-				} else {
+				case errors.Is(err, hostfs.ErrEmptyPidfile):
+					// An empty pidfile names no process either. Read as an
+					// uncertainty, the one a failed start leaves behind refused
+					// every later restart, keeping the service down until an
+					// operator removed it.
+					lastWarn = fmt.Sprintf("pidfile %q (%s)%s", path, sel.Name, pidfileEmptySuffix)
+				default:
 					uncertainWarn = fmt.Sprintf("pidfile %q (%s): %v", path, sel.Name, err)
 				}
 				continue
@@ -1297,20 +1304,21 @@ func readSnapshot(reader Reader) (map[int]Identity, error) {
 // UncertainWarnings classifier, so the two can never drift apart.
 const (
 	pidfileAbsentSuffix     = " is absent"
+	pidfileEmptySuffix      = " is empty"
 	pidfileNotRunningSuffix = " which is not running"
 )
 
 // UncertainWarnings filters discovery warnings down to the ones that state an
 // uncertainty — an unreadable pidfile, an unresolvable user — and drops the
-// proven absences (a pidfile that does not exist, or one naming a PID that is
-// not running). An operation may safely proceed on a proven absence: after a
+// proven absences (a pidfile that does not exist, is empty, or names a PID that
+// is not running). An operation may safely proceed on a proven absence: after a
 // stop it is the expected state, and aborting a restart on it left the very
 // service the operator asked to repair stopped. Anything uncertain still
 // blocks, because signalling on top of it could target the wrong processes.
 func UncertainWarnings(warnings []string) []string {
 	var out []string
 	for _, w := range warnings {
-		if strings.HasSuffix(w, pidfileAbsentSuffix) || strings.HasSuffix(w, pidfileNotRunningSuffix) {
+		if strings.HasSuffix(w, pidfileAbsentSuffix) || strings.HasSuffix(w, pidfileEmptySuffix) || strings.HasSuffix(w, pidfileNotRunningSuffix) {
 			continue
 		}
 		out = append(out, w)
