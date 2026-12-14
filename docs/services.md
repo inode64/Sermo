@@ -1587,6 +1587,22 @@ failed cycles; the same probe verifies every start. Its `block-without-portmappe
 guard refuses to start or restart statd while the portmapper does not answer,
 because statd could not register then.
 
+The NFS server profiles repair the same loss, which leaves every new NFSv3
+mount failing while `nfsd` and `mountd` keep running. The `nfs` profile's
+`restart-if-nfsd-unregistered` watch asks rpcbind for `nfsd` v3 (program
+100003) and restarts the server after three failed cycles, which registers
+`nfsd`, `mountd` and, usually, the lock manager again. It runs only while
+`nfsd` answers on its port, its `nfsd-serves-v3` sensor finds `+3` in
+`/proc/fs/nfsd/versions` and its `portmapper` sensor gets an answer from
+rpcbind: an NFSv4-only server never registers v3, and a stopped or masked
+portmapper proves nothing. `restart-if-mountd-unregistered` restarts what runs
+`mountd` (`nfs` under OpenRC, the `rpc-mountd` unit under systemd) after three
+cycles in which rpcbind has no `mountd` v3 (program 100005) beside a registered
+`nfsd`. `alert-if-lockd-unregistered` only alerts when the lock manager
+(program 100021) stays unregistered: an NFS mount of the host as a client keeps
+lockd running through the restart, and only unmounting or a reboot registers it
+again. `rpcinfo -p` shows what the portmapper knows.
+
 ### Dependency isolation (`allow_dependencies`)
 
 Every start and stop Sermo issues is isolated from the init system's dependency

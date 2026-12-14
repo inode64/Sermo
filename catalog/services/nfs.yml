@@ -57,3 +57,81 @@ watches:
       host: ${host}
       port: ${port}
       timeout: 3s
+  # Clients find nfsd and mountd through rpcbind, and both register only when
+  # they start: a restarted rpcbind forgets them while they keep running, and
+  # every new NFSv3 mount then fails with nothing else wrong. Only a restart of
+  # the service registers them again. The watches below act only while nfsd
+  # answers on its port, serves v3 and a portmapper answers: a stopped or
+  # masked portmapper proves nothing, and an NFSv4-only server never registers
+  # v3 or mountd.
+  portmapper:
+    check:
+      type: rpcbind
+      host: ${host}
+      transport: tcp
+      program: 100000
+      version: 2
+      timeout: 5s
+      reports: state
+  # The kernel lists the versions it serves; no RPC probe tells a server that
+  # disabled v3 from one whose v3 registration was lost.
+  nfsd-serves-v3:
+    check:
+      type: command
+      command:
+        - /bin/cat
+        - /proc/fs/nfsd/versions
+      expect_stdout: "+3"
+      timeout: 5s
+      reports: state
+  restart-if-nfsd-unregistered:
+    check:
+      type: rpcbind
+      host: ${host}
+      transport: tcp
+      program: 100003
+      version: 3
+      timeout: 5s
+      requires:
+        - nfs
+        - nfsd-serves-v3
+        - portmapper
+    for: { cycles: 3 }
+    then:
+      action: restart
+  # mountd lost alone beside a registered nfsd; skipped while nfsd itself is
+  # unregistered, which the watch above repairs together with mountd. Under
+  # systemd the rpc-mountd profile does the same for its own unit.
+  restart-if-mountd-unregistered:
+    enable_if: { init: openrc }
+    check:
+      type: rpcbind
+      host: ${host}
+      transport: tcp
+      program: 100005
+      version: 3
+      timeout: 5s
+      requires:
+        - restart-if-nfsd-unregistered
+    for: { cycles: 3 }
+    then:
+      action: restart
+  # lockd registers only when its first user starts it. Restarting nfs registers
+  # it again unless an NFS mount of this host as a client keeps it running, and
+  # then no service restart can: NFSv3 file locking fails until those mounts are
+  # gone. Restarting an NFS server in a loop would only add grace periods.
+  alert-if-lockd-unregistered:
+    check:
+      type: rpcbind
+      host: ${host}
+      transport: tcp
+      program: 100021
+      version: 4
+      timeout: 5s
+      requires:
+        - restart-if-nfsd-unregistered
+    for: { cycles: 3 }
+    then:
+      action: alert
+      message: >-
+        ${display_name} lock manager (nlockmgr) is not registered with rpcbind; NFSv3 locking fails until lockd restarts (unmount this host's NFS client mounts, then restart ${display_name}, or reboot)

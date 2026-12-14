@@ -35,6 +35,34 @@ watches:
       timeout: 3s
       optional: true
       verify: true
+  # mountd registers with rpcbind only when it starts, and a restarted rpcbind
+  # forgets it: new NFSv3 mounts then fail while mountd keeps running. nfsd
+  # registered for v3 serves v3 mounts, so mountd must be registered too, and
+  # only a restart registers it again. An NFSv4-only server registers neither,
+  # and the gate leaves it alone. After rpcbind loses every registration, the
+  # nfs profile restarts the server, which brings this unit up again with it.
+  nfs-v3-registered:
+    check:
+      type: rpcbind
+      host: 127.0.0.1
+      transport: tcp
+      program: 100003
+      version: 3
+      timeout: 5s
+      reports: state
+  restart-if-mountd-unregistered:
+    check:
+      type: rpcbind
+      host: 127.0.0.1
+      transport: tcp
+      program: 100005
+      version: 3
+      timeout: 5s
+      requires:
+        - nfs-v3-registered
+    for: { cycles: 3 }
+    then:
+      action: restart
   alert-if-memory-high:
     check:
       type: metric
