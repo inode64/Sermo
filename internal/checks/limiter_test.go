@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/servicemgr"
@@ -106,18 +107,25 @@ func TestLimiterQueueCancellationAndResize(t *testing.T) {
 // burst longer than its own timeout (daemon start, a run of hdparm benchmarks,
 // a stalled init system), it runs once a slot frees instead of failing unrun.
 func TestLimiterQueueWaitDoesNotConsumeCheckTimeout(t *testing.T) {
-	limiter := NewLimiter(1)
-	if err := limiter.acquire(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	check := withLimiter(fakeCheck{res: Result{Check: "probe", OK: true}}, limiter, 10*time.Millisecond)
-	done := make(chan Result, 1)
-	go func() { done <- Execute(t.Context(), check) }()
-	time.Sleep(50 * time.Millisecond) // hold the slot past the check's own timeout
-	limiter.release()
-	if res := <-done; !res.OK || res.Unavailable {
-		t.Fatalf("queued check = %+v, want it run once the slot freed", res)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		limiter := NewLimiter(1)
+		if err := limiter.acquire(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		check := withLimiter(fakeCheck{res: Result{Check: "probe", OK: true}}, limiter, 10*time.Millisecond)
+		done := make(chan Result, 1)
+		go func() { done <- Execute(t.Context(), check) }()
+		synctest.Sleep(50 * time.Millisecond)
+		select {
+		case res := <-done:
+			t.Fatalf("check returned while the only slot was occupied: %+v", res)
+		default:
+		}
+		limiter.release()
+		if res := <-done; !res.OK || res.Unavailable {
+			t.Fatalf("queued check = %+v, want it run once the slot freed", res)
+		}
+	})
 }
 
 func TestLimiterReleasesAfterPanic(t *testing.T) {
@@ -134,25 +142,30 @@ func TestLimiterReleasesAfterPanic(t *testing.T) {
 // daemon reports that once, while a reload or shutdown cancelling the wait is
 // not starvation.
 func TestLimiterReportsStarvationOnlyForAnExpiredWait(t *testing.T) {
-	limiter := NewLimiter(1)
-	var starved atomic.Int32
-	limiter.OnStarved(func() { starved.Add(1) })
-	if err := limiter.acquire(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	defer limiter.release()
-	check := withLimiter(fakeCheck{res: Result{Check: "probe", OK: true}}, limiter, time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		limiter := NewLimiter(1)
+		var starved atomic.Int32
+		limiter.OnStarved(func() { starved.Add(1) })
+		if err := limiter.acquire(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		defer limiter.release()
+		check := withLimiter(fakeCheck{res: Result{Check: "probe", OK: true}}, limiter, time.Second)
 
-	waitCtx, cancelWait := context.WithTimeout(t.Context(), time.Millisecond)
-	res := Execute(waitCtx, check)
-	cancelWait()
-	if !res.NotStarted || !res.Unavailable || res.OK || starved.Load() != 1 {
-		t.Fatalf("expired wait = %+v, starved = %d; want one starved, not-started result", res, starved.Load())
-	}
+		waitCtx, cancelWait := context.WithTimeout(t.Context(), time.Millisecond)
+		res := Execute(waitCtx, check)
+		cancelWait()
+		if !res.NotStarted || !res.Unavailable || res.OK || starved.Load() != 1 {
+			t.Fatalf("expired wait = %+v, starved = %d; want one starved, not-started result", res, starved.Load())
+		}
 
-	cancelled, cancel := context.WithCancel(t.Context())
-	go func() { time.Sleep(time.Millisecond); cancel() }()
-	if res := Execute(cancelled, check); !res.NotStarted || starved.Load() != 1 {
-		t.Fatalf("cancelled wait = %+v, starved = %d; want not started without starvation", res, starved.Load())
-	}
+		cancelled, cancel := context.WithCancel(t.Context())
+		done := make(chan Result, 1)
+		go func() { done <- Execute(cancelled, check) }()
+		synctest.Wait()
+		cancel()
+		if res := <-done; !res.NotStarted || starved.Load() != 1 {
+			t.Fatalf("cancelled wait = %+v, starved = %d; want not started without starvation", res, starved.Load())
+		}
+	})
 }
