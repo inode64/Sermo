@@ -3,6 +3,7 @@ package conn
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -40,7 +41,6 @@ const (
 	ovsdbFieldWhere          = "where"
 	ovsdbIDListDatabases     = "0"
 	ovsdbIDTransact          = "1"
-	ovsdbJSONNull            = "null"
 	ovsdbMethodListDatabases = "list_dbs"
 	ovsdbMethodTransact      = "transact"
 	ovsdbOpSelect            = "select"
@@ -90,10 +90,10 @@ func (openvswitchProtocol) Probe(ctx context.Context, cfg Config) (Result, error
 // ovsdbResponse is a JSON-RPC response from ovsdb-server. Method is set only on
 // requests the server interleaves (e.g. an echo keepalive), never on a reply.
 type ovsdbResponse struct {
-	ID     json.RawMessage `json:"id"`
-	Result json.RawMessage `json:"result"`
-	Error  json.RawMessage `json:"error"`
-	Method string          `json:"method"`
+	ID     jsontext.Value `json:"id"`
+	Result jsontext.Value `json:"result"`
+	Error  jsontext.Value `json:"error"`
+	Method string         `json:"method"`
 }
 
 // ovsdbCall sends a JSON-RPC request and decodes the matching reply's result
@@ -116,7 +116,7 @@ func ovsdbCall(enc *json.Encoder, dec *json.Decoder, id, method string, params [
 		if gotID != id {
 			continue
 		}
-		if len(resp.Error) > 0 && string(resp.Error) != ovsdbJSONNull {
+		if len(resp.Error) > 0 && resp.Error.Kind() != jsontext.KindNull {
 			return fmt.Errorf("ovsdb %s error: %s", method, resp.Error)
 		}
 		if len(resp.Result) > 0 {
@@ -143,7 +143,7 @@ func ovsdbVersion(enc *json.Encoder, dec *json.Decoder) (string, error) {
 		Error   string `json:"error"`
 		Details string `json:"details"`
 		Rows    []struct {
-			OvsVersion json.RawMessage `json:"ovs_version"`
+			OvsVersion jsontext.Value `json:"ovs_version"`
 		} `json:"rows"`
 	}
 	if err := ovsdbCall(enc, dec, ovsdbIDTransact, ovsdbMethodTransact, params, &result); err != nil {
@@ -170,21 +170,28 @@ func ovsdbVersion(enc *json.Encoder, dec *json.Decoder) (string, error) {
 	return version, nil
 }
 
-// decodeOVSDBOptionalString accepts either the scalar encoding used for a
-// present optional string or ["set", []] for an absent value (RFC 7047).
-func decodeOVSDBOptionalString(raw json.RawMessage) (string, error) {
+// RFC 7047 allows an optional string as an atom or a set of zero or one
+// strings. JSON null decodes into a Go string without error but is neither.
+func decodeOVSDBOptionalString(raw jsontext.Value) (string, error) {
+	const invalid = "expected a string or an OVSDB set of zero or one strings"
+	if raw.Kind() == jsontext.KindBeginArray {
+		var set []jsontext.Value
+		var tag string
+		if json.Unmarshal(raw, &set) != nil || len(set) != 2 || json.Unmarshal(set[0], &tag) != nil || tag != "set" {
+			return "", errors.New(invalid)
+		}
+		var values []jsontext.Value
+		if set[1].Kind() != jsontext.KindBeginArray || json.Unmarshal(set[1], &values) != nil || len(values) > 1 {
+			return "", errors.New(invalid)
+		}
+		if len(values) == 0 {
+			return "", nil
+		}
+		raw = values[0]
+	}
 	var value string
-	if err := json.Unmarshal(raw, &value); err == nil {
-		return value, nil
+	if raw.Kind() != jsontext.KindString || json.Unmarshal(raw, &value) != nil {
+		return "", errors.New(invalid)
 	}
-	var set []json.RawMessage
-	if err := json.Unmarshal(raw, &set); err != nil || len(set) != 2 {
-		return "", errors.New("expected a string or an empty OVSDB set")
-	}
-	var tag string
-	var values []json.RawMessage
-	if json.Unmarshal(set[0], &tag) != nil || tag != "set" || json.Unmarshal(set[1], &values) != nil || len(values) != 0 {
-		return "", errors.New("expected a string or an empty OVSDB set")
-	}
-	return "", nil
+	return value, nil
 }

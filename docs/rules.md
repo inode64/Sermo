@@ -2480,8 +2480,10 @@ Protocols, in the order of the table above:
   via `socket` (commonly `/run/openvswitch/db.sock`); `tls` supported (SSL). No
   auth. Issues an OVSDB (RFC 7047) `list_dbs` JSON-RPC request, requires the
   `Open_vSwitch` database, then uses a `transact` select to require its readable
-  root row. Its optional `ovs_version` is reported as the `version` when populated;
-  result data also carries the `databases` list. The `ovsdb-server` catalog profile additionally runs the
+  root row. The probe reports `ovs_version` as `version` when it is a string or
+  a set containing one string. An empty set means the version is absent.
+  A JSON `null` or malformed set fails the check. Result data also carries
+  the `databases` list. The `ovsdb-server` catalog profile additionally runs the
   read-only `ovsdb-client needs-conversion` check every 10 minutes. It passes only
   when the live database schema matches the installed
   `/usr/share/openvswitch/vswitch.ovsschema` (output `no`); `yes` or a client error

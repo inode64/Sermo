@@ -10,14 +10,8 @@ import (
 	"testing"
 )
 
-// serveOVSDB answers OVSDB JSON-RPC requests on c: list_dbs returns dbs, and
-// transact returns a single row carrying ovs_version (when non-empty).
-func serveOVSDB(c net.Conn, dbs []string, version string) {
-	var encodedVersion any = []any{"set", []any{}}
-	if version != "" {
-		encodedVersion = version
-	}
-	rows := []any{map[string]any{"ovs_version": encodedVersion}}
+func serveOVSDB(c net.Conn, dbs []string, version any) {
+	rows := []any{map[string]any{"ovs_version": version}}
 	serveOVSDBResult(c, dbs, []any{map[string]any{"rows": rows}})
 }
 
@@ -76,7 +70,7 @@ func TestOpenvswitchProbeSocket(t *testing.T) {
 		if err != nil {
 			return
 		}
-		serveOVSDB(c, []string{"Open_vSwitch", "_Server"}, "")
+		serveOVSDB(c, []string{"Open_vSwitch", "_Server"}, []any{"set", []any{}})
 	}()
 
 	res, err := openvswitchProtocol{}.Probe(context.Background(), Config{Socket: sock})
@@ -95,7 +89,6 @@ func TestOpenvswitchProbeRejectsInvalidDatabase(t *testing.T) {
 	tests := []struct {
 		name    string
 		dbs     []string
-		version string
 		result  any
 		wantErr string
 	}{
@@ -128,7 +121,7 @@ func TestOpenvswitchProbeRejectsInvalidDatabase(t *testing.T) {
 					serveOVSDBResult(c, tt.dbs, tt.result)
 					return
 				}
-				serveOVSDB(c, tt.dbs, tt.version)
+				serveOVSDB(c, tt.dbs, nil)
 			})
 			_, err := openvswitchProtocol{}.Probe(context.Background(), Config{Host: "127.0.0.1", Port: port})
 			if err == nil {
@@ -136,6 +129,39 @@ func TestOpenvswitchProbeRejectsInvalidDatabase(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("probe error = %q, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestOpenvswitchProbeOptionalVersion(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		version any
+		want    string
+		invalid bool
+	}{
+		{name: "empty string", version: ""},
+		{name: "singleton", version: []any{"set", []string{"3.1.0"}}, want: "3.1.0"},
+		{name: "null", version: nil, invalid: true},
+		{name: "null set", version: []any{"set", nil}, invalid: true},
+		{name: "null member", version: []any{"set", []any{nil}}, invalid: true},
+		{name: "two members", version: []any{"set", []string{"3.1.0", "3.2.0"}}, invalid: true},
+		{name: "wrong tag", version: []any{"map", []any{}}, invalid: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			port := serveOnce(t, func(c net.Conn) {
+				serveOVSDB(c, []string{"Open_vSwitch"}, tt.version)
+			})
+			res, err := openvswitchProtocol{}.Probe(t.Context(), Config{Host: "127.0.0.1", Port: port})
+			if tt.invalid {
+				if err == nil || !strings.Contains(err.Error(), "decode ovsdb ovs_version") {
+					t.Fatalf("invalid version: got %v, want an ovs_version error", err)
+				}
+				return
+			}
+			if err != nil || res.Version != tt.want {
+				t.Fatalf("version = %q, %v; want %q", res.Version, err, tt.want)
 			}
 		})
 	}
