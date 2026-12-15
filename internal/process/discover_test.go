@@ -1236,3 +1236,13 @@ func TestParseSelectorsKeepsANumericUser(t *testing.T) {
 		t.Fatalf("selectors = %+v warnings = %v, want user 1000", selectors, warnings)
 	}
 }
+
+func TestDescendantsPreservesBreadthFirstOrderAcrossCycles(t *testing.T) {
+	t.Parallel()
+	children := map[int][]int{1: {2, 4}, 2: {3}, 3: {1}, 4: {5}, 5: {6}}
+	seeds := []int{1, 4, 99}
+	got := descendants(children, seeds[:2])
+	if !slices.Equal(got, []int{2, 5, 3, 6}) || seeds[2] != 99 {
+		t.Fatalf("descendants = %v, seed storage = %v", got, seeds)
+	}
+}

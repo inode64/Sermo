@@ -34,3 +34,58 @@ func TestStatFieldsAtSplitsAfterTheLastParen(t *testing.T) {
 		})
 	}
 }
+
+func TestStatIdentity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, tty, start string
+		wantTicks        uint64
+		terminalOK       bool
+	}{
+		{"nested comm", "42", "9876543210 123", 9876543210, true},
+		{"invalid tty", "bad", "123", 123, false},
+		{"negative tty", "-1", "123", 123, false},
+		{"missing start", "42", "", 0, false},
+		{"invalid start", "42", "bad 123", 0, false},
+		{"overflow", "42", "18446744073709551616", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stat := []byte("89 (a) Z 0 (b) S 1 2 3\t" + tc.tty + " 5 6 7 8 9 10 11 12 13 14 15 16 17 18  " + tc.start)
+			_, start, valid := statIdentity(stat)
+			if start != tc.wantTicks || valid != (tc.wantTicks != 0) {
+				t.Fatalf("start ticks = %d, %v", start, valid)
+			}
+			device, ticks, ok := parseTerminalIdentity(stat)
+			if ok != tc.terminalOK || ok && (device != 42 || ticks != tc.wantTicks) || !ok && (device != 0 || ticks != 0) {
+				t.Fatalf("terminal identity = %d, %d, %v", device, ticks, ok)
+			}
+		})
+	}
+}
+
+func TestParseStatusRealIDs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, status string
+		ppid         int
+		uid, gid     uint32
+		state        string
+		ok           bool
+	}{
+		{"real IDs", "Name:\tworker\nState:\tS (sleeping)\nPPid:\t21\nUid:\t42 0 0 0\nGid:\t17 0 0 0\n", 21, 42, 17, "S", true},
+		{"optional fields", "Uid: 0\nPPid: 0", 0, 0, 0, "", true},
+		{"invalid group", "Gid: bad 5\nUid: 33\nPPid: 4\nState: Z (zombie)", 4, 33, 0, "Z", true},
+		{"no real UID", "PPid: 1\nUid: bad 0 0", 1, 0, 0, "", false},
+		{"overflow", "PPid: 1\nUid: 4294967296", 1, 0, 0, "", false},
+		{"invalid parent", "PPid: 1 2\nUid: 9", 0, 9, 0, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ppid, uid, gid, state, ok := parseStatus([]byte(tc.status))
+			if ppid != tc.ppid || uid != tc.uid || gid != tc.gid || state != tc.state || ok != tc.ok {
+				t.Fatalf("status = %d, %d, %d, %q, %v", ppid, uid, gid, state, ok)
+			}
+		})
+	}
+}

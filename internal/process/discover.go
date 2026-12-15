@@ -100,9 +100,8 @@ func (d Discoverer) Discover(selectors []Selector) ([]Process, []string) {
 	idx := snapshotIndexFor(reader)
 	snapshot := idx.byPID
 
-	found := map[int]Process{}
-	var order []int
-	var hasBackendProcess bool
+	found := make(map[int]Process, len(backendPIDs))
+	order := make([]int, 0, len(backendPIDs))
 	add := func(id Identity, role, source string) {
 		if _, ok := found[id.PID]; ok {
 			return
@@ -115,19 +114,15 @@ func (d Discoverer) Discover(selectors []Selector) ([]Process, []string) {
 	// principal is the unit's own process as the backend names it: the first seed
 	// that is actually running. Stray classification needs it, and nothing else
 	// in Discover distinguishes it — every seed gets Role "main".
-	principal := 0
 	for _, pid := range backendPIDs {
 		if id, ok := snapshot[pid]; ok {
 			add(id, RoleMain, SourceBackend)
-			hasBackendProcess = true
-			if principal == 0 {
-				principal = pid
-			}
 		}
 	}
+	backendCount := len(order)
 
 	// 1. pidfiles.
-	pidfileClaimed, warnings := addPidfileSelectors(selectors, snapshot, found, add, hasBackendProcess)
+	pidfileClaimed, warnings := addPidfileSelectors(selectors, snapshot, found, add, backendCount > 0)
 
 	// 2. An attributed process tree is stronger evidence than a shared exe/user.
 	// Scanning outside it would charge every PHP-FPM pool (or other instance)
@@ -137,7 +132,13 @@ func (d Discoverer) Discover(selectors []Selector) ([]Process, []string) {
 	childrenComputed := len(order) > 0
 	if childrenComputed {
 		children = descendants(idx.children, order)
-		candidates = append(slices.Clone(order), children...)
+	}
+	if len(selectors) == 0 {
+		candidates = nil
+	} else if childrenComputed {
+		// Backend and pidfile seeds already have a role that a command
+		// match cannot override. Keep the child traversal order for step 3.
+		candidates = slices.Clone(children)
 		slices.Sort(candidates)
 	}
 	for _, pid := range candidates {
@@ -176,9 +177,11 @@ func (d Discoverer) Discover(selectors []Selector) ([]Process, []string) {
 	}
 
 	// 5. stray marking, after delegation so a delegated workload is never also a
-	// stray. Only cgroup members outside the principal's tree are examined, which
-	// is nothing at all for a healthy unit.
-	d.markStrays(selectors, found, idx, resolve, principal, pidfileClaimed)
+	// stray. The first live backend PID is the principal. Only additional
+	// backend PIDs can be strays.
+	if backendCount > 1 {
+		d.markStrays(selectors, found, idx, resolve, order[0], pidfileClaimed)
+	}
 
 	result := make([]Process, 0, len(order))
 	for _, pid := range order {
@@ -389,11 +392,6 @@ func sharesSelector(a, b []int) bool {
 // stop, through KillPolicy like every other residual, so nothing here widens
 // what Sermo may signal.
 func (d Discoverer) markStrays(selectors []Selector, found map[int]Process, idx *snapshotIndex, resolve UserResolver, principal int, pidfileClaimed map[int]bool) {
-	// No backend seed means no cgroup attribution to reason about: without one,
-	// every discovered process came from a selector that named it.
-	if principal <= 0 {
-		return
-	}
 	owned := map[int]bool{principal: true}
 	for _, pid := range descendants(idx.children, []int{principal}) {
 		owned[pid] = true
@@ -621,9 +619,10 @@ func backendPIDSeeds(fn func() []int) []int {
 	if fn == nil {
 		return nil
 	}
-	seen := map[int]bool{}
-	var seeds []int
-	for _, pid := range fn() {
+	pids := fn()
+	seen := make(map[int]bool, len(pids))
+	seeds := make([]int, 0, len(pids))
+	for _, pid := range pids {
 		if pid <= 0 || seen[pid] {
 			continue
 		}
@@ -1247,25 +1246,23 @@ func snapshotIndexFor(reader Reader) *snapshotIndex {
 // the seeds themselves, in a stable order. children is the prebuilt
 // parent-to-children map of the snapshot being walked.
 func descendants(children map[int][]int, seeds []int) []int {
-	seen := map[int]bool{}
+	seen := make(map[int]bool, len(seeds))
 	for _, pid := range seeds {
 		seen[pid] = true
 	}
-	var out []int
-	queue := append([]int{}, seeds...)
-	for len(queue) > 0 {
-		pid := queue[0]
-		queue = queue[1:]
+	// The breadth-first queue already holds the result in discovery order.
+	queue := slices.Clone(seeds)
+	for i := 0; i < len(queue); i++ {
+		pid := queue[i]
 		for _, child := range children[pid] {
 			if seen[child] {
 				continue
 			}
 			seen[child] = true
-			out = append(out, child)
 			queue = append(queue, child)
 		}
 	}
-	return out
+	return queue[len(seeds):]
 }
 
 // snapshotIdentities reads every visible process identity for ordinary process
@@ -1281,11 +1278,11 @@ func snapshotIdentities(reader Reader) map[int]Identity {
 // Identities that vanish during the walk are omitted; an unreadable PID list is
 // returned to callers that must fail closed instead of accepting an empty view.
 func readSnapshot(reader Reader) (map[int]Identity, error) {
-	snapshot := map[int]Identity{}
 	pids, err := reader.PIDs()
 	if err != nil {
-		return snapshot, fmt.Errorf("list process IDs: %w", err)
+		return map[int]Identity{}, fmt.Errorf("list process IDs: %w", err)
 	}
+	snapshot := make(map[int]Identity, len(pids))
 	var failures []error
 	for _, pid := range pids {
 		id, present, err := readIdentity(reader, pid)

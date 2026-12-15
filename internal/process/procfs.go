@@ -1,6 +1,7 @@
 package process
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -41,15 +42,14 @@ const (
 	// table as that process's mount namespace sees it.
 	ProcFileMountInfo = "mountinfo"
 
-	procStatusStatePrefix = "State:"
-	procStatusPPIDPrefix  = "PPid:"
-	procStatusUIDPrefix   = "Uid:"
-	procStatusGIDPrefix   = "Gid:"
-	procLineSeparator     = "\n"
-	procStatusFirstField  = 0
-	procStatTTYIndex      = 4 // tty_nr is stat field 7; post-comm fields start at field 3.
-	numericIDBase         = 10
-	numericIDBits         = 32
+	procStatusState   = "State"
+	procStatusPPID    = "PPid"
+	procStatusUID     = "Uid"
+	procStatusGID     = "Gid"
+	procLineSeparator = "\n"
+	procStatTTYIndex  = 4 // tty_nr is stat field 7; post-comm fields start at field 3.
+	numericIDBase     = 10
+	numericIDBits     = 32
 
 	procCmdlineSeparator = "\x00"
 	procDeletedSuffix    = " (deleted)"
@@ -84,11 +84,17 @@ func statFieldsAt(path string) ([]string, bool) {
 	if err != nil {
 		return nil, false
 	}
-	_, afterComm, ok := strings.CutLast(string(data), ")")
-	if !ok || afterComm == "" {
+	tail := statTail(data)
+	if len(tail) == 0 {
 		return nil, false
 	}
-	return strings.Fields(afterComm), true
+	return strings.Fields(string(tail)), true
+}
+
+// A comm may contain spaces and closing parentheses. Only the last ')' ends it.
+func statTail(data []byte) []byte {
+	_, tail, _ := bytes.CutLast(data, []byte(")"))
+	return tail
 }
 
 // procStatStartTimeIndex is starttime (stat field 22) in the post-comm fields.
@@ -97,15 +103,32 @@ const procStatStartTimeIndex = 19
 // StartTicks reads a process's starttime (clock ticks since boot, stat field
 // 22); the single decoder shared by the lock prober and the metrics reader.
 func StartTicks(pid int) (uint64, bool) {
-	fields, ok := StatFields(pid)
-	if !ok || len(fields) <= procStatStartTimeIndex {
-		return 0, false
-	}
-	ticks, err := strconv.ParseUint(fields[procStatStartTimeIndex], numericIDBase, 64)
+	data, err := hostfs.ReadFile(PIDPath(pid, ProcFileStat))
 	if err != nil {
 		return 0, false
 	}
-	return ticks, true
+	_, ticks, ok := statIdentity(data)
+	return ticks, ok
+}
+
+// Only the identity fields are needed for every PID in a snapshot. Stop at
+// starttime without materializing the rest of the stat record.
+func statIdentity(data []byte) (tty []byte, ticks uint64, ok bool) {
+	index := 0
+	for field := range bytes.FieldsSeq(statTail(data)) {
+		switch index {
+		case procStatTTYIndex:
+			tty = field
+		case procStatStartTimeIndex:
+			ticks, err := strconv.ParseUint(string(field), numericIDBase, 64)
+			if err != nil {
+				return nil, 0, false
+			}
+			return tty, ticks, true
+		}
+		index++
+	}
+	return nil, 0, false
 }
 
 // PIDPath returns a path under /proc/<pid>.
@@ -239,19 +262,23 @@ func (r OSReader) Identity(pid int) (Identity, bool) {
 // start time from one stat record. Terminal-aware readers need both values, so
 // keeping the parse together avoids a second procfs read per process.
 func terminalIdentity(pid int) (device, startTicks uint64, ok bool) {
-	fields, ok := StatFields(pid)
-	if !ok || len(fields) <= procStatTTYIndex || len(fields) <= procStatStartTimeIndex {
-		return 0, 0, false
-	}
-	value, err := strconv.ParseInt(fields[procStatTTYIndex], numericIDBase, 64)
-	if err != nil || value < 0 {
-		return 0, 0, false
-	}
-	start, err := strconv.ParseUint(fields[procStatStartTimeIndex], numericIDBase, 64)
+	data, err := hostfs.ReadFile(PIDPath(pid, ProcFileStat))
 	if err != nil {
 		return 0, 0, false
 	}
-	return uint64(value), start, true
+	return parseTerminalIdentity(data)
+}
+
+func parseTerminalIdentity(data []byte) (device, startTicks uint64, ok bool) {
+	tty, ticks, ok := statIdentity(data)
+	if !ok {
+		return 0, 0, false
+	}
+	value, err := strconv.ParseInt(string(tty), numericIDBase, 64)
+	if err != nil || value < 0 {
+		return 0, 0, false
+	}
+	return uint64(value), ticks, true
 }
 
 func (r OSReader) userName(uid uint32) string {
@@ -279,41 +306,56 @@ func readStatus(pid int) (ppid int, uid, gid uint32, state string, ok bool) {
 	if err != nil {
 		return 0, 0, 0, "", false
 	}
+	return parseStatus(data)
+}
+
+func parseStatus(data []byte) (ppid int, uid, gid uint32, state string, ok bool) {
 	// The four lines come early in the file; stop once all are read.
 	var gotPPID, gotUID, seenState, seenGID bool
-	for line := range strings.SplitSeq(string(data), procLineSeparator) {
+	for line := range bytes.SplitSeq(data, []byte(procLineSeparator)) {
+		key, value, found := bytes.Cut(line, []byte(":"))
+		if !found {
+			continue
+		}
+		switch string(key) {
+		case procStatusState:
+			seenState = true
+			// Retain only the state token for the lifetime of the snapshot.
+			if field := firstStatusField(value); field != nil {
+				state = string(field)
+			}
+		case procStatusPPID:
+			if v, err := strconv.Atoi(string(bytes.TrimSpace(value))); err == nil {
+				ppid, gotPPID = v, true
+			}
+		case procStatusUID:
+			if v, valid := realID(value); valid {
+				uid, gotUID = v, true
+			}
+		case procStatusGID:
+			seenGID = true
+			if v, valid := realID(value); valid {
+				gid = v
+			}
+		}
 		if seenState && gotPPID && gotUID && seenGID {
 			break
 		}
-		switch {
-		case strings.HasPrefix(line, procStatusStatePrefix):
-			seenState = true
-			if fields := strings.Fields(strings.TrimPrefix(line, procStatusStatePrefix)); len(fields) > procStatusFirstField {
-				state = fields[procStatusFirstField] // single char: R, S, Z, ...
-			}
-		case strings.HasPrefix(line, procStatusPPIDPrefix):
-			if v, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, procStatusPPIDPrefix))); err == nil {
-				ppid, gotPPID = v, true
-			}
-		case strings.HasPrefix(line, procStatusUIDPrefix):
-			fields := strings.Fields(strings.TrimPrefix(line, procStatusUIDPrefix))
-			if len(fields) > procStatusFirstField {
-				if v, err := strconv.ParseUint(fields[procStatusFirstField], numericIDBase, numericIDBits); err == nil {
-					uid, gotUID = uint32(v), true
-				}
-			}
-		case strings.HasPrefix(line, procStatusGIDPrefix):
-			// real GID is the first field, like Uid; best-effort (not required).
-			seenGID = true
-			fields := strings.Fields(strings.TrimPrefix(line, procStatusGIDPrefix))
-			if len(fields) > procStatusFirstField {
-				if v, err := strconv.ParseUint(fields[procStatusFirstField], numericIDBase, numericIDBits); err == nil {
-					gid = uint32(v)
-				}
-			}
-		}
 	}
 	return ppid, uid, gid, state, gotPPID && gotUID
+}
+
+func firstStatusField(value []byte) []byte {
+	for field := range bytes.FieldsSeq(value) {
+		return field
+	}
+	return nil
+}
+
+// Linux reports the real ID before the effective, saved and filesystem IDs.
+func realID(value []byte) (uint32, bool) {
+	id, err := strconv.ParseUint(string(firstStatusField(value)), numericIDBase, numericIDBits)
+	return uint32(id), err == nil
 }
 
 // Executable reads only the current executable path. Missing and deleted
