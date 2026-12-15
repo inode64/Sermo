@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -149,11 +150,28 @@ func queryBool(r *http.Request, key string) bool {
 	}
 }
 
+// Only an omitted query can mean no cutoff. URL.Query silently drops
+// malformed parameters, which could otherwise turn a prune into a full clear.
+func historyCutoff(r *http.Request) (time.Time, error) {
+	if r.URL.RawQuery == "" {
+		return time.Time{}, nil
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q) != 1 || len(q[APIQueryBefore]) != 1 || q.Get(APIQueryBefore) == "" {
+		return time.Time{}, fmt.Errorf("expected a single non-empty %s parameter", APIQueryBefore)
+	}
+	before, err := state.ParseCutoff(APIQueryBefore, q.Get(APIQueryBefore), time.Now())
+	if err != nil {
+		return time.Time{}, fmt.Errorf("parse history cutoff: %w", err)
+	}
+	return before, nil
+}
+
 // handleEventsClear supports `sermoctl events clear [--before TIME]`.
 // TIME may be a non-future RFC3339 timestamp or a positive duration (e.g. "2h"
 // means "before now-2h").
 func (s *Server) handleEventsClear(w http.ResponseWriter, r *http.Request) {
-	before, err := state.ParseCutoff(APIQueryBefore, r.URL.Query().Get(APIQueryBefore), time.Now())
+	before, err := historyCutoff(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, ActionResult{OK: false, Message: err.Error()})
 		return
@@ -174,7 +192,7 @@ func (s *Server) handleEventsClear(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStateCompact(w http.ResponseWriter, r *http.Request) {
-	before, err := state.ParseCutoff(APIQueryBefore, r.URL.Query().Get(APIQueryBefore), time.Now())
+	before, err := historyCutoff(r)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, StateCompactResult{OK: false, Message: err.Error()})
 		return

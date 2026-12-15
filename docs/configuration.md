@@ -1752,7 +1752,9 @@ accepted operation cannot switch targets during a concurrent reload.
   stale/expired named runtime lock; active locks are refused.
 - `POST /api/events/clear?before=TIME` — clear the persisted event/activity log;
   `before` may be a positive duration or a non-future RFC3339 timestamp. Omit it
-  to clear all events. Timestamps outside the Unix-nanosecond range (including
+  to clear all events. Both clear and compact accept only a single non-empty
+  `before` when a query is supplied. Malformed queries return `400` without
+  modifying history. Timestamps outside the Unix-nanosecond range (including
   the zero date `0001-01-01T00:00:00Z`) are rejected before deleting anything.
   A failed database delete answers `500` with `ok: false`
   and leaves the live feed unchanged.

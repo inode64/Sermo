@@ -151,6 +151,7 @@ sermoctl sla --series TARGET [--since DURATION]   # stored series; --since defau
 sermoctl events [SERVICE] [--limit N]   # list recent events (global or for SERVICE), with outcome and severity
 sermoctl events clear [--before TIME]   # omit TIME to clear all; TIME may be non-future RFC3339 or positive duration
                                         # only events strictly before the timestamp are removed
+                                        # an empty or repeated --before is rejected
 sermoctl activity clear [--before TIME] # clears the same log shown in Events
 
 sermoctl state compact [--before TIME]  # consolidates and prunes stored history, then vacuums the state database

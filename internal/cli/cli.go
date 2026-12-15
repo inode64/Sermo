@@ -626,7 +626,13 @@ func parseArgs(args []string) (options, error) {
 	fs.BoolVar(&opts.long, cliFlagLong, false, "")
 	fs.StringArrayVar(&notifyValues, cliFlagNotify, nil, "")
 	fs.DurationVar(&opts.since, cliFlagSince, 0, "")
-	fs.StringVar(&opts.before, cliFlagBefore, "", "")
+	fs.Func(cliFlagBefore, "", func(value string) error {
+		if value == "" || opts.before != "" {
+			return errors.New("supply exactly one non-empty cutoff")
+		}
+		opts.before = value
+		return nil
+	})
 	fs.IntVar(&opts.eventLimit, cliFlagLimit, 0, "")
 	fs.BoolVar(&opts.generate, cliFlagGenerate, false, "")
 	fs.BoolVar(&opts.stdin, cliFlagStdin, false, "")
