@@ -26,7 +26,6 @@ const (
 	// log that explodes cannot stall the worker: the remainder is skipped, the
 	// result says so, and the count is a lower bound for that cycle.
 	logReadBudgetBytes = 8 * units.BytesPerMiB
-	logNewline         = '\n'
 	// maxLogCaptureLabels bounds the distinct captured values one message
 	// lists; the line count still says how many matched.
 	maxLogCaptureLabels = 5
@@ -376,14 +375,14 @@ func countMatchingLines(ctx context.Context, r io.ReaderAt, offset, limit int64,
 		return logRead{}, fmt.Errorf("log read cancelled: %w", err)
 	}
 	read := logRead{bytesRead: int64(n)}
-	buf = buf[:n]
-	end := bytes.LastIndexByte(buf, logNewline)
-	if end < 0 {
+	newline := []byte{'\n'}
+	complete, partial, ok := bytes.CutLast(buf[:n], newline)
+	if !ok {
 		return read, nil
 	}
-	buf = buf[:end+1]
+	read.consumed = read.bytesRead - int64(len(partial))
 	named := hasNamedGroups(re)
-	for line := range bytes.SplitSeq(buf, []byte{logNewline}) {
+	for line := range bytes.SplitSeq(complete, newline) {
 		if err := ctx.Err(); err != nil {
 			return logRead{}, fmt.Errorf("log read cancelled: %w", err)
 		}
@@ -395,7 +394,6 @@ func countMatchingLines(ctx context.Context, r io.ReaderAt, offset, limit int64,
 			}
 		}
 	}
-	read.consumed = int64(len(buf))
 	return read, nil
 }
 

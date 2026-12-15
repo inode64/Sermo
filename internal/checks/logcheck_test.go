@@ -168,6 +168,21 @@ func TestLogPartialLineIsCountedNextCycle(t *testing.T) {
 	}
 }
 
+func TestLogConsumesOnlyCompleteLinesInAMixedRead(t *testing.T) {
+	f := newLogFixture(t, "", ">", 0, time.Minute)
+	f.run()
+	const partial = "cURL error 28"
+	const chunk = "\n" + logTestMatch + partial
+	f.append(chunk)
+	if res := f.run(); f.count(res) != 1 || res.Data[DataKeyBytesRead] != int64(len(chunk)) {
+		t.Fatalf("mixed read = %+v, want one match and the full read charged", res)
+	}
+	f.append("\n")
+	if res := f.run(); f.count(res) != 2 || res.Data[DataKeyBytesRead] != int64(len(partial)+1) {
+		t.Fatalf("next read = %+v, want only the completed tail read again", res)
+	}
+}
+
 func TestLogRotationByRenameReadsNewFileFromStart(t *testing.T) {
 	f := newLogFixture(t, "", ">", 0, 5*time.Minute)
 	f.append(logTestMatch)
