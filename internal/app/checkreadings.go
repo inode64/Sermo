@@ -246,16 +246,15 @@ func (rb *readingBuilder) add(field, label, value string) *readingBuilder {
 // addNumber appends a formatted reading that also carries its number, the
 // value a table sorts by. A non-finite number is left out: JSON cannot encode
 // it, and the formatted text still shows what the check reported.
-func (rb *readingBuilder) addNumber(field, label, value string, number float64) *readingBuilder {
+func (rb *readingBuilder) addNumber(field, label, value string, number float64) {
 	if value == "" {
-		return rb
+		return
 	}
 	reading := web.WatchReading{Field: field, Label: label, Value: value}
 	if !math.IsNaN(number) && !math.IsInf(number, 0) {
 		reading.Number = &number
 	}
 	rb.out = append(rb.out, reading)
-	return rb
 }
 
 // addString appends the field's string value when present.

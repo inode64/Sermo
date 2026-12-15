@@ -18,6 +18,8 @@ const unexportedUnused = 2
 var ExportedVariable = 3
 var unexportedVariable = 4
 const TestOnly = 5
+type TestAlias = int
+type SharedAlias = int
 const ExportedAcrossPackages = 6
 var UsedVariable = ExportedAcrossPackages
 
@@ -29,14 +31,14 @@ type record struct { Field int }
 
 import "testing"
 
-func TestOnlyConsumer(t *testing.T) { _ = TestOnly }
+func TestOnlyConsumer(t *testing.T) { var _ TestAlias = TestOnly }
 `,
 		"q/q.go": `package q
 
 import "example.test/unused/p"
 
 const UsedConstant = p.ExportedAcrossPackages
-var UsedVariable = p.ReadUsedVariable()
+var UsedVariable p.SharedAlias = p.ReadUsedVariable()
 func Values() (int, int) { return UsedConstant, UsedVariable }
 `,
 		"q/ignored.go": `//go:build unusedglobals_ignore
@@ -56,6 +58,7 @@ const IgnoredByBuildSelection = 1
 		got = append(got, string(item.key.kind)+" "+item.key.name)
 	}
 	want := []string{
+		"alias TestAlias",
 		"const ExportedUnused",
 		"const TestOnly",
 		"const unexportedUnused",

@@ -1,4 +1,4 @@
-// Command unusedglobals reports package-level constants and variables with no
+// Command unusedglobals reports constants, variables and type aliases with no
 // references from production Go files, plus struct fields that production code
 // writes but never reads. Unlike ordinary unused-code checks, it also considers
 // exported objects because Sermo's scanned packages are internal to this
@@ -32,6 +32,7 @@ const (
 type objectKind string
 
 const (
+	aliasKind    objectKind = "alias"
 	constantKind objectKind = "const"
 	fieldKind    objectKind = "field"
 	variableKind objectKind = "var"
@@ -598,7 +599,12 @@ func packageObjectKey(obj types.Object) (objectKey, bool) {
 		return objectKey{}, false
 	}
 	key := objectKey{packagePath: obj.Pkg().Path(), name: obj.Name()}
-	switch obj.(type) {
+	switch obj := obj.(type) {
+	case *types.TypeName:
+		if !obj.IsAlias() {
+			return objectKey{}, false
+		}
+		key.kind = aliasKind
 	case *types.Const:
 		key.kind = constantKind
 	case *types.Var:

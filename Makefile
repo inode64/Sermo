@@ -286,9 +286,7 @@ lint: fmt-check analyzer-config-check
 	@$(LINT_CACHE_ENV) $(CUSTOM_GCL) run $(GO_PACKAGES)
 	@echo "govulncheck $(GO_PACKAGES)"
 	@$(LINT_CACHE_ENV) govulncheck $(GO_PACKAGES)
-	@echo "deadcode -test $(GO_PACKAGES)"
-	@$(LINT_PATH) deadcode -test $(GO_PACKAGES)
-	@$(MAKE) --no-print-directory production-deadcode
+	@$(MAKE) --no-print-directory deadcode
 	@$(MAKE) --no-print-directory production-staticcheck
 	@$(MAKE) --no-print-directory unused-globals
 	@echo "web-build nested module (vet, staticcheck, custom-gcl, govulncheck)"
@@ -300,20 +298,23 @@ lint: fmt-check analyzer-config-check
 # The ordinary Staticcheck pass includes tests, so a private production symbol
 # referenced only by a test appears live. Cover both shipped Linux build
 # variants: build-tag drift must not hide dead code in either CGO implementation.
-production-staticcheck:
-	@for cgo in 0 1; do \
+# The additional unparam pass checks private signatures with its defaults.
+# Exported interface implementations retain the full configured lint pass above.
+production-staticcheck: $(CUSTOM_GCL)
+	@set -e; for cgo in 0 1; do \
 		echo "CGO_ENABLED=$$cgo staticcheck -tests=false -checks=U1000 $(PRODUCT_GO_PACKAGES)"; \
 		CGO_ENABLED=$$cgo $(LINT_CACHE_ENV) staticcheck -tests=false -checks=U1000 $(PRODUCT_GO_PACKAGES); \
+		CGO_ENABLED=$$cgo $(LINT_CACHE_ENV) $(CUSTOM_GCL) run --no-config --tests=false --enable-only=unparam $(PRODUCT_GO_PACKAGES); \
 	done
 	@echo "web-build staticcheck -tests=false -checks=U1000 ."
 	@$(LINT_CACHE_ENV) sh -c 'cd $(WEB_BUILD_DIR) && staticcheck -tests=false -checks=U1000 .'
 
-# Package-level constants and variables are legal even with no readers, and
+# Constants, variables and type aliases are legal even with no readers, and
 # exported objects are intentionally outside Staticcheck U1000. Resolve all
 # production references across package boundaries, and distinguish struct-field
 # writes from reads, while excluding _test.go and loading both Linux CGO variants.
 unused-globals:
-	@for cgo in 0 1; do \
+	@set -e; for cgo in 0 1; do \
 		echo "CGO_ENABLED=$$cgo unusedglobals $(PRODUCT_GO_PACKAGES) minus $(TEST_SUPPORT_GO_PACKAGES)"; \
 		CGO_ENABLED=$$cgo go run ./tools/unusedglobals $(PRODUCT_ANALYSIS_PACKAGES); \
 	done
@@ -369,13 +370,16 @@ fuzz:
 	@echo "fuzz rules (ParseRules) $(FUZZ_TIME)"
 	go test -run '^$$' -fuzz '^FuzzParseRules$$' -fuzztime=$(FUZZ_TIME) ./internal/rules
 
-# Unreachable-function report from golang.org/x/tools/cmd/deadcode.
-# `deadcode -test` is already in lint; this target re-runs it plus the
-# production-only allowlist check so a focused invocation matches the gate.
+# deadcode exits successfully on findings. Fail on its output too, including
+# unused test helpers, before looking for functions reached only by tests.
 deadcode:
-	@echo "deadcode -test $(GO_PACKAGES)"
-	@$(LINT_PATH) deadcode -test $(GO_PACKAGES)
-	@$(MAKE) --no-print-directory production-deadcode
+	@set -eu; tmp=$$(mktemp); trap 'rm -f "$$tmp"' EXIT; \
+		for cgo in 0 1; do \
+			echo "CGO_ENABLED=$$cgo deadcode -test $(GO_PACKAGES)"; \
+			CGO_ENABLED=$$cgo $(LINT_PATH) deadcode -test $(GO_PACKAGES) > "$$tmp"; \
+			cat "$$tmp"; test ! -s "$$tmp"; \
+			$(MAKE) --no-print-directory production-deadcode CGO_ENABLED=$$cgo; \
+		done
 
 # Production-only: functions reachable solely from tests look live to
 # `deadcode -test`. Reflection and build tags can still false-positive, so
@@ -386,8 +390,8 @@ production-deadcode:
 	@set -e; tmp="$$(mktemp)"; trap 'rm -f "$$tmp"' EXIT; \
 		$(LINT_PATH) deadcode -f='{{range .Funcs}}{{printf "%s\t%s\t%v\n" $$.Path .Name .Position}}{{end}}' $(PRODUCT_ANALYSIS_PACKAGES) >"$$tmp"; \
 		awk -F '\t' ' \
-			NR == FNR { if ($$0 !~ /^#/ && NF >= 2) allowed[$$1 FS $$2] = 1; next } \
-			{ key = $$1 FS $$2; if (key in allowed) { seen[key] = 1; permitted++; next } unexpected++; print $$3 ": unreachable func: " $$2 } \
+			FILENAME == ARGV[1] { if ($$0 !~ /^#/ && NF >= 2) allowed[$$1 FS $$2] = 1; next } \
+			{ key = $$1 FS $$2; if (key in allowed) { seen[key] = 1; permitted++; next } unexpected++; print $$3 ": unreachable in production: " $$2 } \
 			END { \
 				for (key in allowed) if (!(key in seen)) { stale++; print "stale deadcode allowlist entry: " key } \
 				print "deadcode production-only summary: " (permitted + 0) " permitted, " (unexpected + 0) " unexpected, " (stale + 0) " stale"; \

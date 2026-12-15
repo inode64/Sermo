@@ -126,11 +126,6 @@ jobs:
             echo "::error title=make check (tail)::$(tail -c 700 /tmp/check.log | tr '\n' ' ')"
             exit 1
           fi
-      # Advisory: unreachable-function report. Reflection and build tags cause
-      # false positives, so this never fails the build — triage by hand.
-      - name: deadcode (advisory)
-        continue-on-error: true
-        run: make deadcode
       # Advisory baseline: report remaining cyclomatic complexity without
       # failing PRs on existing debt.
       - name: quality report (advisory)

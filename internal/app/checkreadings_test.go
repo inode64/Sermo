@@ -601,7 +601,9 @@ func TestReadingsCarryTheirNumberForSorting(t *testing.T) {
 // number rather than breaking the whole dashboard payload.
 func TestReadingNumberSkipsNonFinite(t *testing.T) {
 	for _, n := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		readings := readingsFrom(nil).addNumber("value", "Value", "n/a", n).readings()
+		builder := readingsFrom(nil)
+		builder.addNumber("value", "Value", "n/a", n)
+		readings := builder.readings()
 		if len(readings) != 1 || readings[0].Number != nil || readings[0].Value != "n/a" {
 			t.Fatalf("%v: readings = %+v", n, readings)
 		}
