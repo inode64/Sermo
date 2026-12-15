@@ -231,6 +231,15 @@ func TestCatalogNamedDBusServicesRequireOwner(t *testing.T) {
 	})
 }
 
+func TestCatalogMachinedDefersDBusProbeWhileIdle(t *testing.T) {
+	const service = "systemd-machined"
+	doc := catalogDocByName(t, repoRoot(t), "services", service)
+	check := catalogWatchCheck(t, doc, "dbus")
+	if got := cfgval.String(check[checks.CheckKeySkipWhenIdle]); got != service {
+		t.Fatalf("machined D-Bus probe skip_when_idle = %q, want %q", got, service)
+	}
+}
+
 func TestCatalogServicesDoNotDeclareVersionsFrom(t *testing.T) {
 	walkCatalogDocs(t, filepath.Join(repoRoot(t), "catalog", "services"), func(path string, body map[string]any) {
 		versions, _ := body["versions"].(map[string]any)

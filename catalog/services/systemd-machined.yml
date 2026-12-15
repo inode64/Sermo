@@ -23,6 +23,8 @@ watches:
   dbus:
     check:
       type: dbus
+      # An idle socket has no running daemon to own the bus name.
+      skip_when_idle: systemd-machined
       bus_name: org.freedesktop.machine1
       object_path: /org/freedesktop/machine1
       require_owner: true

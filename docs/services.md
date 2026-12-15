@@ -167,6 +167,10 @@ The SSH profile opens one connection per cycle to verify the SSH banner. That
 probe also verifies the TCP listener; adding a separate TCP check doubles
 unauthenticated connections and the corresponding sshd log entries.
 
+The `systemd-machined` profile skips D-Bus introspection while systemd
+reports the service idle behind its active socket. A running daemon must
+own `org.freedesktop.machine1` and expose its manager interface.
+
 ### InfluxDB 2
 
 The required configuration check runs `influxd print-config` as the service
