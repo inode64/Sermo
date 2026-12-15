@@ -1611,6 +1611,15 @@ func TestCatalogConfigPreflightsUseResolvedAppTools(t *testing.T) {
 	}
 }
 
+func TestCatalogInfluxDBRequiresConfigFile(t *testing.T) {
+	doc := catalogDocByName(t, repoRoot(t), "services", "influxdb")
+	file := nested(t, doc, "preflight", "config-file")
+	if file[checks.CheckKeyType] != checks.CheckTypeFile || file[checks.CheckKeyPath] != "${config}" ||
+		!cfgval.Bool(file[checks.CheckKeyNonEmpty]) || cfgval.Bool(file[checks.CheckKeyOptional]) {
+		t.Fatalf("InfluxDB must require its non-empty config file before a restart, got %v", file)
+	}
+}
+
 func TestCatalogNamedDNSCheckIsHostOverrideFriendly(t *testing.T) {
 	root := repoRoot(t)
 	body := catalogDocByName(t, root, "services", "named")

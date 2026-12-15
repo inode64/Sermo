@@ -176,9 +176,14 @@ own `org.freedesktop.machine1` and expose its manager interface.
 The required configuration check runs `influxd print-config` as the service
 user. Set `variables.config` to the file the daemon reads. Sermo passes that
 path as `INFLUXD_CONFIG_PATH` and requests only `http-bind-address` to keep
-other settings out of the output. InfluxDB 2.7 rejects malformed TOML but
-uses defaults for a missing file. This check cannot catch every invalid
-setting or reproduce extra flags supplied by the init service.
+other settings out of the output. InfluxDB 2.7 accepts a missing file and
+uses defaults, so a separate required preflight checks that the file exists
+and is non-empty. The parser cannot catch every invalid setting or reproduce
+extra flags supplied by the init service.
+
+Before upgrading from 1.x, lock the service and plan the data and client
+migration. A healthy 2.x endpoint can serve a different store. Keep the 1.x
+package and its own `influxd config -config` preflight until migration.
 
 ### GlusterFS thin arbiter
 

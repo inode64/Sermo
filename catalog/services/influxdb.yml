@@ -38,6 +38,9 @@ stop_policy:
 config_files:
   - ${config}
 preflight:
+  # print-config succeeds with defaults for a missing file, even after a
+  # package upgrade that left the previous major version's data in place.
+  config-file: { type: file, path: "${config}", non_empty: true }
   config:
     type: command
     user: ${user}
