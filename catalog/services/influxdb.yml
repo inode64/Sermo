@@ -40,12 +40,16 @@ config_files:
 preflight:
   config:
     type: command
+    user: ${user}
+    # InfluxDB 2 reads the file via the environment. Limit output to a
+    # non-secret key so the preflight never prints the whole configuration.
     command:
+      - /usr/bin/env
+      - INFLUXD_CONFIG_PATH=${config}
       - ${influxdb_binary}
-      - config
-      - validate
-      - --config
-      - ${config}
+      - print-config
+      - --key-name
+      - http-bind-address
     timeout: 30s
 pidfile: /run/supervise-influxdb.pid
 watches:

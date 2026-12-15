@@ -1547,9 +1547,9 @@ func TestCatalogConfigPreflightsUseResolvedAppTools(t *testing.T) {
 		{
 			service:      "influxdb",
 			appToolCheck: "influxdb-binary",
-			toolArgIndex: 0,
+			toolArgIndex: 2,
 			wantBase:     []string{"influxd"},
-			wantContains: []string{"config", "validate", "--config"},
+			wantContains: []string{"/usr/bin/env INFLUXD_CONFIG_PATH=/etc/influxdb2/config.toml", "print-config --key-name http-bind-address"},
 		},
 		{
 			service:      "mysql",

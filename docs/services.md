@@ -167,6 +167,15 @@ The SSH profile opens one connection per cycle to verify the SSH banner. That
 probe also verifies the TCP listener; adding a separate TCP check doubles
 unauthenticated connections and the corresponding sshd log entries.
 
+### InfluxDB 2
+
+The required configuration check runs `influxd print-config` as the service
+user. Set `variables.config` to the file the daemon reads. Sermo passes that
+path as `INFLUXD_CONFIG_PATH` and requests only `http-bind-address` to keep
+other settings out of the output. InfluxDB 2.7 rejects malformed TOML but
+uses defaults for a missing file. This check cannot catch every invalid
+setting or reproduce extra flags supplied by the init service.
+
 ### GlusterFS thin arbiter
 
 The `gluster-ta-volume` profile requires a non-empty volume file at
