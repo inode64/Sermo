@@ -2416,6 +2416,17 @@ func TestCatalogCandidatePathsCoverPackagedLayouts(t *testing.T) {
 	}
 }
 
+// Loki ends on SIGHUP instead of reloading, and systemd treats that exit as
+// clean, so a signal reload would leave the service down.
+func TestCatalogLokiDeclaresNoReload(t *testing.T) {
+	loki := catalogDocByName(t, repoRoot(t), "services", "loki")
+	for _, key := range []string{"reload", "reload_on_change"} {
+		if _, ok := loki[key]; ok {
+			t.Fatalf("loki declares %s; Loki exits on SIGHUP instead of reloading", key)
+		}
+	}
+}
+
 func TestCatalogForegroundPidfilesAreOptional(t *testing.T) {
 	cfg := loadRepoCatalog(t)
 	for _, service := range []string{"rngd", "smartd"} {

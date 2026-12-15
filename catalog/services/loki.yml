@@ -44,11 +44,9 @@ processes:
   main:
     exe: ${loki_binary}
     user: ${user}
-reload:
-  signal: HUP
-reload_on_change:
-  paths:
-    - ${config}
+# No reload: Loki has no SIGHUP handler, so the signal ends the process, and
+# systemd counts a SIGHUP exit as clean, so Restart=on-failure leaves it down.
+# Its config is read only at start: a change needs a restart.
 watches:
   service:
     check:

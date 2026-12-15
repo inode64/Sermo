@@ -446,8 +446,8 @@ the reload button through `can_reload=false`.
 
 ### Native reload (`reload:`) — when the init can't, Sermo can
 
-Some services reload in place (e.g. `sshd`, `snmpd`, `proftpd`, `prometheus`,
-`loki` re-read their config on **`SIGHUP`**) but their **systemd** unit defines
+Some services reload in place (e.g. `sshd`, `snmpd`, `proftpd` and `prometheus`
+re-read their config on **`SIGHUP`**) but their **systemd** unit defines
 **no `ExecReload`**, so `systemctl reload <unit>` fails — even though the service
 itself supports it (the same service under OpenRC usually does reload, via an
 init-script `reload()` that sends the signal). The `reload:` block closes that
