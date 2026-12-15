@@ -184,7 +184,7 @@ func (b *WebBackend) CompactState(ctx context.Context, before time.Time) web.Sta
 	}
 	cutoff := ""
 	if !before.IsZero() {
-		cutoff = before.UTC().Format(time.RFC3339)
+		cutoff = before.UTC().Format(time.RFC3339Nano)
 	}
 	return web.StateCompactResult{
 		OK:     true,

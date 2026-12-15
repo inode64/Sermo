@@ -260,7 +260,7 @@ func (a App) runEventsClear(ctx context.Context, opts options, noun string) int 
 	case before.IsZero():
 		fmt.Fprintf(a.Stdout, "cleared %d %s\n", n, noun)
 	default:
-		fmt.Fprintf(a.Stdout, "cleared %d %s before %s\n", n, noun, before.Format(time.RFC3339))
+		fmt.Fprintf(a.Stdout, "cleared %d %s before %s\n", n, noun, before.Format(time.RFC3339Nano))
 	}
 	a.recordAccess(cfg, accessCommandEventsClear, "", accessStatusOK, fmt.Sprintf("pruned %d %s", n, noun))
 	return exitSuccess
@@ -272,7 +272,7 @@ func (a App) pruneDaemonEvents(ctx context.Context, cfg *config.Config, before t
 		if !before.IsZero() {
 			// Encoded and in UTC: a local offset such as +02:00 would otherwise
 			// reach the daemon's query decoder with its "+" read as a space.
-			u += "?" + url.Values{web.APIQueryBefore: {before.UTC().Format(time.RFC3339)}}.Encode()
+			u += "?" + url.Values{web.APIQueryBefore: {before.UTC().Format(time.RFC3339Nano)}}.Encode()
 		}
 		return u
 	})

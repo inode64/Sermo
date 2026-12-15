@@ -56,7 +56,7 @@ func (a App) runStateCompact(ctx context.Context, opts options) int {
 func (a App) writeStateCompactResult(opts options, result state.MaintainResult, before time.Time) {
 	cutoff := ""
 	if !before.IsZero() {
-		cutoff = before.UTC().Format(time.RFC3339)
+		cutoff = before.UTC().Format(time.RFC3339Nano)
 	}
 	if opts.json {
 		writeJSON(a.Stdout, map[string]any{
