@@ -432,38 +432,18 @@ func (l *EventLog) pruneRing(before time.Time) int {
 	if l.count == 0 {
 		return 0
 	}
-	var cleared int
-	if before.IsZero() {
-		cleared = l.count
-		l.buf = make([]LoggedEvent, l.size)
-		l.next = 0
-		l.count = 0
-		l.rebuildIndexesLocked()
-		return cleared
+	// Insertion order can differ from timestamp order after a clock step
+	// or when concurrent writers finish in a different order.
+	var kept []LoggedEvent
+	if !before.IsZero() {
+		kept = slices.DeleteFunc(l.orderedLocked(), func(e LoggedEvent) bool {
+			return e.Time.Before(before)
+		})
 	}
-
-	ordered := l.orderedLocked() // oldest first
-	keepIdx := 0
-	for i := range ordered {
-		if !ordered[i].Time.Before(before) {
-			keepIdx = i
-			break
-		}
-		keepIdx = i + 1
-	}
-	kept := ordered[keepIdx:]
-	cleared = len(ordered) - len(kept)
-
-	// Rebuild the ring with kept events (oldest at [0]).
-	newBuf := make([]LoggedEvent, l.size)
-	copy(newBuf, kept)
-	l.buf = newBuf
-	l.count = len(kept)
-	if l.count < l.size {
-		l.next = l.count
-	} else {
-		l.next = 0
-	}
+	cleared := l.count - len(kept)
+	clear(l.buf)
+	l.count = copy(l.buf, kept)
+	l.next = l.count % l.size
 	l.rebuildIndexesLocked()
 	return cleared
 }
