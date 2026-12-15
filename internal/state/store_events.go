@@ -58,13 +58,27 @@ const eventSelectPrefix = `SELECT id, at, service, watch, app, kind, rule, actio
 // starts at the newest event; otherwise only rows with a smaller ID are read.
 // A non-positive limit returns all matching events.
 func (s *Store) RecentEventsBefore(beforeID int64, limit int) ([]EventRecord, error) {
+	return s.RecentEventsSince(beforeID, limit, time.Time{})
+}
+
+// RecentEventsSince keeps the ID cursor stable even when timestamps arrive
+// out of order. A zero cutoff includes the entire retained history.
+func (s *Store) RecentEventsSince(beforeID int64, limit int, cutoff time.Time) ([]EventRecord, error) {
 	if limit <= 0 {
 		limit = -1
 	}
 	query := eventSelectPrefix
 	args := make([]any, 0, eventQueryMaxArgs)
+	if !cutoff.IsZero() {
+		query += ` WHERE at >= ?`
+		args = append(args, cutoff.UnixNano())
+	}
 	if beforeID > 0 {
-		query += ` WHERE id < ?`
+		if cutoff.IsZero() {
+			query += ` WHERE id < ?`
+		} else {
+			query += ` AND id < ?`
+		}
 		args = append(args, beforeID)
 	}
 	query += ` ORDER BY id DESC LIMIT ?;`

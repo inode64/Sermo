@@ -309,7 +309,7 @@ func (s *Store) sqlCtx() context.Context {
 
 const (
 	historyRetentionDays = 366
-	eventQueryMaxArgs    = 2
+	eventQueryMaxArgs    = 3
 	tableServiceSnapshot = "service_check_snapshot"
 	tableWatchSnapshot   = "watch_check_snapshot"
 )

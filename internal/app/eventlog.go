@@ -163,19 +163,10 @@ func (l *EventLog) Recent(service string, limit int) []LoggedEvent {
 		return l.recentForTarget(state.EventColumnService, service, limit,
 			func(e LoggedEvent) bool { return e.Service == service })
 	}
-	if l.store != nil {
-		if limit <= 0 {
-			// Keep "all retained events" bounded like the ring it replaces,
-			// instead of loading the whole persisted table.
-			limit = l.size
-		}
-		records, err := l.store.RecentEventsBefore(0, limit)
-		if err == nil {
-			return loggedEventsFromRecords(records)
-		}
-		l.reportStoreError(err)
+	if limit <= 0 {
+		limit = l.size
 	}
-	return l.recentFiltered(func(LoggedEvent) bool { return true }, limit)
+	return l.Page(0, limit)
 }
 
 // LatestOperationOutcomes returns each service's newest outcome of one of
@@ -266,32 +257,31 @@ func (l *EventLog) recentFiltered(match func(LoggedEvent) bool, limit int) []Log
 // Page returns up to limit events older than beforeID, newest first. A cursor
 // of zero starts at the newest event.
 func (l *EventLog) Page(beforeID int64, limit int) []LoggedEvent {
+	return l.pageSince(beforeID, limit, time.Time{})
+}
+
+func (l *EventLog) pageSince(beforeID int64, limit int, cutoff time.Time) []LoggedEvent {
 	if l == nil {
 		return nil
 	}
 	if l.store != nil {
-		records, err := l.store.RecentEventsBefore(beforeID, limit)
+		var records []state.EventRecord
+		var err error
+		if timed, ok := l.store.(interface {
+			RecentEventsSince(beforeID int64, limit int, cutoff time.Time) ([]state.EventRecord, error)
+		}); ok && !cutoff.IsZero() {
+			records, err = timed.RecentEventsSince(beforeID, limit, cutoff)
+		} else {
+			records, err = l.store.RecentEventsBefore(beforeID, limit)
+		}
 		if err == nil {
 			return loggedEventsFromRecords(records)
 		}
 		l.reportStoreError(err)
 	}
-	all := l.recentFiltered(func(LoggedEvent) bool { return true }, 0)
-	capacity := len(all)
-	if limit > 0 {
-		capacity = min(limit, capacity)
-	}
-	out := make([]LoggedEvent, 0, capacity)
-	for i := range all {
-		if beforeID > 0 && all[i].ID >= beforeID {
-			continue
-		}
-		out = append(out, all[i])
-		if limit > 0 && len(out) >= limit {
-			break
-		}
-	}
-	return out
+	return l.recentFiltered(func(e LoggedEvent) bool {
+		return (beforeID <= 0 || e.ID < beforeID) && (cutoff.IsZero() || !e.Time.Before(cutoff))
+	}, limit)
 }
 
 // RecentApp returns up to limit events for one application (Event.App), newest

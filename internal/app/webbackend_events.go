@@ -145,7 +145,7 @@ func (b *WebBackend) EventPage(_ context.Context, query web.EventQuery) web.Even
 	}
 	scan := newWebEventPageScan(query, b.eventPageCutoff(query))
 	for {
-		batch := b.events.Page(scan.cursor, webEventPageScanSize+1)
+		batch := b.events.pageSince(scan.cursor, webEventPageScanSize+1, scan.cutoff)
 		if len(batch) == 0 {
 			return scan.page(false)
 		}
@@ -198,9 +198,9 @@ func (scan *webEventPageScan) addBatch(batch []LoggedEvent, hasRawMore bool) (we
 		scan.scanned++
 		scan.cursor = batch[i].ID
 		if !scan.cutoff.IsZero() && batch[i].Time.Before(scan.cutoff) {
-			// The feed is newest first: every event further back is older
-			// still, so the page is complete and has no continuation.
-			return scan.page(false), true
+			// Stores without a time filter return raw ID pages. A clock
+			// adjustment can put a newer timestamp behind an older one.
+			continue
 		}
 		event := loggedEventToWeb(batch[i])
 		if !webEventMatchesQuery(event, scan.query) {
