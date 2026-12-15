@@ -369,8 +369,10 @@ func recoveryDelivery(last, e LoggedEvent) bool {
 }
 
 func (l *EventLog) rebuildIndexesLocked() {
-	l.lastByWatch = map[string]LoggedEvent{}
-	l.lastByApp = map[string]LoggedEvent{}
+	// Readers pass the map to lastBy before acquiring the lock there.
+	// Keep its identity stable while replacing the entries under the lock.
+	clear(l.lastByWatch)
+	clear(l.lastByApp)
 	ordered := l.orderedLocked()
 	for i := range ordered {
 		l.indexLocked(ordered[i])
