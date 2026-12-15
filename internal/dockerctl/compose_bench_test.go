@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 )
@@ -23,12 +22,10 @@ func BenchmarkComposeDiscoveryOwnership(b *testing.B) {
 		b.Fatal(err)
 	}
 	var listings atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	client := testClient(b, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		listings.Add(1)
 		_, _ = w.Write(body)
 	}))
-	b.Cleanup(server.Close)
-	client := &Client{HTTP: server.Client(), Base: server.URL}
 	b.Cleanup(client.CloseIdleConnections)
 	b.ResetTimer()
 	for b.Loop() {

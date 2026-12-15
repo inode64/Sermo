@@ -13,12 +13,16 @@ import (
 	"sermo/internal/servicemgr"
 )
 
+func testClient(tb testing.TB, handler http.Handler) *Client {
+	tb.Helper()
+	server := httptest.NewTestServer(tb, handler)
+	return &Client{HTTP: server.Client(), Base: dockerSocketBaseURL}
+}
+
 func TestOnlyInspect404MeansMissingContainer(t *testing.T) {
 	for _, code := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusInternalServerError} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
-			defer srv.Close()
-			client := &Client{HTTP: srv.Client(), Base: srv.URL}
+			client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
 			_, err := client.Inspect(t.Context(), "web")
 			if errors.Is(err, servicemgr.ErrNotFound) != (code == http.StatusNotFound) {
 				t.Fatalf("Inspect = %v", err)
@@ -95,10 +99,7 @@ func TestClientInfoInspectAndStop(t *testing.T) {
 		stopped = true
 		w.WriteHeader(http.StatusNoContent)
 	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	client := &Client{HTTP: srv.Client(), Base: srv.URL}
+	client := testClient(t, mux)
 	info, err := client.Info(context.Background())
 	if err != nil {
 		t.Fatalf("Info() error = %v", err)
@@ -138,10 +139,7 @@ func TestClientPauseAndUnpause(t *testing.T) {
 		w.WriteHeader(http.StatusConflict)
 		_, _ = w.Write([]byte(`{"message":"container is not running"}`))
 	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	client := &Client{HTTP: srv.Client(), Base: srv.URL}
+	client := testClient(t, mux)
 	if err := client.Pause(context.Background(), "web"); err != nil {
 		t.Fatalf("Pause() error = %v", err)
 	}
@@ -162,10 +160,7 @@ func TestClientHTTPStatusError(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"message":"missing"}`))
 	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	client := &Client{HTTP: srv.Client(), Base: srv.URL}
+	client := testClient(t, mux)
 	_, err := client.Info(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("Info() error = %v, want HTTP 404", err)
@@ -179,10 +174,7 @@ func TestClientListContainers(t *testing.T) {
 		sawAll = r.URL.Query().Get("all") == "1"
 		_, _ = w.Write([]byte(`[{"Id":"abc","Names":["/web"],"State":"running","Status":"Up 2 minutes"}]`))
 	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	client := &Client{HTTP: srv.Client(), Base: srv.URL}
+	client := testClient(t, mux)
 	containers, err := client.ListContainers(context.Background(), true)
 	if err != nil {
 		t.Fatalf("ListContainers() error = %v", err)
@@ -240,9 +232,7 @@ func TestClientGetReportsOversizedAndBrokenBodies(t *testing.T) {
 		w.Header().Set("Content-Length", "100")
 		_, _ = w.Write([]byte(`{"Id":`))
 	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	client := &Client{HTTP: srv.Client(), Base: srv.URL}
+	client := testClient(t, mux)
 
 	if _, err := client.Info(context.Background()); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("Info() error = %v, want an oversized-response error", err)
