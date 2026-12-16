@@ -7,6 +7,7 @@ import (
 
 	"sermo/internal/checks"
 	"sermo/internal/config"
+	"sermo/internal/locks"
 	"sermo/internal/operation"
 	"sermo/internal/rules"
 )
@@ -64,12 +65,35 @@ func (w *Worker) recordEngineRefusal(rule string, result operation.Result, at ti
 			repeats = previous.repeats + 1
 		}
 	}
-	w.recordRefusalAfter(rule, "", reason, at, refusalInterval(w.Policy.Cooldown, repeats), repeats)
+	wait := refusalInterval(w.Policy.Cooldown, repeats)
+	if until, ok := locksExpire(result.Locks); ok {
+		wait = min(wait, max(until.Sub(at), 0))
+	}
+	w.recordRefusalAfter(rule, "", reason, at, wait, repeats)
 	if refusal, ok := w.refusedRemediations[rule]; ok && result.Status == operation.ResultPreflightFailed {
 		refusal.preflight = true
 		refusal.configPreflight = refusedByConfigPreflight(result)
 		w.refusedRemediations[rule] = refusal
 	}
+}
+
+// locksExpire is when every lock that blocked an operation has expired. An
+// operation or group lock is a lease bounded by its holder's operation
+// timeout, so the refused action is retried when the lease ends rather than a
+// whole cooldown later: rpcbind, blocked a few seconds by rpc-statd's restart
+// in their shared group, waited 30 minutes. A lock without an expiry keeps the
+// cooldown.
+func locksExpire(held []locks.Lock) (time.Time, bool) {
+	var until time.Time
+	for _, lock := range held {
+		if lock.ExpiresAt.IsZero() {
+			return time.Time{}, false
+		}
+		if lock.ExpiresAt.After(until) {
+			until = lock.ExpiresAt
+		}
+	}
+	return until, !until.IsZero()
 }
 
 func refusedByConfigPreflight(result operation.Result) bool {

@@ -1588,7 +1588,8 @@ operation_group: rpc
 
 The group adds a lock to each member's existing operation lock, guards and
 preflight. A busy group returns a blocked outcome immediately; an automatic
-action can retry on a later cycle without consuming its cooldown. Checks and
+action does not consume its cooldown and is retried on the first cycle after
+the busy lease expires, or after the cooldown if that comes first. Checks and
 unrelated operations continue normally. Group leases use the operation's
 timeout/TTL and audit stale-lock reclamation. Group names must be simple names
 without path separators or NUL bytes; an absent or empty group keeps independent

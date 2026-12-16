@@ -4965,6 +4965,8 @@ and leaves the marker as it found it.
 
 A refused automatic operation (including failed preflight) retries that rule
 after `policy.cooldown`, without consuming `max_actions` or increasing backoff.
+A refusal by a busy lock (another operation's lease, an `operation_group` or a
+named runtime lock) is retried once that lock expires, if that comes sooner.
 Each attempt retains its audit result. A refusal by the service's
 `preflight.config` ends sooner: while it waits, the `configuration` check (the
 same command) reruns every minute instead of every 15, and the first pass

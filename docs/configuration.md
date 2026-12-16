@@ -2820,8 +2820,9 @@ service does not have a service-wide emission override. Real operation result
 events remain audit events and are recorded whenever an operation is attempted.
 A remediation rule announces its alert with each attempt that runs, which the
 cooldown spaces. An attempt the engine refuses before acting (blocked, skipped
-or failed preflight) starts no cooldown and is tried again on the next cycle:
-those attempts share the episode's one alert, each with its own result event.
+or failed preflight) starts no cooldown and is tried again after the refusal
+wait in [remediation policy](rules.md#remediation-policy): those attempts share
+the episode's one alert, each with its own result event.
 
 `emission.events` also governs the `error` events a worker emits for failures it
 cannot act on: a rule condition that cannot be evaluated at all (a version probe

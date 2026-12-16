@@ -8,6 +8,7 @@ import (
 
 	"sermo/internal/checks"
 	"sermo/internal/emission"
+	"sermo/internal/locks"
 	"sermo/internal/notify"
 	"sermo/internal/operation"
 	"sermo/internal/rules"
@@ -132,6 +133,43 @@ func TestWorkerPreflightRefusalSpacing(t *testing.T) {
 		if len(h.ops) != want || h.countEvents(eventKindError) != want {
 			t.Fatalf("minute %d: operations=%d audit events=%d, want %d", minute, len(h.ops), h.countEvents(eventKindError), want)
 		}
+	}
+}
+
+// A busy operation or group lock is gone once its holder's operation ends, at
+// the latest when the lock expires: the action is retried then, not a whole
+// cooldown later. A lock without an expiry keeps the cooldown.
+func TestWorkerLockRefusalRetriesWhenTheLockExpires(t *testing.T) {
+	expires := t0.Add(90 * time.Second)
+	for _, tc := range []struct {
+		name    string
+		lock    locks.Lock
+		retryAt time.Time
+	}{
+		{name: "expiring lock", lock: locks.Lock{Service: "rpc-statd", State: locks.StateActive, ExpiresAt: expires}, retryAt: expires},
+		{name: "lock without expiry", lock: locks.Lock{Service: "rpc-statd", State: locks.StateActive}, retryAt: t0.Add(30 * time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{
+				Status: operation.ResultBlocked, Message: "operation in progress", Locks: []locks.Lock{tc.lock},
+			}}
+			w := h.worker(remediationTree("restart-if-down", "http", "restart"), rules.Policy{Cooldown: 30 * time.Minute}, nil)
+			at := t0
+			w.Now = func() time.Time { return at }
+
+			w.RunCycle(t.Context())
+			h.opResult = operation.Result{Status: operation.ResultOK}
+			at = tc.retryAt.Add(-time.Second)
+			w.RunCycle(t.Context())
+			if len(h.ops) != 1 {
+				t.Fatalf("ops = %v before %v, want only the blocked attempt", h.ops, tc.retryAt)
+			}
+			at = tc.retryAt
+			w.RunCycle(t.Context())
+			if len(h.ops) != 2 || !w.State.LastActionAt.Equal(at) {
+				t.Fatalf("ops = %v, LastActionAt = %v; want the retry at %v", h.ops, w.State.LastActionAt, tc.retryAt)
+			}
+		})
 	}
 }
 
