@@ -3,6 +3,10 @@ display_name: RPC Bind
 category: storage
 description: ONC RPC portmapper.
 service: rpcbind
+# rpc.statd registers with the portmapper when it starts, so a statd start that
+# overlaps a rpcbind restart fails. Both profiles share this group to take
+# turns; an operator's also_apply decides whether rpcbind then restarts statd.
+operation_group: rpcbind-statd
 apps:
   - rpcbind
 variables:

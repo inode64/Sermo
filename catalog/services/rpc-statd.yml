@@ -7,6 +7,8 @@ service:
   openrc:
     - rpc.statd
     - rpc-statd
+# Shared with the rpcbind profile: see the comment there.
+operation_group: rpcbind-statd
 apps:
   - rpc-statd
 restart_on_change:

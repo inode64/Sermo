@@ -1569,13 +1569,15 @@ desired kill set; `force_kill: false` rules out `SIGKILL` altogether.
 Services that depend on one another may fail when their automatic restarts
 overlap. For example, `rpc.statd` cannot register while `rpcbind` is stopped.
 Give both services the same optional `operation_group` to serialize their safe
-operations across the daemon, CLI and web:
+operations across the daemon, CLI and web. The packaged `rpcbind` and
+`rpc-statd` profiles already share `operation_group: rpcbind-statd`; this is
+how the pair is declared, here with the cascade a host may add:
 
 ```yaml
 # services/rpcbind.yml
 name: rpcbind
 uses: rpcbind
-operation_group: rpc
+operation_group: rpcbind-statd
 also_apply: [rpc-statd]
 ```
 
@@ -1583,7 +1585,7 @@ also_apply: [rpc-statd]
 # services/rpc-statd.yml
 name: rpc-statd
 uses: rpc-statd
-operation_group: rpc
+operation_group: rpcbind-statd
 ```
 
 The group adds a lock to each member's existing operation lock, guards and

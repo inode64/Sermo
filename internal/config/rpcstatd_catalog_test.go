@@ -9,6 +9,19 @@ import (
 	"sermo/internal/rules"
 )
 
+// rpc.statd cannot register while rpcbind restarts, so the two profiles share
+// an operation group and their automatic restarts after one library update
+// take turns instead of overlapping.
+func TestCatalogRPCBindAndStatdShareAnOperationGroup(t *testing.T) {
+	t.Parallel()
+	for _, service := range []string{"rpcbind", "rpc-statd"} {
+		resolved := resolveCatalogService(t, service, backendOpenRC)
+		if got := cfgval.String(resolved.Tree[ServiceKeyOperationGroup]); got != "rpcbind-statd" {
+			t.Fatalf("%s operation_group = %q, want rpcbind-statd", service, got)
+		}
+	}
+}
+
 // TestCatalogRPCStatdRepairsLostRegistration pins the rpc-statd repair: a
 // restarted rpcbind forgets statd's registration while statd keeps running, so
 // the profile looks statd up through rpcbind, restarts it when the lookup
