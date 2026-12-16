@@ -275,6 +275,10 @@ type Identity struct {
 	// CmdlineUnreadable distinguishes an unreadable argv from a successfully
 	// read empty one (kernel threads and zombies). Only cmd predicates need it.
 	CmdlineUnreadable bool
+	// Exiting reports the kernel's PF_EXITING flag. Such a process has already
+	// released its memory map, so its exe link is unreadable, yet it can take
+	// seconds to become a zombie while a large address space is freed.
+	Exiting bool
 }
 
 // Raw process states read from /proc status/stat files.

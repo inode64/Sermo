@@ -360,8 +360,12 @@ func (d Discoverer) absenceKnown(selectors []Selector, snapshot map[int]Identity
 			return false
 		}
 		hasIdentity = true
+		// An exiting process cannot be a live generation of any daemon. During
+		// a mass library restart a stream of them, each freeing a large address
+		// space with its exe already unreadable, kept every root selector from
+		// proving absence and left the services stopped until their cooldown.
 		for _, id := range snapshot {
-			if id.UID == uid && !id.ExeOK && id.ExePrev == "" && id.State != ProcStateZombie &&
+			if id.UID == uid && !id.ExeOK && id.ExePrev == "" && id.State != ProcStateZombie && !id.Exiting &&
 				!protectedKernelProcess(id.PID, id.PPID, id.ExeOK, id.Cmdline) {
 				return false
 			}

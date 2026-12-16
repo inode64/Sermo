@@ -18,9 +18,9 @@ func (f *procFixture) PIDs() ([]int, error) { return f.pids, nil }
 
 func (f *procFixture) Identity(pid int) (Identity, bool) {
 	ppid, uid, gid, state, ok := parseStatus(f.status[pid])
-	tty, ticks, valid := parseTerminalIdentity(f.stat[pid])
+	tty, stat, valid := parseTerminalIdentity(f.stat[pid])
 	return Identity{PID: pid, PPID: ppid, UID: uid, GID: gid, State: state,
-		TTY: tty, TTYOK: valid, StartTicks: ticks, StartTicksOK: valid}, ok && valid
+		TTY: tty, TTYOK: valid, StartTicks: stat.ticks, StartTicksOK: valid, Exiting: stat.exiting}, ok && valid
 }
 
 func BenchmarkProcessRefresh(b *testing.B) {

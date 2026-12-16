@@ -42,14 +42,15 @@ const (
 	// table as that process's mount namespace sees it.
 	ProcFileMountInfo = "mountinfo"
 
-	procStatusState   = "State"
-	procStatusPPID    = "PPid"
-	procStatusUID     = "Uid"
-	procStatusGID     = "Gid"
-	procLineSeparator = "\n"
-	procStatTTYIndex  = 4 // tty_nr is stat field 7; post-comm fields start at field 3.
-	numericIDBase     = 10
-	numericIDBits     = 32
+	procStatusState    = "State"
+	procStatusPPID     = "PPid"
+	procStatusUID      = "Uid"
+	procStatusGID      = "Gid"
+	procLineSeparator  = "\n"
+	procStatTTYIndex   = 4 // tty_nr is stat field 7; post-comm fields start at field 3.
+	procStatFlagsIndex = 6 // flags is stat field 9.
+	numericIDBase      = 10
+	numericIDBits      = 32
 
 	procCmdlineSeparator = "\x00"
 	procDeletedSuffix    = " (deleted)"
@@ -100,6 +101,9 @@ func statTail(data []byte) []byte {
 // procStatStartTimeIndex is starttime (stat field 22) in the post-comm fields.
 const procStatStartTimeIndex = 19
 
+// procFlagExiting is the kernel's PF_EXITING task flag (include/linux/sched.h).
+const procFlagExiting = 0x4
+
 // StartTicks reads a process's starttime (clock ticks since boot, stat field
 // 22); the single decoder shared by the lock prober and the metrics reader.
 func StartTicks(pid int) (uint64, bool) {
@@ -107,28 +111,45 @@ func StartTicks(pid int) (uint64, bool) {
 	if err != nil {
 		return 0, false
 	}
-	_, ticks, ok := statIdentity(data)
-	return ticks, ok
+	stat, ok := statIdentity(data)
+	return stat.ticks, ok
+}
+
+// procStat is what a process identity needs from one stat record.
+type procStat struct {
+	tty   []byte
+	ticks uint64
+	// exiting is PF_EXITING: the kernel is tearing the process down and it
+	// never runs user code again.
+	exiting bool
 }
 
 // Only the identity fields are needed for every PID in a snapshot. Stop at
 // starttime without materializing the rest of the stat record.
-func statIdentity(data []byte) (tty []byte, ticks uint64, ok bool) {
+func statIdentity(data []byte) (procStat, bool) {
+	var stat procStat
 	index := 0
 	for field := range bytes.FieldsSeq(statTail(data)) {
 		switch index {
 		case procStatTTYIndex:
-			tty = field
+			stat.tty = field
+		case procStatFlagsIndex:
+			flags, err := strconv.ParseUint(string(field), numericIDBase, 64)
+			if err != nil {
+				return procStat{}, false
+			}
+			stat.exiting = flags&procFlagExiting != 0
 		case procStatStartTimeIndex:
 			ticks, err := strconv.ParseUint(string(field), numericIDBase, 64)
 			if err != nil {
-				return nil, 0, false
+				return procStat{}, false
 			}
-			return tty, ticks, true
+			stat.ticks = ticks
+			return stat, true
 		}
 		index++
 	}
-	return nil, 0, false
+	return procStat{}, false
 }
 
 // PIDPath returns a path under /proc/<pid>.
@@ -225,15 +246,16 @@ func (OSReader) PIDs() ([]int, error) {
 
 // Identity reads PPID, real UID, resolved exe and cmdline for a process.
 func (r OSReader) Identity(pid int) (Identity, bool) {
-	device, ticks, statOK := terminalIdentity(pid)
+	device, stat, statOK := terminalIdentity(pid)
 	ppid, uid, gid, state, ok := readStatus(pid)
 	if !ok {
 		return Identity{}, false
 	}
 	id := Identity{
 		PID:          pid,
-		StartTicks:   ticks,
+		StartTicks:   stat.ticks,
 		StartTicksOK: statOK,
+		Exiting:      stat.exiting,
 		PPID:         ppid,
 		UID:          uid,
 		GID:          gid,
@@ -261,24 +283,24 @@ func (r OSReader) Identity(pid int) (Identity, bool) {
 // terminalIdentity reads the controlling terminal device number and process
 // start time from one stat record. Terminal-aware readers need both values, so
 // keeping the parse together avoids a second procfs read per process.
-func terminalIdentity(pid int) (device, startTicks uint64, ok bool) {
+func terminalIdentity(pid int) (device uint64, stat procStat, ok bool) {
 	data, err := hostfs.ReadFile(PIDPath(pid, ProcFileStat))
 	if err != nil {
-		return 0, 0, false
+		return 0, procStat{}, false
 	}
 	return parseTerminalIdentity(data)
 }
 
-func parseTerminalIdentity(data []byte) (device, startTicks uint64, ok bool) {
-	tty, ticks, ok := statIdentity(data)
+func parseTerminalIdentity(data []byte) (device uint64, stat procStat, ok bool) {
+	stat, ok = statIdentity(data)
 	if !ok {
-		return 0, 0, false
+		return 0, procStat{}, false
 	}
-	value, err := strconv.ParseInt(string(tty), numericIDBase, 64)
+	value, err := strconv.ParseInt(string(stat.tty), numericIDBase, 64)
 	if err != nil || value < 0 {
-		return 0, 0, false
+		return 0, procStat{}, false
 	}
-	return uint64(value), ticks, true
+	return uint64(value), stat, true
 }
 
 func (r OSReader) userName(uid uint32) string {

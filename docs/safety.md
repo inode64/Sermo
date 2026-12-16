@@ -170,6 +170,11 @@ protection below. See [CLI conditional operations](cli.md#exit-codes).
    or an inconsistent state blocks the next phase. Previously observed process
    generations remain tracked if they leave the cgroup or stop matching a
    selector; disappearance from discovery is not proof of exit.
+   A process of the selector's user whose executable cannot be read leaves
+   absence unproven, unless it is a kernel thread, a zombie or a process the
+   kernel is already tearing down (`PF_EXITING`): those can never run as a
+   daemon again. The last case matters during mass restarts, when a large
+   process can spend seconds freeing memory with its executable link gone.
    When strict process identity leaves absence temporarily unproven, Sermo
    takes up to four further observations, one second apart (five observations
    in all), within the same operation deadline. A surviving process, a read

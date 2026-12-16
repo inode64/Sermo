@@ -1261,7 +1261,8 @@ not by itself prove that stopping failed: when Sermo demonstrates that the daemo
 is gone and init can be reconciled, it continues and records the command error
 as a warning. Otherwise it fails without starting a replacement. A service with
 a strict `processes:` selector demonstrates it by that identity being absent
-from the whole process table. One without a strict selector has no identity to
+from the whole process table; a process already exiting does not count against
+that proof (see [safety](safety.md)). One without a strict selector has no identity to
 look for: it is gone when every process seen before the stop has left the
 process table, none is attributed to it now, and its init reports it inactive
 or failed (OpenRC's `crashed`). The init gets the start postflight's window to

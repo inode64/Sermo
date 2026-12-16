@@ -52,13 +52,37 @@ func TestStatIdentity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			stat := []byte("89 (a) Z 0 (b) S 1 2 3\t" + tc.tty + " 5 6 7 8 9 10 11 12 13 14 15 16 17 18  " + tc.start)
-			_, start, valid := statIdentity(stat)
-			if start != tc.wantTicks || valid != (tc.wantTicks != 0) {
-				t.Fatalf("start ticks = %d, %v", start, valid)
+			parsed, valid := statIdentity(stat)
+			if parsed.ticks != tc.wantTicks || valid != (tc.wantTicks != 0) {
+				t.Fatalf("start ticks = %d, %v", parsed.ticks, valid)
 			}
-			device, ticks, ok := parseTerminalIdentity(stat)
-			if ok != tc.terminalOK || ok && (device != 42 || ticks != tc.wantTicks) || !ok && (device != 0 || ticks != 0) {
-				t.Fatalf("terminal identity = %d, %d, %v", device, ticks, ok)
+			device, terminal, ok := parseTerminalIdentity(stat)
+			if ok != tc.terminalOK || ok && (device != 42 || terminal.ticks != tc.wantTicks) || !ok && (device != 0 || terminal.ticks != 0) {
+				t.Fatalf("terminal identity = %d, %d, %v", device, terminal.ticks, ok)
+			}
+		})
+	}
+}
+
+// A process the kernel is tearing down keeps a running state while it frees a
+// large address space; only the PF_EXITING bit of the flags field says so.
+func TestStatIdentityExitingFlag(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, flags string
+		exiting     bool
+		ok          bool
+	}{
+		{name: "running", flags: "4194560", ok: true},
+		{name: "exiting", flags: "4194380", exiting: true, ok: true},
+		{name: "invalid flags", flags: "bad"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stat := []byte("89 (a b) R 1 89 89 0 -1 " + tc.flags + " 0 0 0 0 1 2 0 0 20 0 1 0 1234 0")
+			parsed, ok := statIdentity(stat)
+			if ok != tc.ok || parsed.exiting != tc.exiting || ok && parsed.ticks != 1234 {
+				t.Fatalf("statIdentity(%q) = %+v, %v; want exiting=%v", stat, parsed, ok, tc.exiting)
 			}
 		})
 	}

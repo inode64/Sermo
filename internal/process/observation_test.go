@@ -40,6 +40,8 @@ func TestObserveDistinguishesAbsenceFromUncertainty(t *testing.T) {
 		}, trusted: true, known: true, count: 1},
 		{name: "worker is not the main", selectors: []Selector{main, worker}, ids: map[int]Identity{100: {PID: 100, UID: 33, Exe: "/opt/apache", ExeOK: true}}, known: true, count: 1},
 		{name: "kernel thread is not uncertainty", selectors: []Selector{main}, ids: map[int]Identity{100: {PID: 100, UID: 0, PPID: 2}}, known: true},
+		{name: "exiting process is not uncertainty", selectors: []Selector{main}, ids: map[int]Identity{100: {PID: 100, UID: 0, PPID: 1, State: "R", Exiting: true}}, known: true},
+		{name: "exiting attributed process stays a residual", selectors: []Selector{main}, backend: []int{100}, ids: map[int]Identity{100: {PID: 100, UID: 0, PPID: 1, State: "R", Exiting: true}}, known: true, count: 1},
 		{name: "unrelated replaced binary", selectors: []Selector{main}, ids: map[int]Identity{100: {PID: 100, UID: 0, PPID: 1, ExePrev: "/opt/unrelated"}}, known: true},
 	}
 	for _, tt := range tests {
