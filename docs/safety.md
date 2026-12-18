@@ -880,7 +880,15 @@ a name-only authority.
    init's stop does not address it, so it would not exit on its own, and the
    wait ends as soon as the service's own processes are gone.
    Declaring the selector remains the stronger evidence. An incomplete
-   observation fails closed. A later
+   observation fails closed. A process query the init system did not answer
+   within the query's own timeout is not an observation at all: once the stop
+   has been requested, or when the service is already down, Sermo asks again
+   until the init answers or the operation deadline ends, because giving up
+   there leaves the service stopped and never started. systemd answers no
+   `systemctl` query while a `daemon-reload` runs its generators, which can
+   last as long as their 90-second timeout. The late answer is judged like any
+   other. Before the stop request an unanswered query still refuses the
+   operation at once, with the service left running. A later
    absent or stale pidfile candidate cannot erase an earlier read error; a live
    candidate or backend process still supplies positive discovery evidence.
    An empty pidfile names no process and counts as absent, not as a read error:

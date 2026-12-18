@@ -42,6 +42,37 @@ func (e Engine) observeProcesses(ctx context.Context, previous ...process.Proces
 	return out, nil
 }
 
+// observeStopped is observeProcesses for the phases that follow a stop request
+// or find the service down, where giving up leaves it stopped.
+func (e Engine) observeStopped(ctx context.Context, previous ...process.Process) (process.Observation, error) {
+	var observation process.Observation
+	err := askAgain(ctx, e.Sleep, func() error {
+		var err error
+		observation, err = e.observeProcesses(ctx, previous...)
+		return err
+	})
+	return observation, err
+}
+
+// askAgain repeats a process query the backend did not answer within the
+// query's own timeout, until it answers or the operation deadline ends. PID 1
+// answers no systemctl query while a daemon-reload runs its generators, which
+// can take as long as their own 90 s timeout, and a restart that gave up there
+// had already stopped its unit and never started it. A late answer is as fresh
+// as a prompt one, so waiting for it grants nothing; every other error, an
+// answered but incomplete observation included, still refuses at once.
+func askAgain(ctx context.Context, sleep func(time.Duration), query func() error) error {
+	for {
+		err := query()
+		if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			return err
+		}
+		if process.Wait(ctx, sleep, postflightRetryInterval) != nil {
+			return err
+		}
+	}
+}
+
 // reconcileInitState handles both directions of init/process drift before a
 // start or restart. ResetState is only issued after confirmed process absence.
 func (e Engine) reconcileInitState(ctx context.Context, result *Result) (bool, []process.Process, error) {
@@ -182,7 +213,7 @@ func (e Engine) resetStopped(ctx context.Context, requireAbsence bool, previous 
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("reconcile stopped state: %w", err)
 	}
-	observation, err := e.observeProcesses(ctx, previous...)
+	observation, err := e.observeStopped(ctx, previous...)
 	// Concurrent process exits can briefly leave an unreadable executable in
 	// the snapshot. Only a fresh, complete absence proof permits reconciliation.
 	for attempt := 1; attempt < postflightMaxAttempts; attempt++ {
@@ -192,7 +223,7 @@ func (e Engine) resetStopped(ctx context.Context, requireAbsence bool, previous 
 		if waitErr := process.Wait(ctx, e.Sleep, postflightRetryInterval); waitErr != nil {
 			return fmt.Errorf("wait for process absence before init state reconciliation: %w", waitErr)
 		}
-		observation, err = e.observeProcesses(ctx, previous...)
+		observation, err = e.observeStopped(ctx, previous...)
 	}
 	if err != nil {
 		return err
@@ -276,7 +307,7 @@ func (e Engine) awaitInitStopped(ctx context.Context, previous []process.Process
 		if err := process.Wait(ctx, e.Sleep, postflightRetryInterval); err != nil {
 			return fmt.Errorf("wait for init state after stop: %w", err)
 		}
-		observation, err := e.observeProcesses(ctx, previous...)
+		observation, err := e.observeStopped(ctx, previous...)
 		if err != nil {
 			return err
 		}
@@ -508,7 +539,7 @@ func (e Engine) waitGracefulStop(ctx context.Context, before process.Observation
 			}
 			return e.initStopped(status.Status), nil
 		}
-		observation, err := e.observeProcesses(ctx, before.Processes...)
+		observation, err := e.observeStopped(ctx, before.Processes...)
 		if err != nil {
 			return false, err
 		}
@@ -550,7 +581,7 @@ func (e Engine) lateSystemdReactivation(ctx context.Context, action string, befo
 		return false, nil
 	}
 	for attempt := range postflightMaxAttempts {
-		after, err := e.observeProcesses(ctx, before.Processes...)
+		after, err := e.observeStopped(ctx, before.Processes...)
 		if err != nil {
 			return false, err
 		}
@@ -582,7 +613,7 @@ func (e Engine) systemdReactivated(ctx context.Context, action string, before pr
 	if ready, err := e.systemdReactivationReady(ctx, before, residuals); err != nil || !ready {
 		return false, err
 	}
-	after, err := e.observeProcesses(ctx)
+	after, err := e.observeStopped(ctx)
 	if err != nil {
 		return false, err
 	}

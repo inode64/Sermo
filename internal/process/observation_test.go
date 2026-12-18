@@ -1,7 +1,9 @@
 package process
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -180,7 +182,7 @@ func TestObservationVerifiesExitedGenerations(t *testing.T) {
 func TestObserveTreatsAFailedBackendQueryAsIncomplete(t *testing.T) {
 	t.Parallel()
 	inner := fakeReader{ids: map[int]Identity{4242: {PID: 4242, PPID: 1, UID: 0, Exe: "/usr/bin/leftover", ExeOK: true}}}
-	queryErr := errors.New("systemctl show MainPID: timeout")
+	queryErr := fmt.Errorf("systemctl show MainPID: timeout: %w", context.DeadlineExceeded)
 	strict := []Selector{{Name: "main", Type: SelectorCommandMatch, Exe: "/usr/sbin/acpid", User: "root"}}
 	for _, selectors := range [][]Selector{nil, strict} {
 		d := Discoverer{
@@ -195,6 +197,10 @@ func TestObserveTreatsAFailedBackendQueryAsIncomplete(t *testing.T) {
 			observation, err := observe()
 			if err == nil || observation.AbsenceKnown || !strings.Contains(err.Error(), "backend PID query") {
 				t.Fatalf("%s with %d selectors = %+v, %v; want an incomplete-discovery error", name, len(selectors), observation, err)
+			}
+			// An operation asks again only when the query itself timed out.
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("%s error %v does not unwrap to the query's timeout", name, err)
 			}
 		}
 	}

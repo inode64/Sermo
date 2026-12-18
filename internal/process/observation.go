@@ -329,10 +329,22 @@ func (d Discoverer) observe(selectors []Selector, requireSnapshot, fresh bool) (
 	out.identityDetail = principal.Detail
 	out.AbsenceKnown = len(UncertainWarnings(warnings)) == 0 && frozen.absenceKnown(selectors, snapshot)
 	if !out.Trusted && !out.ReplacedExecutable && len(UncertainWarnings(warnings)) > 0 {
-		return out, fmt.Errorf("runtime discovery: %s", strings.Join(UncertainWarnings(warnings), "; "))
+		return out, uncertainError{detail: strings.Join(UncertainWarnings(warnings), "; "), backend: backendErr}
 	}
 	return out, nil
 }
+
+// uncertainError is an observation too incomplete to act on. It unwraps to the
+// backend PID query's error, whose text is already among the warnings, so an
+// operation can tell a query the backend never answered from a wrong answer.
+type uncertainError struct {
+	detail  string
+	backend error
+}
+
+func (e uncertainError) Error() string { return "runtime discovery: " + e.detail }
+
+func (e uncertainError) Unwrap() error { return e.backend }
 
 // A zombie named by a backend or pidfile cannot anchor discovery to its dead
 // process tree: that would hide a live daemon from the selector fallback. Clone

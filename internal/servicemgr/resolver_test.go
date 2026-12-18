@@ -211,6 +211,10 @@ func TestBackendPIDsReportsAFailedQuery(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), systemctlPropertyMainPID) || len(pids) != 0 {
 		t.Fatalf("pids = %v, err = %v, want the MainPID query error", pids, err)
 	}
+	// The operation engine asks again only after a query that timed out.
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want it to unwrap to the query's timeout", err)
+	}
 
 	runner := execxtest.Fixed(execx.Result{Stdout: "/system.slice/acpid.service\n"}, nil)
 	gone := func(string) ([]byte, error) { return nil, os.ErrNotExist }

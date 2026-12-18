@@ -1057,12 +1057,15 @@ func (e Engine) clearResiduals(ctx context.Context, tracked []process.Process, a
 			return nil
 		}
 		var procs []process.Process
-		var err error
-		if e.DiscoverTracked != nil {
-			procs, err = e.DiscoverTracked(tracked)
-		} else {
-			procs, err = e.Discover()
-		}
+		err := askAgain(ctx, e.Sleep, func() error {
+			var err error
+			if e.DiscoverTracked != nil {
+				procs, err = e.DiscoverTracked(tracked)
+			} else {
+				procs, err = e.Discover()
+			}
+			return err
+		})
 		if err != nil {
 			discoverErr = err
 			return nil
