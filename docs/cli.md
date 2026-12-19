@@ -311,7 +311,8 @@ and with the daemon view it says why: a `reason:` line carries the state's
 cause (`stale_binary`, `stale_libraries`, …) and one line per check that does
 not pass names it with its message, `optional check …` for an optional one, as
 an operation's event words it. With `--json` they are `state_reason` and
-`failing_checks`. A sensor that passes no verdict (`reports: state` or
+`failing_checks`. A slower check keeps its last failure between runs while
+the daemon considers the result current. A sensor that passes no verdict (`reports: state` or
 `value`) is never listed.
 For a configuration warning, `sermoctl preflight SERVICE` reruns the same
 bounded `preflight.config` command and prints its current output. `is-active`

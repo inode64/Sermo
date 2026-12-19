@@ -46,6 +46,9 @@ func TestFetchDaemonServiceStateHTTP(t *testing.T) {
 			{"name": "service", "ran": true, "ok": true},
 			{"name": "sessions", "ran": true, "ok": false, "optional": true, "message": "smbstatus timed out"},
 			{"name": "smb", "ran": true, "ok": false, "message": "smb 127.0.0.1:445: i/o timeout"},
+			{"name": "cluster", "ran": false, "at": "2026-01-01T00:00:00Z", "ok": false, "optional": true, "message": "peer disconnected"},
+			{"name": "expired", "ran": false, "at": "2026-01-01T00:00:00Z", "stale": true},
+			{"name": "load", "ran": false, "at": "2026-01-01T00:00:00Z", "reports": "value"},
 			{"name": "backup", "ran": true, "ok": false, "reports": "state"},
 			{"name": "skipped", "ran": true, "ok": false, "skipped": true},
 			{"name": "pending", "ran": false},
@@ -90,6 +93,7 @@ service: mysql.service
 	want := DaemonServiceState{State: "warning", Reason: "stale_libraries", Failing: []string{
 		"optional check sessions failed: smbstatus timed out",
 		"check smb failed: smb 127.0.0.1:445: i/o timeout",
+		"optional check cluster failed: peer disconnected",
 	}}
 	if st.State != want.State || st.Reason != want.Reason || !slices.Equal(st.Failing, want.Failing) {
 		t.Fatalf("view = %+v, want %+v", st, want)

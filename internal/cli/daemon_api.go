@@ -267,9 +267,9 @@ func (a App) fetchDaemonServiceStateWithConfig(ctx context.Context, cfg *config.
 	}
 	view := DaemonServiceState{State: detail.State, Reason: detail.StateReason}
 	for _, c := range detail.Checks {
-		// The detail reports availability; a sensor that passes no verdict
-		// reads as a state, never as a failure.
-		if !c.Ran || c.Skipped || c.OK || c.Reports == checks.ReportsState {
+		// Between runs a slower check still contributes to service health.
+		// The daemon keeps its timestamp even after marking it stale.
+		if c.Stale || (!c.Ran && c.At == "") || c.Skipped || c.OK || checks.VerdictlessMode(c.Reports) {
 			continue
 		}
 		view.Failing = append(view.Failing, operation.FailedCheckText(checks.Result{Check: c.Name, Optional: c.Optional, Message: c.Message}))
