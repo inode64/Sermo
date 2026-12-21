@@ -3725,6 +3725,15 @@ watches:
             command: [/usr/local/bin/sermo-host-latency.sh, "8.8.8.8"]
 ```
 
+On a link where DHCP can change the router, use
+`check: { type: icmp, host: "@gateway", interface: wlan0 }`. Each sample looks
+up the current IPv4 default gateway for each selected interface. Without
+`interface`, the lookup covers all interfaces. Each lookup needs exactly one
+up default route with a gateway. A missing, ambiguous or gateway-less route
+makes that attempt unavailable and sends no ping. Use a
+[`route` check](rules.md#default-route-route) to alert on a missing route.
+The same target works in a single-metric service check.
+
 The two metrics and their conditions:
 
 - **`state`** — host reachable (`up`) or unreachable (`down`). Use `on: change`

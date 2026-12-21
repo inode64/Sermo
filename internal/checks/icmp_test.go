@@ -48,6 +48,88 @@ func TestICMPStateExpect(t *testing.T) {
 	assertStateExpect(t, mk(true), mk(false), "value", "up", "host", "h")
 }
 
+func TestICMPGatewayFollowsRoute(t *testing.T) {
+	var gateway, target string
+	deps := Deps{
+		RouteSampler: func(family string) ([]DefaultRoute, error) {
+			if family != FamilyIPv4 {
+				t.Fatalf("family = %q", family)
+			}
+			return []DefaultRoute{{Iface: "wan1", Gateway: "198.51.100.1"}, {Iface: "wan0", Gateway: gateway}}, nil
+		},
+		PingSampler: func(_ context.Context, host, iface string, _ int, _ time.Duration) (PingSample, error) {
+			if iface != "wan0" {
+				t.Fatalf("interface = %q", iface)
+			}
+			target = host
+			return PingSample{Reachable: true}, nil
+		},
+	}
+	check, warn := buildICMPCheck(base{}, map[string]any{
+		"host": "@gateway", "interface": "wan0", "metric": "state", "expect": "up",
+	}, deps)
+	if warn != "" {
+		t.Fatal(warn)
+	}
+	for _, gateway = range []string{"192.0.2.1", "192.0.2.2"} {
+		if res := check.Run(t.Context()); !res.OK || target != gateway {
+			t.Fatalf("target = %q, want %q, result = %+v", target, gateway, res)
+		}
+	}
+}
+
+func TestICMPGatewaySharesSnapshotAcrossInterfaces(t *testing.T) {
+	lookups := 0
+	c := &icmpCheck{
+		host: "@gateway", ifaces: []string{"wan0", "wan1"}, ifaceAll: true,
+		metric: IcmpMetricLatency, hasThreshold: true, op: ">", value: 100,
+		routes: func(string) ([]DefaultRoute, error) {
+			lookups++
+			return []DefaultRoute{{Iface: "wan0", Gateway: "192.0.2.1"}, {Iface: "wan1", Gateway: "198.51.100.1"}}, nil
+		},
+		sampler: func(_ context.Context, host, iface string, _ int, _ time.Duration) (PingSample, error) {
+			if iface == "wan0" && host == "192.0.2.1" {
+				return PingSample{Reachable: true, RTTKnown: true, RTTms: 20}, nil
+			}
+			if iface == "wan1" && host == "198.51.100.1" {
+				return PingSample{Reachable: true, RTTKnown: true, RTTms: 150}, nil
+			}
+			t.Fatalf("unexpected target %s via %s", host, iface)
+			return PingSample{}, nil
+		},
+	}
+	if res := c.Run(t.Context()); !res.OK || lookups != 1 || res.Data[DataKeyLatencyMS] != 150.0 {
+		t.Fatalf("lookups = %d, latency result = %+v", lookups, res)
+	}
+}
+
+func TestICMPGatewayUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		routes []DefaultRoute
+		err    error
+	}{
+		{"failed lookup", nil, errors.New("netlink failed")},
+		{"wrong interface", []DefaultRoute{{Iface: "wan1", Gateway: "192.0.2.1"}}, nil},
+		{"no gateway", []DefaultRoute{{Iface: "wan0"}}, nil},
+		{"ambiguous", []DefaultRoute{{Iface: "wan0", Gateway: "192.0.2.1"}, {Iface: "wan0", Gateway: "192.0.2.2"}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &icmpCheck{
+				host: "@gateway", ifaces: []string{"wan0"}, metric: NetMetricState, expect: NetStateDown,
+				routes: func(string) ([]DefaultRoute, error) { return tc.routes, tc.err },
+				sampler: func(context.Context, string, string, int, time.Duration) (PingSample, error) {
+					t.Fatal("sent a ping without a unique gateway")
+					return PingSample{}, nil
+				},
+			}
+			if res := c.Run(t.Context()); !res.Unavailable || res.OK {
+				t.Fatalf("gateway lookup = %+v", res)
+			}
+		})
+	}
+}
+
 func TestICMPStateOnChange(t *testing.T) {
 	c := &icmpCheck{name: "p", host: "h", metric: "state",
 		sampler: pinger(PingSample{Reachable: true}, PingSample{Reachable: false})}

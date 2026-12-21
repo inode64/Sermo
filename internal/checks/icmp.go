@@ -24,6 +24,7 @@ const (
 	icmpEchoCode                = 0
 	icmpIDMask                  = 0xffff
 	icmpListenAnyIPv4           = "0.0.0.0"
+	icmpGateway                 = "@gateway"
 	icmpReplyBufferSize         = 1500
 	icmpV4ProtocolNumber        = 1
 	microsecondsPerMillisecond  = 1000.0
@@ -62,6 +63,7 @@ type icmpCheck struct {
 	value        float64
 	delta        float64
 	sampler      PingSamplerFunc
+	routes       RouteSamplerFunc
 
 	primed    bool
 	lastState string
@@ -146,6 +148,13 @@ func (c *icmpCheck) sample(ctx context.Context, sampler PingSamplerFunc) (PingSa
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if c.host == icmpGateway {
+		routes, err := keyedSamplerOr(c.routes, SampleRoutes)(FamilyIPv4)
+		if err != nil {
+			return PingSample{}, fmt.Errorf("read IPv4 routes: %w", err)
+		}
+		sampler = gatewayPinger(routes, sampler)
+	}
 	if len(c.ifaces) == 0 {
 		return sampler(ctx, c.host, "", c.count, timeout)
 	}
@@ -190,6 +199,18 @@ func (c *icmpCheck) sample(ctx context.Context, sampler PingSamplerFunc) (PingSa
 		}
 	}
 	return combined, nil
+}
+
+// All attempts in a sample use the same routing snapshot. A DHCP lease can
+// change the next hop before the next sample.
+func gatewayPinger(routes []DefaultRoute, ping PingSamplerFunc) PingSamplerFunc {
+	return func(ctx context.Context, _, iface string, count int, timeout time.Duration) (PingSample, error) {
+		matched := matchingRoutes(routes, iface)
+		if len(matched) != 1 || matched[0].Gateway == "" {
+			return PingSample{}, fmt.Errorf("expected one IPv4 default route with a gateway for interface %q", iface)
+		}
+		return ping(ctx, matched[0].Gateway, iface, count, timeout)
+	}
 }
 
 // defaultPingSampler sends count ICMPv4 echo requests via a raw socket
