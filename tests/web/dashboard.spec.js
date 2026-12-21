@@ -4021,6 +4021,33 @@ test("compact service checks omit details and latency but retain diagnostics", a
   expect(await table.innerText()).not.toContain("status 200");
 });
 
+test("terminal session checks keep state, diagnostics and graphs without repeating counts", async ({ page }) => {
+  const terminal = (name, count) => ({
+    name, type: "terminal_sessions", reports: "state", ran: true, ok: count > 0,
+    message: `${count} ${name} session(s) for demo`,
+    readings: [{ field: "count", label: "Count", value: String(count) }],
+    metrics: [{ name: "count", unit: "sessions", value: count }],
+  });
+  await showConnectionChecks(page, [
+    terminal("tmux", 2), terminal("screen", 0),
+    { name: "unavailable", type: "terminal_sessions", reports: "state", ran: true, ok: false,
+      message: "terminal sessions: timeout", readings: [{ field: "sample_error", label: "Error", value: "timeout" }] },
+    { name: "clients", type: "tcp", ran: true, ok: true, metrics: [{ name: "count", unit: "connections", value: 3 }] },
+  ]);
+  const detail = page.locator('[data-service-detail="web"]');
+  const grid = detail.locator(".runtime-grid");
+  await expect(grid).toContainText("clients");
+  await expect(grid).not.toContainText(/tmux|screen/);
+  const rows = detail.locator(".detail-checks-table tbody tr");
+  for (const [name, state] of [["tmux", "active"], ["screen", "inactive"]]) {
+    const row = rows.filter({ hasText: name });
+    await expect(row.locator("td").nth(2)).toHaveText(state);
+    await expect(row.locator("td").last()).toHaveText("—");
+    await expect(detail.locator(`[data-service-metric-check="${name}"]`)).toHaveCount(1);
+  }
+  await expect(rows.filter({ hasText: "unavailable" })).toContainText("terminal sessions: timeout");
+});
+
 async function showConsecutiveSessionRows(page) {
   const tmux = (service, check, name, pid, identity) => ({
     service, check, multiplexer: "tmux", user: "root", name, pids: [pid], state: "detached", identity, can_close: true,

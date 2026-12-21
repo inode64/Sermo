@@ -1894,6 +1894,10 @@ message behind a compact success result are omitted from the check table.
 Failures, warnings, state sensors, configured `summary:` messages and results
 without a compact representation retain their diagnostic text. On phones, where
 the per-check table is hidden, connection details remain above the graphs.
+For `terminal_sessions`, use [Sessions](#sessions-panel) to see current tmux
+and screen sessions. The service summary and routine check results omit the
+counts. **Checks** keeps the state and any diagnostics, and **Graphs** shows
+the history of total, attached and detached sessions.
 In the service's general information, the state and its explanation appear on
 separate lines.
 

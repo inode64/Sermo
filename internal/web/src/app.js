@@ -4209,6 +4209,7 @@ function serviceSLAChecks(d) {
 function serviceCheckMetrics(d) {
   return (d.checks || []).flatMap((check) => (check.metrics || []).map((metric) => ({
     check: check.name,
+    checkType: check.type,
     name: metric.name,
     unit: metric.unit,
     value: metric.value,
@@ -4244,7 +4245,7 @@ function serviceScopedWatchMetricLabel(entry) {
 
 function serviceCurrentMetricCells(d) {
   const checks = serviceCheckMetrics(d)
-    .filter(metricHasCurrentValue)
+    .filter((metric) => metric.checkType !== "terminal_sessions" && metricHasCurrentValue(metric))
     .map((metric) => ({ label: serviceCheckMetricLabel(metric), metric }));
   const watches = serviceScopedWatchMetricEntries(d.name)
     .filter((entry) => metricHasCurrentValue(entry.metric))
@@ -4936,10 +4937,14 @@ function renderCheckReadings(readings) {
 }
 
 function serviceCheckResult(c, shared) {
+  const readings = c.readings || [];
+  // Sessions owns the live inventory. A zero count is a valid inactive
+  // sample, whereas a failed probe supplies sample_error instead of count.
+  if (c.type === "terminal_sessions" && (c.ok || verdictlessCheck(c)) && !c.skipped && !c.stale &&
+      readings.some((r) => r.field === "count") && !readings.some((r) => r.error || r.warning)) return "—";
   // A hint belongs only to an ordinary healthy result. Fallback messages,
   // operator summaries and all diagnostics remain visible in full.
   const compact = c.summary && c.ok && !c.skipped && !c.stale && !verdictlessCheck(c);
-  const readings = c.readings || [];
   const visible = readings.filter((r) => {
     if (r.field === "latency_ms") return false;
     if (r.error || r.warning) return true;

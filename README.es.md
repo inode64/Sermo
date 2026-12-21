@@ -338,6 +338,9 @@ Los flags del daemon (`--verbose`) están en
 
 ## Documentación
 
+En Gentoo, el [overlay de INODE64](https://github.com/inode64/inode64-overlay) incluye el ebuild de Sermo.
+Para investigar qué cambió en un fichero de configuración, consulta [fsledger](https://github.com/inode64/fsledger).
+
 - [Configuration](docs/configuration.md) — config global, catalog services, servicios,
   merge y variables; [`docs/sermo-all.yml`](docs/sermo-all.yml) es el
   ejemplo anotado completo.
