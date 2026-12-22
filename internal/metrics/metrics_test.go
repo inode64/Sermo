@@ -122,10 +122,12 @@ func (r fakeReader) ProcessIO(pid int) (uint64, uint64, bool) {
 	wr, ok2 := r.ioWrite[pid]
 	return rd, wr, ok || ok2
 }
-func (r fakeReader) ProcessFDs(pid int) (uint64, bool)               { v, ok := r.fds[pid]; return v, ok }
-func (r fakeReader) ProcessFDLimit(pid int) (uint64, bool)           { v, ok := r.fdLimit[pid]; return v, ok }
-func (r fakeReader) ProcessThreads(pid int) (uint64, bool)           { v, ok := r.threads[pid]; return v, ok }
-func (r fakeReader) SystemCPU() (uint64, uint64, bool)               { return r.sysBusy, r.sysTotal, true }
+func (r fakeReader) ProcessFDs(pid int) (uint64, bool)     { v, ok := r.fds[pid]; return v, ok }
+func (r fakeReader) ProcessFDLimit(pid int) (uint64, bool) { v, ok := r.fdLimit[pid]; return v, ok }
+func (r fakeReader) ProcessThreads(pid int) (uint64, bool) { v, ok := r.threads[pid]; return v, ok }
+func (r fakeReader) SystemCPU() (SystemCPUTicks, bool) {
+	return SystemCPUTicks{Busy: r.sysBusy, Total: r.sysTotal}, true
+}
 func (r fakeReader) LoadAverages() (float64, float64, float64, bool) { return 1.5, 0.7, 0.3, true }
 func (r fakeReader) NumCPU() int                                     { return r.ncpu }
 func (r fakeReader) ClockTicks() float64                             { return r.hz }
@@ -151,7 +153,7 @@ func (readerNoSwap) ProcessRSS(int) (uint64, bool)        { return 0, false }
 func (readerNoSwap) ProcessIO(int) (uint64, uint64, bool) { return 0, 0, false }
 func (readerNoSwap) ProcessFDs(int) (uint64, bool)        { return 0, false }
 func (readerNoSwap) ProcessThreads(int) (uint64, bool)    { return 0, false }
-func (readerNoSwap) SystemCPU() (uint64, uint64, bool)    { return 0, 0, false }
+func (readerNoSwap) SystemCPU() (SystemCPUTicks, bool)    { return SystemCPUTicks{}, false }
 func (readerNoSwap) LoadAverages() (float64, float64, float64, bool) {
 	return 0, 0, 0, false
 }
@@ -612,6 +614,47 @@ func TestSampleSystemUsesCombinedMemoryTotals(t *testing.T) {
 	}
 	if snap["total_swap"].Percent != 25 {
 		t.Fatalf("total_swap percent = %v, want 25", snap["total_swap"].Percent)
+	}
+}
+
+func TestSystemCPUModesUseOneDelta(t *testing.T) {
+	snap := Snapshot{}
+	first, ok := parseSystemCPU("cpu 10 5 20 50 15 0 0 0 8 1")
+	if !ok {
+		t.Fatal("missing initial sample")
+	}
+	first.publish(snap, nil)
+	for _, key := range []string{MetricCPUUser, MetricCPUSystem, MetricCPUIOWait} {
+		if snap[key].Ready {
+			t.Fatalf("%s ready without baseline", key)
+		}
+	}
+	next, ok := parseSystemCPU("cpu 30 10 30 95 30 3 2 0 24 2")
+	if !ok {
+		t.Fatal("missing second sample")
+	}
+	next.publish(snap, &first)
+	for key, want := range map[string]float64{MetricTotalCPU: 40, MetricCPUUser: 25, MetricCPUSystem: 10, MetricCPUIOWait: 15} {
+		if r := snap[key]; !r.Ready || !r.HasPercent || r.Percent != want {
+			t.Errorf("%s = %+v, want %v%%", key, r, want)
+		}
+	}
+	reset := next
+	reset.IOWait--
+	reset.Total += 10
+	reset.publish(snap, &next)
+	if snap[MetricCPUIOWait].Ready || !snap[MetricCPUUser].Ready {
+		t.Fatal("iowait reset must invalidate only its rate")
+	}
+	old, _ := parseSystemCPU("cpu 10 5 20 50")
+	snap = Snapshot{}
+	old.publish(snap, nil)
+	if _, present := snap[MetricCPUIOWait]; present {
+		t.Fatal("fabricated iowait")
+	}
+	next.publish(snap, &old)
+	if snap[MetricCPUIOWait].Ready {
+		t.Fatal("iowait requires two samples")
 	}
 }
 

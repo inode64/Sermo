@@ -24,6 +24,9 @@ const (
 // load averages).
 const (
 	MetricTotalCPU    = "total_cpu"
+	MetricCPUUser     = "cpu_user"
+	MetricCPUSystem   = "cpu_system"
+	MetricCPUIOWait   = "cpu_iowait"
 	MetricTotalMemory = "total_memory"
 	MetricTotalSwap   = "total_swap"
 	MetricLoad1       = "load1"
@@ -45,8 +48,8 @@ type Reader interface {
 	ProcessSwap(pid int) (uint64, bool)
 	// ProcessFDLimit returns the soft open-file limit; false means unavailable.
 	ProcessFDLimit(pid int) (uint64, bool)
-	// SystemCPU returns busy and total jiffies from /proc/stat.
-	SystemCPU() (busy, total uint64, ok bool)
+	// SystemCPU returns the aggregate counters from one /proc/stat sample.
+	SystemCPU() (SystemCPUTicks, bool)
 	// LoadAverages returns the 1/5/15-minute load averages.
 	LoadAverages() (l1, l5, l15 float64, ok bool)
 	// NumCPU is the number of logical CPUs.
@@ -96,9 +99,36 @@ type procIOSample struct {
 	at       time.Time
 }
 
-type sysSample struct {
-	busy  uint64
-	total uint64
+// SystemCPUTicks holds cumulative whole-host counters in kernel clock ticks.
+type SystemCPUTicks struct {
+	Busy, Total, User, System, IOWait uint64
+	HasIOWait                         bool
+}
+
+func (cur SystemCPUTicks) publish(snap Snapshot, prev *SystemCPUTicks) {
+	if prev == nil {
+		prev = &cur
+	}
+	// Linux can report a decreasing iowait. Reject impossible deltas for
+	// each rate independently so a reset never wraps into a high alert.
+	rate := func(before, after uint64) Reading {
+		r := Reading{HasPercent: true}
+		if cur.Total > prev.Total && after >= before && after-before <= cur.Total-prev.Total {
+			r.Percent = float64(after-before) / float64(cur.Total-prev.Total) * PercentScale
+			r.Ready = true
+		}
+		return r
+	}
+	snap[MetricTotalCPU] = rate(prev.Busy, cur.Busy)
+	snap[MetricCPUUser] = rate(prev.User, cur.User)
+	snap[MetricCPUSystem] = rate(prev.System, cur.System)
+	if cur.HasIOWait {
+		if prev.HasIOWait {
+			snap[MetricCPUIOWait] = rate(prev.IOWait, cur.IOWait)
+		} else {
+			snap[MetricCPUIOWait] = Reading{HasPercent: true}
+		}
+	}
 }
 
 // Collector samples service and system metrics, remembering the previous CPU
@@ -113,7 +143,7 @@ type Collector struct {
 	mu               sync.Mutex
 	prevServiceProcs map[string]procCPUSample
 	prevServiceIO    map[string]procIOSample
-	prevSystem       *sysSample
+	prevSystem       *SystemCPUTicks
 	lastSystem       Snapshot
 	lastSystemA      time.Time
 }
@@ -403,7 +433,7 @@ func serviceIORates(prev, cur procIOSample, ok bool) (read, write, total Reading
 }
 
 // SampleSystem computes the machine-scope metrics: total_memory (bytes and %),
-// total_cpu (rate %), load1/5/15. The result is cached for SystemFreshness so
+// CPU rates (%), load1/5/15. The result is cached for SystemFreshness so
 // concurrent workers share one computation per cycle.
 func (c *Collector) SampleSystem() Snapshot {
 	c.mu.Lock()
@@ -426,20 +456,9 @@ func (c *Collector) SampleSystem() Snapshot {
 		snap[MetricTotalMemory] = r
 	}
 
-	if busy, total, ok := c.Reader.SystemCPU(); ok {
-		cpu := Reading{HasPercent: true}
-		// Require both counters to advance. A backward jump (a counter reset)
-		// would underflow these unsigned deltas into a huge bogus rate that could
-		// spuriously trip a total_cpu threshold — the same guard ioRate and the
-		// per-process samplers already apply.
-		if c.prevSystem != nil && busy >= c.prevSystem.busy && total > c.prevSystem.total {
-			dBusy := busy - c.prevSystem.busy
-			dTotal := total - c.prevSystem.total
-			cpu.Percent = float64(dBusy) / float64(dTotal) * PercentScale
-			cpu.Ready = true
-		}
-		c.prevSystem = &sysSample{busy: busy, total: total}
-		snap[MetricTotalCPU] = cpu
+	if ticks, ok := c.Reader.SystemCPU(); ok {
+		ticks.publish(snap, c.prevSystem)
+		c.prevSystem = &ticks
 	}
 
 	if l1, l5, l15, ok := c.Reader.LoadAverages(); ok {

@@ -718,7 +718,9 @@ func (r *liveCPUReader) ProcessThreads(pid int) (uint64, bool) {
 	v, ok := r.threads[pid]
 	return v, ok
 }
-func (*liveCPUReader) SystemCPU() (uint64, uint64, bool) { return 0, 0, false }
+func (*liveCPUReader) SystemCPU() (metrics.SystemCPUTicks, bool) {
+	return metrics.SystemCPUTicks{}, false
+}
 func (*liveCPUReader) LoadAverages() (float64, float64, float64, bool) {
 	return 0, 0, 0, false
 }

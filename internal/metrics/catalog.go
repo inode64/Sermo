@@ -34,6 +34,9 @@ var descriptors = map[Scope]map[string]Descriptor{
 	),
 	ScopeSystem: descriptorMap(
 		Descriptor{Name: MetricTotalCPU, Percentage: true},
+		Descriptor{Name: MetricCPUUser, Percentage: true},
+		Descriptor{Name: MetricCPUSystem, Percentage: true},
+		Descriptor{Name: MetricCPUIOWait, Percentage: true},
 		Descriptor{Name: MetricTotalMemory, Absolute: true, Percentage: true},
 		Descriptor{Name: MetricTotalSwap, Absolute: true, Percentage: true},
 		Descriptor{Name: MetricLoad1, Absolute: true},

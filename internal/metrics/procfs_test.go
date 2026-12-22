@@ -25,10 +25,12 @@ func TestParseSystemCPUExcludesGuestTime(t *testing.T) {
 		{name: "old kernel with four fields", line: "cpu  100 0 100 800", wantBusy: 200, wantTotal: 1000, wantOK: true},
 		{name: "not the aggregate line", line: "intr 1 2 3 4 5"},
 		{name: "too short", line: "cpu 1 2"},
+		{name: "malformed system counter", line: "cpu 10 5 bad 100 0"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			busy, total, ok := parseSystemCPU(tc.line)
+			ticks, ok := parseSystemCPU(tc.line)
+			busy, total := ticks.Busy, ticks.Total
 			if busy != tc.wantBusy || total != tc.wantTotal || ok != tc.wantOK {
 				t.Fatalf("parseSystemCPU(%q) = (%d, %d, %v), want (%d, %d, %v)", tc.line, busy, total, ok, tc.wantBusy, tc.wantTotal, tc.wantOK)
 			}
@@ -67,8 +69,8 @@ func TestOSReaderProcfs(t *testing.T) {
 	}
 	r := OSReader{}
 
-	if busy, total, ok := r.SystemCPU(); !ok || total == 0 || busy > total {
-		t.Errorf("SystemCPU = (%d, %d, %v); want ok with busy <= total", busy, total, ok)
+	if ticks, ok := r.SystemCPU(); !ok || ticks.Total == 0 || ticks.Busy > ticks.Total {
+		t.Errorf("SystemCPU = (%d, %d, %v); want ok with busy <= total", ticks.Busy, ticks.Total, ok)
 	}
 	if l1, l5, l15, ok := r.LoadAverages(); !ok || l1 < 0 || l5 < 0 || l15 < 0 {
 		t.Errorf("LoadAverages = (%v, %v, %v, %v); want ok with non-negative values", l1, l5, l15, ok)

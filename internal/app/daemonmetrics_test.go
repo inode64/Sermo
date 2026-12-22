@@ -62,7 +62,9 @@ func (r *fakeDaemonMetricReader) ProcessIO(int) (uint64, uint64, bool) {
 }
 func (r *fakeDaemonMetricReader) ProcessFDs(int) (uint64, bool)     { return r.fds, true }
 func (r *fakeDaemonMetricReader) ProcessThreads(int) (uint64, bool) { return r.threads, true }
-func (r *fakeDaemonMetricReader) SystemCPU() (uint64, uint64, bool) { return 0, 0, false }
+func (r *fakeDaemonMetricReader) SystemCPU() (metrics.SystemCPUTicks, bool) {
+	return metrics.SystemCPUTicks{}, false
+}
 func (r *fakeDaemonMetricReader) LoadAverages() (float64, float64, float64, bool) {
 	return 0, 0, 0, false
 }

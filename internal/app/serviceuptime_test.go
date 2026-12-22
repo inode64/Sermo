@@ -20,7 +20,9 @@ func (fakeStartReader) ProcessRSS(int) (uint64, bool)        { return 0, false }
 func (fakeStartReader) ProcessIO(int) (uint64, uint64, bool) { return 0, 0, false }
 func (fakeStartReader) ProcessFDs(int) (uint64, bool)        { return 0, false }
 func (fakeStartReader) ProcessThreads(int) (uint64, bool)    { return 0, false }
-func (fakeStartReader) SystemCPU() (uint64, uint64, bool)    { return 0, 0, false }
+func (fakeStartReader) SystemCPU() (metrics.SystemCPUTicks, bool) {
+	return metrics.SystemCPUTicks{}, false
+}
 func (fakeStartReader) LoadAverages() (float64, float64, float64, bool) {
 	return 0, 0, 0, false
 }

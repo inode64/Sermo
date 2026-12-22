@@ -1798,7 +1798,9 @@ func (fakeSwapReader) ProcessRSS(int) (uint64, bool)        { return 0, false }
 func (fakeSwapReader) ProcessIO(int) (uint64, uint64, bool) { return 0, 0, false }
 func (fakeSwapReader) ProcessFDs(int) (uint64, bool)        { return 0, false }
 func (fakeSwapReader) ProcessThreads(int) (uint64, bool)    { return 0, false }
-func (fakeSwapReader) SystemCPU() (uint64, uint64, bool)    { return 0, 0, false }
+func (fakeSwapReader) SystemCPU() (metrics.SystemCPUTicks, bool) {
+	return metrics.SystemCPUTicks{}, false
+}
 func (fakeSwapReader) LoadAverages() (float64, float64, float64, bool) {
 	return 0, 0, 0, false
 }
@@ -1816,9 +1818,11 @@ func (*countingSystemReader) ProcessRSS(int) (uint64, bool)        { return 0, f
 func (*countingSystemReader) ProcessIO(int) (uint64, uint64, bool) { return 0, 0, false }
 func (*countingSystemReader) ProcessFDs(int) (uint64, bool)        { return 0, false }
 func (*countingSystemReader) ProcessThreads(int) (uint64, bool)    { return 0, false }
-func (*countingSystemReader) SystemCPU() (uint64, uint64, bool)    { return 0, 0, false }
-func (*countingSystemReader) NumCPU() int                          { return 4 }
-func (*countingSystemReader) ClockTicks() float64                  { return 100 }
+func (*countingSystemReader) SystemCPU() (metrics.SystemCPUTicks, bool) {
+	return metrics.SystemCPUTicks{}, false
+}
+func (*countingSystemReader) NumCPU() int         { return 4 }
+func (*countingSystemReader) ClockTicks() float64 { return 100 }
 
 func (r *countingSystemReader) LoadAverages() (float64, float64, float64, bool) {
 	r.loadCalls++

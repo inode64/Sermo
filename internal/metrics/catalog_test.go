@@ -15,6 +15,9 @@ func TestMetricDescriptors(t *testing.T) {
 		{ScopeService, MetricIORead, true, false},
 		{ScopeService, MetricFds, true, true},
 		{ScopeSystem, MetricTotalCPU, false, true},
+		{ScopeSystem, MetricCPUUser, false, true},
+		{ScopeSystem, MetricCPUSystem, false, true},
+		{ScopeSystem, MetricCPUIOWait, false, true},
 		{ScopeSystem, MetricLoad1, true, false},
 	}
 	for _, test := range tests {

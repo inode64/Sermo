@@ -45,6 +45,9 @@ const (
 	procStatAggregateMinFields    = 5
 	procStatCPUPrefix             = "cpu"
 	procStatBootTimePrefix        = "btime "
+	procStatUserValueOffset       = 0
+	procStatNiceValueOffset       = 1
+	procStatSystemValueOffset     = 2
 	procStatIdleValueOffset       = 3
 	procStatIOWaitValueOffset     = 4
 	procStatAccountedCPUFields    = 8 // user nice system idle iowait irq softirq steal
@@ -442,10 +445,10 @@ func meminfoTotals(m Meminfo) MemoryTotals {
 
 // SystemCPU reads the aggregate cpu line of /proc/stat. busy excludes idle and
 // iowait; total is the sum of the user…steal fields.
-func (OSReader) SystemCPU() (busy, total uint64, ok bool) {
+func (OSReader) SystemCPU() (SystemCPUTicks, bool) {
 	data, err := hostfs.ReadFile(procPath(procFileStat))
 	if err != nil {
-		return 0, 0, false
+		return SystemCPUTicks{}, false
 	}
 	line := data
 	if before, _, ok := bytes.Cut(data, []byte{'\n'}); ok {
@@ -458,27 +461,35 @@ func (OSReader) SystemCPU() (busy, total uint64, ok bool) {
 // user…steal fields are summed: per proc(5), guest and guest_nice are already
 // included in user and nice, so adding them again inflates busy and total on a
 // hypervisor (a host at 50 % running VMs would read 66.7 %).
-func parseSystemCPU(line string) (busy, total uint64, ok bool) {
+func parseSystemCPU(line string) (SystemCPUTicks, bool) {
 	fields := strings.Fields(line)
 	if len(fields) < procStatAggregateMinFields || fields[procStatCPULabelIndex] != procStatCPUPrefix {
-		return 0, 0, false
+		return SystemCPUTicks{}, false
 	}
 	values := fields[procStatCPUValuesStartIndex:]
 	if len(values) > procStatAccountedCPUFields {
 		values = values[:procStatAccountedCPUFields]
 	}
-	var sum, idle uint64
+	var ticks SystemCPUTicks
 	for i, f := range values {
 		v, err := strconv.ParseUint(f, procDecimalBase, procUintBits)
 		if err != nil {
-			continue
+			return SystemCPUTicks{}, false
 		}
-		sum += v
-		if i == procStatIdleValueOffset || i == procStatIOWaitValueOffset {
-			idle += v
+		ticks.Total += v
+		switch i {
+		case procStatUserValueOffset, procStatNiceValueOffset:
+			ticks.User += v
+		case procStatSystemValueOffset:
+			ticks.System = v
+		case procStatIOWaitValueOffset:
+			ticks.IOWait, ticks.HasIOWait = v, true
+		}
+		if i != procStatIdleValueOffset && i != procStatIOWaitValueOffset {
+			ticks.Busy += v
 		}
 	}
-	return sum - idle, sum, true
+	return ticks, true
 }
 
 // LoadAverages reads the first three fields of /proc/loadavg.

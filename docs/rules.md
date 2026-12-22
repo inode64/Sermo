@@ -4313,7 +4313,7 @@ machine. `value` is a number with an optional trailing `%`.
 
 ```
 scope: service   memory, swap, cpu, cpu_thread, process_count, io, io_read, io_write, fds, threads
-scope: system    total_memory, total_swap, total_cpu, load1, load5, load15
+scope: system    total_memory, total_swap, total_cpu, cpu_user, cpu_system, cpu_iowait, load1, load5, load15
 ```
 
 **A `scope: system` metric may only drive `alert` rules, never remediation.** It
@@ -4363,6 +4363,11 @@ processes are saturating every CPU thread of the server, and a single fully-busy
 core on an 8-thread host reads `~12.5%`. `total_cpu` uses the same whole-machine
 basis: the non-idle share of the aggregate `/proc/stat` line, where virtual
 machines' guest time is counted once, inside user time, as `top` does.
+The same sample supplies `cpu_user` (user plus nice), `cpu_system` (system,
+excluding IRQ and softirq) and `cpu_iowait` (time waiting for I/O). All
+three use a percentage of the total elapsed CPU ticks. I/O wait is excluded
+from `total_cpu`. Each rate needs two samples with a valid counter delta.
+A decreasing I/O wait counter leaves that rate unavailable for the interval.
 
 `cpu_thread` complements `cpu` for the **single-thread** case: it is the **busiest
 single thread** in the tree (of the parent or of any child) measured against **one**
@@ -4386,10 +4391,10 @@ per thread or bounded by the process rate. The cell itself carries no marker: be
 floor a bound and a measurement are indistinguishable for any decision, and on an idle
 host every non-zero row is a bound — a marker on every row distinguishes nothing.
 
-`cpu`/`cpu_thread`/`total_cpu` and the `io*` metrics are rates: they are **not
+The CPU and `io*` metrics are rates: they are **not
 ready** on the first cycle and a condition over a not-ready value is false. A `%`
 threshold needs a metric with a percentage form (`memory`, `swap`, `cpu`,
-`cpu_thread`, `fds`, `total_memory`, `total_swap`, `total_cpu`;
+`cpu_thread`, `fds`, `total_memory`, `total_swap`, `total_cpu`, `cpu_user`, `cpu_system`, `cpu_iowait`;
 `swap`/`memory`/`fds`/`total_memory`/`total_swap` also have an absolute form); a bare number needs an absolute form (everything else, including
 `io*`/`threads`, which are absolute only). Reading another process's I/O, fd
 count or limits requires privilege, so those sum only the processes the daemon
