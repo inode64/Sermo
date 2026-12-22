@@ -111,6 +111,7 @@ const (
 	CheckKeyMultiplexer           = "multiplexer"
 	CheckKeyMinRules              = "min_rules"
 	CheckKeyMounted               = "mounted"
+	CheckKeyReadOnly              = "read_only"
 	CheckKeyName                  = "name"
 	CheckKeyNonEmpty              = "non_empty"
 	CheckKeyOf                    = "of"

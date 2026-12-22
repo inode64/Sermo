@@ -79,6 +79,30 @@ func TestStorageMountSamplerErrorIsPublished(t *testing.T) {
 	}
 }
 
+func TestStorageAccessMode(t *testing.T) {
+	for _, tc := range []struct {
+		options  []string
+		readOnly bool
+		fires    bool
+	}{
+		{[]string{"ro", "errors=remount-ro"}, false, true},
+		{[]string{"rw", "errors=remount-ro"}, false, false},
+		{[]string{"ro"}, true, false},
+		{[]string{"rw"}, true, true},
+		{nil, false, true},
+	} {
+		m := dataMount
+		m.Options = tc.options
+		cond := parseMountCond(map[string]any{"mounted": true, "read_only": tc.readOnly})
+		c := storageMount(cond, fakeMounts(m))
+		c.usage = func(string) (StorageStats, error) { return StorageStats{}, nil }
+		res := c.Run(t.Context())
+		if res.OK != tc.fires || res.Data[DataKeyMounted] != true || (res.Data[DataKeyMountFailure] == MountFailureAccess) != tc.fires {
+			t.Fatalf("mode %+v: %+v", tc, res)
+		}
+	}
+}
+
 func TestStorageExpectUnmounted(t *testing.T) {
 	mountedNow := storageMount(mountCond{active: true, expectMount: false}, fakeMounts(dataMount))
 	if !mountedNow.Run(context.Background()).OK {

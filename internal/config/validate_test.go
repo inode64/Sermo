@@ -704,7 +704,7 @@ service: x
 policy: { cooldown: 5m }
 checks:
   data: { type: storage, path: /data, used_pct: { op: ">=", value: 90 }, mounted: true }
-  mountonly: { type: storage, path: /srv, mounted: true }
+  mountonly: { type: storage, path: /srv, mounted: true, read_only: false }
 `)
 	mustNotHave(t, good, "checks.data")
 	mustNotHave(t, good, "checks.mountonly")
@@ -716,10 +716,16 @@ policy: { cooldown: 5m }
 checks:
   empty: { type: storage, path: /data }
   bad-mounted: { type: storage, path: /data, mounted: "yes" }
+  bad-mode: { type: storage, path: /data, mounted: true, read_only: "rw" }
+  missing-mode: { type: storage, path: /data, mounted: false, read_only: true }
+  no-mount: { type: storage, path: /data, read_only: false }
   unsupported-mount-controls: { type: storage, path: /data, mounted: true, fstype: ext4, device: /dev/sdb1, options: [rw] }
 `)
 	mustHave(t, bad, "checks.empty requires a space/inode predicate")
 	mustHave(t, bad, "checks.bad-mounted.mounted must be a boolean")
+	mustHave(t, bad, "checks.bad-mode.read_only must be a boolean")
+	mustHave(t, bad, "checks.missing-mode.read_only requires mounted: true")
+	mustHave(t, bad, "checks.no-mount.read_only requires mounted: true")
 	mustHave(t, bad, "checks.unsupported-mount-controls.fstype is not supported for a storage check")
 	mustHave(t, bad, "checks.unsupported-mount-controls.device is not supported for a storage check")
 	mustHave(t, bad, "checks.unsupported-mount-controls.options is not supported for a storage check")

@@ -1129,6 +1129,22 @@ func (r *fakeRemounter) Remount(_ context.Context, spec mountctl.Spec) (mountctl
 
 // A hung mount is repaired once per cooldown and never expanded; a watch
 // firing for space alone is never remounted.
+func TestWatchWrongMountAccessNeverRepairsOrGrows(t *testing.T) {
+	rem, exp := &fakeRemounter{}, &fakeExpander{}
+	var events []Event
+	w := &Watch{
+		Name: "storage-data", CheckType: "storage",
+		Check:     stubCheck{name: "storage", ok: true, data: map[string]any{"path": "/data", checks.DataKeyMountFailure: checks.MountFailureAccess}},
+		Remounter: rem, Expander: exp, Expand: &ExpandSpec{By: 1 << 30},
+		Policy: rules.Policy{Cooldown: time.Minute},
+		Emit:   func(e Event) { events = append(events, e) },
+	}
+	w.RunCycle(t.Context())
+	if len(rem.specs) != 0 || len(exp.calls) != 0 || !hasEventKind(events, eventKindExpandSkipped) {
+		t.Fatalf("remounts %v expansions %v events %v", rem.specs, exp.calls, eventKinds(events))
+	}
+}
+
 func TestWatchRemountsAHungMountWithinItsCooldown(t *testing.T) {
 	at := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
 	data := map[string]any{"path": "/net/nas/linux", checks.DataKeyMountFailure: checks.MountFailureHung}

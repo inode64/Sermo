@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -97,6 +98,10 @@ func (c storageCheck) Run(_ context.Context) Result {
 			return c.mountFailure(fmt.Sprintf("%s is mounted from %s, a device the kernel no longer has", c.path, visible.Device), data, start)
 		}
 	}
+	if info != nil && c.mount.access != "" && !slices.Contains(info.Options, c.mount.access) {
+		data[DataKeyMountFailure] = MountFailureAccess
+		return c.mountFailure(fmt.Sprintf("%s mount options %q lack required access mode %s", c.path, info.Options, c.mount.access), data, start)
+	}
 	if c.mount.active && len(c.preds) == 0 {
 		if err := c.mountAnswers(); err != nil {
 			return c.hungMount(err, data, start)
@@ -156,11 +161,12 @@ func (c storageCheck) Run(_ context.Context) Result {
 }
 
 // Mount failures a storage check reports under DataKeyMountFailure. With
-// `mounted: true` the path is not mounted, or it is and does not answer; with
+// `mounted: true` the path is missing, unresponsive or in the wrong access mode. With
 // or without it, the filesystem at the path is still mounted from a block
 // device that is gone.
 const (
 	MountFailureMissing = "missing"
+	MountFailureAccess  = "access"
 	MountFailureHung    = "hung"
 	MountFailureStale   = "stale"
 )

@@ -42,6 +42,14 @@ func validateMountConditions(prefix string, fields map[string]any, add addFunc) 
 			add(validationBooleanFormat, prefix+"."+checks.CheckKeyMounted)
 		}
 	}
+	if v, present := fields[checks.CheckKeyReadOnly]; present {
+		if _, ok := v.(bool); !ok {
+			add(validationBooleanFormat, prefix+"."+checks.CheckKeyReadOnly)
+		}
+		if mounted, _ := fields[checks.CheckKeyMounted].(bool); !mounted {
+			add("%s.%s requires %s: true", prefix, checks.CheckKeyReadOnly, checks.CheckKeyMounted)
+		}
+	}
 	for _, field := range []string{checks.CheckKeyFSType, checks.CheckKeyDevice, checks.CheckKeyOptions} {
 		if _, present := fields[field]; present {
 			add("%s.%s is not supported for a storage check; use mounted to verify the mount point", prefix, field)

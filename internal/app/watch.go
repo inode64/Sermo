@@ -894,7 +894,10 @@ func (w *Watch) skipNativeAction(kind, reason string, emitSkipped bool) {
 // watch firing for space alone has nothing to remount.
 func (w *Watch) runRemount(ctx context.Context, res checks.Result, emitSkipped bool) {
 	failure := cfgval.String(res.Data[checks.DataKeyMountFailure])
-	if failure == "" {
+	// An access mode mismatch may reflect a kernel safety decision.
+	switch failure {
+	case checks.MountFailureHung, checks.MountFailureMissing, checks.MountFailureStale:
+	default:
 		return
 	}
 	at, allowed := w.allowNativeAction(eventKindRemountSkipped, emitSkipped)

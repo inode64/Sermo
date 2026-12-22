@@ -43,15 +43,24 @@ type MountSamplerFunc func() ([]Mount, error)
 type mountCond struct {
 	active      bool
 	expectMount bool // require mounted; when false, require NOT mounted
+	access      string
 }
 
-// parseMountCond reads the mount expectation from a storage check entry. Only the
-// `mounted` predicate is configurable; filesystem type, source device and
-// options are reported as data but do not control the check.
+const (
+	mountReadOnly  = "ro"
+	mountReadWrite = "rw"
+)
+
 func parseMountCond(entry map[string]any) mountCond {
 	m := mountCond{expectMount: true}
 	if v, ok := entry[CheckKeyMounted].(bool); ok {
 		m.active, m.expectMount = true, v
+	}
+	if ro, ok := entry[CheckKeyReadOnly].(bool); ok {
+		m.access = mountReadWrite
+		if ro {
+			m.access = mountReadOnly
+		}
 	}
 	return m
 }

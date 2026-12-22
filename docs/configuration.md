@@ -3592,6 +3592,7 @@ check:
   type: storage
   path: /data
   mounted: true            # require it to be a mount point (set false to require NOT mounted)
+  read_only: false         # optional, require the mounted filesystem to be writable
   used_pct: { op: ">=", value: "90%" } # space predicate(s), optional alongside mount
 then:
   hook: { command: [/usr/local/bin/alert-storage.sh, "/data"] }
@@ -3612,6 +3613,12 @@ return describe a filesystem that can no longer be read; see
 Concurrent probes of the same path share the pending `statfs` result. Once a
 probe times out, later probes fail immediately until that call returns; they
 never stack additional blocked calls on the path.
+With `mounted: true`, add `read_only: false` to alert if a writable filesystem
+loses its `rw` flag. Use `read_only: true` to require `ro` on a protected mount.
+Omit `read_only` to accept either mode. Sermo checks the mount flags without
+writing a test file. A mismatch skips capacity evaluation and never requests
+`then.remount` or `then.expand`. The kernel may have protected a damaged filesystem.
+
 Without `mounted: true` a hung mount makes the check unavailable instead. The mount is checked first from `/proc/mounts`: if
 it is missing when `mounted: true` (or present when `mounted: false`), the check
 alerts on that and the space predicates are skipped (their numbers would be
