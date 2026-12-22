@@ -413,10 +413,12 @@ map) is mounted only while the real filesystem sits over its autofs trigger.
 The trigger alone reads as not mounted: `mount` runs `mount <path>`, and
 `umount` reports the path already unmounted instead of unmounting the
 automount point itself.
-A `storage` check with `mounted: true` first probes an idle automount point,
-which has the automounter mount it, and reports the mount missing only when the
-real filesystem still does not appear; with `mounted: false` the trigger alone
-is the expected, unmounted state.
+A `storage` check with `mounted: true` probes an idle automount point or a
+missing mount point below an NFS filesystem. This lets Linux mount a nested
+export on demand. The check then reads the mount table again and requires
+a real mount at the exact path. An ordinary directory on the parent export
+still fails the check. With `mounted: false`, the mount assertion leaves idle
+mounts alone.
 
 Normal unmount is conservative: Sermo first runs `umount <path>`. If the mount
 is still busy, `sermoctl umount --force` or the Web UI `force` checkbox permits

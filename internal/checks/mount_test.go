@@ -416,3 +416,74 @@ func TestStorageIdleAutomountIsMountedByTheProbe(t *testing.T) {
 		t.Errorf("idle automount: OK=%v data=%v message=%q, want mounted as ext4", res.OK, res.Data, res.Message)
 	}
 }
+
+func TestStorageNFSSubmount(t *testing.T) {
+	const path = "/net/nas/archive"
+	child := Mount{Device: "nas:/linux/archive", MountPoint: path, FSType: "nfs4"}
+	for _, tc := range []struct {
+		name        string
+		parent      string
+		expectMount bool
+		appears     bool
+		wantProbe   bool
+		wantFailure string
+	}{
+		{"nested export", "nfs4", true, true, true, ""},
+		{"ordinary directory", "nfs", true, false, true, MountFailureMissing},
+		{"negative assertion", "nfs4", false, false, false, ""},
+		{"local parent", "ext4", true, false, false, MountFailureMissing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := nfsMount
+			parent.FSType = tc.parent
+			table := []Mount{parent}
+			probed := false
+			c := storageMount(mountCond{active: true, expectMount: tc.expectMount}, func() ([]Mount, error) {
+				return table, nil
+			})
+			c.path = path
+			c.usage = func(p string) (StorageStats, error) {
+				if p != path {
+					t.Fatalf("probed %q, want %q", p, path)
+				}
+				probed = true
+				if tc.appears {
+					table = []Mount{parent, child}
+				}
+				return StorageStats{}, nil
+			}
+			res := c.Run(t.Context())
+			failure, _ := res.Data[DataKeyMountFailure].(string)
+			if probed != tc.wantProbe || failure != tc.wantFailure || res.OK != (tc.wantFailure != "") {
+				t.Fatalf("probed=%v result=%+v", probed, res)
+			}
+			if tc.appears && res.Data[DataKeyDevice] != child.Device {
+				t.Fatalf("mount data = %v, want the nested export", res.Data)
+			}
+		})
+	}
+}
+
+func TestStorageNFSSubmountProbeErrors(t *testing.T) {
+	c := storageMount(mountCond{active: true, expectMount: true}, fakeMounts(nfsMount))
+	c.path = nfsMount.MountPoint + "/archive"
+	c.usage = func(string) (StorageStats, error) { return StorageStats{}, errStatfsHung }
+	if res := c.Run(t.Context()); !res.OK || res.Data[DataKeyMountFailure] != MountFailureHung {
+		t.Fatalf("hung submount probe = %+v", res)
+	}
+
+	probed := false
+	c.usage = func(string) (StorageStats, error) {
+		probed = true
+		return StorageStats{}, nil
+	}
+	c.mountSampler = func() ([]Mount, error) {
+		if probed {
+			return nil, syscall.EIO
+		}
+		return []Mount{nfsMount}, nil
+	}
+	if res := c.Run(t.Context()); !res.Unavailable || res.Data[DataKeyMountFailure] != nil {
+		t.Fatalf("unreadable mount table after probe = %+v", res)
+	}
+}

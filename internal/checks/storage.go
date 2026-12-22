@@ -53,23 +53,21 @@ func (c storageCheck) Run(_ context.Context) Result {
 	start := time.Now()
 	data := map[string]any{DataKeyPath: c.path}
 
-	sampler := samplerOr(c.mountSampler, DefaultMounts)
-	mounts, mountErr := sampler()
+	mounts, mountErr := c.sampleMounts()
 
 	// Mount verification takes precedence: a wrong/absent mount makes the space
 	// numbers meaningless (statfs would report the parent filesystem).
 	var info *Mount
 	switch {
 	case c.mount.active:
+		if errors.Is(mountErr, errStatfsHung) {
+			return c.hungMount(mountErr, data, start)
+		}
 		if mountErr != nil {
 			data[DataKeyMountSampleError] = mountErr.Error()
 			res := c.unavailableResult("mount "+c.path+": "+mountErr.Error(), start)
 			res.Data = data
 			return res
-		}
-		mounts, mountErr = c.wakeAutomount(mounts, sampler)
-		if mountErr != nil {
-			return c.hungMount(mountErr, data, start)
 		}
 		var reason string
 		reason, info = c.mount.evaluate(mounts, c.path)
@@ -180,22 +178,27 @@ func (c storageCheck) mountFailure(message string, data map[string]any, start ti
 	return res
 }
 
-// wakeAutomount handles a path whose table entry is only the trigger of an idle
-// automount point: statfs walks the path and has the automounter mount it, and
-// the table read after it tells an idle mount from one that cannot be mounted.
-// It returns the table to evaluate, or the error of a probe that hung.
-func (c storageCheck) wakeAutomount(mounts []Mount, sampler MountSamplerFunc) ([]Mount, error) {
-	at := MountAtPath(mounts, c.path)
-	if !c.mount.expectMount || at == nil || at.FSType != FSTypeAutofs {
+// An idle autofs mount leaves a trigger. A nested NFS export can disappear
+// entirely until statfs crosses the export boundary. Only a fresh mount table
+// can distinguish that export from a directory on the parent filesystem.
+func (c storageCheck) sampleMounts() ([]Mount, error) {
+	sampler := samplerOr(c.mountSampler, DefaultMounts)
+	mounts, err := sampler()
+	if err != nil || !c.assertsMounted() {
+		return mounts, err
+	}
+	if at := MountAtPath(mounts, c.path); at == nil {
+		parent := MountForPath(mounts, c.path)
+		if parent == nil || (parent.FSType != "nfs" && parent.FSType != "nfs4") {
+			return mounts, nil
+		}
+	} else if at.FSType != FSTypeAutofs {
 		return mounts, nil
 	}
-	if _, err := boundedUsage(c.usageFunc(), c.path, c.timeout); errors.Is(err, errStatfsHung) {
-		return nil, err
+	if err := c.mountAnswers(); err != nil {
+		return mounts, err
 	}
-	if fresh, err := sampler(); err == nil {
-		return fresh, nil
-	}
-	return mounts, nil
+	return sampler()
 }
 
 // assertsMounted reports whether the check requires path to be a mount. Such
@@ -206,9 +209,8 @@ func (c storageCheck) assertsMounted() bool {
 	return c.mount.active && c.mount.expectMount
 }
 
-// mountAnswers probes a mount-only check's path; only a hung answer counts, as
-// any other statfs error says nothing a mount-only check asserts. Its caller
-// has already found the mount condition active.
+// Only a hung statfs proves the path does not answer. The mount table
+// determines whether the expected filesystem is present.
 func (c storageCheck) mountAnswers() error {
 	if !c.mount.expectMount {
 		return nil
