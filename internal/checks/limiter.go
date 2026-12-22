@@ -6,21 +6,24 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"sermo/internal/conn"
 )
 
 // Limiter bounds executing probes across independently built services, watches
 // and operation checks. One daemon shares one instance, including across reloads.
 type Limiter struct {
-	mu        sync.Mutex
-	limit     int
-	running   int
-	changed   chan struct{}
-	onStarved func()
+	mu           sync.Mutex
+	limit        int
+	running      int
+	guacdTargets map[string]bool
+	changed      chan struct{}
+	onStarved    func()
 }
 
 // NewLimiter creates a shared check budget. A non-positive limit is unbounded.
 func NewLimiter(limit int) *Limiter {
-	return &Limiter{limit: limit, changed: make(chan struct{})}
+	return &Limiter{limit: limit, changed: make(chan struct{}), guacdTargets: make(map[string]bool)}
 }
 
 // SetLimit updates the budget without losing permits held by in-flight checks.
@@ -58,13 +61,17 @@ func (l *Limiter) wake() {
 	l.changed = make(chan struct{})
 }
 
-func (l *Limiter) acquire(ctx context.Context) error {
+func (l *Limiter) acquire(ctx context.Context, guacdTarget string) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("wait for check slot: %w", err)
 		}
 		l.mu.Lock()
-		if l.limit <= 0 || l.running < l.limit {
+		full := l.limit > 0 && l.running >= l.limit
+		if !full && (guacdTarget == "" || !l.guacdTargets[guacdTarget]) {
+			if guacdTarget != "" {
+				l.guacdTargets[guacdTarget] = true
+			}
 			l.running++
 			l.mu.Unlock()
 			return nil
@@ -73,31 +80,43 @@ func (l *Limiter) acquire(ctx context.Context) error {
 		l.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			l.starved(ctx.Err())
+			if full {
+				l.starved(ctx.Err())
+			}
 			return fmt.Errorf("wait for check slot: %w", ctx.Err())
 		case <-changed:
 		}
 	}
 }
 
-func (l *Limiter) release() {
+func (l *Limiter) release(guacdTarget string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.running--
+	if guacdTarget != "" {
+		delete(l.guacdTargets, guacdTarget)
+	}
 	l.wake()
 }
 
 type limitedCheck struct {
 	Check
-	limiter *Limiter
-	timeout time.Duration
+	limiter     *Limiter
+	timeout     time.Duration
+	guacdTarget string
 }
 
 func withLimiter(check Check, limiter *Limiter, timeout time.Duration) Check {
 	if limiter == nil {
 		return check
 	}
-	return limitedCheck{Check: check, limiter: limiter, timeout: timeout}
+	c := limitedCheck{Check: check, limiter: limiter, timeout: timeout}
+	// guacd forks a client per select. Overlapping handshakes can leave
+	// one client's socket open in another child until that child exits.
+	if probe, ok := check.(connCheck); ok && probe.proto.Name() == conn.ProtocolNameGuacd {
+		c.guacdTarget = targetAddress(probe.cfg.Socket, probe.cfg.Host, probe.cfg.Port)
+	}
+	return c
 }
 
 func (c limitedCheck) resultMetadata() Result { return checkResultMetadata(c.Check) }
@@ -106,10 +125,10 @@ func (c limitedCheck) resultMetadata() Result { return checkResultMetadata(c.Che
 // check's timeout: a probe queued behind a burst runs late rather than failing
 // unrun, which would read as the target being unavailable.
 func (c limitedCheck) Run(ctx context.Context) Result {
-	if err := c.limiter.acquire(ctx); err != nil {
+	if err := c.limiter.acquire(ctx, c.guacdTarget); err != nil {
 		return checkNotStartedResult(Built{Check: c.Check}, err)
 	}
-	defer c.limiter.release()
+	defer c.limiter.release(c.guacdTarget)
 	if c.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.timeout)

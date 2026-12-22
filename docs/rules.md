@@ -2398,6 +2398,9 @@ Protocols, in the order of the table above:
   or unexpected instructions also fail. Result data: the selected protocol and
   the reply `opcode`. This checks plugin availability, without authenticating or
   connecting to a remote desktop. The probe sends `disconnect` after `args`.
+  The daemon runs one Guacamole handshake at a time per configured host and
+  port so a new guacd child is less likely to inherit another probe's socket.
+  Queued probes use no shared check slot and start their timeout when admitted.
   Older guacd versions ignore this instruction during the handshake and log an
   error; [GUACAMOLE-2369](https://github.com/apache/guacamole-server/commit/610559ed95619ee89c4eccdf2d9b148d4da41e4d)
   makes that intentional disconnect quiet.

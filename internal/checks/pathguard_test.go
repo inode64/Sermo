@@ -131,10 +131,10 @@ func TestPathGuardAbandonsABlockedRun(t *testing.T) {
 	}
 	slot, cancel := context.WithTimeout(context.Background(), pathGuardBudget)
 	defer cancel()
-	if err := limiter.acquire(slot); err != nil {
+	if err := limiter.acquire(slot, ""); err != nil {
 		t.Fatalf("the slot of a hung check stayed taken: %v", err)
 	}
-	limiter.release()
+	limiter.release("")
 
 	second := runWithin(t, built)
 	if !strings.Contains(second.Message, "still blocked") || reads.Load() != 1 {

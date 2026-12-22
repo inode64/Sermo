@@ -434,10 +434,10 @@ func TestSizeWalkBlockedMidwayIsBounded(t *testing.T) {
 	}
 	slot, cancel := context.WithTimeout(context.Background(), pathGuardBudget)
 	defer cancel()
-	if err := limiter.acquire(slot); err != nil {
+	if err := limiter.acquire(slot, ""); err != nil {
 		t.Fatalf("the slot of a hung walk stayed taken: %v", err)
 	}
-	limiter.release()
+	limiter.release("")
 	second := runWithin(t, built)
 	if !strings.Contains(second.Message, "still blocked") || walks.Load() != 1 {
 		t.Fatalf("second result = %+v after %d walks, want a fast failure without a new walk", second, walks.Load())

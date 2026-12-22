@@ -9,8 +9,55 @@ import (
 	"testing/synctest"
 	"time"
 
+	"sermo/internal/conn"
 	"sermo/internal/servicemgr"
 )
+
+func TestLimiterGuacdHandshakes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limiter := NewLimiter(2)
+		var starved atomic.Int32
+		limiter.OnStarved(func() { starved.Add(1) })
+		release := make(chan struct{})
+		probe := func(ctx context.Context, protocol, query string, port int) <-chan Result {
+			t.Helper()
+			entry := map[string]any{"type": protocol, "query": query, "port": port}
+			check, err := BuildInline(query, entry, Deps{Limiter: limiter, DefaultTimeout: time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			limited := check.(limitedCheck)
+			c := limited.Check.(connCheck)
+			c.probe = func(_ context.Context, cfg conn.Config) (conn.Result, error) {
+				if cfg.Query == "vnc" {
+					<-release
+				}
+				return conn.Result{}, nil
+			}
+			limited.Check = c
+			done := make(chan Result, 1)
+			go func() { done <- Execute(ctx, limited) }()
+			synctest.Wait()
+			return done
+		}
+		first := probe(t.Context(), "guacd", "vnc", 0)
+		queued := probe(t.Context(), "guacamole", "rdp", 4822)
+		overlapped := len(queued) != 0
+		other := probe(t.Context(), "guacd", "ssh", 4823)
+		independent := len(other) != 0
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		defer cancel()
+		expired := probe(ctx, "guacd", "ssh", 4822)
+		synctest.Sleep(2 * time.Millisecond)
+		close(release)
+		if !((<-first).OK && (<-queued).OK && (<-other).OK) || overlapped || !independent {
+			t.Fatalf("same target overlapped = %t, independent target ran = %t", overlapped, independent)
+		}
+		if r := <-expired; !r.NotStarted || !r.Unavailable || starved.Load() != 0 {
+			t.Fatalf("expired = %+v, budget starvation notices = %d", r, starved.Load())
+		}
+	})
+}
 
 func TestLimiterSharedAcrossBatchesAndInlineChecks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -71,12 +118,12 @@ func TestLimiterSharedAcrossBatchesAndInlineChecks(t *testing.T) {
 func TestLimiterQueueCancellationAndResize(t *testing.T) {
 	limiter := NewLimiter(2)
 	for range 2 {
-		if err := limiter.acquire(t.Context()); err != nil {
+		if err := limiter.acquire(t.Context(), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	limiter.SetLimit(1)
-	limiter.release()
+	limiter.release("")
 	check := withLimiter(fakeCheck{res: Result{Check: "probe", OK: true}}, limiter, time.Millisecond)
 	waitCtx, cancelWait := context.WithTimeout(t.Context(), time.Millisecond)
 	res := Execute(waitCtx, check)
@@ -84,7 +131,7 @@ func TestLimiterQueueCancellationAndResize(t *testing.T) {
 	if !res.Unavailable || res.OK {
 		t.Fatalf("queued past the caller's deadline = %+v", res)
 	}
-	limiter.release()
+	limiter.release("")
 	if res := Execute(t.Context(), check); !res.OK {
 		t.Fatalf("slot leaked: %+v", res)
 	}
@@ -95,12 +142,12 @@ func TestLimiterQueueCancellationAndResize(t *testing.T) {
 	}
 	limiter.SetLimit(2)
 	for range 2 {
-		if err := limiter.acquire(t.Context()); err != nil {
+		if err := limiter.acquire(t.Context(), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	limiter.release()
-	limiter.release()
+	limiter.release("")
+	limiter.release("")
 }
 
 // A check's timeout bounds its probe, not its wait for a slot: queued behind a
@@ -109,7 +156,7 @@ func TestLimiterQueueCancellationAndResize(t *testing.T) {
 func TestLimiterQueueWaitDoesNotConsumeCheckTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		limiter := NewLimiter(1)
-		if err := limiter.acquire(t.Context()); err != nil {
+		if err := limiter.acquire(t.Context(), ""); err != nil {
 			t.Fatal(err)
 		}
 		check := withLimiter(fakeCheck{res: Result{Check: "probe", OK: true}}, limiter, 10*time.Millisecond)
@@ -121,7 +168,7 @@ func TestLimiterQueueWaitDoesNotConsumeCheckTimeout(t *testing.T) {
 			t.Fatalf("check returned while the only slot was occupied: %+v", res)
 		default:
 		}
-		limiter.release()
+		limiter.release("")
 		if res := <-done; !res.OK || res.Unavailable {
 			t.Fatalf("queued check = %+v, want it run once the slot freed", res)
 		}
@@ -146,10 +193,10 @@ func TestLimiterReportsStarvationOnlyForAnExpiredWait(t *testing.T) {
 		limiter := NewLimiter(1)
 		var starved atomic.Int32
 		limiter.OnStarved(func() { starved.Add(1) })
-		if err := limiter.acquire(t.Context()); err != nil {
+		if err := limiter.acquire(t.Context(), ""); err != nil {
 			t.Fatal(err)
 		}
-		defer limiter.release()
+		defer limiter.release("")
 		check := withLimiter(fakeCheck{res: Result{Check: "probe", OK: true}}, limiter, time.Second)
 
 		waitCtx, cancelWait := context.WithTimeout(t.Context(), time.Millisecond)

@@ -70,10 +70,10 @@ func TestSkipWhenIdleLeavesTheProbeUnrun(t *testing.T) {
 // when every slot is taken, and its queries never eat the probe's timeout.
 func TestSkipWhenIdleNeedsNoLimiterSlot(t *testing.T) {
 	limiter := NewLimiter(1)
-	if err := limiter.acquire(t.Context()); err != nil {
+	if err := limiter.acquire(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
-	defer limiter.release()
+	defer limiter.release("")
 	check, err := BuildInline("networks", map[string]any{
 		CheckKeyType:         CheckTypeCommand,
 		CheckKeyCommand:      []any{"virsh", "net-list"},

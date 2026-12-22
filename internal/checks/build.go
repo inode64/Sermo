@@ -268,7 +268,7 @@ func buildOne(name string, entry map[string]any, deps Deps, runner execx.Runner,
 			check = guardPathReads(check, typ, name, deps.Service, entry, b.timeout)
 			// The idle gate sits outside the limiter: a skip takes no slot of the
 			// shared budget, and its unit queries do not eat the probe's timeout.
-			check = withLimiter(withSummary(check, entry), deps.Limiter, b.timeout)
+			check = withSummary(withLimiter(check, deps.Limiter, b.timeout), entry)
 			return Built{Check: withIdleGate(check, entry, deps.UnitIdle), Optional: cfgval.Bool(entry[CheckKeyOptional])}, nil
 		}
 	}
