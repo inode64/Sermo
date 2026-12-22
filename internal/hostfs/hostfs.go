@@ -91,8 +91,22 @@ func Open(path string) (*os.File, error) {
 // flag asks for it.
 func OpenFile(path string, flag int, perm os.FileMode) (*os.File, error) {
 	return checked(path, func(path string) (*os.File, error) {
-		return os.OpenFile(path, flag, perm) //nolint:forbidigo,gosec // hostfs is the checked door; see checked
+		return openFile(path, flag, perm)
 	})
+}
+
+func openFile(path string, flag int, perm os.FileMode) (*os.File, error) {
+	file, err := os.OpenFile(path, flag, perm) //nolint:forbidigo,gosec // hostfs owns the checked and target entry points
+	if err != nil {
+		return nil, fmt.Errorf("open host file: %w", err)
+	}
+	return file, nil
+}
+
+// OpenNoFollowTarget opens a watched file as written without following its
+// final component or waiting for a FIFO writer if the path was replaced.
+func OpenNoFollowTarget(path string) (*os.File, error) {
+	return openFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 }
 
 // MaxPidfileBytes bounds a pidfile read. Only the first line is parsed;

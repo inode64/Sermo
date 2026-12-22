@@ -135,6 +135,7 @@ const (
 	CheckKeyPassword              = "password"
 	CheckKeyPerCPU                = "per_cpu"
 	CheckKeyPermissions           = "permissions"
+	CheckKeyChecksum              = "checksum"
 	CheckKeyPeers                 = "peers"
 	CheckKeyPipeline              = "pipeline"
 	CheckKeyPort                  = "port"

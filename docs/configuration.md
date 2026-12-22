@@ -4143,7 +4143,7 @@ check:
 ### `file` — file/directory attributes and freshness
 
 A `file` watch monitors one or more files/directories for attribute changes —
-size, permissions, owner, deletion and modification age — and runs the entry's
+size, checksum, permissions, owner, deletion and modification age — and runs the entry's
 hook **once per path change or freshness breach**. `paths:` is a required non-empty
 list. With `recursive: true` it watches every subtree, so a hook fires per changed
 or stale entry.
@@ -4185,6 +4185,15 @@ The conditions (declare at least one):
   dump) is caught — on the first real cycle, since the startup observation cycle
   reports nothing. The baseline lives with the watch, so a reload re-arms it and
   a still-breaching path is reported once more, exactly as `older_than` behaves.
+- **`checksum`** — `{ on: change }` reports one transition per changed file,
+  including rewrites of the same size. List regular files explicitly in `paths`
+  and leave `recursive` off. Each cycle streams up to 256 MiB per file through
+  SHA-256. Choose an interval appropriate for the total size. The first sample
+  establishes an in-memory baseline. Symlinks, larger files and unreadable
+  samples make the check unavailable and preserve the last good digest.
+  The watch alarm reports the first changed path and clears on a stable
+  sample when all other conditions are healthy. Direct actions receive each
+  changed path without the digest. Choose one delivery route per channel.
 - **`permissions`** — `on: change`; fires when the permission bits change.
 - **`owner`** — `on: change`; fires when the owning uid or gid changes.
 - **`existence`** — `on: delete`; fires when a path that existed stops existing
@@ -4236,7 +4245,7 @@ subtrees. Set `include_hidden: true` to track them. A hidden path named directly
 in `path` or `paths` is always tracked.
 New entries are adopted silently unless already stale or already over a `size`
 threshold — the two conditions judgeable from a single observation. The others
-(`size: {on: change}`, `permissions`, `owner`, `existence`) name a transition, so
+(`size: {on: change}`, `checksum`, `permissions`, `owner`, `existence`) name a transition, so
 they have no prior to compare against and stay silent on adoption. Deleted entries
 fire `existence` if configured. Each detected change is **one event and one hook
 run**, so a cycle that finds several changed paths fires several times — except
@@ -4247,7 +4256,7 @@ hook still runs once per path (with its own `SERMO_PATH`), but they produce
 cannot burst identical events with the same timestamp.
 
 Hook extras: `SERMO_PATH` (the changed path), `SERMO_CHANGE`
-(`size`|`size_threshold`|`permissions`|`owner`|`deleted`|`older_than`),
+(`size`|`size_threshold`|`checksum`|`permissions`|`owner`|`deleted`|`older_than`),
 `SERMO_OLD`/`SERMO_NEW` (old/new value), and `SERMO_SIZE`/`SERMO_OP` for size
 conditions. An `older_than` event also sets `SERMO_MODIFIED_AT`,
 `SERMO_AGE_SECONDS` and `SERMO_VALUE` (the configured duration).

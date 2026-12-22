@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -24,21 +27,24 @@ import (
 // fileCond is the set of attribute conditions a file watch evaluates per path.
 // An empty set is invalid (rejected at build time).
 type fileCond struct {
-	sizeChange  bool          // fire when size differs from the previous cycle
-	sizeOp      string        // edge-triggered size threshold op ("" = none)
-	sizeValue   float64       // threshold comparand
-	permChange  bool          // fire when the permission bits change
-	ownerChange bool          // fire when the owning uid/gid changes
-	onDelete    bool          // fire when a previously-seen path stops existing
-	olderThan   time.Duration // fire when the modification age crosses this threshold
+	checksumChange bool
+	sizeChange     bool          // fire when size differs from the previous cycle
+	sizeOp         string        // edge-triggered size threshold op ("" = none)
+	sizeValue      float64       // threshold comparand
+	permChange     bool          // fire when the permission bits change
+	ownerChange    bool          // fire when the owning uid/gid changes
+	onDelete       bool          // fire when a previously-seen path stops existing
+	olderThan      time.Duration // fire when the modification age crosses this threshold
 }
 
 func (c fileCond) any() bool {
-	return c.sizeChange || c.sizeOp != "" || c.permChange || c.ownerChange || c.onDelete || c.olderThan > 0
+	return c.checksumChange || c.sizeChange || c.sizeOp != "" || c.permChange || c.ownerChange || c.onDelete || c.olderThan > 0
 }
 
 // fileState is the remembered attributes of one path across cycles.
 type fileState struct {
+	checksum   [sha256.Size]byte
+	hashed     bool
 	size       int64
 	kind       string
 	perm       uint32 // st_mode & 07777: permission bits plus setuid/setgid/sticky
@@ -53,6 +59,9 @@ type fileState struct {
 
 const (
 	fileChangeDeleted       = "deleted"
+	fileChangeChecksum      = checks.CheckKeyChecksum
+	fileContentChanged      = " content changed"
+	maxChecksumBytes        = 256 << 20
 	fileChangeSize          = "size"
 	fileChangeSizeThreshold = "size_threshold"
 	fileChangePermissions   = "permissions"
@@ -295,7 +304,20 @@ func (w *fileWatcher) failure(current map[string]fileState, paths []string, fail
 			return path, fileChangeOlderThan, w.olderThanMessage(path, st)
 		}
 	}
+	// The shared alarm publishes one episode even without direct notifiers.
+	// Prefer persistent failures above so they cannot be hidden by a change.
+	if w.cond.checksumChange {
+		for _, path := range paths {
+			if fileChecksumChanged(w.baseline[path], current[path]) {
+				return path, fileChangeChecksum, path + fileContentChanged
+			}
+		}
+	}
 	return "", "", ""
+}
+
+func fileChecksumChanged(prev, cur fileState) bool {
+	return prev.hashed && cur.hashed && prev.checksum != cur.checksum
 }
 
 func (w *fileWatcher) missingRequiredRoot(current map[string]fileState, failures readFailures) string {
@@ -437,34 +459,80 @@ func (w *fileWatcher) scan(now time.Time, step func()) (map[string]fileState, re
 			failures.note(root, err)
 			continue
 		}
-		out[root] = w.stateOf(info, now, !w.recursive || info.Mode().IsRegular())
+		state := w.stateOf(info, now, !w.recursive || info.Mode().IsRegular())
+		if w.cond.checksumChange {
+			if err := state.hashContent(root, info); err != nil {
+				failures[root] = err
+				continue
+			}
+		}
+		out[root] = state
 		if w.recursive && info.IsDir() {
-			_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
-				step()
-				if walkErr != nil {
-					failures.note(p, walkErr)
-					return nil // the rest of the tree is still scanned
-				}
-				if p == root {
-					return nil // skip the root; it was already added above
-				}
-				if !w.includeHidden && checks.IsHiddenDescendant(root, p, d) {
-					if d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				fi, infoErr := d.Info()
-				if infoErr != nil {
-					failures.note(p, infoErr)
-					return nil // the rest of the tree is still scanned
-				}
-				out[p] = w.stateOf(fi, now, fi.Mode().IsRegular())
-				return nil
-			})
+			w.scanDir(root, now, step, out, failures)
 		}
 	}
 	return out, failures
+}
+
+func (w *fileWatcher) scanDir(root string, now time.Time, step func(), out map[string]fileState, failures readFailures) {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		step()
+		if walkErr != nil {
+			failures.note(p, walkErr)
+			return nil // the rest of the tree is still scanned
+		}
+		if p == root {
+			return nil // skip the root; it was already added above
+		}
+		if !w.includeHidden && checks.IsHiddenDescendant(root, p, d) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		fi, infoErr := d.Info()
+		if infoErr != nil {
+			failures.note(p, infoErr)
+			return nil // the rest of the tree is still scanned
+		}
+		out[p] = w.stateOf(fi, now, fi.Mode().IsRegular())
+		return nil
+	})
+}
+
+// The digest stays in the per-path baseline. A replacement during the scan
+// must not pair metadata from one inode with the contents of another.
+func (s *fileState) hashContent(path string, info fs.FileInfo) error {
+	if !info.Mode().IsRegular() || info.Size() > maxChecksumBytes {
+		return fmt.Errorf("checksum %s requires a regular file of at most %d bytes", path, maxChecksumBytes)
+	}
+	f, err := hostfs.OpenNoFollowTarget(path)
+	if err != nil {
+		return fmt.Errorf("open %s for checksum: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("stat %s for checksum: %w", path, err)
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return fmt.Errorf("%s replaced while opening for checksum", path)
+	}
+	h := sha256.New()
+	size, err := io.Copy(h, io.LimitReader(f, info.Size()+1))
+	if err != nil {
+		return fmt.Errorf("checksum %s: %w", path, err)
+	}
+	after, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("stat %s after checksum: %w", path, err)
+	}
+	if size != info.Size() || after.Size() != size || !after.ModTime().Equal(info.ModTime()) {
+		return fmt.Errorf("%s changed while computing checksum", path)
+	}
+	h.Sum(s.checksum[:0])
+	s.hashed = true
+	return nil
 }
 
 // stateOf reads one entry's attributes; dated says whether older_than judges
@@ -507,6 +575,9 @@ func (w *fileWatcher) sizeThresholdMessage(path string, cur fileState) string {
 // cur for one path.
 func (w *fileWatcher) diff(ctx context.Context, path string, prev, cur fileState) {
 	c := w.cond
+	if c.checksumChange && fileChecksumChanged(prev, cur) {
+		w.fire(ctx, path, fileChangeChecksum, path+fileContentChanged, nil)
+	}
 	if c.sizeChange && cur.size != prev.size {
 		w.fire(ctx, path, fileChangeSize, fmt.Sprintf("%s size %d -> %d", path, prev.size, cur.size), map[string]any{
 			sermoEnvOld:  strconv.FormatInt(prev.size, envFormatBase),

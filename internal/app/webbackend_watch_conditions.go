@@ -288,7 +288,7 @@ func fileWatchConditions(check map[string]any) []web.WatchCondition {
 			out = append(out, comparisonCondition(checks.DataKeySize, size))
 		}
 	}
-	for _, field := range []string{checks.CheckKeyPermissions, checks.CheckKeyOwner} {
+	for _, field := range []string{checks.CheckKeyPermissions, checks.CheckKeyOwner, checks.CheckKeyChecksum} {
 		if m, ok := check[field].(map[string]any); ok {
 			out = append(out, web.WatchCondition{Field: field, Value: cfgval.AsString(m[checks.CheckKeyOn])})
 		}

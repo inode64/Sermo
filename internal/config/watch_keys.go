@@ -134,7 +134,7 @@ const FileWatchConditionSummary = checks.CheckKeySize + ", " +
 	checks.CheckKeyPermissions + ", " +
 	checks.CheckKeyOwner + ", " +
 	checks.CheckKeyExistence + ", " +
-	checks.CheckKeyOlderThan
+	checks.CheckKeyOlderThan + ", " + checks.CheckKeyChecksum
 
 // ProcessWatchConditionSummary is the user-facing list of process-watch conditions.
 const ProcessWatchConditionSummary = checks.CheckKeyFor + ", " +

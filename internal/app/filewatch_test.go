@@ -48,6 +48,81 @@ func writeSize(t *testing.T, path string, n int) {
 	}
 }
 
+func TestFileChecksumOpensAndClearsOneAlarmWithoutDirectActions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "target")
+	var events []Event
+	w, warn := buildFileWatch("integrity", map[string]any{"dry_run": true}, map[string]any{
+		"type": "file", "paths": []any{path}, "checksum": map[string]any{"on": "change"},
+	}, Deps{Emit: func(e Event) { events = append(events, e) }}, time.Minute)
+	if warn != "" {
+		t.Fatal(warn)
+	}
+	for _, n := range []int{10, 10, 12, 12, 12} {
+		writeSize(t, path, n)
+		w.RunCycle(t.Context())
+	}
+	var opened, cleared int
+	for _, e := range events {
+		switch e.Kind {
+		case eventKindFiring:
+			if !strings.Contains(e.Message, path) {
+				t.Fatalf("missing changed path: %v", e)
+			}
+			opened++
+		case eventKindRecovered:
+			cleared++
+		}
+	}
+	if opened != 1 || cleared != 1 {
+		t.Fatalf("want one alarm and one recovery: %+v", events)
+	}
+}
+
+func TestFileWatchChecksumSameSizeAndBlindSpot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	cond, err := parseFileCond(map[string]any{"checksum": map[string]any{"on": "change"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cond.onDelete = true
+	h := &fileWatchHarness{}
+	w := h.watcher(path, false, cond)
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w.runCycle(t.Context())
+	}
+	write("abc")
+	write("abc")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", path); err != nil {
+		t.Fatal(err)
+	}
+	w.runCycle(t.Context())
+	if !w.baseline[path].hashed || len(h.fired) != 0 {
+		t.Fatal("unreadable content lost the baseline or triggered an action")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	write("def")
+	write("def")
+	if len(h.fired) != 1 || h.fired[0][sermoEnvChange] != "checksum" || h.fired[0][sermoEnvOld] != "" || h.fired[0][sermoEnvNew] != "" {
+		t.Fatalf("checksum events: %v", h.fired)
+	}
+	if err := os.Truncate(path, maxChecksumBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	_, failures := w.scan(time.Now(), func() {})
+	if failures[path] == nil {
+		t.Fatal("oversized file accepted")
+	}
+}
+
 func TestFileWatchFirstCycleSilent(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "a.txt")
 	writeSize(t, f, 10)

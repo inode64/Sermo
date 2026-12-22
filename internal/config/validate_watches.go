@@ -996,7 +996,7 @@ func validateFileCheck(name string, check, entry map[string]any, defaultNotify [
 			}
 		}
 	}
-	for _, attr := range []string{checks.CheckKeyPermissions, checks.CheckKeyOwner} {
+	for _, attr := range []string{checks.CheckKeyPermissions, checks.CheckKeyOwner, checks.CheckKeyChecksum} {
 		if m, present := fileWatchCondition(name, check, attr, add); present {
 			conds++
 			if m != nil && cfgval.String(m[checks.CheckKeyOn]) != checks.OnModeChange {

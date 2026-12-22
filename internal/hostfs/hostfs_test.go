@@ -198,3 +198,24 @@ func TestOpenFollowsOperatorSymlink(t *testing.T) {
 		t.Fatal("Open did not follow the operator symlink to its target")
 	}
 }
+
+func TestOpenNoFollowTarget(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenNoFollowTarget(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := OpenNoFollowTarget(link); err == nil {
+		_ = f.Close()
+		t.Fatal("followed the watched symlink")
+	}
+}

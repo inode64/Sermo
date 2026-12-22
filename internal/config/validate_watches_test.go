@@ -519,6 +519,17 @@ func TestValidateChronyWatch(t *testing.T) {
 	}, "port")
 }
 
+func TestFileWatchChecksumValidation(t *testing.T) {
+	check := map[string]any{"type": "file", "paths": []any{"/data/app"}, "checksum": map[string]any{"on": "change"}}
+	cfg := map[string]any{"watches": map[string]any{"app": map[string]any{"check": check}}}
+	assertNoWatchIssues(t, cfg)
+	check["recursive"] = true
+	assertWatchIssues(t, cfg, "checksum requires explicit file paths without recursive")
+	delete(check, "recursive")
+	check["checksum"] = map[string]any{"on": "delete"}
+	assertWatchIssues(t, cfg, "checksum requires on: change")
+}
+
 func TestValidateFileWatchGood(t *testing.T) {
 	assertNoWatchIssues(t, map[string]any{
 		"watches": map[string]any{
@@ -573,7 +584,7 @@ func TestValidateFileWatchErrors(t *testing.T) {
 			},
 		},
 	},
-		"watches.no-cond.check requires at least one of size, permissions, owner, existence, older_than",
+		"watches.no-cond.check requires at least one of size, permissions, owner, existence, older_than, checksum",
 		"watches.bad-size.check.size requires on: change or {op, value}",
 		"watches.bad-perm.check.permissions requires on: change",
 		"watches.bad-exist.check.existence requires on: delete",

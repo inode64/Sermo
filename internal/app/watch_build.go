@@ -781,6 +781,9 @@ func parseFileCond(check map[string]any) (fileCond, error) {
 		}
 	}
 	var err error
+	if c.checksumChange, err = fileOnFlag(check, checks.CheckKeyChecksum, checks.OnModeChange); err != nil {
+		return c, err
+	}
 	if c.permChange, err = fileOnFlag(check, checks.CheckKeyPermissions, checks.OnModeChange); err != nil {
 		return c, err
 	}
