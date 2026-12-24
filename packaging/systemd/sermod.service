@@ -12,8 +12,9 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5s
 # Sermo needs to inspect and signal other services' processes, so it runs as
-# root. The operation engine only ever signals processes that exactly match a
-# service's kill_only_if selector (resolved exe + real UID).
+# root. The operation engine only signals a process whose resolved exe and real
+# UID match the service's kill_only_if or strict processes: selectors, or that
+# the kernel places in the unit's own control group (see docs/safety.md).
 User=root
 # /run/sermo (runtime locks, pidfile) and /var/lib/sermo (persistent state DB)
 # are created at 0700 root:root by systemd-tmpfiles from the shipped

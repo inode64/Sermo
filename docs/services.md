@@ -223,7 +223,7 @@ For processes that still map an older library after an update, use the opt-in
 It inspects running mappings and also detects updates made before Sermo started.
 When a service subscribes through `restart_on_change.libraries` (and its
 `version` gate is not `false`), Sermo also adds that library file as a required
-preflight check for start, restart, reload and resume; a missing, non-regular
+preflight check for start, restart, reload, resume and repair; a missing, non-regular
 or empty library file blocks the operation. A subscribed library with no
 installed candidate on the host is skipped, like an app that is not installed:
 no restart rule and no preflight. A catalog profile can therefore list every
@@ -311,8 +311,9 @@ A catalog service or configured service may override either flag in its local
 
 ### Turning restart-on-update off per host
 
-Three mechanisms restart or reload a service when something it depends on
-changes. Each has a permission gate, and every gate is settable per host:
+Four mechanisms restart or reload a service when something it depends on
+changes or it nears its open-files limit. Each has a permission gate, and every
+gate is settable per host:
 
 | Mechanism | Trigger | Gate | Notifies |
 |---|---|---|---|
@@ -987,8 +988,9 @@ too; enable them again, or nothing listens after the next boot:
 ```sh
 systemctl disable virtnetworkd.service
 systemctl enable virtnetworkd.socket virtnetworkd-ro.socket virtnetworkd-admin.socket
-``` Without the key, every status
+```
 
+Without the key, every status
 read dials the socket and starts the daemon at Sermo's first cycle. A
 `start`, `stop` or `restart` still dials, and so starts the daemon. The key
 cannot be combined with `host`: only a local unit's state can be read.
@@ -2921,7 +2923,7 @@ watch. The rule alerts after two minutes of failed checks, including unavailable
 ping/status endpoints. No pool configuration is changed by Sermo. For deeper
 database checks, use an account restricted to monitoring; see
 [`mysql-query-health.yml`](../examples/services/mysql-query-health.yml) for an
-authenticated `SELECT 1` check. The default credential-free MySQL/MariaDB probe
+authenticated query check. The default credential-free MySQL/MariaDB probe
 only reads the server greeting.
 
 ## Disabling and deleting inherited entries
@@ -3381,8 +3383,8 @@ Each alert is a `warning` at its first variable and
 backlog reaches the chat channel while a mass mailing also reaches a notifier
 with `min_severity: error`.
 
-The `queue` watch next to them is graph-only: it publishes the queue depth as
-a `messages` series and never alerts. The msglog counts are recursive because
+`alert-if-queue-high` also publishes the queue depth as a `messages` series.
+The msglog counts are recursive because
 `split_spool_directory` (the usual production setting) spreads the files over
 62 hashed subdirectories, where a flat count reads zero. The memory ceiling is
 absolute rather than a host percentage because Exim idles at a few tens of MB

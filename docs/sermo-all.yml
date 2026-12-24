@@ -835,7 +835,7 @@ lockfile: { path: /run/lock/demo.lock, optional: true }
 
 config_files: [/etc/demo/demo.conf, /etc/demo/conf.d]
 
-preflight:  # gate start/restart/reload/resume
+preflight:  # gate start/restart/reload/resume/repair
   binary: { type: binary, path: "${binary}" }
   config:
     type: command
@@ -1085,7 +1085,10 @@ watches:
   hdparm:
     # severity: warning grades a failure an advisory — amber, not red, out of
     # aggregate health and the SLA, still notified.
-    check: { type: hdparm, device: /dev/sda, severity: warning, read: { op: "<", value: 100 }, cached: { op: "<", value: 5000 } }
+    check: { type: hdparm, device: /dev/sda, severity: warning, read: { op: "<", value: 100 } }
+  # Its predicates AND together, so a second limit takes a check of its own.
+  hdparm-cached:
+    check: { type: hdparm, device: /dev/sda, severity: warning, cached: { op: "<", value: 5000 } }
   # Each sensors predicate is its own alarm (any one fires). chip and label
   # narrow every kind, and coretemp exposes temperatures only.
   sensors:
@@ -1209,7 +1212,7 @@ watches:
       path: /var/lib/demo/demo.db
       absent_value: 0  # optional: the result while the file does not exist yet
       query: "select count(*) from sqlite_master"
-      op: ">="
+      op: "=="
       value: 0
   sql-mysql:
     check:
@@ -1224,6 +1227,7 @@ watches:
       query: "select 1"
       op: "=="
       value: 1
+      reports: health  # the comparison names the healthy answer
   # Connection usage as root through the option file (no user needed), graded
   # warning from 80 % and error from 95 %.
   sql-mysql-connections:
@@ -1245,7 +1249,7 @@ watches:
       database: admin
       command: '{ "ping": 1 }'
       result: ok
-      op: "=="
+      op: "!="
       value: 1
   mongo-count:
     check:
@@ -1254,7 +1258,7 @@ watches:
       database: demo
       collection: jobs
       filter: '{ "state": "queued" }'
-      op: "<"
+      op: ">="
       value: 1000
   mongo-aggregate:
     check:
@@ -1264,7 +1268,7 @@ watches:
       collection: jobs
       pipeline: '[{ "$group":{ "_id":null, "n":{ "$sum":1 } } }]'
       result: "0.n"
-      op: "<"
+      op: ">="
       value: 1000
   influxql:
     check:
@@ -1272,7 +1276,7 @@ watches:
       host: 127.0.0.1
       database: demo
       query: "select last(value) from health"
-      op: "=="
+      op: "!="
       value: 1
   flux:
     check:
@@ -1282,7 +1286,7 @@ watches:
       org: demo
       token: "${env:INFLUX_TOKEN:-token}"
       query: 'from(bucket:"demo") |> range(start:-5m) |> count()'
-      op: ">="
+      op: "=="
       value: 0
   size:
     check: { type: size, path: /var/log/demo/demo.log, grow_by: 500M, within: 1h }
@@ -1294,7 +1298,7 @@ watches:
       subprotocol: "chat"
       headers: { X-Probe: sermo }
   net-state:
-    check: { type: net, interface: eth0, metric: state, expect: up }
+    check: { type: net, interface: eth0, metric: state, expect: up, reports: health }
   net-speed:
     check: { type: net, interface: eth0, metric: speed, on: change }
   net-errors:
@@ -1308,13 +1312,13 @@ watches:
   net-address:
     check: { type: net, interface: eth0, metric: address, on: change }
   icmp-state:
-    check: { type: icmp, host: 1.1.1.1, count: 3, metric: state, expect: up }
+    check: { type: icmp, host: 1.1.1.1, count: 3, metric: state, expect: up, reports: health }
   icmp-latency:
     check:
       type: icmp
       host: 1.1.1.1
       metric: latency
-      threshold: { op: "<", value: 100 }
+      threshold: { op: ">", value: 100 }
   swap-usage:
     check: { type: swap, metric: usage, used_pct: { op: ">", value: 80 } }
   swap-io:

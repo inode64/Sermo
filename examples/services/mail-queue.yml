@@ -52,7 +52,7 @@ watches:
       hook:
         command: [/usr/local/bin/sermo-mail-worker-alert.sh]
 
-  # A hot worker thread: cpu_thread is the busiest single process in the service
+  # A hot worker thread: cpu_thread is the busiest single thread in the service
   # tree (single-core normalized). The metric reads a dedicated per-watch
   # collector scoped to this service, so it never disturbs the engine's sampling.
   # Sustained (6m) high thread CPU -> notify. Remediation would go in `rules:`.

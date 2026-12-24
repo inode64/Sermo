@@ -9,15 +9,16 @@
   - [Check interdependencies (requires / skip_when_changed / skip_when_idle)](#check-interdependencies-requires--skip_when_changed--skip_when_idle)
   - [Reporting mode (reports)](#reporting-mode-reports)
   - [Severity (severity)](#severity-severity)
-- [Ports](#ports)
   - [TCP connections (tcp_connections)](#tcp-connections-tcp_connections)
   - [SSH terminal idle (ssh_idle)](#ssh-terminal-idle-ssh_idle)
   - [SMB sessions (smb_sessions)](#smb-sessions-smb_sessions)
   - [Terminal sessions (terminal_sessions)](#terminal-sessions-terminal_sessions)
+  - [Ports](#ports)
   - [HTTP](#http)
   - [Cert](#cert)
   - [Database connection (mysql / mariadb)](#database-connection-mysql--mariadb)
   - [SQLite integrity (sqlite)](#sqlite-integrity-sqlite)
+  - [Gluster cluster (gluster_cluster)](#gluster-cluster-gluster_cluster)
   - [Replication (replication)](#replication-replication)
   - [SQL query (sql)](#sql-query-sql)
   - [Running database statements (db_queries)](#running-database-statements-db_queries)
@@ -26,6 +27,7 @@
   - [Size growth (size)](#size-growth-size)
   - [WebSocket (websocket)](#websocket-websocket)
   - [Clock drift (clock)](#clock-drift-clock)
+  - [Edge sensors: a for: window suppresses them](#edge-sensors-a-for-window-suppresses-them)
   - [Default route (route)](#default-route-route)
   - [Firewall rules (firewall_rules)](#firewall-rules-firewall_rules)
   - [Failed init units (failed_units)](#failed-init-units-failed_units)
@@ -46,6 +48,8 @@
   - [Windows](#windows)
   - [Guards](#guards)
 - [Remediation policy](#remediation-policy)
+  - [Explicit init-unit checks](#explicit-init-unit-checks)
+  - [Supervised workers (supervised_process)](#supervised-workers-supervised_process)
 
 ## Checks
 
@@ -400,7 +404,8 @@ periodic check `checks.configuration` (default interval `15m`). A failure is an
 `error` incident unless `preflight.config` declares another `severity:`, because
 the required preflight then refuses every operation on the service, automatic
 recovery included. It makes an active service `warning` with `state_reason:
-configuration_invalid` rather than `failed`, remains outside SLA, and is visible
+configuration_invalid` (`configuration_warning` when only an `analyze:` pattern
+graded `warning` matched) rather than `failed`, remains outside SLA, and is visible
 in the Web UI and through `sermoctl status`; `sermoctl preflight SERVICE`
 reruns the required form on demand. The required preflight still blocks an
 operation. The `config.on_change` block below is optional and adds persistent
@@ -517,6 +522,7 @@ checks:
     host: 8.8.8.8
     metric: state
     expect: up
+    reports: health                 # `expect: up` names the healthy side
     interface: eth1                 # by name
   db-on-mgmt:
     type: tcp
@@ -532,6 +538,7 @@ checks:
     host: 8.8.8.8
     metric: state
     expect: up
+    reports: health
     interface: [eth0, eth1]         # two uplinks
     interface_match: any            # any (default) | all
 ```
@@ -556,7 +563,7 @@ checks:
   **Linux only**, and `SO_BINDTODEVICE` needs `CAP_NET_RAW` (root) — if the
   interface does not exist or the daemon lacks privilege the check **fails** rather
   than silently using the wrong link.
-- **Where it applies.** `tcp`, `ports`, `icmp`, `websocket`, and every
+- **Where it applies.** `tcp`, `ports`, `icmp`, `websocket`, `clock`, and every
   connection-protocol check that dials TCP/UDP — native probes and driver-backed
   probes with a custom dialer such as `mysql`, `postgres`, `mongodb`, `ldap`,
   `libvirt`, `redis`, `smtp`, `smtp_acceptance`, `dns`, `ntp`, `chrony`, `nfs`, `dhcp`, `openvpn`,
@@ -591,7 +598,8 @@ checks:
 ```
 
 - **`requires: [check, …]`** — skip this check while any listed check **failed**
-  this cycle. This avoids cascading alerts: if MySQL's `port` is down, the deeper
+  this cycle (a condition check fails while it fires; a `reports: state` sensor
+  gates while it reads inactive). This avoids cascading alerts: if MySQL's `port` is down, the deeper
   `query` check is skipped rather than also reported as failing. A dependency's
   own result counts even when its gate skips it, so in a chain where `deep`
   requires `query` and `query` requires `port`, `deep` is skipped whenever
@@ -685,6 +693,8 @@ check has the last word.
 The `state` and `value` modes record no availability, so their SLA column reads
 `n/a` rather than an empty series: there is no uptime to accumulate, and any
 windows recorded before the mode was declared are dropped instead of ageing out.
+The readings of a `state` sensor keep their own colours — informative for a live
+state, muted for an idle one — so neither is mistaken for the ok/fail verdict.
 
 #### Health changes reach the event log on their own
 
@@ -703,8 +713,6 @@ events. Besides the event log, these events reach the
 [`event_notify`](configuration.md#fleet-wide-event-alerts) route at the check's
 grade, where each target's `min_severity` decides whether it hears them; no
 rule's `notify` list is involved.
-They keep their own colours — informative for a live state, muted for an idle
-one — so neither is mistaken for the ok/fail verdict.
 
 A `condition` check still reads `ok` / `fail`, not `active` / `inactive`: unlike
 a state sensor, its firing side really is a problem and has to look like one.
@@ -1408,7 +1416,9 @@ same operators as the [`sql`](#sql-query-sql) check:
 - `expect_latency: { op: "<", value: 800 }` — fail when the response time in
   milliseconds does not satisfy the comparison.
 
-Result data carries `status` and `latency_ms` for use in rules/hooks.
+Result data carries `status`, `latency_ms` and `protocol` once the status,
+latency, body and JSON assertions pass, also when only a certificate condition
+fails. A failed assertion reports its value in the message only.
 
 **One connection per probe.** Every `http` probe (and every HTTP-based protocol
 probe) opens its own connection and closes it after the exchange; it never
@@ -1729,6 +1739,7 @@ socket — is not busy, and a restart rule still fires for it.
 | `nntp` | greeting 400; with `user`, reply 400 to `AUTHINFO`, or another refusal that says it is temporary |
 | `imap`, `sieve` | a `BYE` (sieve also `NO`) instead of the greeting, when it says the refusal is temporary; for `imap` with credentials, also a `NO` or `BYE` to `LOGIN` |
 | `pop` | a `-ERR` to the greeting, or with `user` to `USER` or `PASS`, when it says the refusal is temporary |
+| `guacd` | an `error` reply with status 513, `SERVER_BUSY` |
 
 The `sql` and `replication` checks and the `db_queries` watch classify their
 MySQL and PostgreSQL driver errors with the same codes. A mail greeting
@@ -1775,7 +1786,7 @@ Protocols, in the order of the table above:
   `isMaster` as fallback) reports the replica-set `role`
   (`primary`/`secondary`/`arbiter`/`standalone`), `set_name` and `read_only`, so
   an `expect:` rule can assert e.g. `role == primary`. To run a query and compare
-  a result, see the **MongoDB query** check. Uses `go.mongodb.org/mongo-driver`.
+  a result, see the **MongoDB query** check. Uses `go.mongodb.org/mongo-driver/v2`.
 - `postgres` (alias `postgresql`) — default port 5432; `tls` supported, plus the
   PostgreSQL sslmodes (`disable`/`require`/`prefer`/`verify-ca`/`verify-full`).
   `tls: true` is `sslmode=verify-full` (certificate chain and host name checked
@@ -1827,11 +1838,12 @@ Protocols, in the order of the table above:
 - `imap` — default port 143; `tls` supported (implicit TLS / IMAPS — use port
   993). `user` is **optional**: with no credentials it verifies the server greets
   `* OK`; with a user/password it performs an IMAP `LOGIN`. A `* BYE` greeting
-  (a connection limit, a shutdown) is [busy](#busy-servers). RFC 3501.
+  that says the refusal is temporary (a connection limit, a shutdown) is
+  [busy](#busy-servers). RFC 3501.
 - `pop` (alias `pop3`) — default port 110; `tls` supported (POP3S — use port 995).
   `user` is **optional**: anonymous verifies the `+OK` greeting; with a
-  user/password it performs `USER`/`PASS`. A `-ERR` greeting is
-  [busy](#busy-servers). RFC 1939.
+  user/password it performs `USER`/`PASS`. A `-ERR` greeting
+  that says the refusal is temporary is [busy](#busy-servers). RFC 1939.
 - `smtp` — default port 25; `tls` supported (SMTPS — use port 465; submission
   587). `user` is **optional**: anonymous checks the `220` greeting + `EHLO`; with
   a user/password it performs `AUTH PLAIN`. A `421` greeting or reply to
@@ -2176,7 +2188,8 @@ Protocols, in the order of the table above:
   `org.freedesktop.Avahi.Server.GetVersionString` on that owner with
   `NO_AUTO_START` — a reply proves avahi-daemon is up and registered on the bus — reporting the `version`
   (pair with `on_version_change`) and, best-effort, the `hostname` and server
-  `state` (`running` when AVAHI_SERVER_RUNNING). **Target:** like `dbus`, defaults
+  `state` (Avahi's number: `2` is AVAHI_SERVER_RUNNING, which also sets
+  `running: true`). **Target:** like `dbus`, defaults
   to the system bus; set `socket` for a different bus socket or `query` for a full
   D-Bus address. Socket-based, no TCP port, no auth. Uses
   `github.com/godbus/dbus/v5`. The same `interface` + TCP `query` restriction as
@@ -2528,8 +2541,8 @@ checks:
 ```
 
 It passes (health-style, `OK == true`) when `PRAGMA integrity_check` reports
-`ok`. A missing/unreadable file, a file that is not a SQLite database, or
-reported corruption fails the check with the detail. The file is opened
+`ok`. A missing file or reported corruption fails the check with the detail; an
+unreadable file or one that is not a SQLite database makes it unavailable. The file is opened
 **read-only**, so the check never modifies it. `quick: true` runs
 `PRAGMA quick_check` (faster, skips some per-row checks) for large databases.
 
@@ -3233,8 +3246,8 @@ checks:
       stratum: { op: "<=", value: 3 }
 ```
 
-A referenced field the probe did not return fails the check with a clear
-message. The same comparison operators work for every registered protocol field.
+A referenced field the probe did not return makes the check unavailable, with a
+clear message. The same comparison operators work for every registered protocol field.
 
 **Response latency (`expect_latency`).** Any protocol check also accepts
 `expect_latency: { op, value }` (milliseconds), like the `http` check — it fails
@@ -3510,7 +3523,8 @@ for its own `within` span and is only flagged when the rule window outlasts it.
 The multi-metric watches (`net`, `icmp`, `swap`) keep their `metrics:` map shape
 (one hook per metric) watch-only, but their **single-metric form** — an explicit
 `metric:` field producing one result, e.g. `{type: net, interface: ppp0, metric:
-state, expect: up}` or `{type: icmp, host: 1.1.1.1, metric: state, expect: up}` —
+state, expect: up, reports: health}` or `{type: icmp, host: 1.1.1.1, metric:
+state, expect: up, reports: health}` —
 works as a service check-only watch or explicit `checks:` entry (used by the
 `pppd` catalog daemon to watch its uplink). The multi-target watches (`file`, `process`, one
 event/hook per changed path or matching pid) stay watch-only.
@@ -3895,7 +3909,7 @@ watches:
       device: /dev/sda
       timeout: 30s                      # give the benchmark room
       read:   { op: "<", value: 100 }   # alert when buffered reads drop below 100 MB/s
-      cached: { op: "<", value: 3000 }  # optional: cache/memory throughput
+      # cached: { op: "<", value: 3000 }  # ANDed with read: use a watch of its own
     then:
       notify: [ops-email]
 ```
@@ -4123,7 +4137,9 @@ time and graphed** in the service detail so gradual degradation is visible.
   counts as degraded. Predicates add
   `degraded`, `recovering` and `arrays` counts. `array: md0` scopes the check to one array. With `sysfs_changes: true`,
   Sermo tracks `mismatch_cnt` and each member's `state`, `errors` and
-  `bad_blocks` between cycles. A host with no md arrays never alerts.
+  `bad_blocks` between cycles. A host with no md
+  arrays does not alert by default, but a named `array` that is absent does
+  (`array not found`), and so does an `arrays` predicate that 0 satisfies.
 
   ```yaml
   checks:
@@ -4892,7 +4908,8 @@ messages may also use `${check.name}`, `${check.type}`, `${check.metric}`,
 `${check.scope}`, `${check.op}`, `${check.threshold}` and `${check.value}`.
 Complex conditions with multiple checks leave those `${check.*}` values empty
 instead of guessing which check should describe the alert.
-Byte-valued metric placeholders use the same `B` through `TB` presentation as
+Byte-valued metric placeholders use the same IEC presentation (`B` through
+`TiB`; byte rates `B/s` through `TB/s`) as
 recovery events, for both the current value and the threshold.
 
 For rules driven by a `changed:` leaf, alert messages may use

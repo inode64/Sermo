@@ -14,7 +14,7 @@ variables:
 
 watches:
   # A replica must stay read-only; if it flips writable, replication topology is
-  # broken (e.g. a stray failover). Condition-style: OK while read_only == 1.
+  # broken (e.g. a stray failover). Condition-style: it fires while read_only != 1.
   read-only:
     check:
       type: sql
@@ -24,7 +24,7 @@ watches:
       user: "${monitor_user}"
       password: "${monitor_pass}"
       query: "SELECT @@global.read_only"
-      op: "=="
+      op: "!="
       value: "1"
 
     # Replication lag in seconds (from a monitoring view the DBA exposes to the
@@ -38,6 +38,6 @@ watches:
       user: "${monitor_user}"
       password: "${monitor_pass}"
       query: "SELECT COALESCE(MAX(seconds_behind_master), 0) FROM sys.replication_status"
-      op: "<"
+      op: ">="
       value: "30"
       interval: 30s
