@@ -441,6 +441,7 @@ engine:
   default_timeout: 10s        # default per-check timeout
   operation_timeout: 90s        # outer deadline for safe service actions
   artifact_interval: 5m       # cadence for apps, libraries and service config/version artifacts
+  restart_overdue_after: 720h # when a restart that waits for you or for a guard needs attention
   startup_delay: 0            # grace period before the first cycle (0 disables)
   user_lookup: auto           # auto | native | getent | numeric
   user_lookup_timeout: 250ms  # per-getent lookup timeout; cached in-process
@@ -1565,9 +1566,12 @@ Read-only endpoints:
 - `GET /api/services` — **configured runtime** service list (the service
   files under `paths.services`): name, `state` (`disabled`, `stopped`,
   `started`, `paused`, `starting`, `active`, `collecting`, `monitored`,
-  `restart_required`, `warning`, `failed`), backend status,
+  `maintenance_pending`, `restart_waiting`, `restart_required`, `warning`,
+  `failed`), backend status,
   `check_health`, `observability_ready`,
-  `observability_missing`, `state_reason`, active locks, monitor state/source/timestamp,
+  `observability_missing`, `state_reason`, `restart_pending_since` and
+  `restart_held_by` for a [pending restart](#services-waiting-for-a-restart),
+  active locks, monitor state/source/timestamp,
   backend, unit, cooldown, remediation state, next eligible action, last
   event, `last_operation` (the newest lifecycle operation outcome, which later
   events of other kinds never replace) and `operation_forecast` (one
@@ -1974,8 +1978,10 @@ check_library_missing`, see [the `command` check](rules.md#checks)),
 or the only indicator left is one that will not
 arrive — the unit is active and its checks pass, but a completed daemon cycle
 attributed no process to it, so `observability_missing` reports `service
-processes` —, `restart_required` when it is observed and healthy but runs a
-replaced executable, and `monitored` once those indicators are ready. Host
+processes` —, `restart_required`, `restart_waiting` or `maintenance_pending`
+when it is observed and healthy but runs [replaced
+files](#services-waiting-for-a-restart), and `monitored` once those indicators
+are ready. Host
 watches do not have service-manager `started` or `stopped` states; their `state`
 is `disabled` when configuration or monitor state excludes them from active
 checks, `starting` before the first monitored sample, `failed` for an active
@@ -4320,7 +4326,8 @@ and reads as `warning` with no stated cause.
 
 `stale_binary` is diagnostic rather than an availability failure: it does not
 reduce service health or SLA. When it finds a replaced executable, the service
-is shown as `restart_required` with `state_reason: stale_binary`, while
+shows that it [waits for a restart](#services-waiting-for-a-restart) with
+`state_reason: stale_binary`, while
 its generated rule continues to alert and, where allowed, restart safely. That
 rule is graded **`warning`**, not `error`: the service still serves (the old
 version), so a notifier with `min_severity: error` does not page for it.
@@ -4346,8 +4353,8 @@ worker that runs the same executable. A launcher that an init script leaves
 above the daemon (`sh`, `su`), or a helper the daemon spawned, may run another
 binary that an upgrade replaced. The check then says `N process(es) beside the
 daemon run a replaced binary (PATH); the daemon runs the installed version, so
-this alone does not restart the service`. The service still shows
-`restart_required` and the rule still alerts, with that reading as its output,
+this alone does not restart the service`. The service keeps its healthy state
+and the rule still alerts, with that reading as its output,
 but no restart runs: renewing a shell would cut every client of the daemon off
 (see [advisory evidence](rules.md#advisory-evidence-in-a-rule-that-alerts-and-acts)).
 A process that one of the service's own `processes:` selectors names, by exact
@@ -4399,6 +4406,41 @@ reported as the service's replaced binary and the restart stops it through the
 init system; the new process verifies against the link's current target even
 if the configuration was loaded before the upgrade. Details in
 [safety.md](safety.md#process-identity-and-matching).
+
+#### Services waiting for a restart
+
+A healthy service that still runs a replaced binary or replaced libraries shows
+one of three states, by who has to act:
+
+| State | Meaning | Needs attention |
+|---|---|---|
+| `restart_required` | an automatic restart should have run and has not (cooldown, dry run, failed preflight), the program is no longer installed, or the wait is overdue | yes |
+| `restart_waiting` | a rule wants to restart the service and a [guard](rules.md) refuses it; `restart_held_by` carries the guard's message | no |
+| `maintenance_pending` | no rule restarts or reloads the service for this cause, so the restart is yours to plan | no |
+
+Sermo reads the difference from the resolved rules: `restart_on_stale_binary:
+false`, a `delegated` selector, or a libraries rule that only alerts all leave
+the restart to the operator. A service that runs both a replaced binary and
+replaced libraries shows `maintenance_pending` only if no rule restarts it for
+either. Of the three states, only `restart_required` counts as an issue in
+`sermoctl services --notify` and colours the dashboard's Services tile; the other
+two have their own status chip in the Services panel. Alerts do not change: each
+rule still notifies as configured.
+
+`restart_pending_since` says when the oldest file the service still runs was
+replaced. For a binary it is when the running file was unlinked, so later
+upgrades do not move it. For libraries it is when the installed copy last
+changed, so another upgrade of the same library starts the wait again. After
+`engine.restart_overdue_after` (default `720h`, 30 days) both quiet states become
+`restart_required`, so a security update does not wait unnoticed:
+
+```yaml
+engine:
+  restart_overdue_after: 336h   # look at planned restarts after two weeks
+```
+
+A binary that only the service's `process` check notices is always
+`restart_required`: that check has no date and no rule of its own.
 
 ### `private_tmp` — systemd private /tmp deleted under a running unit
 
@@ -4555,7 +4597,8 @@ rules:
 The result contains PID, process start ticks, library path, old/new device and
 inode, replacement timestamps, missing-file status and restart eligibility in
 `data.libraries`. The check details show paths and PIDs. A stable, actionable
-service finding shows `restart_required` with `state_reason: stale_libraries`.
+service finding shows that the service [waits for a
+restart](#services-waiting-for-a-restart) with `state_reason: stale_libraries`.
 An incomplete scan retains available findings and reports unavailable; one that
 found no stale mapping states no failure, so an alert on it stays quiet. A
 service with no processes is skipped when its init status confirms it is idle

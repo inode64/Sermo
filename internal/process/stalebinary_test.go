@@ -68,7 +68,7 @@ func TestReplacedAnyNamesOnlyLiveMatchingProcesses(t *testing.T) {
 func TestStaleBinariesReportsDiscoveryMiss(t *testing.T) {
 	d := Discoverer{
 		Reader: fakeReader{ids: map[int]Identity{
-			1928: {PID: 1928, UID: 0, ExeOK: false, ExePrev: "/usr/bin/ovs-vswitchd"},
+			1928: {PID: 1928, UID: 0, ExeOK: false, ExePrev: "/usr/bin/ovs-vswitchd", ExeReplaced: 1700},
 		}},
 		ResolveUser: fakeUsers(map[string]uint32{"root": 0}),
 	}
@@ -124,7 +124,7 @@ func TestStaleBinariesReportsDeletedBackendMember(t *testing.T) {
 	d := Discoverer{
 		Reader: fakeReader{ids: map[int]Identity{
 			10: {PID: 10, UID: 301, Exe: "/usr/bin/squid", ExeOK: true},
-			20: {PID: 20, UID: 301, ExeOK: false, ExePrev: "/usr/libexec/squid/pinger"},
+			20: {PID: 20, UID: 301, ExeOK: false, ExePrev: "/usr/libexec/squid/pinger", ExeReplaced: 1700},
 		}},
 		ResolveUser: fakeUsers(map[string]uint32{"squid": 301}),
 		BackendPIDs: func() []int { return []int{10, 20} },
@@ -132,7 +132,7 @@ func TestStaleBinariesReportsDeletedBackendMember(t *testing.T) {
 
 	selectors := []Selector{staleSelector("pinger", "/usr/libexec/squid/pinger", "squid")}
 	stale := d.StaleBinaries(selectors)
-	if len(stale) != 1 || stale[0].PID != 20 || stale[0].Path != "/usr/libexec/squid/pinger" {
+	if len(stale) != 1 || stale[0].PID != 20 || stale[0].Path != "/usr/libexec/squid/pinger" || stale[0].Replaced != 1700 {
 		t.Fatalf("deleted cgroup member must remain visible, got %v", stale)
 	}
 }

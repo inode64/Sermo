@@ -58,6 +58,12 @@ func (a App) runStatus(ctx context.Context, opts options) int {
 	if displayState.Reason != "" {
 		fmt.Fprintf(a.Stdout, "  reason: %s\n", displayState.Reason)
 	}
+	if displayState.PendingSince != "" {
+		fmt.Fprintf(a.Stdout, "  restart pending since: %s\n", displayState.PendingSince)
+	}
+	if displayState.HeldBy != "" {
+		fmt.Fprintf(a.Stdout, "  restart held by: %s\n", displayState.HeldBy)
+	}
 	if !mon.MutedUntil.IsZero() {
 		fmt.Fprintf(a.Stdout, "  %s%s\n", app.NotificationMuteMessage(mon.MutedUntil, true), metaSuffix(mon.MuteSource, ""))
 	}
@@ -177,6 +183,8 @@ type statusJSON struct {
 	MonitorSource    string   `json:"monitor_source,omitempty"`
 	MonitorChangedAt string   `json:"monitor_changed_at,omitempty"`
 	StateReason      string   `json:"state_reason,omitempty"`
+	RestartSince     string   `json:"restart_pending_since,omitempty"`
+	RestartHeldBy    string   `json:"restart_held_by,omitempty"`
 	FailingChecks    []string `json:"failing_checks,omitempty"`
 	NotifyMutedUntil string   `json:"notify_muted_until,omitempty"`
 	NotifyMuteSource string   `json:"notify_mute_source,omitempty"`
@@ -187,6 +195,8 @@ func statusToJSON(status servicemgr.ServiceStatus, mon monitorView, displayState
 		Service:       status.Service,
 		State:         displayState.State,
 		StateReason:   displayState.Reason,
+		RestartSince:  displayState.PendingSince,
+		RestartHeldBy: displayState.HeldBy,
 		FailingChecks: displayState.Failing,
 		Backend:       string(status.Backend),
 		Status:        string(status.Status),

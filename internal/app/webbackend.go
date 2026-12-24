@@ -86,6 +86,7 @@ type webEntry struct {
 	checkGraphs       map[string][]checks.GraphMetric // check name -> resolved line metrics
 	checkSeverities   map[string]string               // check name -> `severity:`, when declared
 	checkIntervals    map[string]time.Duration
+	renewedChecks     map[string]bool // checks whose failure makes a rule restart or reload the service
 	buttons           []serviceButton
 	discoverer        process.Discoverer
 	selectors         []process.Selector
@@ -434,6 +435,7 @@ func prepareWebService(ctx context.Context, cfg *config.Config, name string, res
 		terminalSessions: terminalSessionSources(resolved.Tree),
 		smbSessions:      smbSessionSources(resolved.Tree),
 		buttons:          serviceButtons(resolved.Tree),
+		renewedChecks:    renewedChecks(resolved.Tree),
 	}
 	if p.entry.disabled {
 		p.entry.noResidentProcess = noResidentProcess(resolved.Tree)
@@ -441,6 +443,20 @@ func prepareWebService(ctx context.Context, cfg *config.Config, name string, res
 		p.warnings = append(p.warnings, attachServiceRuntime(ctx, p.entry, name, resolved.Tree, resolved.Apps, target, deps)...)
 	}
 	return p
+}
+
+// renewedChecks names the checks whose failure drives an automatic restart or
+// reload, so a stale reading of any other one waits for the operator.
+func renewedChecks(tree map[string]any) map[string]bool {
+	parsed, _ := rules.ParseRules(tree)
+	entries, _ := tree[config.SectionChecks].(map[string]any)
+	out := map[string]bool{}
+	for name := range entries {
+		if slices.ContainsFunc(parsed, func(r rules.Rule) bool { return r.RenewsOnFailed(name) }) {
+			out[name] = true
+		}
+	}
+	return out
 }
 
 // registerService files a prepared service in the backend's maps; it runs on

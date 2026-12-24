@@ -1086,6 +1086,35 @@ test("stale libraries explain the restart without claiming a replaced executable
   await expect(row).toHaveClass(/row-warning/);
 });
 
+test("a planned restart is listed apart from the ones that need attention", async ({ page }) => {
+  const body = JSON.parse(JSON.stringify(dashboard));
+  const stale = body.services.find((service) => service.name === "stale");
+  stale.state = "maintenance_pending";
+  stale.restart_pending_since = "2026-07-01T12:00:00Z";
+  Object.assign(body.services.find((service) => service.name === "db"), {
+    state: "restart_waiting", state_reason: "stale_libraries", restart_held_by: "packages are changing",
+  });
+  await page.route("**/api/dashboard**", (route) => route.fulfill({ json: body }));
+  await page.locator("#refresh-now").click();
+
+  const planned = page.locator("#svc-row-stale");
+  await expect(planned.locator('[data-col="state"]')).toContainText("maintenance pending");
+  await expect(planned.locator(".svc-state-note")).toContainText("binary replaced on disk · ");
+  await expect(planned.locator(".svc-state-note [data-clock-since]")).toHaveAttribute("data-clock-since", "2026-07-01T12:00:00Z");
+  await expect(planned).not.toHaveClass(/row-warning/);
+
+  const waiting = page.locator("#svc-row-db");
+  await expect(waiting.locator('[data-col="state"]')).toContainText("restart waiting");
+  await expect(waiting.locator(".svc-state-note")).toHaveText("held: packages are changing");
+  await expect(waiting).not.toHaveClass(/row-warning/);
+
+  await page.locator('#svc-filters [data-filter="maintenance_pending"]').click();
+  await expect(planned).toBeVisible();
+  await expect(waiting).toBeHidden();
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  expect(results.violations).toEqual([]);
+});
+
 // splitWordsIn lists the words (4+ characters) inside selector that a narrow
 // column broke across two line boxes. Truncated cells, headings, buttons and
 // screen-reader tables are excluded: they are clipped or hidden on purpose.

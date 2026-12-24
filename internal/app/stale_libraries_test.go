@@ -156,6 +156,7 @@ func TestStaleLibrariesRestartState(t *testing.T) {
 		e.checkTypes = map[string]string{"libraries": checks.CheckTypeStaleLibraries}
 		e.checkReports = map[string]string{"libraries": checks.ReportsState}
 		e.checkIntervals = map[string]time.Duration{"libraries": time.Minute}
+		e.renewedChecks = map[string]bool{"libraries": true}
 		b.snapshots.publishWithCheckTypes("web", map[string]checks.Result{"libraries": {Check: "libraries", Reports: checks.ReportsState, Data: map[string]any{checks.DataKeyActionBlocked: blocked}}}, map[string]bool{"libraries": true}, e.checkTypes)
 		svc := b.view(t.Context(), "web", e)
 		if !blocked && (svc.State != TargetStateRestartRequired || svc.StateReason != stateReasonStaleLibraries) {

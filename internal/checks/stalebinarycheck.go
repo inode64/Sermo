@@ -26,6 +26,16 @@ const StaleBinaryRemovedHint = "reinstall the package or stop the service; a res
 // daemon (a launcher shell, su, a helper) does not restart the service.
 const StaleBinaryAuxiliaryHint = "the daemon runs the installed version, so this alone does not restart the service"
 
+// What a stale_binary finding affects (DataKeyReplacedScope), gravest first.
+const (
+	// StaleScopeRemoved: a binary is no longer installed, so no restart renews it.
+	StaleScopeRemoved = "removed"
+	// StaleScopeDaemon: the service itself runs a replaced binary.
+	StaleScopeDaemon = "daemon"
+	// StaleScopeHelper: only launchers and helpers beside an up-to-date daemon.
+	StaleScopeHelper = "helper"
+)
+
 // staleBinaryCheck reports processes of this service still running a binary
 // that was replaced or removed on disk — a package upgrade without a restart.
 // It is a condition check: OK means nothing is stale, so a rule fires on it
@@ -85,8 +95,35 @@ func (c staleBinaryCheck) Run(_ context.Context) Result {
 	if len(stale) > 0 {
 		res.Data[DataKeyPIDs] = joinedPIDs(stale, func(stale process.StaleBinary) int { return stale.PID })
 		res.Data[DataKeyPath] = strings.Join(paths, ",")
+		res.Data[DataKeyReplacedScope] = staleBinaryScope(removed, own)
+		setReplacedAt(res.Data, own, func(s process.StaleBinary) int64 { return s.Replaced })
 	}
 	return res
+}
+
+func staleBinaryScope(removed, own []process.StaleBinary) string {
+	switch {
+	case len(removed) > 0:
+		return StaleScopeRemoved
+	case len(own) > 0:
+		return StaleScopeDaemon
+	default:
+		return StaleScopeHelper
+	}
+}
+
+// setReplacedAt publishes the earliest known replacement: the service has run
+// outdated files since then, whatever later upgrades replaced.
+func setReplacedAt[T any](data map[string]any, items []T, nanos func(T) int64) {
+	var earliest int64
+	for _, item := range items {
+		if at := nanos(item); at > 0 && (earliest == 0 || at < earliest) {
+			earliest = at
+		}
+	}
+	if earliest > 0 {
+		data[DataKeyReplacedAt] = time.Unix(0, earliest).UTC().Format(time.RFC3339)
+	}
 }
 
 func splitRemovedBinaries(stale []process.StaleBinary) (removed, replaced []process.StaleBinary) {

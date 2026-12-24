@@ -28,6 +28,10 @@ const (
 	DefaultEngineOperationTimeout = operation.DefaultOperationTimeout
 	// DefaultEngineMaxParallelChecks is the fallback check worker limit.
 	DefaultEngineMaxParallelChecks = 8
+	// DefaultEngineRestartOverdueAfter is the fallback for
+	// engine.restart_overdue_after: a month covers a monthly maintenance window
+	// without letting a security update wait unnoticed.
+	DefaultEngineRestartOverdueAfter = 30 * 24 * time.Hour
 )
 
 // EngineRetention reads the stored-history window of every archive resolution

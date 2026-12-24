@@ -132,6 +132,8 @@ const targetStatePaused = "paused";
 const targetStateStopped = "stopped";
 const targetStateWarning = "warning";
 const targetStateRestartRequired = "restart_required";
+const targetStateRestartWaiting = "restart_waiting";
+const targetStateMaintenancePending = "maintenance_pending";
 const targetStateStale = "stale";
 // Mirrors stateReason* in internal/app/metric_constants.go.
 const stateReasonConfigurationInvalid = "configuration_invalid";
@@ -286,10 +288,22 @@ const serviceStatusFilterStates = [
   targetStateStarting,
   targetStateCollecting,
   targetStateMonitored,
+  targetStateMaintenancePending,
+  targetStateRestartWaiting,
   targetStateRestartRequired,
   targetStateWarning,
   targetStateFailed,
 ];
+// What a service that runs replaced files waits for, by state.
+const pendingRestartAdvice = {
+  [targetStateRestartRequired]: "restart the service to run the installed version",
+  [targetStateRestartWaiting]: "Sermo restarts it once the guard that holds the restart clears",
+  [targetStateMaintenancePending]: "its configuration leaves the restart to you, in a maintenance window",
+};
+const pendingRestartCauses = {
+  [stateReasonStaleBinary]: "The running binary was replaced on disk",
+  [stateReasonStaleLibraries]: "The main process still maps replaced libraries",
+};
 const watchStatusFilterStates = [targetStateDisabled, targetStateOK, targetStateStarting, targetStateWarning, targetStateStale, targetStateTesting, targetStateRecovering, targetStateRebuilding, targetStateRepairing, targetStateMoving, targetStateMerging, targetStateMissing, targetStateFailed];
 const appStatusFilterStates = [targetStateOK, targetStateStarting, targetStateWarning, targetStateFailed];
 const mountStatusFilterStates = [mountStateActive, mountStateInactive, mountStateError];
@@ -360,7 +374,7 @@ const slaBarCount = 90;
 // A warning service is running without a hard health failure but needs operator
 // attention (a process-tree observability gap or a replaced binary), so it
 // counts as active like a collecting one.
-const overviewActiveServiceStates = [targetStateStarted, targetStateActive, targetStateCollecting, targetStateWarning, targetStateRestartRequired, targetStateMonitored];
+const overviewActiveServiceStates = [targetStateStarted, targetStateActive, targetStateCollecting, targetStateWarning, targetStateRestartRequired, targetStateRestartWaiting, targetStateMaintenancePending, targetStateMonitored];
 const mountStateClasses = {
   [mountStateActive]: "state-running",
   [mountStateInactive]: "state-stopped",
@@ -384,6 +398,8 @@ const targetStateClasses = {
   [targetStateStopped]: "state-stopped",
   [targetStateWarning]: "state-warning",
   [targetStateRestartRequired]: "state-restart-required",
+  [targetStateRestartWaiting]: "state-restart-planned",
+  [targetStateMaintenancePending]: "state-restart-planned",
   [targetStateStale]: "state-stale",
   [targetStateOK]: "state-ok",
   [targetStateMonitored]: "state-monitored",
@@ -418,14 +434,16 @@ const targetStateRanks = {
   [targetStateStarted]: 4,
   [targetStateActive]: 4,
   [targetStateMonitored]: 5,
-  [targetStateRestartRequired]: 6,
-  [targetStateFailed]: 7,
-  [targetStateMissing]: 7,
+  [targetStateMaintenancePending]: 6,
+  [targetStateRestartWaiting]: 6,
+  [targetStateRestartRequired]: 7,
+  [targetStateFailed]: 8,
+  [targetStateMissing]: 8,
   [targetStateRunning]: 2,
   [targetStatePaused]: 3,
   [targetStateOK]: 5,
-  [targetStateWarning]: 6,
-  [targetStateStale]: 6,
+  [targetStateWarning]: 7,
+  [targetStateStale]: 7,
   [targetStateStopping]: 1,
   [targetStateRestarting]: 1,
   [targetStateResuming]: 1,
@@ -2201,13 +2219,11 @@ function serviceStateParts(s) {
     ? s.observability_missing.join(", ")
     : "";
   const missing = (st === targetStateCollecting && indicators) ? `Collecting ${indicators}` : "";
-  const staleBinary = st === targetStateRestartRequired && s && s.state_reason === stateReasonStaleBinary;
-  const staleLibraries = st === targetStateRestartRequired && s && s.state_reason === stateReasonStaleLibraries;
   const configurationInvalid = st === targetStateWarning && s && s.state_reason === stateReasonConfigurationInvalid;
   const configurationWarning = st === targetStateWarning && s && s.state_reason === stateReasonConfigurationWarning;
   const failedUnitLiveProcess = st === targetStateWarning && s && s.state_reason === stateReasonFailedUnitLiveProcess;
   const checkLibraryMissing = st === targetStateWarning && s && s.state_reason === stateReasonCheckLibraryMissing;
-  const blind = (st === targetStateWarning && indicators && !staleBinary && !failedUnitLiveProcess)
+  const blind = (st === targetStateWarning && indicators && !failedUnitLiveProcess)
     ? `The unit is active and its checks pass, but the daemon attributes no process to it, so ${indicators} stay unavailable`
     : "";
   const degraded = failedUnitLiveProcess
@@ -2219,22 +2235,22 @@ function serviceStateParts(s) {
   const libraryMissing = checkLibraryMissing
     ? "The service is active, but a check's own program cannot load a library it needs, so that check observes nothing and its remediation is withheld"
     : "";
-  const restartRequired = staleBinary
-    ? "The running binary was replaced on disk; restart the service to run the installed version"
-    : staleLibraries ? "The main process still maps replaced libraries; restart the service to load the installed versions" : "";
+  const restartCause = pendingRestartAdvice[st] && pendingRestartCauses[s.state_reason];
+  const pendingRestart = restartCause ? `${restartCause}; ${pendingRestartAdvice[st]}` : "";
   const active = st === targetStateActive
     ? "Process confirmed; checks and runtime metrics are not available yet"
     : "";
-  const title = missing || blind || degraded || invalidConfiguration || libraryMissing || restartRequired || active;
+  const title = missing || blind || degraded || invalidConfiguration || libraryMissing || pendingRestart || active;
   // An actionable state carries visible text beyond its colour. A tooltip is
   // invisible until hovered and unreachable on a touch screen.
-  const reasonText = (st === targetStateWarning || st === targetStateRestartRequired)
+  const reasonText = (st === targetStateWarning || pendingRestartAdvice[st])
     ? serviceStateReason(s)
     : "";
+  const since = pendingRestart && s.restart_pending_since ? tpl` · ${fmtTimeTitled(s.restart_pending_since)}` : nothing;
   const reason = reasonText
-    ? tpl`<span class="muted state-reason" title="${title}">${reasonText}</span>`
+    ? tpl`<span class="muted state-reason" title="${title}">${reasonText}${since}</span>`
     : nothing;
-  const label = st === targetStateRestartRequired ? "restart required" : st;
+  const label = st.replace(/_/g, " ");
   const badge = title ? tpl`<span title="${title}">${stateBadgeLabel(st, label)}</span>` : stateBadgeLabel(st, label);
   return { badge, reason, hasReason: !!reasonText };
 }
@@ -2247,6 +2263,9 @@ function serviceStateBadge(s) {
 // serviceStateReason phrases a state cause the dashboard needs to expose.
 // The wording lives here, so the backend never has to agree on a sentence.
 function serviceStateReason(s) {
+  if (s && s.restart_held_by) {
+    return `held: ${s.restart_held_by}`;
+  }
   if (s && s.state_reason === stateReasonConfigurationInvalid) {
     return "configuration invalid";
   }
@@ -6993,6 +7012,7 @@ function overviewInventory(ctx) {
   // or a failed init unit whose verified workload remains healthy.
   const warningSvcs = svcs.filter((s) => serviceDisplayState(s) === targetStateWarning);
   const restartRequiredSvcs = svcs.filter((s) => serviceDisplayState(s) === targetStateRestartRequired);
+  const plannedRestartSvcs = svcs.filter((s) => [targetStateRestartWaiting, targetStateMaintenancePending].includes(serviceDisplayState(s)));
   const activeSvcs = enabled.filter((s) => overviewActiveServiceStates.includes(serviceDisplayState(s)));
   const watches = allWatches || [];
   const enabledWatches = watches.filter((w) => w && w.enabled);
@@ -7005,7 +7025,7 @@ function overviewInventory(ctx) {
   const settling = daemonStarting || startingSvcs.length > 0 || startingWatches.length > 0 || startingApps.length > 0;
   return {
     ready, live, daemon, hostMetrics, enabled, failedSvcs, startingSvcs, collectingSvcs,
-    warningSvcs, restartRequiredSvcs, activeSvcs, watches, enabledWatches, failedWatches,
+    warningSvcs, restartRequiredSvcs, plannedRestartSvcs, activeSvcs, watches, enabledWatches, failedWatches,
     warningWatches, staleWatches, startingWatches, startingApps, daemonStarting, settling,
   };
 }
@@ -7031,7 +7051,7 @@ function servicesTile(data) {
   // A host with no service, container, VM or lock has no Services panel to go to.
   if (!viewPanels(viewServices).some(panelVisible)) return null;
   const {
-    enabled, failedSvcs, startingSvcs, collectingSvcs, warningSvcs, restartRequiredSvcs, activeSvcs,
+    enabled, failedSvcs, startingSvcs, collectingSvcs, warningSvcs, restartRequiredSvcs, plannedRestartSvcs, activeSvcs,
     startingWatches, startingApps, daemonStarting, settling,
   } = data;
   const settlingText = settlingSub(startingSvcs.length, [
@@ -7055,6 +7075,7 @@ function servicesTile(data) {
       [warningSvcs.length, `${warningSvcs.length} need attention`],
       [restartRequiredSvcs.length, `${restartRequiredSvcs.length} restart required`],
       [enabled.length === 0, "none enabled"],
+      [plannedRestartSvcs.length, `${plannedRestartSvcs.length} restart planned`],
     ], "all active"),
     view: viewServices,
     name: "Services active",

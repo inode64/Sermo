@@ -156,6 +156,10 @@ const (
 	EngineKeyUserLookupTimeout = "user_lookup_timeout"
 )
 
+// EngineKeyRestartOverdueAfter is engine.restart_overdue_after, how long a restart
+// left to the operator or held by a guard stays off the attention list.
+const EngineKeyRestartOverdueAfter = "restart_overdue_after"
+
 // Service restart notice field keys.
 const (
 	// ServiceRestartNoticeKeyUptimeBelow is the maximum main-process uptime that

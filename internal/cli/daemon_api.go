@@ -251,21 +251,27 @@ func (a App) daemonAPIGetWithConfig(ctx context.Context, cfg *config.Config, pat
 // the reason behind a degraded one and each check that does not pass, worded
 // as an operation's event words it.
 type DaemonServiceState struct {
-	State   string
-	Reason  string
-	Failing []string
+	State  string
+	Reason string
+	// PendingSince and HeldBy qualify a pending restart: when the files the
+	// service still runs were replaced, and the guard that holds the restart.
+	PendingSince string
+	HeldBy       string
+	Failing      []string
 }
 
 func (a App) fetchDaemonServiceStateWithConfig(ctx context.Context, cfg *config.Config, service string) (DaemonServiceState, bool) {
 	var detail struct {
-		State       string      `json:"state"`
-		StateReason string      `json:"state_reason"`
-		Checks      []web.Check `json:"checks"`
+		State               string      `json:"state"`
+		StateReason         string      `json:"state_reason"`
+		RestartPendingSince string      `json:"restart_pending_since"`
+		RestartHeldBy       string      `json:"restart_held_by"`
+		Checks              []web.Check `json:"checks"`
 	}
 	if !a.daemonAPIJSONWithConfig(ctx, cfg, web.APIPathServices+"/"+url.PathEscape(service), &detail) || detail.State == "" {
 		return DaemonServiceState{}, false
 	}
-	view := DaemonServiceState{State: detail.State, Reason: detail.StateReason}
+	view := DaemonServiceState{State: detail.State, Reason: detail.StateReason, PendingSince: detail.RestartPendingSince, HeldBy: detail.RestartHeldBy}
 	for _, c := range detail.Checks {
 		// Between runs a slower check still contributes to service health.
 		// The daemon keeps its timestamp even after marking it stale.

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -104,5 +105,37 @@ func TestOpenDeletedExecutablePinsUnlinkedFile(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Unlinking is the last change the old inode gets, so its change time dates the
+// replacement however many upgrades follow at the same path.
+func TestExecutableReplacedIsTheUnlinkTime(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path, held := filepath.Join(dir, "daemon"), filepath.Join(dir, "held")
+	if err := os.WriteFile(path, []byte("fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The second name stands for the kernel's reference to the running file.
+	if err := os.Link(path, held); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("no file identity")
+	}
+	if got := executableReplaced(held); got == 0 || got != stat.Ctim.Nano() {
+		t.Fatalf("replaced = %d, want the change time %d", got, stat.Ctim.Nano())
+	}
+	if got := executableReplaced(filepath.Join(dir, "exited")); got != 0 {
+		t.Fatalf("replaced = %d for a process that is gone, want unknown", got)
 	}
 }

@@ -168,6 +168,7 @@ var validEngineKeys = set(
 	EngineKeyMaxParallelChecks,
 	EngineKeyOperationTimeout,
 	EngineKeyReapOwnStrays,
+	EngineKeyRestartOverdueAfter,
 	EngineKeyRetention1m,
 	EngineKeyRetention5m,
 	EngineKeyRetention1h,
@@ -249,7 +250,7 @@ func validateGlobalEngine(cfg *Config, raw map[string]any, add addFunc) {
 		keyInterval, EngineKeyArtifactInterval, EngineKeyDefaultTimeout, EngineKeyOperationTimeout,
 		EngineKeyRetention1m, EngineKeyRetention5m, EngineKeyRetention1h,
 		EngineKeyRetention6h, EngineKeyRetention1d, EngineKeyRetentionEvents,
-		EngineKeyRollupInterval,
+		EngineKeyRollupInterval, EngineKeyRestartOverdueAfter,
 	} {
 		validatePositiveDurationField(engine, field, engineFieldPath(field), add)
 	}

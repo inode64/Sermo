@@ -153,12 +153,13 @@ func (b *WebBackend) viewWithRuntime(ctx context.Context, name string, e *webEnt
 	health := observation.serviceCheckHealth(e, svc.Monitored)
 	baseHealth := health
 	stateReason := observation.serviceStateReason(e)
+	pending := b.pendingRestart(name, e, observation, stateReason)
 	processActive := observation.runtimeFresh && observation.runtime.StartedAt != ""
 	backendDegraded := status == string(servicemgr.StatusFailed) && processActive && health == TargetStateOK
 	if backendDegraded {
 		stateReason = stateReasonFailedUnitLiveProcess
 		health = checkHealthWarning
-	} else if health == TargetStateOK && (stateReason == stateReasonStaleBinary || stateReason == stateReasonStaleLibraries) {
+	} else if health == TargetStateOK && pending.state == TargetStateRestartRequired {
 		health = checkHealthWarning
 	}
 	svc.CheckHealth = health
@@ -177,9 +178,12 @@ func (b *WebBackend) viewWithRuntime(ctx context.Context, name string, e *webEnt
 	svc.ObservabilityReady, svc.ObservabilityMissing = b.serviceObservability(name, e, observation, svc.Status, svc.CheckHealth, svc.Monitored, observed)
 	svc.State = ServiceState(svc.Enabled, svc.Monitored, svc.Status, svc.CheckHealth, observed, svc.ObservabilityReady,
 		processActive, onlyMissingProcesses(svc.ObservabilityMissing), backendDegraded)
-	if svc.State == TargetStateWarning && (stateReason == stateReasonStaleBinary || stateReason == stateReasonStaleLibraries) && baseHealth == TargetStateOK &&
+	if pending.state != "" && (svc.State == TargetStateWarning || svc.State == TargetStateMonitored) && baseHealth == TargetStateOK && !backendDegraded &&
 		!onlyMissingProcesses(svc.ObservabilityMissing) {
-		svc.State = TargetStateRestartRequired
+		svc.State, svc.RestartHeldBy = pending.state, pending.heldBy
+		if !pending.since.IsZero() {
+			svc.RestartPendingSince = pending.since.UTC().Format(time.RFC3339)
+		}
 	}
 	if len(e.alsoApply) > 0 {
 		svc.AlsoApply = slices.Clone(e.alsoApply)
@@ -278,7 +282,7 @@ func (o serviceObservation) serviceStateReason(e *webEntry) string {
 	// A check whose program cannot load a library observed nothing, and that is
 	// what turns its failure into a warning: it is the cause to show, also when
 	// the program is the configuration test's.
-	for cs := range o.currentSnapshotsOfType(e, checks.CheckTypeCommand) {
+	for _, cs := range o.currentSnapshotsOfType(e, checks.CheckTypeCommand) {
 		if _, missing := cs.Data[checks.DataKeyMissingLibrary]; missing {
 			return stateReasonCheckLibraryMissing
 		}
@@ -291,29 +295,105 @@ func (o serviceObservation) serviceStateReason(e *webEntry) string {
 		}
 		return stateReasonConfigurationInvalid
 	}
-	// Any failing one is the warning: a service may declare its own stale_binary
-	// check beside the injected one, and a replaced binary either check found is
-	// still a replaced binary.
-	for cs := range o.currentSnapshotsOfType(e, checks.CheckTypeStaleBinary) {
-		if !cs.OK {
-			return stateReasonStaleBinary
-		}
-	}
-	// A service with an explicitly empty process set gets no injected check; an
-	// exact-exe process check it declares is then what notices the replaced
-	// binary, and it publishes the same condition.
-	for cs := range o.currentSnapshotsOfType(e, checks.CheckTypeProcess) {
-		if !cs.OK && cs.Data[checks.DataKeyReplacedBinaries] != nil {
-			return stateReasonStaleBinary
-		}
-	}
-	for cs := range o.currentSnapshotsOfType(e, checks.CheckTypeStaleLibraries) {
-		blocked, known := cs.Data[checks.DataKeyActionBlocked].(bool)
-		if !cs.OK && !cs.Unavailable && known && !blocked {
-			return stateReasonStaleLibraries
-		}
+	for finding := range o.staleFindings(e) {
+		return finding.reason
 	}
 	return ""
+}
+
+// staleFinding is one current reading that the service runs replaced files a
+// restart would renew.
+type staleFinding struct {
+	check, reason string
+	since         time.Time // zero when unknown
+	// unexplained marks a finding that no configuration choice accounts for: a
+	// binary that is no longer installed, or one only a process check noticed.
+	unexplained bool
+}
+
+// staleFindings yields the current ones, replaced binaries first.
+func (o serviceObservation) staleFindings(e *webEntry) iter.Seq[staleFinding] {
+	return func(yield func(staleFinding) bool) {
+		finding := func(check string, cs CheckSnapshot, reason string) staleFinding {
+			since, _ := time.Parse(time.RFC3339, cfgval.AsString(cs.Data[checks.DataKeyReplacedAt]))
+			return staleFinding{check: check, reason: reason, since: since}
+		}
+		// A service may declare its own stale_binary check beside the injected
+		// one, and a replaced binary either check found is still one. When only
+		// a launcher or helper is outdated the daemon is not.
+		for check, cs := range o.currentSnapshotsOfType(e, checks.CheckTypeStaleBinary) {
+			scope := cs.Data[checks.DataKeyReplacedScope]
+			if cs.OK || scope == checks.StaleScopeHelper {
+				continue
+			}
+			f := finding(check, cs, stateReasonStaleBinary)
+			f.unexplained = scope == checks.StaleScopeRemoved
+			if !yield(f) {
+				return
+			}
+		}
+		// A service with an explicitly empty process set gets no injected check;
+		// an exact-exe process check it declares is then what notices the
+		// replaced binary, and it publishes the same condition.
+		for check, cs := range o.currentSnapshotsOfType(e, checks.CheckTypeProcess) {
+			if cs.OK || cs.Data[checks.DataKeyReplacedBinaries] == nil {
+				continue
+			}
+			f := finding(check, cs, stateReasonStaleBinary)
+			f.unexplained = true
+			if !yield(f) {
+				return
+			}
+		}
+		for check, cs := range o.currentSnapshotsOfType(e, checks.CheckTypeStaleLibraries) {
+			blocked, known := cs.Data[checks.DataKeyActionBlocked].(bool)
+			if !cs.OK && !cs.Unavailable && known && !blocked && !yield(finding(check, cs, stateReasonStaleLibraries)) {
+				return
+			}
+		}
+	}
+}
+
+// pendingRestart is what a service that runs replaced files waits for.
+type pendingRestart struct {
+	state  string // "" when nothing is pending
+	since  time.Time
+	heldBy string // the guard's message, for restart_waiting
+}
+
+// pendingRestart tells the restart an operator has to look into from the one
+// that already has an owner: a rule a guard is holding, or, when no rule renews
+// the service, the operator who configured it so. Both return to
+// restart_required once they have waited engine.restart_overdue_after.
+func (b *WebBackend) pendingRestart(name string, e *webEntry, observation serviceObservation, stateReason string) pendingRestart {
+	if stateReason != stateReasonStaleBinary && stateReason != stateReasonStaleLibraries {
+		return pendingRestart{}
+	}
+	var pending pendingRestart
+	automatic, unexplained := false, false
+	for finding := range observation.staleFindings(e) {
+		automatic = automatic || e.renewedChecks[finding.check]
+		unexplained = unexplained || finding.unexplained
+		if !finding.since.IsZero() && (pending.since.IsZero() || finding.since.Before(pending.since)) {
+			pending.since = finding.since
+		}
+	}
+	overdue := !pending.since.IsZero() &&
+		observation.at.Sub(pending.since) > config.EngineDuration(b.cfg, config.EngineKeyRestartOverdueAfter, DefaultEngineRestartOverdueAfter)
+	held := ""
+	if b.remediation != nil {
+		report, _ := b.remediation.Get(name)
+		held = report.HeldRestart
+	}
+	switch {
+	case unexplained || overdue || (automatic && held == ""):
+		pending.state = TargetStateRestartRequired
+	case automatic:
+		pending.state, pending.heldBy = TargetStateRestartWaiting, held
+	default:
+		pending.state = TargetStateMaintenancePending
+	}
+	return pending
 }
 
 // currentSnapshotsOfType returns this service's checks of the given type whose
@@ -326,8 +406,8 @@ func (o serviceObservation) serviceStateReason(e *webEntry) string {
 // ranging over a map would answer differently between requests. Each caller then
 // applies its own policy: the warning fires on any failing check, the stray count
 // takes the first, since every strays check counts the same set.
-func (o serviceObservation) currentSnapshotsOfType(e *webEntry, checkType string) iter.Seq[CheckSnapshot] {
-	return func(yield func(CheckSnapshot) bool) {
+func (o serviceObservation) currentSnapshotsOfType(e *webEntry, checkType string) iter.Seq2[string, CheckSnapshot] {
+	return func(yield func(string, CheckSnapshot) bool) {
 		if e == nil || e.checkTypes == nil || o.snapshots == nil {
 			return
 		}
@@ -336,7 +416,7 @@ func (o serviceObservation) currentSnapshotsOfType(e *webEntry, checkType string
 			if e.checkTypes[check] != checkType {
 				continue
 			}
-			if cs, ok := snap[check]; ok && !yield(cs) {
+			if cs, ok := snap[check]; ok && !yield(check, cs) {
 				return
 			}
 		}
@@ -353,7 +433,7 @@ func (o serviceObservation) currentSnapshotsOfType(e *webEntry, checkType string
 // as no column value at all — "not measured" and "nothing found" are told apart by
 // the check row in the detail, not by this number.
 func (o serviceObservation) serviceStrayCount(e *webEntry) int {
-	for cs := range o.currentSnapshotsOfType(e, checks.CheckTypeStrays) {
+	for _, cs := range o.currentSnapshotsOfType(e, checks.CheckTypeStrays) {
 		n, _ := cfgval.Int(cs.Data[checks.DataKeyCount])
 		return n
 	}

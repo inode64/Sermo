@@ -1071,6 +1071,9 @@ func (w *Worker) remediationSuppression(ctx context.Context, ev *rules.Evaluator
 		return "", true
 	}
 	w.clearEvalError(guardKey)
+	if block.Rule == "" || w.ruleDryRun(firing.Rule) {
+		w.holdRenewal(firing.Name, "")
+	}
 	if block.Rule != "" {
 		if w.ruleDryRun(firing.Rule) {
 			reason := w.expandRuntime(block.Reason, Event{Rule: firing.Name, Action: action})
@@ -1846,7 +1849,9 @@ func (w *Worker) publishRemediation() {
 		return
 	}
 	now := clockOrNow(w.Now)
-	w.Remediation.Publish(w.Service, w.Policy.Report(w.State, now()))
+	report := w.Policy.Report(w.State, now())
+	report.HeldRestart = w.heldRestart()
+	w.Remediation.Publish(w.Service, report)
 }
 
 func (w *Worker) publishRuleWindows(ctx context.Context, ev *rules.Evaluator, at time.Time, evals map[string]ruleEvalResult) {

@@ -62,3 +62,24 @@ func TestWalkConditionLeavesVisitsEveryRootLeaf(t *testing.T) {
 		t.Fatalf("visited operators = %v, want metric and changed", seen)
 	}
 }
+
+func TestRenewsOnFailed(t *testing.T) {
+	failed := map[string]any{ConditionFailed: map[string]any{FieldCheck: "stale-binary"}}
+	restart := []Action{{Type: ActionAlert}, {Type: ActionRestart}}
+	for name, tc := range map[string]struct {
+		rule Rule
+		want bool
+	}{
+		"restart":          {Rule{If: failed, Actions: restart}, true},
+		"reload":           {Rule{If: failed, Actions: []Action{{Type: ActionReload}}}, true},
+		"nested condition": {Rule{If: map[string]any{ConditionOr: []any{map[string]any{ConditionFailed: map[string]any{FieldCheck: "http"}}, failed}}, Actions: restart}, true},
+		"alert only":       {Rule{If: failed, Actions: []Action{{Type: ActionAlert}}}, false},
+		"stop":             {Rule{If: failed, Actions: []Action{{Type: ActionStop}}}, false},
+		"other check":      {Rule{If: map[string]any{ConditionFailed: map[string]any{FieldCheck: "http"}}, Actions: restart}, false},
+		"passing check":    {Rule{If: map[string]any{ConditionActive: map[string]any{FieldCheck: "stale-binary"}}, Actions: restart}, false},
+	} {
+		if got := tc.rule.RenewsOnFailed("stale-binary"); got != tc.want {
+			t.Errorf("%s: renews = %v, want %v", name, got, tc.want)
+		}
+	}
+}

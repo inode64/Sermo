@@ -10,19 +10,26 @@ import (
 // Operator-facing target states and monitor-filter values shown by sermoctl and
 // the web dashboard.
 const (
-	TargetStateDisabled        = "disabled"
-	TargetStateActive          = "active"
-	TargetStateStarted         = "started"
-	TargetStatePaused          = "paused"
-	TargetStateStopped         = "stopped"
-	TargetStateStarting        = "starting"
-	TargetStateCollecting      = "collecting"
-	TargetStateOK              = "ok"
-	TargetStateMonitored       = "monitored"
+	TargetStateDisabled   = "disabled"
+	TargetStateActive     = "active"
+	TargetStateStarted    = "started"
+	TargetStatePaused     = "paused"
+	TargetStateStopped    = "stopped"
+	TargetStateStarting   = "starting"
+	TargetStateCollecting = "collecting"
+	TargetStateOK         = "ok"
+	TargetStateMonitored  = "monitored"
+	// TargetStateRestartRequired is a service that runs replaced files with
+	// nothing that explains why it still does, or for too long.
 	TargetStateRestartRequired = "restart_required"
-	TargetStateFailed          = "failed"
-	TargetStateWarning         = "warning"
-	TargetStateStale           = "stale"
+	// TargetStateRestartWaiting is one whose automatic restart a guard holds.
+	TargetStateRestartWaiting = "restart_waiting"
+	// TargetStateMaintenancePending is one whose restart the configuration
+	// leaves to the operator.
+	TargetStateMaintenancePending = "maintenance_pending"
+	TargetStateFailed             = "failed"
+	TargetStateWarning            = "warning"
+	TargetStateStale              = "stale"
 )
 
 const (

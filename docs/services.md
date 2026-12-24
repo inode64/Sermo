@@ -322,6 +322,11 @@ gate is settable per host:
 | [`restart_on_stale_binary`](configuration.md#stale_binary--service-running-a-replaced-binary) | binary replaced on disk | the flag itself | yes — alert, then restart (graded `warning`) |
 | [`restart_on_fds_high`](configuration.md#fds--descriptors-against-the-process-limit-fds_limit) | a process above `fds_limit` of its open-files limit for 3 minutes | explicit `true` (default `false`) | yes — alert; restart only when enabled |
 
+A service whose restart you turn off this way shows `maintenance_pending` instead
+of `restart_required` while it runs the old files, until
+`engine.restart_overdue_after` passes (see [services waiting for a
+restart](configuration.md#services-waiting-for-a-restart)).
+
 Two levels of granularity, both on the host, neither requiring a catalog edit:
 
 ```yaml

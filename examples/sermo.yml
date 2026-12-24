@@ -31,6 +31,9 @@ engine:
   operation_timeout: 90s
   # Cadence for inspecting catalog apps, libraries and service artifacts.
   artifact_interval: 5m
+  # A service that runs replaced files and waits for you or for a guard to
+  # restart it stays off the attention list this long.
+  restart_overdue_after: 720h
   # Grace period before the daemon starts its first check cycle. Gives the host
   # time to finish booting so services that are still coming up are not flagged
   # or remediated prematurely. 0 (the default) disables the wait.

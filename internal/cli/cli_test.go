@@ -290,6 +290,32 @@ func TestStatusShowsTheReasonAndFailingChecks(t *testing.T) {
 	}
 }
 
+// A pending restart says since when and what holds it, in text and JSON.
+func TestStatusShowsWhatAPendingRestartWaitsFor(t *testing.T) {
+	var stdout bytes.Buffer
+	app := statusApp(t, servicemgr.ServiceStatus{
+		Service: "epmd", Backend: servicemgr.BackendSystemd, Unit: "epmd.service", Status: servicemgr.StatusActive,
+	}, nil, &stdout, nil)
+	app.FetchDaemonServiceState = func(context.Context, *config.Config, string) (DaemonServiceState, bool) {
+		return DaemonServiceState{State: "restart_waiting", Reason: "stale_binary", PendingSince: "2026-12-01T03:00:00Z", HeldBy: "packages are changing"}, true
+	}
+	if code := app.Run(t.Context(), []string{"status", "epmd"}); code != exitSuccess {
+		t.Fatalf("Run() exit = %d, want %d", code, exitSuccess)
+	}
+	const want = "epmd state=restart_waiting backend=systemd service=epmd.service\n  reason: stale_binary\n" +
+		"  restart pending since: 2026-12-01T03:00:00Z\n  restart held by: packages are changing\n"
+	if got := stdout.String(); got != want {
+		t.Fatalf("stdout = %q, want %q", got, want)
+	}
+	stdout.Reset()
+	if code := app.Run(t.Context(), []string{"--json", "status", "epmd"}); code != exitSuccess {
+		t.Fatalf("Run(--json) exit = %d", code)
+	}
+	if got := stdout.String(); !strings.Contains(got, `"restart_pending_since":"2026-12-01T03:00:00Z"`) || !strings.Contains(got, `"restart_held_by":"packages are changing"`) {
+		t.Fatalf("json = %s", got)
+	}
+}
+
 func TestStatusUsesRequestedServiceForDaemonState(t *testing.T) {
 	var stdout bytes.Buffer
 	app := statusApp(t, servicemgr.ServiceStatus{

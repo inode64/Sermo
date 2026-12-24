@@ -421,6 +421,9 @@ type StaleBinary struct {
 	// leaves above it, a helper it spawned. The daemon already runs the
 	// installed version, so a restart would renew only these.
 	Auxiliary bool
+	// Replaced is when the binary was replaced (Unix nanoseconds); zero when
+	// unknown.
+	Replaced int64
 }
 
 // StaleBinariesIn lists the processes of a service whose binary was replaced on
@@ -451,7 +454,7 @@ func (d Discoverer) StaleBinariesIn(attributed []Process, selectors []Selector) 
 	for _, p := range attributed {
 		if !p.Stray && !p.Kept && p.ExePrev != "" && mark(p.PID) {
 			auxiliary := len(daemons) > 0 && !slices.Contains(daemons, p.ExePrev) && !d.namedDeletedProcess(selectors, p.PID, resolve)
-			out = append(out, StaleBinary{PID: p.PID, Path: p.ExePrev, Auxiliary: auxiliary})
+			out = append(out, StaleBinary{PID: p.PID, Path: p.ExePrev, Auxiliary: auxiliary, Replaced: p.ExeReplaced})
 		}
 	}
 	// A live backend or pidfile attribution is authoritative.
@@ -469,7 +472,7 @@ func (d Discoverer) StaleBinariesIn(attributed []Process, selectors []Selector) 
 		}
 		if id := idx.byPID[pid]; d.namesDeletedExe(selectors, id, resolve) {
 			mark(pid)
-			out = append(out, StaleBinary{PID: pid, Path: id.ExePrev})
+			out = append(out, StaleBinary{PID: pid, Path: id.ExePrev, Replaced: id.ExeReplaced})
 		}
 	}
 	return out
@@ -1193,7 +1196,8 @@ func toProcess(id Identity, role, source string) Process {
 		Role:       role,
 		Source:     source,
 
-		ExePrev: id.ExePrev,
+		ExePrev:     id.ExePrev,
+		ExeReplaced: id.ExeReplaced,
 	}
 }
 

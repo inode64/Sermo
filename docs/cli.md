@@ -297,8 +297,11 @@ the remaining indicators are still being collected), `collecting` (active
 and monitored, but graphs/indicators are not complete yet), `warning` (active
 with an advisory problem such as an invalid application configuration, an
 unattributed process tree, or an init unit failed while an exact process and its
-functional checks remain healthy), `restart_required` (active and observed but
-running a binary that was replaced on disk), `monitored` (active,
+functional checks remain healthy), `restart_required`, `restart_waiting` and
+`maintenance_pending` (active and observed but running files that were replaced
+on disk: a restart that needs attention, one that a guard holds, and one that
+the configuration leaves to you; see [services waiting for a
+restart](configuration.md#services-waiting-for-a-restart)), `monitored` (active,
 monitored and observability-ready) and `failed`. Without the daemon view, a
 configured active monitored service falls back to `collecting`; an active
 service that is not known to be monitored falls back to `started`.
@@ -308,12 +311,14 @@ still follow the init backend and retain their normal locks, guards and
 preflight gates. The warning only prevents a working workload from being
 presented as an application outage.
 
-`sermoctl status SERVICE` exposes `warning` and `restart_required` directly,
+`sermoctl status SERVICE` exposes these states directly,
 and with the daemon view it says why: a `reason:` line carries the state's
 cause (`stale_binary`, `stale_libraries`, …) and one line per check that does
 not pass names it with its message, `optional check …` for an optional one, as
-an operation's event words it. With `--json` they are `state_reason` and
-`failing_checks`. A slower check keeps its last failure between runs while
+an operation's event words it. For a pending restart it adds `restart pending
+since:` and, while a guard holds it, `restart held by:`. With `--json` they are
+`state_reason`, `failing_checks`, `restart_pending_since` and `restart_held_by`.
+A slower check keeps its last failure between runs while
 the daemon considers the result current. A sensor that passes no verdict (`reports: state` or
 `value`) is never listed.
 For a configuration warning, `sermoctl preflight SERVICE` reruns the same

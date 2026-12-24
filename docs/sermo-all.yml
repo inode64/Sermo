@@ -37,6 +37,7 @@ engine:
   default_timeout: 10s  # per-check timeout when a check sets none
   operation_timeout: 90s  # outer deadline for safe start/stop/restart/reload/resume
   artifact_interval: 5m  # app/library/service artifact inspection cadence; a catalog entry may override interval
+  restart_overdue_after: 720h  # a restart left to the operator or held by a guard needs attention after this
   startup_delay: 0  # grace before the first cycle after boot
   user_lookup: auto  # auto | native | getent | numeric
   user_lookup_timeout: 250ms  # per-getent lookup timeout; cached in-process

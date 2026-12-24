@@ -195,5 +195,8 @@ func (c *staleLibrariesCheck) libraryResult(report process.LibraryReport, err er
 		DataKeyPath: strings.Join(paths, ","), DataKeyPIDs: joinedPIDs(report.Libraries, func(lib process.StaleLibrary) int { return lib.PID }),
 		DataKeyLibraries: report.Libraries, DataKeyActionBlocked: res.ActionBlocked,
 		DataKeyDependencies: report.Dependencies, DataKeyComplete: err == nil && report.Processes > 0}
+	// The mapping keeps no time of its own, so this is when the installed copy
+	// last changed: a later upgrade of every stale library moves it.
+	setReplacedAt(res.Data, report.Libraries, func(lib process.StaleLibrary) int64 { return lib.Changed })
 	return res
 }

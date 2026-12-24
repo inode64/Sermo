@@ -41,6 +41,12 @@ type Service struct {
 	// StateReason is a machine-readable cause behind an operator-facing state
 	// (for example "stale_binary"), for clients to phrase. Empty when unknown.
 	StateReason string `json:"state_reason,omitempty"`
+	// RestartPendingSince is when the oldest file the service still runs was
+	// replaced on disk (RFC3339), when known.
+	RestartPendingSince string `json:"restart_pending_since,omitempty"`
+	// RestartHeldBy is the message of the guard that holds the automatic
+	// restart, in the restart_waiting state.
+	RestartHeldBy string `json:"restart_held_by,omitempty"`
 	// Strays counts the processes the init unit's control group holds that no
 	// configured selector claims, from the strays check's published snapshot. It is
 	// what the Strays column reads; 0 means either none found or no current sample,

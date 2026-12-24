@@ -58,6 +58,23 @@ func deletedExecutableIdentity(pid int, previous string) ExecutableFile {
 	return identity
 }
 
+// executableReplaced is the change time (Unix nanoseconds) of the file behind
+// link, the exe link of a process whose binary was replaced, or zero: unlinking the old inode is the last change it gets,
+// so later upgrades of the same path never move it. The kernel's exe link reaches
+// that inode from any mount namespace, unlike openDeletedExecutable, whose
+// identity can authorize a signal; this only dates a diagnostic.
+func executableReplaced(link string) int64 {
+	info, err := hostfs.Stat(link)
+	if err != nil {
+		return 0
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0
+	}
+	return stat.Ctim.Nano()
+}
+
 func pinDeletedExecutable(target Process) (func(), error) {
 	f, identity, err := openDeletedExecutable(target.PID, target.ExePrev)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"sermo/internal/process"
 )
@@ -142,5 +143,34 @@ func TestStaleBinaryCheckBesideTheDaemonAlertsWithoutARestart(t *testing.T) {
 	}
 	if got := res.Data[DataKeyValue]; got != float64(2) {
 		t.Fatalf("the count names every stale process, got %v", got)
+	}
+}
+
+// The dashboard tells a service that waits for its restart from one that needs
+// attention by what is stale and since when.
+func TestStaleBinaryCheckPublishesWhatIsStaleAndSinceWhen(t *testing.T) {
+	const day = int64(24 * time.Hour)
+	helper := process.StaleBinary{PID: 10, Path: "/usr/bin/bash", Auxiliary: true, Replaced: day}
+	daemon := process.StaleBinary{PID: 11, Path: "/usr/bin/daemon", Replaced: 3 * day}
+	worker := process.StaleBinary{PID: 12, Path: "/usr/bin/worker", Replaced: 2 * day}
+	undated := process.StaleBinary{PID: 13, Path: "/usr/bin/other"}
+	removed := process.StaleBinary{PID: 14, Path: "/usr/bin/gone", Removed: true}
+	for name, tc := range map[string]struct {
+		stale []process.StaleBinary
+		scope string
+		since any
+	}{
+		"helper only":     {[]process.StaleBinary{helper}, StaleScopeHelper, nil},
+		"daemon":          {[]process.StaleBinary{helper, daemon, undated, worker}, StaleScopeDaemon, "1970-01-03T00:00:00Z"},
+		"unknown date":    {[]process.StaleBinary{undated}, StaleScopeDaemon, nil},
+		"removed program": {[]process.StaleBinary{removed, undated}, StaleScopeRemoved, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := buildStaleBinaryCheck(base{name: "stale"}, staleBinaryDeps(tc.stale...))
+			data := c.Run(t.Context()).Data
+			if data[DataKeyReplacedScope] != tc.scope || data[DataKeyReplacedAt] != tc.since {
+				t.Fatalf("scope=%v since=%v, want %v %v", data[DataKeyReplacedScope], data[DataKeyReplacedAt], tc.scope, tc.since)
+			}
+		})
 	}
 }

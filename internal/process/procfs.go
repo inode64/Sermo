@@ -284,6 +284,7 @@ func (r OSReader) Identity(pid int) (Identity, bool) {
 	}
 	if id.ExePrev != "" {
 		id.ExeFile = deletedExecutableIdentity(pid, id.ExePrev)
+		id.ExeReplaced = executableReplaced(PIDPath(pid, procFileExe))
 	}
 	return id, true
 }

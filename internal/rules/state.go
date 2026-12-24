@@ -56,6 +56,10 @@ type RemediationReport struct {
 	MaxActions        int
 	MaxActionsWindow  time.Duration
 	RecentActions     int
+	// HeldRestart is the message of the guard refusing a restart or reload that
+	// a firing rule asks for, "" when none is. The worker fills it: the policy
+	// itself knows no guards.
+	HeldRestart string
 }
 
 // Report returns whether an automatic remediation may run now and the timing

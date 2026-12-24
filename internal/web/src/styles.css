@@ -456,7 +456,7 @@
   }
   .target-state::before { content: ""; width: .52em; height: .52em; border-radius: 50%; background: currentColor; flex: none; }
   .state-disabled, .state-stopped, .state-starting { color: var(--text-2); }
-  .state-running, .state-started { color: var(--info); }
+  .state-running, .state-started, .state-restart-planned { color: var(--info); }
   .state-paused { color: var(--paused); }
   .state-warning, .state-restart-required, .state-stale, .state-collecting, .state-testing { color: var(--warn); }
   .state-recovering, .state-rebuilding, .state-repairing, .state-moving, .state-merging { color: var(--info); }

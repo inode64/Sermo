@@ -268,6 +268,19 @@ func (r Rule) Operation() (Action, bool) {
 	return Action{}, false
 }
 
+// RenewsOnFailed reports whether a failing check makes this rule restart or
+// reload the service, the operations that renew what it runs.
+func (r Rule) RenewsOnFailed(check string) bool {
+	op, ok := r.Operation()
+	if !ok || (op.Type != ActionRestart && op.Type != ActionReload) {
+		return false
+	}
+	return WalkConditionLeaves(r.If, func(operator string, operand any) bool {
+		leaf, isMap := operand.(map[string]any)
+		return operator == ConditionFailed && isMap && cfgval.AsString(leaf[FieldCheck]) == check
+	})
+}
+
 // AlertMessages returns the messages of the rule's alert actions, in order.
 func (r Rule) AlertMessages() []string {
 	var out []string

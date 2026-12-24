@@ -29,6 +29,7 @@ func staleBinaryBackend(t *testing.T, ok bool) (*WebBackend, *webEntry) {
 		checkTypes:     map[string]string{"stale-binary": checks.CheckTypeStaleBinary},
 		checkReports:   map[string]string{"stale-binary": checks.ReportsState},
 		checkIntervals: map[string]time.Duration{"stale-binary": time.Minute},
+		renewedChecks:  map[string]bool{"stale-binary": true},
 		interval:       time.Minute,
 		status:         func(context.Context) (servicemgr.Status, error) { return servicemgr.StatusActive, nil },
 	}

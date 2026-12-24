@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"maps"
 	"regexp"
+	"slices"
 	"time"
 
 	"sermo/internal/checks"
@@ -37,6 +39,10 @@ type remediationRefusal struct {
 	// repeats counts the audits of this same refusal after the first:
 	// each one doubles the wait before the next.
 	repeats int
+	// held is the block message while the guard refuses the renewal of the
+	// service; "" once it clears, although the refusal itself is kept for its
+	// audit spacing until the action runs or the rule recovers.
+	held string
 }
 
 // Retry and notification decisions compare causes. Command diagnostics often
@@ -172,6 +178,26 @@ func refusalInterval(cooldown time.Duration, repeats int) time.Duration {
 	return wait
 }
 
+// holdRenewal records what holds back a rule's restart or reload, or with an
+// empty message that nothing does any more.
+func (w *Worker) holdRenewal(rule, message string) {
+	if refusal, ok := w.refusedRemediations[rule]; ok && refusal.held != message {
+		refusal.held = message
+		w.refusedRemediations[rule] = refusal
+	}
+}
+
+// heldRestart is the guard message of a renewal held back now, the first by
+// rule name when several are.
+func (w *Worker) heldRestart() string {
+	for _, rule := range slices.Sorted(maps.Keys(w.refusedRemediations)) {
+		if held := w.refusedRemediations[rule].held; held != "" {
+			return held
+		}
+	}
+	return ""
+}
+
 func (w *Worker) refuseGuard(ctx context.Context, ev *rules.Evaluator, firing firingRule, action string, block rules.GuardBlock, at time.Time) {
 	previous, exists := w.refusedRemediations[firing.Name]
 	unchanged := exists && previous.guard == block.Rule && previous.reason == block.Reason
@@ -188,6 +214,9 @@ func (w *Worker) refuseGuard(ctx context.Context, ev *rules.Evaluator, firing fi
 			Action: action, Status: string(operation.ResultBlocked)}
 		event.Message = "guard: " + block.MessageWith(w.expandRuntime(block.Reason, event))
 		w.emitLiteral(event)
+	}
+	if action == string(rules.ActionRestart) || action == string(rules.ActionReload) {
+		w.holdRenewal(firing.Name, w.expandRuntime(block.Reason, Event{Rule: firing.Name, Action: action}))
 	}
 	// Cooldown limits repeated refusals, not the alert for a graver incident.
 	if firing.escalated {

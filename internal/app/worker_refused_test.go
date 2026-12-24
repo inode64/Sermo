@@ -448,3 +448,43 @@ func TestConfigurationRecheckDuePacesTheRerun(t *testing.T) {
 		t.Fatal("reran a configuration check its own interval already ran this cycle")
 	}
 }
+
+// The dashboard shows a restart as waiting only while a guard holds it: the
+// report keeps the guard's message between spaced audits, and drops it once the
+// guard clears even if the cooldown still delays the action.
+func TestWorkerReportsTheGuardThatHoldsARestart(t *testing.T) {
+	h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{Status: operation.ResultOK}}
+	h.cache["packages"] = checks.Result{OK: true}
+	w := h.worker(alertThenRestartTree("http"), rules.Policy{Cooldown: time.Hour}, nil)
+	w.Remediation = NewRemediationRegistry()
+	w.Rules = append(w.Rules, rules.Rule{Name: "packages", Type: rules.RuleGuard, Blocks: []string{"restart"},
+		If:      map[string]any{"active": map[string]any{"check": "packages"}},
+		Actions: []rules.Action{{Type: rules.ActionBlock, Message: "packages are changing on ${service}"}}})
+	at := t0
+	w.Now = func() time.Time { return at }
+	held := func() string {
+		w.RunCycle(t.Context())
+		report, _ := w.Remediation.Get(w.Service)
+		at = at.Add(time.Minute)
+		return report.HeldRestart
+	}
+	const message = "packages are changing on web"
+	for range 3 {
+		if got := held(); got != message {
+			t.Fatalf("held = %q, want %q", got, message)
+		}
+	}
+	w.State.Record(at, w.Policy)
+	h.cache["packages"] = checks.Result{OK: false}
+	if got := held(); got != "" || len(h.ops) != 0 {
+		t.Fatalf("held = %q ops=%v, want a restart that only waits for its cooldown", got, h.ops)
+	}
+	h.cache["packages"] = checks.Result{OK: true}
+	if got := held(); got != message {
+		t.Fatalf("held = %q, want the guard again", got)
+	}
+	h.cache["http"] = checks.Result{OK: true}
+	if got := held(); got != "" {
+		t.Fatalf("held = %q after the rule recovered", got)
+	}
+}

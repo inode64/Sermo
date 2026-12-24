@@ -186,6 +186,12 @@ const (
 	DataKeyReferenceID        = "reference_id"
 	DataKeyReferenceTime      = "reference_time"
 	DataKeyReplacedBinaries   = "replaced_binaries"
+	// DataKeyReplacedAt is when the file a process still runs or maps was
+	// replaced on disk (RFC 3339), absent when unknown.
+	DataKeyReplacedAt = "replaced_at"
+	// DataKeyReplacedScope says what a stale_binary finding affects, one of the
+	// StaleScope* values.
+	DataKeyReplacedScope      = "replaced_scope"
 	DataKeyResidualFreqPPM    = "residual_frequency_ppm"
 	DataKeyResult             = CheckKeyResult
 	DataKeyResource           = CheckKeyResource

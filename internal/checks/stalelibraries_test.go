@@ -331,3 +331,17 @@ func TestStaleLibrariesNamesAnExecutableThatWouldNotStart(t *testing.T) {
 		}
 	}
 }
+
+func TestStaleLibrariesPublishSinceWhen(t *testing.T) {
+	now := time.Unix(10000, 0)
+	c := &staleLibrariesCheck{stableFor: time.Minute, clock: func() time.Time { return now }, sample: func(context.Context) (process.LibraryReport, error) {
+		return process.LibraryReport{Processes: 1, Libraries: []process.StaleLibrary{
+			{PID: 42, Path: "/lib/libssl.so.3", Changed: time.Unix(7200, 0).UnixNano()},
+			{PID: 42, Path: "/lib/libz.so.1", Changed: time.Unix(3600, 0).UnixNano()},
+			{PID: 42, Path: "/lib/libgone.so.1", Missing: true},
+		}}, nil
+	}}
+	if got := c.Run(t.Context()).Data[DataKeyReplacedAt]; got != "1970-01-01T01:00:00Z" {
+		t.Fatalf("since = %v, want the first library replaced", got)
+	}
+}

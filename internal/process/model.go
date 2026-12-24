@@ -73,6 +73,9 @@ type Process struct {
 	// ExeFile identifies the still-open unlinked executable, not its replacement
 	// at ExePrev. It is collected only for deleted executables.
 	ExeFile ExecutableFile `json:"exe_file,omitzero"`
+	// ExeReplaced is when the binary at ExePrev was replaced (Unix nanoseconds);
+	// zero when unknown.
+	ExeReplaced int64 `json:"-"`
 	// External marks a deleted-executable candidate outside the attributed tree.
 	External bool `json:"external,omitempty"`
 	// SignalBlockReason retains an ownership refusal from fresh observation.
@@ -269,9 +272,13 @@ type Identity struct {
 	ExeOK        bool
 	ExePrev      string // path of the replaced binary; empty unless it was deleted
 	ExeFile      ExecutableFile
-	Cgroup       string
-	State        string // /proc/<pid>/stat run state: R, S, D, Z (zombie), ...
-	Cmdline      []string
+	// ExeReplaced is when the binary at ExePrev was unlinked (Unix nanoseconds):
+	// the change time of the inode the process still holds open. Zero when
+	// unknown. It dates the replacement and proves nothing about the file.
+	ExeReplaced int64
+	Cgroup      string
+	State       string // /proc/<pid>/stat run state: R, S, D, Z (zombie), ...
+	Cmdline     []string
 	// CmdlineUnreadable distinguishes an unreadable argv from a successfully
 	// read empty one (kernel threads and zombies). Only cmd predicates need it.
 	CmdlineUnreadable bool

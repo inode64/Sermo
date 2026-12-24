@@ -366,6 +366,7 @@ engine:
   default_timeout: 0s
   operation_timeout: bad
   artifact_interval: invalid
+  restart_overdue_after: 0s
   unexpected: true
   max_parallel_checks: 0
 paths:
@@ -378,6 +379,7 @@ defaults:
 		"engine.default_timeout",
 		"engine.operation_timeout",
 		"engine.artifact_interval",
+		"engine.restart_overdue_after",
 		"engine.unexpected is not supported",
 		"engine.max_parallel_checks",
 	} {
