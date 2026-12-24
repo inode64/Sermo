@@ -673,6 +673,8 @@ func TestWatchStaleFilePlanners(t *testing.T) {
 		{"detected interface", interfaceStaleFile, "check: { type: net, interface: eth0 }", false},
 		{"interface variable", interfaceStaleFile, "check: { type: net, interface: '${nic}' }", false},
 		{"several interfaces", interfaceStaleFile, "check: { type: icmp, host: 192.0.2.1, interface: [eth8, eth9] }", false},
+		{"interface by address", interfaceStaleFile, "check: { type: icmp, host: 192.0.2.1, interface: 192.0.2.10 }", false},
+		{"interface by MAC", interfaceStaleFile, "check: { type: icmp, host: 192.0.2.1, interface: '00:00:5e:00:53:01' }", false},
 		{"route through any interface", interfaceStaleFile, "check: { type: route }", false},
 		{"service probed through an interface", interfaceStaleFile, "check: { type: tcp, host: 192.0.2.1, port: 22, interface: tun0 }", false},
 		{"file for an interface wizard", interfaceStaleFile, "check: { type: file, path: /etc/passwd }", false},

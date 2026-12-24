@@ -5072,7 +5072,10 @@ number; it **defaults to `2`** when omitted (or set to ≤0).
 Automatic-remediation state is also persisted in `engine.state`: `LastActionAt`,
 recent action timestamps used by `max_actions`, and the current backoff survive a
 `sermod` restart, so restarting the daemon does not bypass cooldown or rate
-limits.
+limits. If that history cannot be read (a locked or damaged database), no
+automatic action runs until a later cycle reads it: each is suppressed with
+`stored action history unreadable`. The same applies to the paced actions of a
+host watch and to the automatic kill of a `db_queries` watch.
 
 Use `dry_run: true` on a service (or in `defaults`) when you want remediation
 rules to evaluate windows, guards and policy without executing the resulting

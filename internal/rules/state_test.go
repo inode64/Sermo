@@ -450,3 +450,17 @@ func TestPolicyAllowWithinCooldown(t *testing.T) {
 		t.Fatal("AllowWithinCooldown(nil) should allow")
 	}
 }
+
+// An unread history may hold an action inside any cooldown, so it allows none,
+// not even under a policy that limits nothing.
+func TestPolicyHoldsEveryActionWhileTheHistoryIsUnread(t *testing.T) {
+	st := &RemediationState{Unread: true}
+	for _, p := range []Policy{{}, {Cooldown: time.Minute, MaxActions: 2, MaxActionsWindow: time.Hour}} {
+		if ok, reason := p.Allow(st, t0); ok || reason != reasonUnread {
+			t.Errorf("Allow(%+v) = %v, %q; want held", p, ok, reason)
+		}
+		if ok, reason := p.AllowWithinCooldown(st, t0); ok || reason != reasonUnread {
+			t.Errorf("AllowWithinCooldown(%+v) = %v, %q; want held", p, ok, reason)
+		}
+	}
+}

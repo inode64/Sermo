@@ -38,12 +38,15 @@ type RemediationState struct {
 	LastActionAt   time.Time
 	RecentActions  []time.Time
 	CurrentBackoff time.Duration // 0 when backoff is disabled or has decayed
+	// Unread marks a stored history that could not be read yet: the pacing in
+	// force is unknown, so no automatic action may run on it.
+	Unread bool
 }
 
 // RemediationReport is a read-only operator view of policy gating.
 type RemediationReport struct {
 	Allowed           bool
-	Reason            string // cooldown | rate limit
+	Reason            string // cooldown | rate limit | unreadable history
 	Cooldown          time.Duration
 	EffectiveCooldown time.Duration
 	CurrentBackoff    time.Duration
@@ -65,6 +68,8 @@ func (p Policy) Report(state *RemediationState, now time.Time) RemediationReport
 	recentActions, rateUntil := p.actionHistoryStatus(state, now)
 	reason := ""
 	switch {
+	case state.Unread:
+		reason = reasonUnread
 	case !until.IsZero():
 		reason = "cooldown"
 	case p.rateLimited(recentActions):
@@ -163,9 +168,10 @@ func maxTime(a, b time.Time) time.Time {
 // Allow decides whether an automatic action may run now, returning a reason when
 // suppressed:
 //
-//  1. within cooldown of the last action -> suppress;
-//  2. else max_actions reached inside the window -> suppress;
-//  3. else allow.
+//  1. the stored history could not be read -> suppress;
+//  2. else within cooldown of the last action -> suppress;
+//  3. else max_actions reached inside the window -> suppress;
+//  4. else allow.
 func (p Policy) Allow(state *RemediationState, now time.Time) (bool, string) {
 	report := p.Report(state, now)
 	return report.Allowed, report.Reason
@@ -176,14 +182,22 @@ func (p Policy) Allow(state *RemediationState, now time.Time) (bool, string) {
 // disruptive actions, and that start disrupts nothing: the service is already
 // down. max_actions stays the hard cap on automatic actions.
 func (p Policy) AllowWithinCooldown(state *RemediationState, now time.Time) (bool, string) {
-	if p.rateLimited(p.Report(state, now).RecentActions) {
+	switch report := p.Report(state, now); {
+	case report.Reason == reasonUnread:
+		return false, reasonUnread
+	case p.rateLimited(report.RecentActions):
 		return false, reasonRateLimit
+	default:
+		return true, ""
 	}
-	return true, ""
 }
 
-// reasonRateLimit is the suppression reason once max_actions is reached.
-const reasonRateLimit = "rate limit"
+const (
+	// reasonRateLimit is the suppression reason once max_actions is reached.
+	reasonRateLimit = "rate limit"
+	// reasonUnread is the suppression reason while the stored history is unread.
+	reasonUnread = "stored action history unreadable"
+)
 
 // rateLimited reports whether recent automatic actions reached max_actions.
 func (p Policy) rateLimited(recent int) bool {

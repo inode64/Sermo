@@ -643,13 +643,19 @@ func volumeStaleFile(path string, detected map[string]bool) staleFile {
 
 // interfaceStaleFile offers a watch of one of the types the net and uplink
 // wizards bind to an interface. Any other check that names an interface watches
-// something else through it, so a missing one is what it has to report.
+// something else through it, so a missing one is what it has to report. Detection
+// lists names, so an interface selected by its IP or MAC proves nothing.
 func interfaceStaleFile(path string, detected map[string]bool) staleFile {
 	target := watchFileTarget(readYAMLMap(path), wizardFieldInterface, checks.CheckTypeNet, checks.CheckTypeRoute, checks.CheckTypeICMP)
-	if unprovenTarget(target) || detected[target] {
+	if unprovenTarget(target) || detected[target] || interfaceAddress(target) {
 		return staleFile{}
 	}
 	return staleFile{path: path, label: path + " (" + target + ")"}
+}
+
+func interfaceAddress(id string) bool {
+	_, err := net.ParseMAC(id)
+	return err == nil || net.ParseIP(id) != nil
 }
 
 // watchFileTarget returns check.<key> of a watch whose check is one of types,

@@ -454,7 +454,8 @@ Only *automatic* remediation is rate limited (`cooldown`, `max_actions`,
 but remain subject to locks, guards and preflight.
 The automatic-remediation rate-limit state is stored in `engine.state`, so a
 `sermod` restart or host reboot does not clear cooldown/backoff or the
-`max_actions` window.
+`max_actions` window. While that state cannot be read, no
+automatic remediation runs.
 
 One exception keeps a service from staying down for a whole cooldown: an
 automatic start or restart that ends in `orphan_processes` owes one start, made

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -34,6 +35,55 @@ func TestLoadedRemediationStateSuppressesAfterRestart(t *testing.T) {
 	}
 	if e, ok := h.eventOf(eventKindSuppressed); !ok || e.Message != "cooldown" {
 		t.Fatalf("expected cooldown suppression from persisted state, events=%+v", h.events)
+	}
+}
+
+type failingRuleStateStore struct {
+	*state.Store
+	readErr error
+}
+
+func (s *failingRuleStateStore) RemediationState(service string) (state.RemediationRecord, bool, error) {
+	if s.readErr != nil {
+		return state.RemediationRecord{}, false, s.readErr
+	}
+	return s.Store.RemediationState(service)
+}
+
+// A cooldown that could not be read at startup must neither let a remediation
+// run nor be overwritten: a later cycle reads it and applies it.
+func TestUnreadRemediationStateHoldsRemediationUntilItIsRead(t *testing.T) {
+	store := &failingRuleStateStore{Store: openRuleStateStore(t), readErr: errors.New("database is locked")}
+	actedAt := t0.Add(-30 * time.Second)
+	if err := store.SetRemediationState("web", state.RemediationRecord{LastActionAt: actedAt, RecentActions: []time.Time{actedAt}}); err != nil {
+		t.Fatalf("SetRemediationState: %v", err)
+	}
+	tree := remediationTree("restart-if-down", "http", "restart")
+	ruleSet, _ := rules.ParseRules(tree)
+	remediation, windows, warnings := loadRuleState(store, "web", ruleSet)
+	if len(warnings) != 1 {
+		t.Fatalf("warnings = %v, want the failed read", warnings)
+	}
+
+	h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{Status: operation.ResultOK}}
+	w := h.worker(tree, rules.Policy{Cooldown: time.Minute}, remediation)
+	w.windows = windows
+	w.PersistState = ruleStatePersister(store, w.Emit, w.Service, w.Rules)
+	w.RunCycle(t.Context())
+	store.readErr = nil
+	w.RunCycle(t.Context()) // still held; its end reads the record
+	w.RunCycle(t.Context())
+	if len(h.ops) != 0 || w.State.Unread {
+		t.Fatalf("ops = %v, unread = %v; want the stored cooldown applied", h.ops, w.State.Unread)
+	}
+	rec, _, err := store.RemediationState("web")
+	if err != nil || !rec.LastActionAt.Equal(actedAt) {
+		t.Fatalf("stored last action = %v err = %v, want %v", rec.LastActionAt, err, actedAt)
+	}
+	w.Now = func() time.Time { return t0.Add(time.Minute) }
+	w.RunCycle(t.Context())
+	if len(h.ops) != 1 {
+		t.Fatalf("ops = %v, want one restart after the cooldown", h.ops)
 	}
 }
 

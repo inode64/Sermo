@@ -434,19 +434,21 @@ func (a App) writeWizardServices(p *assist.Prompt, opts options, globalPath stri
 	// Cleanup: offer to delete managed service files whose catalog service
 	// is no longer detected on this host.
 	targetDir := filepath.Join(filepath.Dir(filepath.Clean(globalPath)), servicesIncludeDir)
-	deletes, err := planStaleDeletes(p, targetDir, wizardNounService, "services", detectedTargetKeys(env, wizardAssistantService), serviceStaleFile)
+	deletes, err := planStaleDeletes(p, targetDir, wizardNounService, "services", detectedTargetKeys(env, wizardAssistantService), serviceStaleFile(cfg))
 	if err != nil {
 		return a.fail(opts, err.Error())
 	}
 	return a.finishWizardWrite(opts, globalPath, wizardNounService, deletes, docs, writeServiceFiles)
 }
 
-func serviceStaleFile(path string, detected map[string]bool) staleFile {
-	target := serviceFileTarget(path)
-	if unprovenTarget(target) || !serviceTargetFamilyDetected(target, detected) || detected[target] {
-		return staleFile{}
+func serviceStaleFile(cfg *config.Config) staleFilePlanner {
+	return func(path string, detected map[string]bool) staleFile {
+		target := serviceFileTarget(cfg, path)
+		if unprovenTarget(target) || !serviceTargetFamilyDetected(target, detected) || detected[target] {
+			return staleFile{}
+		}
+		return staleFile{path: path, label: path + " (" + target + ")"}
 	}
-	return staleFile{path: path, label: path + " (" + target + ")"}
 }
 
 // unprovenTarget reports whether target cannot be compared with what detection
@@ -464,7 +466,7 @@ func unprovenTarget(target string) bool {
 // one worth monitoring — would otherwise be offered for deletion. Neither is
 // one that points where detection does not look: its own `service:` unit, or a
 // container or domain behind another endpoint.
-func serviceFileTarget(path string) string {
+func serviceFileTarget(cfg *config.Config, path string) string {
 	doc := readYAMLMap(path)
 	if doc == nil {
 		return ""
@@ -485,8 +487,10 @@ func serviceFileTarget(path string) string {
 	if _, ownUnit := doc[config.ServiceKeyService]; ownUnit {
 		return ""
 	}
-	s, _ := doc[config.ServiceKeyUses].(string)
-	return serviceTargetKey(wizardNounService, s)
+	// Detection lists canonical names, and `uses:` may hold an alias.
+	uses, _ := doc[config.ServiceKeyUses].(string)
+	name, _ := cfg.CanonicalCatalogName(config.CategoryService, uses)
+	return serviceTargetKey(wizardNounService, name)
 }
 
 func localLibvirtSocket(path string) bool {

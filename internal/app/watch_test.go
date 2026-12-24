@@ -14,6 +14,7 @@ import (
 	"sermo/internal/mountctl"
 	"sermo/internal/notify"
 	"sermo/internal/rules"
+	"sermo/internal/state"
 	"sermo/internal/volume"
 )
 
@@ -1142,6 +1143,50 @@ func TestWatchWrongMountAccessNeverRepairsOrGrows(t *testing.T) {
 	w.RunCycle(t.Context())
 	if len(rem.specs) != 0 || len(exp.calls) != 0 || !hasEventKind(events, eventKindExpandSkipped) {
 		t.Fatalf("remounts %v expansions %v events %v", rem.specs, exp.calls, eventKinds(events))
+	}
+}
+
+// A record that could not be read at startup must neither let a native action
+// skip its stored cooldown nor be overwritten.
+func TestWatchHoldsNativeActionsUntilItsStoredPacingIsRead(t *testing.T) {
+	at := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	remountedAt := at.Add(-time.Minute)
+	store := &failingWatchStateStore{Store: openRuleStateStore(t), readErr: errors.New("database is locked")}
+	rem := &fakeRemounter{}
+	var events []Event
+	w := &Watch{
+		Name: "storage-nas", CheckType: "storage",
+		Check:      stubCheck{name: "storage", ok: true, data: map[string]any{"path": "/net/nas", checks.DataKeyMountFailure: checks.MountFailureHung}},
+		Remounter:  rem,
+		Policy:     rules.Policy{Cooldown: 10 * time.Minute},
+		StateStore: store,
+		Now:        func() time.Time { return at },
+		Emit:       NewPersistenceEvents(func(e Event) { events = append(events, e) }, nil).Emit,
+	}
+	if err := store.Store.SetWatchRuntimeState(w.runtimeStateName(), w.runtimeStateSlot(), state.WatchRuntimeRecord{Policy: state.RemediationRecord{LastActionAt: remountedAt}}); err != nil {
+		t.Fatal(err)
+	}
+	w.RunCycle(t.Context())
+	w.RunCycle(t.Context())
+	failures := 0
+	for _, e := range events {
+		if e.Check == persistenceCheck {
+			failures++
+		}
+	}
+	if len(rem.specs) != 0 || store.writes != 0 || failures != 1 || !hasEventKind(events, eventKindRemountSkipped) {
+		t.Fatalf("remounts = %v writes = %d events = %+v; want the action held and the failure reported once", rem.specs, store.writes, events)
+	}
+	store.readErr = nil
+	w.RunCycle(t.Context())
+	rec, _, err := store.WatchRuntimeState(w.runtimeStateName(), w.runtimeStateSlot())
+	if err != nil || len(rem.specs) != 0 || !rec.Firing || !rec.Policy.LastActionAt.Equal(remountedAt) {
+		t.Fatalf("remounts = %v record = %+v err = %v; want the live episode beside the stored cooldown", rem.specs, rec, err)
+	}
+	at = remountedAt.Add(10 * time.Minute)
+	w.RunCycle(t.Context())
+	if len(rem.specs) != 1 {
+		t.Fatalf("remounts = %v, want one after the stored cooldown", rem.specs)
 	}
 }
 

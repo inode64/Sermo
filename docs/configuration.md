@@ -2727,10 +2727,11 @@ document never merges into a service. (A service can also declare its own
 > or libvirt domain no longer exists; a service without `uses:` (a generic unit,
 > which is detected only while active, or a hand-written service) is never
 > offered, nor is one with its own `service:` unit or a container or domain on
-> another endpoint. For volumes it only offers `storage` watches without
+> another endpoint; an alias in `uses:` counts as the service it names. For
+> volumes it only offers `storage` watches without
 > `mount:` whose path no longer exists, and for `net` and `uplink` only `net`,
-> `route` and `icmp` watches whose interface is missing. A target written with a
-> `${variable}` is never offered. New assistant
+> `route` and `icmp` watches whose interface is missing, never one that selects
+> it by IP or MAC. A target written with a `${variable}` is never offered. New assistant
 > types can be added over time. At any multi-select prompt you can
 > type item numbers (`1,3`), the keyword `all`, or an option's name. When asked
 > for notification targets the numbered list shows only the notifiers defined in

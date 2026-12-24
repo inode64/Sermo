@@ -262,6 +262,41 @@ func TestDBQueryWatchKeepsTheStoredKillPacingAfterAFailedRead(t *testing.T) {
 	}
 }
 
+// While the stored kill pacing is unread nothing is killed, and the read that
+// succeeds brings back its whole history, not only the last action.
+func TestDBQueryWatchHoldsTheKillUntilItsStoredPacingIsRead(t *testing.T) {
+	f := newDBQueryFixture(t)
+	store := &failingWatchStateStore{Store: openRuleStateStore(t), readErr: errors.New("database is locked")}
+	f.w.stateStore = store
+	f.w.emit = NewPersistenceEvents(f.w.emit, nil).Emit
+	f.w.kill = &checks.DBQueryKillSpec{After: 30 * time.Minute, Mode: checks.DBQueryKillModeQuery, Selector: checks.DBQuerySelector{Users: []string{"report"}}}
+	f.w.policy = rules.Policy{Cooldown: 10 * time.Minute, MaxActions: 3, MaxActionsWindow: 2 * time.Hour}
+	kills := 0
+	f.w.killer = func(context.Context, operation.DBQueryTarget) operation.Result {
+		kills++
+		return operation.Result{Status: operation.ResultOK, Message: "killed"}
+	}
+	stored := state.RemediationRecord{
+		LastActionAt:   f.now.Add(-30 * time.Minute),
+		RecentActions:  []time.Time{f.now.Add(-50 * time.Minute), f.now.Add(-40 * time.Minute), f.now.Add(-30 * time.Minute)},
+		CurrentBackoff: time.Hour,
+	}
+	if err := store.Store.SetWatchRuntimeState(f.w.name, dbQueryStateSlot, state.WatchRuntimeRecord{Policy: stored}); err != nil {
+		t.Fatal(err)
+	}
+	f.queries = []checks.DBQuery{mariaQuery(3, 30, 7200, "report")}
+	held := f.cycle()
+	if kills != 0 || !hasEventKind(held, eventKindSuppressed) {
+		t.Fatalf("kills = %d events = %v, want the kill held back", kills, kinds(held))
+	}
+	store.readErr = nil
+	f.now = f.now.Add(time.Minute)
+	f.cycle()
+	if kills != 0 || !remediationRecordsEqual(remediationToRecord(&f.w.policyState), stored) {
+		t.Fatalf("kills = %d pacing = %+v, want the stored pacing in force", kills, f.w.policyState)
+	}
+}
+
 func TestDBQueryWatchSkipsAStoppedService(t *testing.T) {
 	f := newDBQueryFixture(t)
 	f.w.status = func(context.Context) (servicemgr.Status, error) { return servicemgr.StatusInactive, nil }

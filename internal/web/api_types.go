@@ -52,7 +52,7 @@ type Service struct {
 	ActiveLocks      []string        `json:"active_locks,omitempty"`      // named runtime locks blocking actions
 	OperationActive  bool            `json:"operation_active,omitempty"`  // true while the engine holds this service's operation lock: an action is running, whoever started it
 	PolicyCooldown   string          `json:"policy_cooldown,omitempty"`   // resolved automatic remediation cooldown
-	RemediationState string          `json:"remediation_state,omitempty"` // eligible | cooldown | rate limit | paused | pending | disabled
+	RemediationState string          `json:"remediation_state,omitempty"` // eligible | cooldown | rate limit | stored action history unreadable | paused | pending | disabled
 	NextEligibleAt   string          `json:"next_eligible_at,omitempty"`  // RFC3339 when automatic remediation is next eligible
 	CanReload        bool            `json:"can_reload"`                  // true when init or native reload support is available
 	CanPause         bool            `json:"can_pause"`                   // true when the backend can freeze the target in place (libvirt domain, Docker container)
@@ -664,7 +664,7 @@ type RuleWindow struct {
 // Remediation is the automatic remediation policy gating view for one service.
 type Remediation struct {
 	Allowed           bool   `json:"allowed"`
-	Reason            string `json:"reason,omitempty"` // cooldown | rate limit
+	Reason            string `json:"reason,omitempty"` // cooldown | rate limit | stored action history unreadable
 	Cooldown          string `json:"cooldown,omitempty"`
 	EffectiveCooldown string `json:"effective_cooldown,omitempty"`
 	CurrentBackoff    string `json:"current_backoff,omitempty"`

@@ -139,7 +139,7 @@ type dbQueryWatcher struct {
 	state map[string]*dbQueryState
 	// unavailable and policyState share one runtime record. A failed read or
 	// write of it is repeated on the next cycle; until it is read it is not
-	// written, which would erase the stored kill pacing.
+	// written, which would erase the stored kill pacing, and nothing is killed.
 	unavailable  bool
 	policyState  rules.RemediationState
 	recordLoaded bool
@@ -785,16 +785,11 @@ func (w *dbQueryWatcher) loadRecord() {
 	if w.stateStore == nil || w.recordLoaded {
 		return
 	}
-	rec, _, err := w.stateStore.WatchRuntimeState(w.name, dbQueryStateSlot)
-	reportPersistenceResult(w.emitEvent, Event{Watch: w.name}, dbQueryStateSlot, "load db_queries state", err)
-	if err != nil {
-		return
-	}
-	w.recordLoaded = true
+	rec, _, loaded := readRuntimeRecord(w.stateStore, w.name, dbQueryStateSlot, &w.policyState, func(err error) {
+		reportPersistenceResult(w.emitEvent, Event{Watch: w.name}, dbQueryStateSlot, "load db_queries state", err)
+	})
+	w.recordLoaded = loaded
 	w.unavailable = w.unavailable || rec.Unavailable
-	if rec.Policy.LastActionAt.After(w.policyState.LastActionAt) {
-		w.policyState = *remediationFromRecord(rec.Policy)
-	}
 }
 
 func (w *dbQueryWatcher) persistRecord() {

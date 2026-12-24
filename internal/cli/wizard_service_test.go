@@ -324,8 +324,24 @@ func TestDetectedServiceTargetKeysIncludeControlledServices(t *testing.T) {
 	}
 }
 
+// wizardCatalogConfig loads a config whose catalog holds the services the
+// cleanup tests name.
+func wizardCatalogConfig(t *testing.T) *config.Config {
+	t.Helper()
+	catalog := t.TempDir()
+	for name, aliases := range map[string]string{"apache": "[ apache2 ]", "mysql": "[]", "nginx": "[]", "redis": "[]"} {
+		mustWrite(t, filepath.Join(catalog, "services", name+".yml"), "name: "+name+"\naliases: "+aliases+"\ncategory: web\nservice: "+name+"\n")
+	}
+	cfg, err := loadTestConfig(t, writeServiceConfig(t, servicesDirGlobal, nil), config.WithCatalogDirs(catalog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
 func TestServiceFileTargetControlledServices(t *testing.T) {
 	tmp := t.TempDir()
+	cfg := wizardCatalogConfig(t)
 	for _, tc := range []struct {
 		name string
 		body string
@@ -345,6 +361,15 @@ func TestServiceFileTargetControlledServices(t *testing.T) {
 			name: "catalog",
 			body: "name: nginx-main\nuses: nginx\n",
 			want: "service:nginx",
+		},
+		{
+			name: "catalog by alias",
+			body: "name: web\nuses: apache2\n",
+			want: "service:apache",
+		},
+		{
+			name: "unknown catalog name",
+			body: "name: web\nuses: retired\n",
 		},
 		{
 			// Generic units are detected only while active; a stopped or
@@ -392,7 +417,7 @@ func TestServiceFileTargetControlledServices(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.body), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if got := serviceFileTarget(path); got != tc.want {
+			if got := serviceFileTarget(cfg, path); got != tc.want {
 				t.Fatalf("serviceFileTarget() = %q, want %q", got, tc.want)
 			}
 		})
@@ -407,6 +432,7 @@ func TestPlanStaleServiceDeletesSparesGenericAndHandWritten(t *testing.T) {
 	files := map[string]string{
 		"gone.yml":    "name: redis-main\nuses: redis\n",
 		"present.yml": "name: nginx-main\nuses: nginx\n",
+		"alias.yml":   "name: web3\nuses: apache2\n",
 		"stopped.yml": "name: web\nenabled: true\nservice: web.service\n",
 		"manual.yml":  "name: web2\nservice: nginx\n",
 		"named.yml":   "name: app\ncontrol: { type: docker, container: \"${name}\" }\n",
@@ -419,12 +445,13 @@ func TestPlanStaleServiceDeletesSparesGenericAndHandWritten(t *testing.T) {
 	detected := map[string]bool{
 		serviceDetectedFamilyKey(wizardNounService):   true,
 		serviceTargetKey(wizardNounService, "nginx"):  true,
+		serviceTargetKey(wizardNounService, "apache"): true,
 		serviceDetectedFamilyKey(serviceFamilyDocker): true,
 		serviceTargetKey(serviceFamilyDocker, "app"):  true,
 	}
 	var out strings.Builder
 	p := assist.NewPrompt(strings.NewReader("y\ny\n"), &out)
-	deletes, err := planStaleDeletes(p, dir, wizardNounService, "services", detected, serviceStaleFile)
+	deletes, err := planStaleDeletes(p, dir, wizardNounService, "services", detected, serviceStaleFile(wizardCatalogConfig(t)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,6 +24,7 @@ func loadRuleState(store RuleStateStore, service string, ruleSet []rules.Rule) (
 	var warnings []string
 	if rec, found, err := store.RemediationState(service); err != nil {
 		warnings = append(warnings, "load remediation state: "+err.Error())
+		remediation.Unread = true
 	} else if found {
 		remediation = remediationFromRecord(rec)
 	}
@@ -56,6 +57,15 @@ func ruleStatePersister(store RuleStateStore, emit func(Event), service string, 
 	var lastRemediation state.RemediationRecord
 	var lastWindows map[string]state.RuleWindowRecord
 	return func(remediation *rules.RemediationState, windows map[string]*rules.WindowState) {
+		// Writing before a good read would erase the stored cooldown.
+		if remediation != nil && remediation.Unread {
+			rec, _, err := store.RemediationState(service)
+			reportPersistenceResult(emit, Event{Service: service}, remediationStateSource, "load remediation state", err)
+			if err != nil {
+				return
+			}
+			*remediation = *remediationFromRecord(rec)
+		}
 		remediationRecord := state.RemediationRecord{}
 		if plan.hasRemediation {
 			remediationRecord = remediationToRecord(remediation)
