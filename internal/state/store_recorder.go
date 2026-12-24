@@ -41,30 +41,24 @@ func (r recorder) RecordCheckSLA(service, check string, up bool, at time.Time) e
 // RecordMeasurement accumulates one numeric observation (milliseconds) for a
 // service+check into its current UTC-minute bucket.
 func (r recorder) RecordMeasurement(service, check string, valueMs float64, at time.Time) error {
-	return r.record(checkLatencySeries(service, check), valueMs, at)
+	return r.recordMetric(checkLatencySeries(service, check), valueMs, at)
 }
 
 // RecordMetric accumulates one observation of a named per-check metric (e.g.
 // hdparm "read" MB/s) into its current UTC-minute bucket. It is the generic
 // counterpart of RecordMeasurement (latency).
 func (r recorder) RecordMetric(service, check, metric string, value float64, at time.Time) error {
-	return r.record(checkMetricSeries(service, check, metric), value, at)
+	return r.recordMetric(checkMetricSeries(service, check, metric), value, at)
 }
 
 // RecordDaemonMetric accumulates one sermod process metric observation into its
 // current UTC-minute bucket.
 func (r recorder) RecordDaemonMetric(metric string, value float64, at time.Time) error {
-	return r.record(daemonRuntimeSeries(metric), value, at)
+	return r.recordMetric(daemonRuntimeSeries(metric), value, at)
 }
 
 // RecordServiceMetric accumulates one service process-tree metric observation
 // into its current UTC-minute bucket.
 func (r recorder) RecordServiceMetric(service, metric string, value float64, at time.Time) error {
-	return r.record(serviceRuntimeSeries(service, metric), value, at)
-}
-
-// record accumulates one observation into the series' current per-minute bucket:
-// n+1, sum+value and the running min/max.
-func (r recorder) record(m metricSeries, value float64, at time.Time) error {
-	return r.recordMetric(m, value, at)
+	return r.recordMetric(serviceRuntimeSeries(service, metric), value, at)
 }

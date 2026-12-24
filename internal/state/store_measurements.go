@@ -61,8 +61,8 @@ func daemonRuntimeSeries(metric string) metricSeries {
 }
 
 // kind and target name the series for an error message, derived from the scope and
-// the key columns. record calls them only from its error branches: it runs for
-// every service, check and declared metric on every cycle, so building the target
+// the key columns. writeMetricBucket calls them only from its error branch: it
+// runs for every service, check and declared metric, so building the target
 // eagerly there would allocate once per call for a message that is almost never
 // used.
 func (m metricSeries) kind() string {
@@ -89,6 +89,8 @@ func (m metricSeries) target() string {
 	return strings.Join(parts, "/")
 }
 
+// recordMetric accumulates one observation into the series' current per-minute
+// bucket: n+1, sum+value and the running min/max.
 func (r recorder) recordMetric(m metricSeries, value float64, at time.Time) error {
 	// A non-finite sample is dropped, not stored: NaN violates the NOT NULL
 	// aggregates and rolls back the cycle's whole batch, and +Inf beside -Inf
