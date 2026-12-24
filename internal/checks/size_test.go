@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -405,50 +406,47 @@ func TestBuildSizeCheckMaxOnlyGlob(t *testing.T) {
 // the blocked one still owns; once it returns its late result is dropped, and
 // the measurement it took stands as the baseline of the next cycle.
 func TestSizeWalkBlockedMidwayIsBounded(t *testing.T) {
-	release := make(chan struct{})
-	var once sync.Once
-	unblock := func() { once.Do(func() { close(release) }) }
-	entry := map[string]any{CheckKeyType: CheckTypeSize, CheckKeyPath: "/mnt/hung", CheckKeyGrowBy: "1K", CheckKeyWithin: "1h", CheckKeyTimeout: "20ms"}
-	key := pathRunKey(t.Name(), "hung", entry)
-	t.Cleanup(func() {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		entry := map[string]any{CheckKeyType: CheckTypeSize, CheckKeyPath: "/mnt/hung", CheckKeyGrowBy: "1K", CheckKeyWithin: "1h", CheckKeyTimeout: "20ms"}
+		var walks atomic.Int32
+		limiter := NewLimiter(1)
+		built, issues := BuildWithIssues(map[string]any{"hung": entry}, Deps{Service: t.Name(), Limiter: limiter,
+			SizeSampler: func(context.Context, string, bool) (SizeMeasure, error) {
+				if walks.Add(1) > 1 {
+					return SizeMeasure{Bytes: 5 << 10, Files: 2}, nil
+				}
+				<-release
+				return SizeMeasure{Bytes: 1 << 10, Files: 1}, nil
+			}})
+		if len(issues) != 0 {
+			t.Fatalf("issues = %v", issues)
+		}
+
+		first := runWithin(t, built)
+		if first.Observation() != ObservationUnavailable || !strings.Contains(first.Message, "no answer within 20ms") {
+			t.Fatalf("first result = %+v, want unavailable at the timeout", first)
+		}
+		slot, cancel := context.WithTimeout(context.Background(), pathGuardBudget)
+		defer cancel()
+		if err := limiter.acquire(slot, ""); err != nil {
+			t.Fatalf("the slot of a hung walk stayed taken: %v", err)
+		}
+		limiter.release("")
+		second := runWithin(t, built)
+		if !strings.Contains(second.Message, "still blocked") || walks.Load() != 1 {
+			t.Fatalf("second result = %+v after %d walks, want a fast failure without a new walk", second, walks.Load())
+		}
+
 		unblock()
-		waitPathRunDone(t, key)
+		synctest.Wait()
+		next := runWithin(t, built)
+		if !next.OK || next.Data[DataKeyGrowthBytes] != int64(4<<10) || walks.Load() != 2 {
+			t.Fatalf("next result = %+v after %d walks, want growth over the late walk's sample", next, walks.Load())
+		}
 	})
-	var walks atomic.Int32
-	limiter := NewLimiter(1)
-	built, issues := BuildWithIssues(map[string]any{"hung": entry}, Deps{Service: t.Name(), Limiter: limiter,
-		SizeSampler: func(context.Context, string, bool) (SizeMeasure, error) {
-			if walks.Add(1) > 1 {
-				return SizeMeasure{Bytes: 5 << 10, Files: 2}, nil
-			}
-			<-release
-			return SizeMeasure{Bytes: 1 << 10, Files: 1}, nil
-		}})
-	if len(issues) != 0 {
-		t.Fatalf("issues = %v", issues)
-	}
-
-	first := runWithin(t, built)
-	if first.Observation() != ObservationUnavailable || !strings.Contains(first.Message, "no answer within 20ms") {
-		t.Fatalf("first result = %+v, want unavailable at the timeout", first)
-	}
-	slot, cancel := context.WithTimeout(context.Background(), pathGuardBudget)
-	defer cancel()
-	if err := limiter.acquire(slot, ""); err != nil {
-		t.Fatalf("the slot of a hung walk stayed taken: %v", err)
-	}
-	limiter.release("")
-	second := runWithin(t, built)
-	if !strings.Contains(second.Message, "still blocked") || walks.Load() != 1 {
-		t.Fatalf("second result = %+v after %d walks, want a fast failure without a new walk", second, walks.Load())
-	}
-
-	unblock()
-	waitPathRunDone(t, key)
-	next := runWithin(t, built)
-	if !next.OK || next.Data[DataKeyGrowthBytes] != int64(4<<10) || walks.Load() != 2 {
-		t.Fatalf("next result = %+v after %d walks, want growth over the late walk's sample", next, walks.Load())
-	}
 }
 
 // An empty limit counts as absent: a catalog variable set to "" switches that

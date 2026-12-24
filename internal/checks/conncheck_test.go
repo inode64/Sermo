@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/conn"
@@ -174,52 +175,56 @@ func TestConnCheckReportsTargetOnSuccessAndError(t *testing.T) {
 }
 
 func TestConnCheckAllMatchReportsWorstPath(t *testing.T) {
-	// In interface_match: all every interface must succeed; the reported
-	// latency/version should reflect the worst (slowest) path, not whichever
-	// interface happened to be probed last.
-	c := connCheck{
-		name: "db", timeout: time.Second,
-		proto: fakeProto{},
-		cfg:   conn.Config{Host: "127.0.0.1", Port: 3306, User: "monitor"},
-		probe: func(_ context.Context, cfg conn.Config) (conn.Result, error) {
-			if cfg.Interface == "eth0" {
-				time.Sleep(20 * time.Millisecond)
-				return conn.Result{Version: "slow-path"}, nil
-			}
-			return conn.Result{Version: "fast-path"}, nil
-		},
-		ifaces:   []string{"eth0", "eth1"},
-		ifaceAll: true,
-	}
-	res := c.Run(context.Background())
-	if !res.OK {
-		t.Fatalf("expected OK, got %q", res.Message)
-	}
-	if res.Data["version"] != "slow-path" {
-		t.Fatalf("all-match should report the slowest path, got version %v", res.Data["version"])
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// In interface_match: all every interface must succeed; the reported
+		// latency/version should reflect the worst (slowest) path, not whichever
+		// interface happened to be probed last.
+		c := connCheck{
+			name: "db", timeout: time.Second,
+			proto: fakeProto{},
+			cfg:   conn.Config{Host: "127.0.0.1", Port: 3306, User: "monitor"},
+			probe: func(_ context.Context, cfg conn.Config) (conn.Result, error) {
+				if cfg.Interface == "eth0" {
+					time.Sleep(20 * time.Millisecond)
+					return conn.Result{Version: "slow-path"}, nil
+				}
+				return conn.Result{Version: "fast-path"}, nil
+			},
+			ifaces:   []string{"eth0", "eth1"},
+			ifaceAll: true,
+		}
+		res := c.Run(context.Background())
+		if !res.OK {
+			t.Fatalf("expected OK, got %q", res.Message)
+		}
+		if res.Data["version"] != "slow-path" {
+			t.Fatalf("all-match should report the slowest path, got version %v", res.Data["version"])
+		}
+	})
 }
 
 func TestConnCheckSilentInterfaceLeavesTimeForTheNext(t *testing.T) {
-	c := connCheck{
-		name: "db", timeout: 200 * time.Millisecond,
-		proto: fakeProto{},
-		cfg:   conn.Config{Host: "192.0.2.1", Port: 3306, User: "monitor"},
-		probe: func(ctx context.Context, cfg conn.Config) (conn.Result, error) {
-			if cfg.Interface == "wan1" {
-				<-ctx.Done()
-				return conn.Result{}, ctx.Err()
-			}
-			if err := ctx.Err(); err != nil {
-				return conn.Result{}, err
-			}
-			return conn.Result{Version: "wan2"}, nil
-		},
-		ifaces: []string{"wan1", "wan2"},
-	}
-	if res := c.Run(context.Background()); !res.OK {
-		t.Fatalf("result = %+v, want the probe through wan2 to answer", res)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c := connCheck{
+			name: "db", timeout: 200 * time.Millisecond,
+			proto: fakeProto{},
+			cfg:   conn.Config{Host: "192.0.2.1", Port: 3306, User: "monitor"},
+			probe: func(ctx context.Context, cfg conn.Config) (conn.Result, error) {
+				if cfg.Interface == "wan1" {
+					<-ctx.Done()
+					return conn.Result{}, ctx.Err()
+				}
+				if err := ctx.Err(); err != nil {
+					return conn.Result{}, err
+				}
+				return conn.Result{Version: "wan2"}, nil
+			},
+			ifaces: []string{"wan1", "wan2"},
+		}
+		if res := c.Run(context.Background()); !res.OK {
+			t.Fatalf("result = %+v, want the probe through wan2 to answer", res)
+		}
+	})
 }
 
 func TestConnCheckTrimsCapturedText(t *testing.T) {

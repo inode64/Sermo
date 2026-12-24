@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/config"
@@ -63,32 +64,34 @@ func TestInspectCategorySharesProviderProbes(t *testing.T) {
 }
 
 func TestInspectCategoryProviderCycleDoesNotDeadlock(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "app")
-	if err := os.WriteFile(binary, []byte("executable"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg := &config.Config{Apps: map[string]*config.Document{}}
-	for name, provider := range map[string]string{"a": "b", "b": "a"} {
-		cfg.Apps[name] = &config.Document{Name: name, Body: map[string]any{
-			"version_from": provider,
-			"preflight":    map[string]any{"binary": map[string]any{"type": "binary", "path": binary}},
-		}}
-	}
-	lookup := WithUserLookup(process.NewUserLookup(process.UserLookupConfig{Mode: process.UserLookupNumeric}))
-	done := make(chan []Report, 1)
-	go func() {
-		done <- InspectCategory(context.Background(), &execxtest.Runner{}, cfg, config.CategoryApp, []string{"a", "b"}, 2, lookup)
-	}()
-	select {
-	case reports := <-done:
-		for _, report := range reports {
-			if !report.Installed || !report.OK || report.Version != "" {
-				t.Fatalf("cyclic report = %+v", report)
-			}
+	synctest.Test(t, func(t *testing.T) {
+		binary := filepath.Join(t.TempDir(), "app")
+		if err := os.WriteFile(binary, []byte("executable"), 0o755); err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("cyclic version providers blocked inspection")
-	}
+		cfg := &config.Config{Apps: map[string]*config.Document{}}
+		for name, provider := range map[string]string{"a": "b", "b": "a"} {
+			cfg.Apps[name] = &config.Document{Name: name, Body: map[string]any{
+				"version_from": provider,
+				"preflight":    map[string]any{"binary": map[string]any{"type": "binary", "path": binary}},
+			}}
+		}
+		lookup := WithUserLookup(process.NewUserLookup(process.UserLookupConfig{Mode: process.UserLookupNumeric}))
+		done := make(chan []Report, 1)
+		go func() {
+			done <- InspectCategory(context.Background(), &execxtest.Runner{}, cfg, config.CategoryApp, []string{"a", "b"}, 2, lookup)
+		}()
+		select {
+		case reports := <-done:
+			for _, report := range reports {
+				if !report.Installed || !report.OK || report.Version != "" {
+					t.Fatalf("cyclic report = %+v", report)
+				}
+			}
+		case <-time.After(time.Second):
+			t.Fatal("cyclic version providers blocked inspection")
+		}
+	})
 }
 
 // overlapRunner records how many version probes run at once, holding each one
@@ -113,28 +116,30 @@ func (r *overlapRunner) Run(context.Context, string, ...string) (execx.Result, e
 // A listing runs its version probes side by side, never more than
 // ProbeParallelism at once, and still returns the entries in name order.
 func TestListProbesInParallelInNameOrder(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "app")
-	if err := os.WriteFile(binary, []byte("executable"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg := &config.Config{Apps: map[string]*config.Document{}}
-	names := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
-	for _, name := range names {
-		cfg.Apps[name] = &config.Document{Name: name, Body: preflightResolved(binary, "").Tree}
-		cfg.AppNames = append(cfg.AppNames, name)
-	}
-	runner := &overlapRunner{}
-	lookup := WithUserLookup(process.NewUserLookup(process.UserLookupConfig{Mode: process.UserLookupNumeric}))
-	reports := List(t.Context(), runner, cfg, config.CategoryApp, false, lookup)
-	if len(reports) != len(names) {
-		t.Fatalf("reports = %+v, want one per app", reports)
-	}
-	for i, report := range reports {
-		if report.Name != names[i] || report.Version != "App 1.0" {
-			t.Fatalf("report[%d] = %+v, want %s in name order", i, report, names[i])
+	synctest.Test(t, func(t *testing.T) {
+		binary := filepath.Join(t.TempDir(), "app")
+		if err := os.WriteFile(binary, []byte("executable"), 0o755); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if got := runner.max.Load(); got < 2 || got > ProbeParallelism {
-		t.Fatalf("probes in flight = %d, want 2..%d", got, ProbeParallelism)
-	}
+		cfg := &config.Config{Apps: map[string]*config.Document{}}
+		names := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+		for _, name := range names {
+			cfg.Apps[name] = &config.Document{Name: name, Body: preflightResolved(binary, "").Tree}
+			cfg.AppNames = append(cfg.AppNames, name)
+		}
+		runner := &overlapRunner{}
+		lookup := WithUserLookup(process.NewUserLookup(process.UserLookupConfig{Mode: process.UserLookupNumeric}))
+		reports := List(t.Context(), runner, cfg, config.CategoryApp, false, lookup)
+		if len(reports) != len(names) {
+			t.Fatalf("reports = %+v, want one per app", reports)
+		}
+		for i, report := range reports {
+			if report.Name != names[i] || report.Version != "App 1.0" {
+				t.Fatalf("report[%d] = %+v, want %s in name order", i, report, names[i])
+			}
+		}
+		if got := runner.max.Load(); got < 2 || got > ProbeParallelism {
+			t.Fatalf("probes in flight = %d, want 2..%d", got, ProbeParallelism)
+		}
+	})
 }

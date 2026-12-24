@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/severity"
@@ -102,63 +103,63 @@ func waitPathRunDone(t *testing.T, key string) {
 // and a later cycle fails at once instead of stacking another read. Once the read
 // returns, its late result is dropped and the next cycle takes over the state.
 func TestPathGuardAbandonsABlockedRun(t *testing.T) {
-	const timeout = 20 * time.Millisecond
-	release := make(chan struct{})
-	var once sync.Once
-	unblock := func() { once.Do(func() { close(release) }) }
-	key := t.Name()
-	t.Cleanup(func() {
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 20 * time.Millisecond
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		key := t.Name()
+		var reads atomic.Int32
+		state := 0
+		blocked := blockedCheck{
+			name: "hung", timeout: timeout, severity: severity.Warning,
+			state: &state,
+			read: func() {
+				reads.Add(1)
+				<-release
+			},
+		}
+		limiter := NewLimiter(1)
+		built := []Built{{Check: withLimiter(withPathGuard(blocked, key, "/mnt/hung", timeout), limiter, timeout)}}
+
+		first := runWithin(t, built)
+		if first.Observation() != ObservationUnavailable || first.Check != "hung" || first.Severity != severity.Warning ||
+			!strings.Contains(first.Message, "/mnt/hung") || !strings.Contains(first.Message, "no answer within 20ms") {
+			t.Fatalf("first result = %+v, want unavailable naming the path and the timeout", first)
+		}
+		slot, cancel := context.WithTimeout(context.Background(), pathGuardBudget)
+		defer cancel()
+		if err := limiter.acquire(slot, ""); err != nil {
+			t.Fatalf("the slot of a hung check stayed taken: %v", err)
+		}
+		limiter.release("")
+
+		second := runWithin(t, built)
+		if !strings.Contains(second.Message, "still blocked") || reads.Load() != 1 {
+			t.Fatalf("second result = %+v after %d reads, want a fast failure without a new read", second, reads.Load())
+		}
+
 		unblock()
-		waitPathRunDone(t, key)
+		synctest.Wait()
+		next := runWithin(t, built)
+		if next.Observation() != ObservationHealthy || next.Data[DataKeyValue] != 2 || reads.Load() != 2 {
+			t.Fatalf("next result = %+v after %d reads, want a fresh run over the late run's state", next, reads.Load())
+		}
 	})
-	var reads atomic.Int32
-	state := 0
-	blocked := blockedCheck{
-		name: "hung", timeout: timeout, severity: severity.Warning,
-		state: &state,
-		read: func() {
-			reads.Add(1)
-			<-release
-		},
-	}
-	limiter := NewLimiter(1)
-	built := []Built{{Check: withLimiter(withPathGuard(blocked, key, "/mnt/hung", timeout), limiter, timeout)}}
-
-	first := runWithin(t, built)
-	if first.Observation() != ObservationUnavailable || first.Check != "hung" || first.Severity != severity.Warning ||
-		!strings.Contains(first.Message, "/mnt/hung") || !strings.Contains(first.Message, "no answer within 20ms") {
-		t.Fatalf("first result = %+v, want unavailable naming the path and the timeout", first)
-	}
-	slot, cancel := context.WithTimeout(context.Background(), pathGuardBudget)
-	defer cancel()
-	if err := limiter.acquire(slot, ""); err != nil {
-		t.Fatalf("the slot of a hung check stayed taken: %v", err)
-	}
-	limiter.release("")
-
-	second := runWithin(t, built)
-	if !strings.Contains(second.Message, "still blocked") || reads.Load() != 1 {
-		t.Fatalf("second result = %+v after %d reads, want a fast failure without a new read", second, reads.Load())
-	}
-
-	unblock()
-	waitPathRunDone(t, key)
-	next := runWithin(t, built)
-	if next.Observation() != ObservationHealthy || next.Data[DataKeyValue] != 2 || reads.Load() != 2 {
-		t.Fatalf("next result = %+v after %d reads, want a fresh run over the late run's state", next, reads.Load())
-	}
 }
 
 // A run that overruns its timeout but honors its context is slow, not hung: it
 // keeps reporting its own deadline.
 func TestPathGuardLeavesASlowRunItsOwnAnswer(t *testing.T) {
-	const timeout = time.Millisecond
-	state := 0
-	slow := blockedCheck{name: "slow", timeout: timeout, state: &state, read: func() { time.Sleep(10 * timeout) }}
-	res := withPathGuard(slow, t.Name(), "/mnt/slow", timeout).Run(context.Background())
-	if res.Observation() != ObservationHealthy {
-		t.Fatalf("result = %+v, want the run's own answer inside the grace", res)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = time.Millisecond
+		state := 0
+		slow := blockedCheck{name: "slow", timeout: timeout, state: &state, read: func() { time.Sleep(10 * timeout) }}
+		res := withPathGuard(slow, t.Name(), "/mnt/slow", timeout).Run(context.Background())
+		if res.Observation() != ObservationHealthy {
+			t.Fatalf("result = %+v, want the run's own answer inside the grace", res)
+		}
+	})
 }
 
 // A panic in a run on the guard's goroutine would otherwise end the daemon.

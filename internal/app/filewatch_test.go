@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/checks"
@@ -820,32 +821,34 @@ func TestFileWatchHungScanReadsAsUnavailable(t *testing.T) {
 // attempt at it would time out the same way, so reading it as hung would leave a
 // healthy watch unavailable for good.
 func TestFileWatchSlowScanIsNotHung(t *testing.T) {
-	const (
-		entries = 6
-		timeout = 150 * time.Millisecond
-	)
-	dir := t.TempDir()
-	paths := make([]string, 0, entries)
-	for i := range entries {
-		path := filepath.Join(dir, strconv.Itoa(i))
-		writeSize(t, path, 1)
-		paths = append(paths, path)
-	}
-	h := &fileWatchHarness{}
-	w := h.watcher(paths[0], false, fileCond{onDelete: true})
-	w.paths, w.scanTimeout = paths, timeout
-	w.lstat = func(path string) (fs.FileInfo, error) {
-		time.Sleep(timeout / 4)
-		return os.Lstat(path)
-	}
-	var latest checks.Result
-	w.publish = func(_, _ string, res checks.Result) { latest = res }
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			entries = 6
+			timeout = 150 * time.Millisecond
+		)
+		dir := t.TempDir()
+		paths := make([]string, 0, entries)
+		for i := range entries {
+			path := filepath.Join(dir, strconv.Itoa(i))
+			writeSize(t, path, 1)
+			paths = append(paths, path)
+		}
+		h := &fileWatchHarness{}
+		w := h.watcher(paths[0], false, fileCond{onDelete: true})
+		w.paths, w.scanTimeout = paths, timeout
+		w.lstat = func(path string) (fs.FileInfo, error) {
+			time.Sleep(timeout / 4)
+			return os.Lstat(path)
+		}
+		var latest checks.Result
+		w.publish = func(_, _ string, res checks.Result) { latest = res }
 
-	w.runCycle(context.Background())
+		w.runCycle(context.Background())
 
-	if latest.Observation() != checks.ObservationHealthy || len(w.baseline) != entries {
-		t.Fatalf("snapshot = %+v baseline = %d, want every entry read", latest, len(w.baseline))
-	}
+		if latest.Observation() != checks.ObservationHealthy || len(w.baseline) != entries {
+			t.Fatalf("snapshot = %+v baseline = %d, want every entry read", latest, len(w.baseline))
+		}
+	})
 }
 
 // The limit reads these steps, so a recursive walk has to report each entry.

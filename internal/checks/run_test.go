@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 )
 
 type runConcurrency struct {
@@ -87,43 +87,45 @@ func TestRunRespectsParallelLimitAndResultOrder(t *testing.T) {
 }
 
 func TestRunBoundedUsesFixedWorkerSet(t *testing.T) {
-	const (
-		checkCount  = 128
-		workerCount = 3
-	)
-	baseline := runtime.NumGoroutine()
-	release := make(chan struct{})
-	concurrency := &runConcurrency{
-		start:   make(chan string, checkCount),
-		release: release,
-	}
-	built := make([]Built, checkCount)
-	for i := range built {
-		built[i] = Built{Check: blockingRunCheck{
-			name:        fmt.Sprintf("check-%d", i),
-			concurrency: concurrency,
-		}}
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			checkCount  = 128
+			workerCount = 3
+		)
+		baseline := runtime.NumGoroutine()
+		release := make(chan struct{})
+		concurrency := &runConcurrency{
+			start:   make(chan string, checkCount),
+			release: release,
+		}
+		built := make([]Built, checkCount)
+		for i := range built {
+			built[i] = Built{Check: blockingRunCheck{
+				name:        fmt.Sprintf("check-%d", i),
+				concurrency: concurrency,
+			}}
+		}
 
-	done := make(chan struct{})
-	go func() {
-		Run(context.Background(), built, workerCount)
-		close(done)
-	}()
-	for range workerCount {
-		<-concurrency.start
-	}
-	// Give the runner time to create any eager goroutines. A semaphore-based
-	// implementation creates one per check here; a worker pool stays near N.
-	time.Sleep(20 * time.Millisecond)
-	added := runtime.NumGoroutine() - baseline
-	if added > workerCount+4 {
+		done := make(chan struct{})
+		go func() {
+			Run(context.Background(), built, workerCount)
+			close(done)
+		}()
+		for range workerCount {
+			<-concurrency.start
+		}
+		// A semaphore-based implementation creates one goroutine per check here; a
+		// worker pool stays near N.
+		synctest.Wait()
+		added := runtime.NumGoroutine() - baseline
+		if added > workerCount+4 {
+			close(release)
+			<-done
+			t.Fatalf("bounded run added %d goroutines, want at most %d", added, workerCount+4)
+		}
 		close(release)
 		<-done
-		t.Fatalf("bounded run added %d goroutines, want at most %d", added, workerCount+4)
-	}
-	close(release)
-	<-done
+	})
 }
 
 type canceledRunCheck struct {

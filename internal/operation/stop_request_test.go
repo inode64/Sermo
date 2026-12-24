@@ -6,6 +6,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/config"
@@ -172,17 +173,19 @@ func TestStopRequestDeadline(t *testing.T) {
 // request that blocked leaves only the rest of the grace, so the residual
 // escalation, start and postflight still fit the deadline sized for them.
 func TestOpenRCStopRequestSharesTheGrace(t *testing.T) {
-	const blocked = 50 * time.Millisecond
-	h := defaultHarness()
-	e := h.engine()
-	e.Backend = string(servicemgr.BackendOpenRC)
-	e.KillPolicy.GracefulTimeout = time.Second
-	e.Manager = &stopRequestManager{fakeManager: h.mgr, request: func(context.Context) error {
-		time.Sleep(blocked)
-		return errors.New("start-stop-daemon: 1 process refused to stop")
-	}}
-	grace, err := e.stopPrimary(t.Context())
-	if err == nil || grace > time.Second-blocked || grace <= 0 {
-		t.Fatalf("grace=%v err=%v, want the request's %v taken from 1s", grace, err, blocked)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const blocked = 50 * time.Millisecond
+		h := defaultHarness()
+		e := h.engine()
+		e.Backend = string(servicemgr.BackendOpenRC)
+		e.KillPolicy.GracefulTimeout = time.Second
+		e.Manager = &stopRequestManager{fakeManager: h.mgr, request: func(context.Context) error {
+			time.Sleep(blocked)
+			return errors.New("start-stop-daemon: 1 process refused to stop")
+		}}
+		grace, err := e.stopPrimary(t.Context())
+		if err == nil || grace > time.Second-blocked || grace <= 0 {
+			t.Fatalf("grace=%v err=%v, want the request's %v taken from 1s", grace, err, blocked)
+		}
+	})
 }
