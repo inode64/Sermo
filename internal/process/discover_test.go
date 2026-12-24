@@ -609,6 +609,7 @@ func TestObserveAnyStateUnreadableExeIsUnknown(t *testing.T) {
 		{name: "cmd cannot match", ids: map[int]Identity{200: unreadable}, cmd: regexp.MustCompile(`pg_dump`), want: StateAbsent},
 		{name: "kernel thread", ids: map[int]Identity{200: {PID: 200, PPID: 2, UID: 110, State: "S"}}, want: StateAbsent},
 		{name: "zombie", ids: map[int]Identity{200: {PID: 200, PPID: 1, UID: 110, State: ProcStateZombie}}, want: StateAbsent},
+		{name: "exiting", ids: map[int]Identity{200: {PID: 200, PPID: 1, UID: 110, State: "R", Exiting: true}}, want: StateAbsent},
 		{
 			name: "live match wins",
 			ids:  map[int]Identity{200: unreadable, 300: {PID: 300, UID: 110, Exe: testExe, ExeOK: true, State: "S", Cmdline: []string{"mariadb-dump"}}},

@@ -13,6 +13,7 @@ test("fmtDuration matches the shared Go parity table", async () => {
   expect(cases.length).toBeGreaterThan(0);
   for (const c of cases) {
     expect(fmt.fmtDuration(c.seconds), `fmtDuration(${c.seconds})`).toBe(c.want);
+    expect(fmt.parseDurationSeconds(c.want), `parseDurationSeconds(${c.want})`).toBe(Math.max(c.seconds, 0));
   }
 });
 
@@ -37,6 +38,15 @@ test("fmtCountdown spells every non-zero unit down to seconds", async () => {
     expect(fmt.fmtCountdown(seconds), `fmtCountdown(${seconds})`).toBe(want);
   }
   expect(fmt.fmtCountdown(NaN)).toBe("");
+});
+
+test("small signed values keep their sign only when a digit survives", async () => {
+  const fmt = await import(formatURL);
+  expect(fmt.fmtNum(-0.001)).toBe("0");
+  expect(fmt.fmtNum(-1234.5)).toBe("-1,234.5");
+  // A clock offset is read to the millisecond, as the daemon's own reading is.
+  expect(fmt.fmtMetricValue(-0.0034, "s")).toBe("-0.003 s");
+  expect(fmt.fmtMetricValue(90, "s")).toBe("90 s");
 });
 
 test("severity helpers rank the daemon's scale", async () => {

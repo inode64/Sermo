@@ -11,6 +11,7 @@ func TestUnescapeField(t *testing.T) {
 		{name: "plain", in: "/mnt/data", want: "/mnt/data"},
 		{name: "space", in: `/mnt/my\040disk`, want: "/mnt/my disk"},
 		{name: "all supported escapes", in: `/mnt/tab\011nl\012bs\134x`, want: "/mnt/tab\tnl\nbs\\x"},
+		{name: "hash in a share name", in: `//nas/C\043projects`, want: "//nas/C#projects"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

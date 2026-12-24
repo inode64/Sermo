@@ -17,7 +17,10 @@ import (
 	"sermo/internal/virt"
 )
 
-const dockerContainerIDShortLength = 12
+const (
+	dockerContainerIDShortLength = 12
+	dockerContainerIDLength      = 64
+)
 
 func (a App) runDockerDiscovery(ctx context.Context, opts options) int {
 	var candidates []assist.DockerCandidate
@@ -89,10 +92,12 @@ func wizardDockerCompose(ctx context.Context, c dockerctl.ContainerSummary, name
 	return spec.Tree(), ""
 }
 
+// dockerWizardContainerName returns the container's own name. Docker also lists
+// an alias "client/alias" for each legacy link to it, which addresses nothing.
 func dockerWizardContainerName(container dockerctl.ContainerSummary) string {
 	for _, name := range container.Names {
 		name = strings.TrimPrefix(strings.TrimSpace(name), "/")
-		if name != "" {
+		if name != "" && !strings.Contains(name, "/") {
 			return name
 		}
 	}

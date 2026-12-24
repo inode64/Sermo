@@ -1061,7 +1061,7 @@ to its section and opens it when it was collapsed. They always fill whole rows:
 one on a desktop, two on a tablet or a phone. A tile counts the targets in its
 section and takes the colour of the worst state among them. Each line of
 **Needs attention** goes further than a tile: it opens the panel that holds the
-problem with the matching filter applied. Its counter and the browser tab prefix
+problem with the matching filter applied, clearing any other filter that panel had. Its counter and the browser tab prefix
 count **groups** of notices; each line gives the number of affected items in
 that group. One item can appear in more than one group. The
 menu holds auto-refresh, browser notifications, keyboard shortcuts and, for
@@ -2722,7 +2722,11 @@ document never merges into a service. (A service can also declare its own
 > that `uses:` a catalog service no longer installed, or whose Docker container
 > or libvirt domain no longer exists; a service without `uses:` (a generic unit,
 > which is detected only while active, or a hand-written service) is never
-> offered. New assistant
+> offered, nor is one with its own `service:` unit or a container or domain on
+> another endpoint. For volumes it only offers `storage` watches without
+> `mount:` whose path no longer exists, and for `net` and `uplink` only `net`,
+> `route` and `icmp` watches whose interface is missing. A target written with a
+> `${variable}` is never offered. New assistant
 > types can be added over time. At any multi-select prompt you can
 > type item numbers (`1,3`), the keyword `all`, or an option's name. When asked
 > for notification targets the numbered list shows only the notifiers defined in
@@ -5663,7 +5667,9 @@ Unknown top-level keys are errors in `sermo.yml`, in service and catalog
 service documents and in host watch documents, as they are under `engine`,
 `paths`, `defaults` and `web`, and in each `rules.<name>` and service
 `watches.<name>` entry. The same holds inside a rule's conditions and `then`,
-and in `policy`, `stop_policy`, `reload`, `version` and `config`. A misspelling
+and in `rule_window`, `policy`, `stop_policy`, `reload`, `version` and `config`.
+The exception is an inline `failed`/`active` probe other than `command`,
+`metric` and `process`: its unknown fields are not reported. A misspelling
 such as `dryrun: true` would otherwise be ignored and leave the service
 performing real remediation, and a misspelt `for:` would let a restart act on
 the first failing cycle.

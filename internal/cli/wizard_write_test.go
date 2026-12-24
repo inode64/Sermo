@@ -105,6 +105,46 @@ func TestEnsureConfigPathDirPreservesOperatorText(t *testing.T) {
 	}
 }
 
+// paths.* entries may be {path, recursive} mappings. One that already loads the
+// directory leaves the file alone; listing it twice would load it twice.
+func TestEnsureConfigPathDirReadsPathMappings(t *testing.T) {
+	for _, tc := range []struct {
+		name, watches string
+		appended      bool
+	}{
+		{name: "same directory", watches: "[{ path: conf.d/storages }]"},
+		{name: "below a recursive entry", watches: "[{ path: conf.d, recursive: true }]"},
+		{name: "single mapping", watches: "{ path: ./conf.d/storages, recursive: true }"},
+		{name: "below a plain entry", watches: "[{ path: conf.d }]", appended: true},
+		{name: "another directory", watches: "[{ path: net.d, recursive: true }]", appended: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			global := filepath.Join(dir, "sermo.yml")
+			input := "# head\npaths:\n  watches: " + tc.watches + "\n"
+			mustWrite(t, global, input)
+			mustWrite(t, filepath.Join(dir, "conf.d", "storages", "data.yml"), "name: data\ncheck: { type: storage, path: /data }\n")
+			if _, err := ensureConfigPathDir(global, "watches", "conf.d/storages", filepath.Join(dir, "conf.d", "storages")); err != nil {
+				t.Fatalf("ensureConfigPathDir() = %v", err)
+			}
+			out, err := os.ReadFile(global)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if appended := string(out) != input; appended != tc.appended {
+				t.Fatalf("config rewritten = %v, want %v:\n%s", appended, tc.appended, out)
+			}
+			cfg, err := loadTestConfig(t, global)
+			if err != nil {
+				t.Fatalf("rewritten config does not load: %v\n%s", err, out)
+			}
+			if watches, _ := cfg.ResolveWatches(); watches["data"] == nil {
+				t.Fatalf("storages/ is not loaded:\n%s", out)
+			}
+		})
+	}
+}
+
 // A second wizard run must not overwrite the first backup (the operator's
 // original) with the already rewritten config.
 func TestEnsureConfigPathDirNeverOverwritesBackup(t *testing.T) {

@@ -24,6 +24,7 @@ import (
 	"sermo/internal/dockerctl"
 	"sermo/internal/hostfs"
 	"sermo/internal/mountctl"
+	"sermo/internal/mounts"
 	"sermo/internal/servicemgr"
 	"sermo/internal/volume"
 )
@@ -60,6 +61,7 @@ const (
 	wizardFieldKind      = config.EntryKeyKind
 	wizardFieldName      = config.EntryKeyName
 	wizardFieldPath      = config.EntryKeyPath
+	wizardFieldRecursive = checks.CheckKeyRecursive
 	wizardFieldType      = config.EntryKeyType
 
 	serviceTargetSeparator = ":"
@@ -139,8 +141,12 @@ func (a App) runWizardSession(ctx context.Context, opts options) (code int, err 
 	}
 	detected := detectedTargetKeys(env, as.Name())
 	noun := wizardNounWatch
+	stalePlan := interfaceStaleFile
+	if as.Name() == wizardAssistantVolume {
+		stalePlan = volumeStaleFile
+	}
 	_, targetDir := wizardTargetDir(globalPath, as.Name(), res.Watches)
-	deletes, err := planStaleDeletes(p, targetDir, noun, "existing watch", detected, wizardWatchStaleFile)
+	deletes, err := planStaleDeletes(p, targetDir, noun, "existing watch", detected, stalePlan)
 	if err != nil {
 		a.reportError(opts, err.Error())
 		return exitRuntimeError, nil
@@ -262,12 +268,12 @@ func listVolumes() ([]assist.Volume, error) {
 }
 
 func listVolumesFrom(source checks.MountSamplerFunc) ([]assist.Volume, error) {
-	mounts, err := volume.List(source)
+	volumes, err := volume.List(source)
 	if err != nil {
 		return nil, fmt.Errorf("list volumes: %w", err)
 	}
-	out := make([]assist.Volume, len(mounts))
-	for i, m := range mounts {
+	out := make([]assist.Volume, len(volumes))
+	for i, m := range volumes {
 		out[i] = assist.Volume{Mountpoint: m.MountPoint, FSType: m.FSType, Device: m.Device}
 	}
 	return out, nil
@@ -279,8 +285,8 @@ func listWizardMounts() ([]assist.MountCandidate, error) {
 		return nil, fmt.Errorf("read fstab %s: %w", mountctl.DefaultFstabPath, err)
 	}
 	mounted := map[string]bool{}
-	if mounts, err := checks.DefaultMounts(); err == nil {
-		for _, m := range mounts {
+	if active, err := checks.DefaultMounts(); err == nil {
+		for _, m := range active {
 			mounted[filepath.Clean(m.MountPoint)] = true
 		}
 	}
@@ -569,27 +575,11 @@ func confirmStaleDeletes(p *assist.Prompt, dir, noun string, stale []staleFile) 
 	return deletes
 }
 
-// targetsStale reports whether every target in the slice is absent from the
-// detected set. An empty target list, or an empty detected set (detection
-// unavailable, or an assistant without host targets), is never stale — the
-// wizard must not propose deleting a file it cannot prove is orphaned.
-func targetsStale(targets []string, detected map[string]bool) bool {
-	if len(detected) == 0 || len(targets) == 0 {
-		return false
-	}
-	for _, t := range targets {
-		if detected[t] {
-			return false
-		}
-	}
-	return true
-}
-
 // detectedTargetKeys returns the set of host targets the wizard currently
 // detects for an assistant, so the cleanup step can tell which managed files are
-// orphaned. Keys mirror parseWatchFile's targets (mountpoints for volume,
-// interface names for net/uplink) and service target names for the service
-// wizard. It reads from the same Env the assistant used, so tests control it.
+// orphaned. Keys mirror the targets of each wizard's planner: mountpoints for
+// volume and mount, interface names for net/uplink and service target names for
+// the service wizard. It reads from the same Env the assistant used, so tests control it.
 func detectedTargetKeys(env assist.Env, wizard string) map[string]bool {
 	keys := map[string]bool{}
 	switch wizard {
@@ -634,45 +624,51 @@ func addDetectedServiceKeys[T any](keys map[string]bool, family string, detect f
 	}
 }
 
-// wizardWatchStaleFile returns a stale-file candidate only when every target
-// from the managed watch document is absent from the detected set.
-func wizardWatchStaleFile(path string, detected map[string]bool) staleFile {
-	names, targets := parseWatchFile(path)
-	if !targetsStale(targets, detected) {
+// volumeStaleFile offers a storage watch only once its path is gone from the
+// host. Not being detected proves nothing by itself: the volume list leaves out
+// tmpfs and nested bind mounts, and a storage watch may name a plain directory.
+// A watch with a mount: block follows /etc/fstab, which only the mount wizard
+// reads.
+func volumeStaleFile(path string, detected map[string]bool) staleFile {
+	doc := readYAMLMap(path)
+	if _, fstabBacked := doc[config.StorageKeyMount]; fstabBacked {
 		return staleFile{}
 	}
-	label := path
-	if len(names) > 0 {
-		label += " (" + strings.Join(names, ", ") + ")"
+	target := watchFileTarget(doc, wizardFieldPath, checks.CheckTypeStorage)
+	if unprovenTarget(target) || detected[filepath.Clean(target)] || !pathGone(target) {
+		return staleFile{}
 	}
-	return staleFile{path: path, label: label}
+	return staleFile{path: path, label: path + " (" + target + ")"}
 }
 
-// parseWatchFile reads a managed watch document once and returns the names it
-// declares and the host targets they monitor (the
-// `check.path` of storage watches and the `check.interface` of
-// net/route/icmp/dns watches — keys that match detectedTargetKeys). nil/nil
-// on any read or parse error.
-func parseWatchFile(path string) (names, targets []string) {
-	root := readYAMLMap(path)
-	if root == nil {
-		return nil, nil
+// interfaceStaleFile offers a watch of one of the types the net and uplink
+// wizards bind to an interface. Any other check that names an interface watches
+// something else through it, so a missing one is what it has to report.
+func interfaceStaleFile(path string, detected map[string]bool) staleFile {
+	target := watchFileTarget(readYAMLMap(path), wizardFieldInterface, checks.CheckTypeNet, checks.CheckTypeRoute, checks.CheckTypeICMP)
+	if unprovenTarget(target) || detected[target] {
+		return staleFile{}
 	}
-	if name, _ := root[wizardFieldName].(string); name != "" {
-		names = []string{name}
-		if path, _ := root[wizardFieldPath].(string); path != "" {
-			targets = append(targets, filepath.Clean(path))
-			return names, targets
-		}
-		check, _ := root[wizardFieldCheck].(map[string]any)
-		if s, _ := check[wizardFieldPath].(string); s != "" {
-			targets = append(targets, filepath.Clean(s))
-		}
-		if s, _ := check[wizardFieldInterface].(string); s != "" {
-			targets = append(targets, filepath.Clean(s))
-		}
+	return staleFile{path: path, label: path + " (" + target + ")"}
+}
+
+// watchFileTarget returns check.<key> of a watch whose check is one of types,
+// or "" for any other document.
+func watchFileTarget(doc map[string]any, key string, types ...string) string {
+	check, _ := doc[wizardFieldCheck].(map[string]any)
+	if !slices.Contains(types, cfgval.AsString(check[wizardFieldType])) {
+		return ""
 	}
-	return names, targets
+	return cfgval.AsString(check[key])
+}
+
+// pathGone reports whether the host has no such path. A stat that fails for
+// another reason, or hangs under a dead network mount, proves nothing.
+func pathGone(path string) bool {
+	_, err := hostfs.NewInFlight[os.FileInfo]("stat", hostfs.ErrHung, 0).Do(path, defaultProbeCommandTimeout, func() (os.FileInfo, error) {
+		return hostfs.StatTarget(path)
+	})
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func deleteWizardConfigFiles(files []string) error {
@@ -778,11 +774,7 @@ func ensureConfigPathDir(globalPath, pathKey, relDir, targetDir string) (string,
 	if root == nil {
 		root = map[string]any{}
 	}
-	changed, err := ensureConfigPathList(root, filepath.Dir(filepath.Clean(globalPath)), pathKey, relDir, targetDir)
-	if err != nil {
-		return "", err
-	}
-	if !changed {
+	if !ensureConfigPathList(root, filepath.Dir(filepath.Clean(globalPath)), pathKey, relDir, targetDir) {
 		return "", nil
 	}
 	out, err := renderConfigPathAppend(orig, pathKey, relDir, root)
@@ -803,27 +795,37 @@ func ensureConfigPathDir(globalPath, pathKey, relDir, targetDir string) (string,
 	return bak, nil
 }
 
-func ensureConfigPathList(root map[string]any, base, pathKey, relDir, targetDir string) (bool, error) {
+func ensureConfigPathList(root map[string]any, base, pathKey, relDir, targetDir string) bool {
 	paths, _ := root[config.SectionPaths].(map[string]any)
 	if paths == nil {
 		paths = map[string]any{}
 		root[config.SectionPaths] = paths
 	}
-	list, err := cfgval.StrictStringList(paths[pathKey])
-	if err != nil {
-		return false, fmt.Errorf("paths.%s must be a string or list before wizard can append", pathKey)
+	current := paths[pathKey]
+	list, isList := current.([]any)
+	if !isList && current != nil && current != "" {
+		list = []any{current}
 	}
 	for _, item := range list {
-		if sameConfigPath(base, item, targetDir) {
-			return false, nil
+		if configPathCovers(base, item, targetDir) {
+			return false
 		}
 	}
 	paths[pathKey] = append(list, relDir)
-	return true, nil
+	return true
 }
 
-func sameConfigPath(base, item, target string) bool {
-	if item == "" {
+// configPathCovers reports whether a paths.* entry, a path string or a
+// {path, recursive} mapping, already loads target. Listing a directory below a
+// recursive entry again would load its files twice.
+func configPathCovers(base string, item any, target string) bool {
+	path := cfgval.AsString(item)
+	recursive := false
+	if spec, ok := item.(map[string]any); ok {
+		path = cfgval.AsString(spec[wizardFieldPath])
+		recursive = cfgval.Bool(spec[wizardFieldRecursive])
+	}
+	if path == "" {
 		return false
 	}
 	normalize := func(path string) string {
@@ -835,7 +837,8 @@ func sameConfigPath(base, item, target string) bool {
 		}
 		return filepath.Clean(path)
 	}
-	return normalize(item) == normalize(target)
+	path, target = normalize(path), normalize(target)
+	return path == target || recursive && mounts.PathUnder(target, path)
 }
 
 func safeConfigPathName(name string) string {

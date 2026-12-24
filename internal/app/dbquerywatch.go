@@ -137,11 +137,13 @@ type dbQueryWatcher struct {
 
 	// state is nil until loadState restored the previous daemon's statements.
 	state map[string]*dbQueryState
-	// unavailable and policyState share one runtime record; recordDirty retries
-	// a failed write of it.
-	unavailable bool
-	policyState rules.RemediationState
-	recordDirty bool
+	// unavailable and policyState share one runtime record. A failed read or
+	// write of it is repeated on the next cycle; until it is read it is not
+	// written, which would erase the stored kill pacing.
+	unavailable  bool
+	policyState  rules.RemediationState
+	recordLoaded bool
+	recordDirty  bool
 }
 
 // buildDBQueriesWatch builds a db_queries watch. kill is only reachable from a
@@ -232,6 +234,7 @@ func restoreDBQueries(snapshots *WatchSnapshots, name string) []checks.DBQuery {
 }
 
 func (w *dbQueryWatcher) runCycle(ctx context.Context) {
+	w.loadRecord()
 	// Persist an already executed action without executing it again, even if
 	// its statement has ended or the monitored service is now stopped.
 	if w.recordDirty && ctx.Err() == nil {
@@ -407,7 +410,6 @@ func (w *dbQueryWatcher) loadState() {
 		return
 	}
 	w.state = map[string]*dbQueryState{}
-	w.loadRecord()
 	if w.restore == nil {
 		return
 	}
@@ -777,23 +779,30 @@ func (w *dbQueryWatcher) decayKillBackoff(now time.Time) {
 	}
 }
 
+// loadRecord restores the outage and the kill pacing the previous daemon stored.
+// A read that succeeds only after some cycles adds to what they observed.
 func (w *dbQueryWatcher) loadRecord() {
-	if w.stateStore == nil {
+	if w.stateStore == nil || w.recordLoaded {
 		return
 	}
-	rec, found, err := w.stateStore.WatchRuntimeState(w.name, dbQueryStateSlot)
+	rec, _, err := w.stateStore.WatchRuntimeState(w.name, dbQueryStateSlot)
+	reportPersistenceResult(w.emitEvent, Event{Watch: w.name}, dbQueryStateSlot, "load db_queries state", err)
 	if err != nil {
-		w.emitEvent(Event{Watch: w.name, Kind: eventKindError, Message: "load db_queries state: " + err.Error()})
 		return
 	}
-	if found {
-		w.unavailable = rec.Unavailable
+	w.recordLoaded = true
+	w.unavailable = w.unavailable || rec.Unavailable
+	if rec.Policy.LastActionAt.After(w.policyState.LastActionAt) {
 		w.policyState = *remediationFromRecord(rec.Policy)
 	}
 }
 
 func (w *dbQueryWatcher) persistRecord() {
 	if w.stateStore == nil {
+		return
+	}
+	if !w.recordLoaded {
+		w.recordDirty = true
 		return
 	}
 	rec := state.WatchRuntimeRecord{Unavailable: w.unavailable, Policy: remediationToRecord(&w.policyState)}

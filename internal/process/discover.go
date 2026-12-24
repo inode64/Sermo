@@ -762,8 +762,8 @@ const (
 	// restart mid-dump.
 	exeMatchReplaced
 	// exeMatchUnreadable could run any of them, so it proves neither presence
-	// nor absence. Kernel threads and zombies never resolve an exe and are not
-	// candidates.
+	// nor absence. Kernel threads and zombies never resolve an exe, and an
+	// exiting process never runs one again, so they are not candidates.
 	exeMatchUnreadable
 )
 
@@ -773,7 +773,7 @@ func (d Discoverer) anyStateExeMatch(selectors []Selector, id Identity, resolve 
 		return exeMatchExact
 	case id.ExePrev != "" && d.anyMatchesDeletedExe(selectors, id, resolve):
 		return exeMatchReplaced
-	case !id.ExeOK && id.ExePrev == "" && id.State != ProcStateZombie && !ProtectedIdentity(id):
+	case !id.ExeOK && id.ExePrev == "" && id.State != ProcStateZombie && !id.Exiting && !ProtectedIdentity(id):
 		return exeMatchUnreadable
 	}
 	return exeMatchNone

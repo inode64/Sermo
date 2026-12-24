@@ -3,9 +3,9 @@ package process
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"slices"
 	"strings"
+	"syscall"
 
 	"sermo/internal/hostfs"
 	"sermo/internal/mounts"
@@ -63,7 +63,7 @@ func (s privateTmpScanner) lost(procs []Process) ([]LostPrivateTmp, error) {
 			continue
 		}
 		namespace, err := s.readLink(PIDPath(p.PID, ProcFileMountNamespace))
-		if errors.Is(err, fs.ErrNotExist) {
+		if processGone(err) {
 			continue
 		}
 		if err != nil {
@@ -72,14 +72,16 @@ func (s privateTmpScanner) lost(procs []Process) ([]LostPrivateTmp, error) {
 		if seen[namespace] {
 			continue
 		}
-		seen[namespace] = true
 		data, err := s.readFile(PIDPath(p.PID, ProcFileMountInfo))
-		if errors.Is(err, fs.ErrNotExist) {
+		// An exiting process has already left its mount namespace, which the
+		// kernel answers with EINVAL. Another process may still be in it.
+		if processGone(err) || errors.Is(err, syscall.EINVAL) {
 			continue
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read mountinfo of pid %d: %w", p.PID, err)
 		}
+		seen[namespace] = true
 		for _, m := range mounts.ParseMountInfo(data) {
 			if isLostPrivateTmp(m) {
 				lost = append(lost, LostPrivateTmp{PID: p.PID, MountPoint: m.MountPoint, Root: m.Root})

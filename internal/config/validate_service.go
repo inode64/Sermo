@@ -92,6 +92,9 @@ func validateMonitorMode(path string, mode any, add addFunc) {
 // the catalog service (commands.version / preflight.config) and validated there.
 func validateServiceMonitors(tree map[string]any, notifiers map[string]struct{}, add addFunc) {
 	for _, key := range []string{ServiceMonitorKeyVersion, ServiceMonitorKeyConfig} {
+		if tree[key] == nil { // null drops an inherited monitor
+			continue
+		}
 		block := validateMappingSection(tree, key, add)
 		allowed := configMonitorKeys
 		if key == ServiceMonitorKeyVersion {
@@ -136,6 +139,9 @@ func validateAllowDependencies(tree map[string]any, add addFunc) {
 }
 
 func validateStopPolicy(tree map[string]any, add addFunc) {
+	if tree[process.SectionStopPolicy] == nil { // null drops an inherited policy
+		return
+	}
 	sp := validateMappingSection(tree, process.SectionStopPolicy, add)
 	if sp == nil {
 		return
@@ -144,7 +150,7 @@ func validateStopPolicy(tree map[string]any, add addFunc) {
 	// it that nothing applies.
 	killPath := process.StopPolicyFieldPath(process.StopPolicyKeyKillOnlyIf)
 	killOnlyIf, ok := sp[process.StopPolicyKeyKillOnlyIf].(map[string]any)
-	if _, present := sp[process.StopPolicyKeyKillOnlyIf]; present && !ok {
+	if !ok && sp[process.StopPolicyKeyKillOnlyIf] != nil {
 		add(validationMappingFormat, killPath)
 	}
 	rejectUnknownKeys(killPath, killOnlyIf, killOnlyIfKeys, add)

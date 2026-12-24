@@ -584,16 +584,16 @@ func TestRunWizardVolumeCanDeleteExistingStorageFilesIndividually(t *testing.T) 
 	if err := os.WriteFile(cfgPath, []byte("paths:\n  watches: [storages]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// An existing managed storage watch for /old — a mountpoint the env no
-	// longer detects (fakeWizardEnv only reports /mnt/backup), so it is offered
-	// as stale.
+	// An existing managed storage watch for a mountpoint that the env no longer
+	// detects (fakeWizardEnv only reports /mnt/backup) and that is gone from the
+	// host, so it is offered as stale.
 	oldFile := filepath.Join(storageDir, "storage-old.yml")
-	if err := os.WriteFile(oldFile, []byte("name: storage-old\ncheck: { type: storage, path: /old, free_pct: { op: \"<\", value: 5 } }\n"), 0o644); err != nil {
+	if err := os.WriteFile(oldFile, []byte("name: storage-old\ncheck: { type: storage, path: "+tmp+"/old, free_pct: { op: \"<\", value: 5 } }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	// volume assistant answers (monitor enabled, inherit interval), then: confirm
-	// merge, review stale files, delete the orphaned /old file.
+	// merge, review stale files, delete the orphaned file.
 	script := strings.Join([]string{"1", "1", "", "1", "10", "", "", "3", "1", "n", "n", "y", "y", "y"}, "\n") + "\n"
 
 	var out bytes.Buffer
@@ -620,26 +620,96 @@ func TestRunWizardVolumeCanDeleteExistingStorageFilesIndividually(t *testing.T) 
 	}
 }
 
-func TestTargetsStale(t *testing.T) {
-	detected := map[string]bool{"/mnt/backup": true, "eth0": true}
-	cases := []struct {
-		name     string
-		targets  []string
-		detected map[string]bool
-		want     bool
-	}{
-		{"orphaned target", []string{"/old"}, detected, true},
-		{"still detected", []string{"/mnt/backup"}, detected, false},
-		{"mixed keeps the file", []string{"/old", "eth0"}, detected, false},
-		{"no targets is never stale", nil, detected, false},
-		{"no detection never deletes", []string{"/old"}, nil, false},
+// uplink shares watches/ with every other kind of watch, so its cleanup must
+// tell the watches of a missing interface from the rest.
+func TestRunWizardUplinkDeletesOnlyWatchesOfMissingInterfaces(t *testing.T) {
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "sermo.yml")
+	mustWrite(t, cfgPath, "paths:\n  watches: [watches]\n")
+	stale := filepath.Join(tmp, "watches", "old-link.yml")
+	mustWrite(t, stale, "name: old-link\ncheck: { type: route, interface: eth9 }\nthen: { notify: [none] }\n")
+	passwd := filepath.Join(tmp, "watches", "passwd.yml")
+	mustWrite(t, passwd, "name: passwd\ncheck: { type: file, path: /etc/passwd }\nthen: { notify: [none] }\n")
+
+	// The uplink answers, then merge, review and a yes to anything offered.
+	script := strings.Join([]string{"1", "1", "", "", "", "", "1", "n", "y", "y", "y", "y"}, "\n") + "\n"
+	var out, errOut bytes.Buffer
+	app := hermeticApp(t, App{
+		Stdin:  strings.NewReader(script),
+		Stdout: &out,
+		Stderr: &errOut,
+		wizardEnvFunc: func(*config.Config) assist.Env {
+			return assist.Env{
+				Notifiers: []string{"ops-email"},
+				Ifaces:    func() ([]assist.Iface, error) { return []assist.Iface{{Name: "eth0", Up: true}}, nil },
+			}
+		},
+	})
+	if code := app.Run(t.Context(), []string{"--config", cfgPath, "wizard", "uplink"}); code != exitSuccess {
+		t.Fatalf("exit = %d, want success; out=%s err=%s", code, out.String(), errOut.String())
 	}
-	for _, tc := range cases {
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("watch of the missing interface should be deleted, stat err=%v; out=%s", err, out.String())
+	}
+	if _, err := os.Stat(passwd); err != nil {
+		t.Fatalf("file watch should be kept: %v; out=%s", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "watches", "uplink-eth0.yml")); err != nil {
+		t.Fatalf("uplink watch not written: %v", err)
+	}
+}
+
+func TestWatchStaleFilePlanners(t *testing.T) {
+	host := t.TempDir()
+	detected := map[string]bool{"eth0": true, "/mnt/backup": true}
+	for _, tc := range []struct {
+		name string
+		plan staleFilePlanner
+		body string
+		want bool
+	}{
+		{"missing interface", interfaceStaleFile, "check: { type: net, interface: eth9 }", true},
+		{"missing interface pinged through", interfaceStaleFile, "check: { type: icmp, host: 192.0.2.1, interface: eth9 }", true},
+		{"detected interface", interfaceStaleFile, "check: { type: net, interface: eth0 }", false},
+		{"interface variable", interfaceStaleFile, "check: { type: net, interface: '${nic}' }", false},
+		{"several interfaces", interfaceStaleFile, "check: { type: icmp, host: 192.0.2.1, interface: [eth8, eth9] }", false},
+		{"route through any interface", interfaceStaleFile, "check: { type: route }", false},
+		{"service probed through an interface", interfaceStaleFile, "check: { type: tcp, host: 192.0.2.1, port: 22, interface: tun0 }", false},
+		{"file for an interface wizard", interfaceStaleFile, "check: { type: file, path: /etc/passwd }", false},
+		{"volume for an interface wizard", interfaceStaleFile, "check: { type: storage, path: " + host + "/gone }", false},
+
+		{"missing path", volumeStaleFile, "check: { type: storage, path: " + host + "/gone/ }", true},
+		{"detected volume", volumeStaleFile, "check: { type: storage, path: /mnt/backup/ }", false},
+		{"undetected path that exists", volumeStaleFile, "check: { type: storage, path: " + host + " }", false},
+		{"path variable", volumeStaleFile, "check: { type: storage, path: '" + host + "/${hostname}' }", false},
+		{"fstab mount", volumeStaleFile, "check: { type: storage, path: " + host + "/gone }\nmount: {}", false},
+		{"file for the volume wizard", volumeStaleFile, "check: { type: file, path: " + host + "/gone }", false},
+		{"interface for the volume wizard", volumeStaleFile, "check: { type: net, interface: eth9 }", false},
+
+		{"no check", volumeStaleFile, "display_name: web", false},
+		{"invalid YAML", interfaceStaleFile, "check: { type: net, interface: eth9", false},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := targetsStale(tc.targets, tc.detected); got != tc.want {
-				t.Fatalf("targetsStale(%v) = %v, want %v", tc.targets, got, tc.want)
+			path := filepath.Join(t.TempDir(), "watch.yml")
+			mustWrite(t, path, "name: watch\n"+tc.body+"\n")
+			if got := tc.plan(path, detected); (got.path == path) != tc.want {
+				t.Fatalf("stale file = %+v, want offered %v", got, tc.want)
 			}
 		})
+	}
+	absent := filepath.Join(host, "absent.yml")
+	if got := interfaceStaleFile(absent, detected); got.path != "" {
+		t.Fatalf("unreadable file offered: %+v", got)
+	}
+}
+
+func TestPlanStaleDeletesWithoutDetectionOffersNothing(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "net.yml"), "name: net\ncheck: { type: net, interface: eth9 }\n")
+	// A nil prompt: asking anything would panic.
+	deletes, err := planStaleDeletes(nil, dir, wizardNounWatch, "existing watch", nil, interfaceStaleFile)
+	if err != nil || deletes != nil {
+		t.Fatalf("planStaleDeletes() = %v, %v; want nothing", deletes, err)
 	}
 }
 
@@ -667,46 +737,6 @@ func TestPlanStaleMountDeletes(t *testing.T) {
 	}
 	if _, err := os.Stat(storageOnly); err != nil {
 		t.Fatalf("storage-only watch file should not be touched, stat err=%v", err)
-	}
-}
-
-func TestParseWatchFile(t *testing.T) {
-	dir := t.TempDir()
-	storagePath := filepath.Join(dir, "storage.yml")
-	storageBody := "name: storage-data\ncheck: { type: storage, path: /data }\n"
-	if err := os.WriteFile(storagePath, []byte(storageBody), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	names, targets := parseWatchFile(storagePath)
-	if strings.Join(names, ",") != "storage-data" {
-		t.Fatalf("names = %v, want [storage-data]", names)
-	}
-	if len(targets) != 1 || targets[0] != "/data" {
-		t.Fatalf("targets = %v, want /data", targets)
-	}
-	slashPath := filepath.Join(dir, "storage-slash.yml")
-	if err := os.WriteFile(slashPath, []byte("name: storage-slash\ncheck: { type: storage, path: /data/ }\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, targets := parseWatchFile(slashPath); len(targets) != 1 || targets[0] != "/data" {
-		t.Fatalf("trailing-slash path = %v, want /data", targets)
-	}
-
-	netPath := filepath.Join(dir, "net.yml")
-	netBody := "name: net-eth0\ncheck: { type: net, interface: eth0 }\n"
-	if err := os.WriteFile(netPath, []byte(netBody), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	names, targets = parseWatchFile(netPath)
-	if strings.Join(names, ",") != "net-eth0" {
-		t.Fatalf("names = %v, want [net-eth0]", names)
-	}
-	if len(targets) != 1 || targets[0] != "eth0" {
-		t.Fatalf("targets = %v, want eth0", targets)
-	}
-	// A missing file yields no names/targets rather than erroring.
-	if n, tg := parseWatchFile(filepath.Join(dir, "absent.yml")); n != nil || tg != nil {
-		t.Fatalf("missing file = (%v, %v), want (nil, nil)", n, tg)
 	}
 }
 

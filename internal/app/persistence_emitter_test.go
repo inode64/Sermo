@@ -12,8 +12,16 @@ import (
 
 type failingWatchStateStore struct {
 	*state.Store
+	readErr  error
 	writeErr error
 	writes   int
+}
+
+func (s *failingWatchStateStore) WatchRuntimeState(name, slot string) (state.WatchRuntimeRecord, bool, error) {
+	if s.readErr != nil {
+		return state.WatchRuntimeRecord{}, false, s.readErr
+	}
+	return s.Store.WatchRuntimeState(name, slot)
 }
 
 func (s *failingWatchStateStore) SetWatchRuntimeState(name, slot string, rec state.WatchRuntimeRecord) error {
@@ -71,6 +79,7 @@ func TestPersistenceEventsQueryPolicyRetriesWithoutAnotherAction(t *testing.T) {
 	store := &failingWatchStateStore{Store: openRuleStateStore(t), writeErr: errors.New("disk full")}
 	f.w.stateStore = store
 	f.w.emit = NewPersistenceEvents(f.w.emit, nil).Emit
+	f.w.loadRecord()
 	f.w.policyState.LastActionAt = f.now
 	f.w.persistRecord()
 	store.writeErr = nil

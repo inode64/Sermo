@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"sermo/internal/cfgval"
 	"sermo/internal/checks"
 	"sermo/internal/config"
 	"sermo/internal/process"
@@ -44,7 +45,7 @@ func (serviceAssistant) Run(p *Prompt, env Env) (res Result, err error) {
 	if env.Backend != "" {
 		p.printf("Detected init system: %s\n\n", env.Backend)
 	}
-	activeCatalog, generic := splitServiceCandidates(cands)
+	activeCatalog, generic := splitServiceCandidates(cands, env.ServiceNames)
 	if len(activeCatalog) == 0 && len(generic) == 0 {
 		return Result{}, errors.New("no active services were detected on this host")
 	}
@@ -123,7 +124,17 @@ func (s serviceSettings) apply(body map[string]any) {
 	applyMonitoredSettings(body, s.Monitoring, s.DryRun)
 }
 
-func splitServiceCandidates(cands []ServiceCandidate) (activeCatalog, generic []ServiceCandidate) {
+// splitServiceCandidates separates the active catalog candidates from the
+// generic ones. Several profiles can name one init unit (mysql and mariadb
+// both name mysql.service); only one is offered, so the unit is not monitored
+// twice: the profile already configured, otherwise the first.
+func splitServiceCandidates(cands []ServiceCandidate, configured map[string]struct{}) (activeCatalog, generic []ServiceCandidate) {
+	offered := map[string]string{}
+	for _, c := range cands {
+		if _, exists := configured[c.Name]; exists && !c.Generic {
+			offered[c.Unit] = c.Name
+		}
+	}
 	for _, c := range cands {
 		if !serviceCandidateActive(c) {
 			continue
@@ -132,6 +143,10 @@ func splitServiceCandidates(cands []ServiceCandidate) (activeCatalog, generic []
 			generic = append(generic, c)
 			continue
 		}
+		if profile, taken := offered[c.Unit]; taken && c.Unit != "" && profile != c.Name {
+			continue
+		}
+		offered[c.Unit] = c.Name
 		activeCatalog = append(activeCatalog, c)
 	}
 	return activeCatalog, generic
@@ -185,8 +200,8 @@ func askServiceProps(p *Prompt, env Env, c ServiceCandidate, reviewPort bool) (s
 	}
 	mergeServiceVariables(body, c.Variables)
 	if reviewPort && c.Port > 0 {
-		if n := p.AskInt(fmt.Sprintf("Port for %s?", c.Name), c.Port); n > 0 && n != c.Port {
-			mergeServiceVariables(body, map[string]any{config.VariableKeyPort: n})
+		if port := askServicePort(p, c); port != c.Port {
+			mergeServiceVariables(body, map[string]any{config.VariableKeyPort: port})
 		}
 	}
 	if len(c.ConfigPaths) > 0 && p.Confirm(configWatchQuestion(c), true) {
@@ -249,6 +264,15 @@ func stringsToAny(values []string) []any {
 		out[i] = value
 	}
 	return out
+}
+
+func askServicePort(p *Prompt, c ServiceCandidate) int {
+	for {
+		if port := p.AskInt(fmt.Sprintf("Port for %s?", c.Name), c.Port); cfgval.ValidTCPPort(port) {
+			return port
+		}
+		p.printf("  use a port in %s\n", cfgval.TCPPortRange())
+	}
 }
 
 func askServicePidfile(p *Prompt, c ServiceCandidate) string {

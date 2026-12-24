@@ -197,6 +197,25 @@ func TestSupervisedProcessRetriesChangingMembership(t *testing.T) {
 	}
 }
 
+// cgroup.procs may list a PID twice while processes move or PIDs are recycled,
+// so a repeated entry asks for another observation instead of failing.
+func TestSupervisedProcessRetriesRepeatedMember(t *testing.T) {
+	spec, source, _ := supervisedFixture()
+	read := source.readFile
+	calls := 0
+	source.readFile = func(path string) ([]byte, error) {
+		data, err := read(path)
+		if calls++; calls == 1 {
+			data = append(data, "\n21\n"...)
+		}
+		return data, err
+	}
+	sample, err := source.wait(t.Context(), spec)
+	if err != nil || sample.WorkerPID != 21 {
+		t.Fatalf("got %+v, %v; reads=%d", sample, err, calls)
+	}
+}
+
 func TestSupervisedProcessReadErrorIsNotAbsence(t *testing.T) {
 	spec, source, ids := supervisedFixture()
 	source.reader = partialIdentityReader{ids: ids, deniedPID: 21}

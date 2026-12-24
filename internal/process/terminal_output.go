@@ -143,7 +143,7 @@ func (r outputReader) potentialOutputCycle(ctx context.Context, idx *snapshotInd
 			return false, fmt.Errorf("observe output writers: %w", err)
 		}
 		_, blocked, err := r.blockedWriter(writer)
-		if errors.Is(err, fs.ErrNotExist) {
+		if processGone(err) {
 			continue
 		}
 		if err != nil {

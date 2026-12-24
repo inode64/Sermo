@@ -2,6 +2,7 @@ package process
 
 import (
 	"os"
+	"syscall"
 	"testing"
 )
 
@@ -17,6 +18,7 @@ func TestGenerationExited(t *testing.T) {
 		{name: "reused", id: Identity{StartTicks: 101, StartTicksOK: true}, known: true, gone: true},
 		{name: "zombie", id: Identity{StartTicks: 100, StartTicksOK: true, State: ProcStateZombie}, known: true, gone: true},
 		{name: "absent", readErr: os.ErrNotExist, gone: true},
+		{name: "exited between open and read", readErr: &os.PathError{Op: "read", Path: "/proc/96/stat", Err: syscall.ESRCH}, gone: true},
 		{name: "permission", readErr: os.ErrPermission, wantErr: true},
 		{name: "malformed", wantErr: true},
 	} {

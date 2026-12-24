@@ -743,4 +743,5 @@ and exits `2`, or `78` when a watch does not resolve.
 `sermoctl wizard mount` lists mount points declared in `/etc/fstab` and writes
 safe storage watch files under `mounts/`, adding that directory to
 `paths.watches`; it does not execute mount or umount while generating the config.
+An NFS mount also gets `then.remount` with a `30m` cooldown.
 It refuses to write and exits `78` while a watch does not resolve.

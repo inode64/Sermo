@@ -141,7 +141,9 @@ func (b *WebBackend) viewWithRuntime(ctx context.Context, name string, e *webEnt
 	if lastEvent != nil {
 		eventAt, _ = time.Parse(time.RFC3339, lastEvent.Time)
 	}
-	if monitorChangedAt.After(statusAt) || eventAt.After(statusAt) {
+	// Both times come in whole seconds, so a change in the second the status was
+	// cached may be newer than it.
+	if cachedAt := statusAt.Truncate(time.Second); !monitorChangedAt.Before(cachedAt) || !eventAt.Before(cachedAt) {
 		e.invalidateStatusCache()
 		status, statusAt = e.backendStatusSnapshot(ctx, observation.at)
 	}

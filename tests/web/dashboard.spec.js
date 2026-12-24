@@ -197,12 +197,12 @@ const watches = [{
 }, {
   name: "storage-data", display_name: "Data volume", category: "storage",
   enabled: true, monitored: true, state: "ok", check_type: "storage",
-  storage: { filesystem: "ext4", mount_point: "/data", used_bytes: 10, total_bytes: 100 },
+  storage: { filesystem: "ext4", mount_point: "/data", used_bytes: 10, total_bytes: 100, used_pct: 10 },
   summary: "10% used", interval: "1m",
 }, {
   name: "storage-backup", display_name: "Backup volume", category: "storage",
   enabled: true, monitored: true, state: "ok", check_type: "storage",
-  storage: { filesystem: "xfs", mount_point: "/backup", used_bytes: 20, total_bytes: 100 },
+  storage: { filesystem: "xfs", mount_point: "/backup", used_bytes: 20, total_bytes: 100, used_pct: 20 },
   summary: "20% used", interval: "1m",
 }, {
   name: "hdparm-sda", display_name: "Disk speed", category: "storage",
@@ -735,6 +735,21 @@ test("attention counts name groups even when only one remains", async ({ page })
   await expect(page).toHaveTitle("Sermo - fixture");
 });
 
+test("an attention line shows its target whatever the panel was filtered to", async ({ page }) => {
+  const target = page.locator("#wat-row-smart-sdz");
+  const storage = page.locator('#watches-section [data-group-name="Storage"]');
+  await storage.click();
+  await expect(target).toHaveCount(0);
+  await page.locator("#watch-category").selectOption("Network");
+  await page.locator("#watch-search").fill("wan");
+  await expect(page.locator("#watch-count")).toContainText("showing 1 of");
+
+  await page.locator('[data-panel-target="failed-watches"]').click();
+  await expect(target).toBeVisible();
+  await expect(page.locator("#watch-search")).toHaveValue("");
+  await expect(page.locator('#watch-filters [data-filter="failed"]')).toHaveAttribute("aria-pressed", "true");
+});
+
 test("session filters count rows and distinguish source notices from sessions", async ({ page }) => {
   await expect(page.locator("#sessions-count")).toHaveText("7 · 2 notices");
   await expect(page.locator('#overview [data-open-view="sessions"] .t-value')).toHaveText("7");
@@ -761,10 +776,10 @@ test("session filters count rows and distinguish source notices from sessions", 
 test("overview host tiles share percentage, capacity and severity rendering", async ({ page }) => {
   const body = JSON.parse(JSON.stringify(dashboard));
   body.host_metrics = [
-    { name: "total_cpu", percent: 12.5 },
-    { name: "total_memory", absolute: 536870912, total: 1073741824, percent: 50 },
-    { name: "total_swap", absolute: 805306368, total: 1073741824, percent: 75 },
-    { name: "load1", absolute: 3.25, total: 2, percent: 162.5 },
+    { name: "total_cpu", percent: 12.5, ready: true },
+    { name: "total_memory", absolute: 536870912, total: 1073741824, percent: 50, ready: true },
+    { name: "total_swap", absolute: 805306368, total: 1073741824, percent: 75, ready: true },
+    { name: "load1", absolute: 3.25, total: 2, percent: 162.5, ready: true },
   ];
   await page.route("**/api/dashboard**", (route) => route.fulfill({ json: body }));
   await page.locator("#refresh-now").click();
@@ -783,6 +798,22 @@ test("overview host tiles share percentage, capacity and severity rendering", as
   await expect(load).toContainText("2 CPUs · 162.5%");
   await expect(load).toHaveClass(/t-crit/);
   await expect(page.locator("#tile-cpu-gauge, #tile-mem-gauge, #tile-swap-gauge, #tile-load-gauge")).toHaveCount(4);
+});
+
+// The API drops a zero from the payload, and a rate has no value until its
+// second sample: the first is a reading, the second is not.
+test("an idle load reads zero and an unmeasured CPU claims no figure", async ({ page }) => {
+  await page.route("**/api/dashboard**", (route) => route.fulfill({ json: { ...dashboard, host_metrics: [
+    { name: "total_cpu", unit: "%", ready: false },
+    { name: "load1", total: 4, ready: true },
+  ] } }));
+  await page.locator("#refresh-now").click();
+
+  const load = page.locator("#overview .tile", { hasText: "Load 1m" });
+  await expect(load).toContainText("4 CPUs · 0%");
+  await expect(load.locator(".t-value")).toHaveText("0");
+  const cpu = page.locator("#overview .tile", { hasText: "CPU" }).first();
+  await expect(cpu.locator(".t-value")).toHaveText("…");
 });
 
 // The fixture daemon reports no host metric, so the band ends on one Daemon
@@ -1549,6 +1580,56 @@ test("failed watch filter includes missing devices", async ({ page }) => {
   await expect(page.locator("#wat-row-storage-data")).toBeHidden();
 });
 
+// The control offers only the values the listed watches have, so a selection
+// none of them has would filter with no way to undo it.
+test("a filesystem filter never outlives the filesystems it can choose", async ({ page }) => {
+  const filter = page.locator('[data-watch-type-filter="storage"]');
+  const data = page.locator("#wat-row-storage-data");
+  await filter.selectOption("xfs");
+  await expect(data).toHaveCount(0);
+
+  await page.locator("#watch-search").fill("data volume");
+  await expect(data).toBeVisible();
+  await page.locator("#watch-search").fill("");
+  await expect(data).toHaveCount(0);
+  await expect(filter).toHaveValue("xfs");
+
+  // The global search shows its target whatever is filtered.
+  await page.locator("#target-search").fill("watch: storage-data");
+  await page.locator("#target-search").press("Enter");
+  await expect(data).toBeVisible();
+  await expect(filter).toHaveValue("all");
+});
+
+test("a failed mount unit has its own filter chip", async ({ page }) => {
+  const broken = { name: "broken.mount", display_name: "Broken", category: "storage", path: "/broken", mounted: false, state: "error", message: "mountinfo unreadable", can_umount: true };
+  await page.route("**/api/dashboard**", (route) => route.fulfill({ json: { ...dashboard, mounts: [...dashboard.mounts, broken] } }));
+  await page.locator("#refresh-now").click();
+  await expect(page.locator('#overview .tile[data-open-view="mounts"]')).toHaveAccessibleName(/1 in error/);
+  await page.locator('#mount-filters [data-filter="error"]').click();
+  await expect(page.locator("#mount-count")).toHaveText("showing 1 of 3");
+  await expect(page.locator("#mounts-section")).toContainText("/broken");
+});
+
+// The API drops zeros from the payload, so a missing figure beside a sampled
+// capacity is a measured zero. The volume holds blocks reserved for root, which
+// df's percentage, and the check's, leave out.
+test("a full volume and an empty table read zero, not unknown", async ({ page }) => {
+  await page.route("**/api/watches", (route) => route.fulfill({ json: [
+    { name: "full", check_type: "storage", enabled: true, monitored: true, state: "failed",
+      storage: { path: "/full", mounted: true, mount_point: "/full", filesystem: "ext4", used_bytes: 973, total_bytes: 1024, used_pct: 100, inodes_total: 10, inodes_free: 10 } },
+    { name: "conntrack", check_type: "conntrack", enabled: true, monitored: true, state: "ok",
+      meter: { kind: "conntrack", used_pct: 0, max: 262144 } },
+  ] }));
+  await page.locator("#refresh-now").click();
+  await expect(page.locator("#wat-row-full")).toContainText("100%");
+  await page.locator("#wat-row-full .row-toggle").click();
+  const detail = page.locator('[id="exp-wat:full"]');
+  await expect(detail).toContainText("0 B (0%)");
+  await expect(detail).toContainText("0 used / 10 total (0% used)");
+  await expect(page.locator('#wat-row-conntrack [data-watch-type-column="count"]')).toHaveText("0");
+});
+
 test("active service filter isolates the active state", async ({ page }) => {
   await page.locator('#svc-filters [data-filter="active"]').click();
   await expect(page.locator('#svc-filters [data-filter="active"]')).toHaveClass(/f-active/);
@@ -2159,6 +2240,18 @@ test("service SLA renders a status-page bar strip with incidents", async ({ page
   await expect(detail.locator(".sla-incident-list")).toContainText("Incidents");
 });
 
+test("an availability with a failure in it never reads 100%", async ({ page }) => {
+  await page.route("**/api/services/web/sla**", (route) => route.fulfill({ json: { points: [
+    { start: new Date(Date.now() - 5 * 60 * 1000).toISOString(), up: 99999, total: 100000, down_buckets: 1 },
+  ] } }));
+  await page.locator("#svc-row-web .row-toggle").click();
+  const detail = page.locator('[data-service-detail="web"]');
+  const panel = detail.locator(".sla-chart-panel");
+  await expect(detail).toContainText("1 affected minute · 99.99%");
+  await expect(panel.locator(".sla-bar-seg:not(.sla-gap)").first()).toHaveAttribute("title", /99\.99% · 99999\/100000 · 0\.01% down, 1 minute affected$/);
+  await expect(detail.locator(".sla-check-strip .sla-pct").first()).toHaveText("99.99%");
+});
+
 // A check's availability comes from the same endpoint and window as the service
 // timeline, and renders the same band. The band is what keeps unobserved time
 // visible: the previous per-check strip collapsed a barely-measured window into
@@ -2220,6 +2313,21 @@ test("the replication table sorts pending binlog by size, not by its text", asyn
   await expect.poll(order).toEqual(["wat-row-db-replication-eu", "wat-row-db-replication"]);
   await header.click();
   await expect.poll(order).toEqual(["wat-row-db-replication", "wat-row-db-replication-eu"]);
+});
+
+test("the file table sorts ages by their length in every unit", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "wide desktop layout only");
+  await page.setViewportSize({ width: 1600, height: 900 });
+  // Each age as the daemon spells it: the head unit grows with the length.
+  const ages = { minutes: "50m", hours: "70h 15m", days: "5d 3h", months: "8mo 1d", years: "2y 4mo" };
+  await page.route("**/api/watches", (route) => route.fulfill({ json: Object.entries(ages).reverse().map(([name, value]) => ({
+    name, check_type: "file", enabled: true, monitored: true, state: "ok", readings: [{ field: "age", label: "Age", value }],
+  })) }));
+  await page.locator("#refresh-now").click();
+  await expect(page.locator("#wat-row-years")).toBeVisible();
+  await page.locator('th[data-watch-type-sort-type="file"][data-watch-type-sort="age"]').click();
+  const order = () => page.locator('table.watch-type-table tbody > tr[id^="wat-row-"]').evaluateAll((rows) => rows.map((row) => row.id.slice("wat-row-".length)));
+  await expect.poll(order).toEqual(Object.keys(ages));
 });
 
 test("diagnostic watch columns keep freshness, network identity, and SMART interface visible", async ({ page }) => {
@@ -2451,6 +2559,27 @@ test("a watch graphs its numeric reading with the service metric panel", async (
   // Moving the graphs window must not drag the availability panel with it.
   await expect(page.locator('[id="exp-wat:net-wan"] [data-window-kind="setSLAWin"][data-window-value="168h"]'))
     .toHaveAttribute("aria-pressed", "false");
+});
+
+// A clock offset is signed and small: the chart has to keep both the sign and
+// the millisecond.
+test("a metric below zero is drawn inside its chart", async ({ page }) => {
+  const now = Date.now();
+  const point = (minutes, value) => ({ start: new Date(now - minutes * 60 * 1000).toISOString(), n: 1, avg: value, min: value, max: value });
+  await page.route("**/api/watches/net-wan/metrics**", (route) => route.fulfill({ json: {
+    unit: "s", summary: { count: 2, avg: -0.003, min: -0.004, max: -0.002 }, points: [point(600, -0.004), point(5, -0.002)],
+  } }));
+  await page.locator("#wat-row-net-wan .row-toggle").click();
+  const panel = page.locator('[id="exp-wat:net-wan"] [data-watch-metric="used_pct"]');
+  await expect(panel).toContainText("avg -0.003 s · min -0.004 s · max -0.002 s");
+  const chart = panel.locator("svg");
+  await expect(chart).toHaveAttribute("aria-label", /latest -0\.002 s, peak -0\.002 s$/);
+  const [heights, height] = await chart.evaluate((svg) => [
+    svg.querySelector("polyline").getAttribute("points").split(" ").map((pair) => Number(pair.split(",")[1])),
+    svg.viewBox.baseVal.height,
+  ]);
+  expect(Math.max(...heights)).toBeLessThan(height);
+  expect(heights[0]).toBeGreaterThan(heights[1]);
 });
 
 // An application and a host watch draw availability with the service's own
@@ -3639,6 +3768,36 @@ test("daemon metrics use decimal byte rates and grouped counts", async ({ page }
   await expect(page.locator("#daemon-fds")).toHaveText("12,345");
 });
 
+test("a late daemon metrics answer never fills another window's charts", async ({ page }) => {
+  const answer = (value) => ({ ...dashboard.daemon_metrics, cpu: {
+    unit: "%", summary: { count: 1, avg: value, min: value, max: value },
+    points: [{ start: new Date(Date.now() - 60 * 1000).toISOString(), n: 1, avg: value, min: value, max: value }],
+  } });
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route("**/api/daemon/metrics**", async (route) => {
+    const hour = new URL(route.request().url()).searchParams.get("since") === "1h";
+    if (hour) await held;
+    await route.fulfill({ json: answer(hour ? 11 : 77) });
+  });
+  const pick = (win) => page.locator(`#daemon-metric-windows [data-window-value="${win}"]`).click();
+  const grid = page.locator("#daemon-metric-grid");
+  await pick("1h");
+  await pick("168h");
+  await expect(grid).toContainText("avg 77%");
+  const late = page.waitForResponse((response) => response.url().includes("since=1h"));
+  release();
+  await (await late).finished();
+  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => resolve()); }));
+  await expect(grid).toContainText("avg 77%");
+
+  // A window that cannot be read must not keep the previous one's charts.
+  await page.route("**/api/daemon/metrics**", (route) => route.fulfill({ status: 500, json: { message: "down" } }));
+  await pick("720h");
+  await expect(grid).toContainText("Failed to load CPU");
+  await expect(grid).not.toContainText("avg 77%");
+});
+
 test("the dashboard dims as disconnected when every endpoint fails", async ({ page }) => {
   const error = { status: 500, contentType: "application/json", body: JSON.stringify({ message: "down" }) };
   await page.route("**/api/**", (route) => route.fulfill(error));
@@ -3648,6 +3807,9 @@ test("the dashboard dims as disconnected when every endpoint fails", async ({ pa
   await page.locator("#refresh-now").click();
   await expect(page.locator("body")).toHaveClass(/disconnected/);
   await expect(page.locator("#err")).toContainText("Disconnected");
+  // The header still names the host that went away.
+  await expect(page.locator("#host-name")).toHaveText("fixture");
+  await expect(page.locator("#host-status .stat-uptime")).toHaveText("up 24h");
 });
 
 test("graph selections remain isolated per service", async ({ page }) => {
@@ -3685,9 +3847,11 @@ test("a 401 from the API navigates to the login route", async ({ page }) => {
     });
   });
 
+  // The form carries the fragment on, so the login returns to the same place.
+  await page.evaluate(() => { window.location.hash = "events-section"; });
   await page.locator("#menu-toggle").click();
   await page.locator("#reload-btn").click();
-  await page.waitForURL(/\/login$/, { timeout: 15000 });
+  await page.waitForURL(/\/login#events-section$/, { timeout: 15000 });
   expect(new URL(page.url()).pathname).toBe("/login");
 });
 
@@ -3736,7 +3900,7 @@ test("expanding a service on a phone keeps its action buttons inside the table",
   // With the host's memory known, each process row renders a memory bar next
   // to its CPU bar, the shape of a real host's process table.
   const body = JSON.parse(JSON.stringify(dashboard));
-  body.host_metrics = [{ name: "total_memory", absolute: 536870912, total: 1073741824, percent: 50 }];
+  body.host_metrics = [{ name: "total_memory", absolute: 536870912, total: 1073741824, percent: 50, ready: true }];
   await page.route("**/api/dashboard**", (route) => route.fulfill({ json: body }));
   await page.locator("#refresh-now").click();
   await expect(page.locator('#overview .tile[aria-label^="Host memory:"]')).toContainText("50%");

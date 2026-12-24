@@ -220,7 +220,8 @@ func (s supervisedSource) members(group string) ([]int, error) {
 	}
 	slices.Sort(pids)
 	if len(slices.Compact(slices.Clone(pids))) != len(pids) {
-		return nil, errors.New("duplicate supervised PID")
+		// The kernel may repeat a PID that moved or was recycled during the read.
+		return nil, errSupervisedUnstable
 	}
 	return pids, nil
 }

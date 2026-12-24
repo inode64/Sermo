@@ -225,6 +225,12 @@ func reclaimStale(path string, expected lockFile, proc ProcessProber, now func()
 		return false
 	}
 	defer unlock()
+	return removeStale(path, expected, proc, now)
+}
+
+// removeStale is the part of reclaimStale that runs under the directory
+// exclusion, which the caller holds.
+func removeStale(path string, expected lockFile, proc ProcessProber, now func() time.Time) bool {
 	current, err := readLockFile(path)
 	if err != nil {
 		return isMissingLock(err)

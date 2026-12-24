@@ -15,6 +15,8 @@ import (
 	"sermo/internal/cfgval"
 	"sermo/internal/config"
 	"sermo/internal/dockerctl"
+	"sermo/internal/execx"
+	"sermo/internal/execx/execxtest"
 	"sermo/internal/servicemgr"
 )
 
@@ -208,20 +210,30 @@ Dynamic Runlevel: manual
 	assertStringsEqual(t, got, want)
 }
 
-func TestDedupeWizardCatalogCandidatesByUnit(t *testing.T) {
-	cands := []assist.ServiceCandidate{
-		{Name: "mariadb", Unit: "mysql"},
-		{Name: "mysql", Unit: "mysql"},
-		{Name: "sshd", Unit: "sshd"},
-		{Name: "customd", Unit: "mysql", Generic: true},
+// Several profiles can name one unit. Detection lists each of them: the cleanup
+// reads a profile it does not list as no longer installed.
+func TestListInstalledCatalogServicesKeepsProfilesSharingAUnit(t *testing.T) {
+	const profile = "category: service\nservice:\n  systemd: [ mysql ]\n"
+	catalog := t.TempDir()
+	mustWrite(t, filepath.Join(catalog, "services", "mariadb.yml"), "name: mariadb\n"+profile)
+	mustWrite(t, filepath.Join(catalog, "services", "mysql.yml"), "name: mysql\n"+profile)
+	cfg, err := loadTestConfig(t, writeServiceConfig(t, servicesDirGlobal, nil), config.WithCatalogDirs(catalog))
+	if err != nil {
+		t.Fatal(err)
 	}
-	got := dedupeWizardCatalogCandidates(cands, servicemgr.BackendOpenRC)
-	var names []string
-	for _, c := range got {
-		names = append(names, c.Name)
+	runner := &execxtest.Runner{
+		ByLine:  map[string]execx.Result{"systemctl cat -- mysql.service": {}},
+		Default: execx.Result{ExitCode: 1},
 	}
-	want := []string{"mariadb", "sshd", "customd"}
-	assertStringsEqual(t, names, want)
+	cands, err := listInstalledCatalogServices(t.Context(), cfg, servicemgr.BackendSystemd, runner, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(cands))
+	for i, c := range cands {
+		names[i] = c.Name
+	}
+	assertStringsEqual(t, names, []string{"mariadb", "mysql"})
 }
 
 // parseCephMonAddrs picks one endpoint out of a mon_addrs list: v2 wins over v1
@@ -278,11 +290,7 @@ func TestEnsureConfigPathListRecognizesAbsolutePathForRelativeTarget(t *testing.
 		},
 	}
 
-	changed, err := ensureConfigPathList(root, ".", "services", servicesIncludeDir, servicesIncludeDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if changed {
+	if ensureConfigPathList(root, ".", "services", servicesIncludeDir, servicesIncludeDir) {
 		t.Fatal("ensureConfigPathList changed config despite existing absolute path")
 	}
 	paths := root["paths"].(map[string]any)
@@ -348,6 +356,36 @@ func TestServiceFileTargetControlledServices(t *testing.T) {
 			name: "hand-written",
 			body: "name: web\nservice: nginx\n",
 		},
+		{
+			// Detection looks for the unit the catalog names.
+			name: "catalog with its own unit",
+			body: "name: replica\nuses: mysql\nservice: mysql@replica\n",
+		},
+		{
+			name: "remote docker",
+			body: "name: docker-web\ncontrol: {type: docker, host: 192.0.2.4, container: web}\n",
+		},
+		{
+			name: "rootless docker",
+			body: "name: docker-web\ncontrol: {type: docker, socket: /run/user/1000/docker.sock, container: web}\n",
+		},
+		{
+			name: "docker by full id",
+			body: "name: docker-web\ncontrol: {type: docker, container: " + strings.Repeat("ab", dockerContainerIDLength/2) + "}\n",
+		},
+		{
+			name: "vm behind the modular socket",
+			body: "name: vm-web01\ncontrol: {type: libvirt, domain: web01, socket: /run/libvirt/virtqemud-sock}\n",
+			want: "vm:web01",
+		},
+		{
+			name: "remote vm",
+			body: "name: vm-web01\ncontrol: {type: libvirt, domain: web01, host: 192.0.2.4}\n",
+		},
+		{
+			name: "session vm",
+			body: "name: vm-web01\ncontrol: {type: libvirt, domain: web01, uri: 'qemu:///session'}\n",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(tmp, tc.name+".yml")
@@ -371,6 +409,7 @@ func TestPlanStaleServiceDeletesSparesGenericAndHandWritten(t *testing.T) {
 		"present.yml": "name: nginx-main\nuses: nginx\n",
 		"stopped.yml": "name: web\nenabled: true\nservice: web.service\n",
 		"manual.yml":  "name: web2\nservice: nginx\n",
+		"named.yml":   "name: app\ncontrol: { type: docker, container: \"${name}\" }\n",
 	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
@@ -378,8 +417,10 @@ func TestPlanStaleServiceDeletesSparesGenericAndHandWritten(t *testing.T) {
 		}
 	}
 	detected := map[string]bool{
-		serviceDetectedFamilyKey(wizardNounService):  true,
-		serviceTargetKey(wizardNounService, "nginx"): true,
+		serviceDetectedFamilyKey(wizardNounService):   true,
+		serviceTargetKey(wizardNounService, "nginx"):  true,
+		serviceDetectedFamilyKey(serviceFamilyDocker): true,
+		serviceTargetKey(serviceFamilyDocker, "app"):  true,
 	}
 	var out strings.Builder
 	p := assist.NewPrompt(strings.NewReader("y\ny\n"), &out)
@@ -439,6 +480,13 @@ func TestWriteServiceFilesRejectsExistingFileBeforeUpdatingConfig(t *testing.T) 
 			},
 		},
 	})
+}
+
+func TestDockerWizardContainerNameSkipsLinkAliases(t *testing.T) {
+	got := dockerWizardContainerName(dockerctl.ContainerSummary{Names: []string{"/client/db", "/db"}})
+	if got != "db" {
+		t.Fatalf("dockerWizardContainerName() = %q, want the container's own name db", got)
+	}
 }
 
 func TestWizardManagedServiceName(t *testing.T) {

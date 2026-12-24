@@ -238,6 +238,30 @@ func TestDBQueryWatchClosesAnOutageOpenedBeforeAReload(t *testing.T) {
 	}
 }
 
+// A state read that fails at startup must not let an outage overwrite the stored
+// kill pacing: the next daemon would kill inside the cooldown.
+func TestDBQueryWatchKeepsTheStoredKillPacingAfterAFailedRead(t *testing.T) {
+	f := newDBQueryFixture(t)
+	store := &failingWatchStateStore{Store: openRuleStateStore(t), readErr: errors.New("database is locked")}
+	f.w.stateStore = store
+	f.w.emit = NewPersistenceEvents(f.w.emit, nil).Emit
+	killedAt := f.now.Add(-time.Minute)
+	if err := store.Store.SetWatchRuntimeState(f.w.name, dbQueryStateSlot, state.WatchRuntimeRecord{Policy: state.RemediationRecord{LastActionAt: killedAt}}); err != nil {
+		t.Fatal(err)
+	}
+	f.err = errors.New("connection refused")
+	f.cycle()
+	if store.writes != 0 {
+		t.Fatalf("an unread record was overwritten %d times", store.writes)
+	}
+	store.readErr = nil
+	f.cycle()
+	rec, _, err := store.WatchRuntimeState(f.w.name, dbQueryStateSlot)
+	if err != nil || !rec.Unavailable || !rec.Policy.LastActionAt.Equal(killedAt) || !f.w.policyState.LastActionAt.Equal(killedAt) {
+		t.Fatalf("record = %+v err = %v, pacing in force = %v; want the outage beside the stored pacing", rec, err, f.w.policyState.LastActionAt)
+	}
+}
+
 func TestDBQueryWatchSkipsAStoppedService(t *testing.T) {
 	f := newDBQueryFixture(t)
 	f.w.status = func(context.Context) (servicemgr.Status, error) { return servicemgr.StatusInactive, nil }

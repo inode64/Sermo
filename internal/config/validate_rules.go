@@ -126,6 +126,7 @@ func validateRuleWindow(tree map[string]any, add addFunc) {
 		add("rule_window must be a mapping")
 		return
 	}
+	rejectUnknownKeys(sectionRuleWindow, m, ruleWindowSectionKeys, add)
 	cycles, hasCycles := validateWindowLength(sectionRuleWindow, m, add)
 	switch mode := cfgval.String(m[rules.FieldMode]); mode {
 	case "", rules.WindowModeConsecutive:
@@ -365,7 +366,30 @@ var (
 		checks.CheckKeyState, checks.CheckKeyTimeout)
 	changedPathKeys = set(rules.FieldPath, rules.FieldLibrary)
 	changedAppKeys  = set(rules.FieldApp, rules.FieldLevel)
+	// The command check's keys except those that compare with an earlier run
+	// (on_change, change_level, max_increase, within): a condition builds its
+	// probe anew each cycle, so it never has one.
+	commandConditionKeys = set(checks.CheckKeyCommand, checks.CheckKeyUser, checks.CheckKeyTimeout, checks.CheckKeyIfExists,
+		checks.CheckKeyExpectExit, checks.CheckKeyExpectStdout, checks.CheckKeyExpectStderr, checks.CheckKeyExpectJSON,
+		checks.CheckKeyVersionMatch, checks.CheckKeyAnalyze, checks.CheckKeyExport, checks.CheckKeyUnit,
+		checks.CheckKeySummary, checks.CheckKeySkipWhenIdle)
+	// inlineProbeKeys covers the failed/active probe types that are condition
+	// leaves too. Only its own builder knows which keys another type reads.
+	inlineProbeKeys = map[string]map[string]struct{}{
+		checks.CheckTypeCommand: withProbeKeys(commandConditionKeys),
+		checks.CheckTypeMetric:  withProbeKeys(metricConditionKeys),
+		checks.CheckTypeProcess: withProbeKeys(processConditionKeys),
+	}
 )
+
+// withProbeKeys adds to a leaf's keys the ones every built check reads.
+// levels is among them because rejectLevels refuses it with its own reason.
+func withProbeKeys(leaf map[string]struct{}) map[string]struct{} {
+	keys := set(checks.CheckKeyTimeout, checks.CheckKeyReports, checks.CheckKeySeverity,
+		checks.CheckKeySummary, checks.CheckKeySkipWhenIdle, checks.CheckKeyLevels)
+	maps.Copy(keys, leaf)
+	return keys
+}
 
 // validateCondition checks one condition node: exactly one operator/leaf, valid
 // check references, valid service/process states, command array+timeout, and
@@ -463,6 +487,7 @@ func validateCommandCondition(value any, path string, add addFunc) {
 		add("%s.command must be a mapping", path)
 		return
 	}
+	rejectUnknownKeys(path+".command", m, commandConditionKeys, add)
 	entry := inlineCheckEntry(m, checks.CheckTypeCommand)
 	validateSingleShotCheckFields(path+".command", checks.CheckTypeCommand, entry, "", add)
 	if cfgval.String(m[checks.CheckKeyTimeout]) == "" {
@@ -536,6 +561,9 @@ func validateProbe(v any, path string, checkNames, systemMetricChecks map[string
 		if !ok {
 			add("%s.%s must be a mapping", path, typ)
 			continue
+		}
+		if keys, listed := inlineProbeKeys[typ]; listed {
+			rejectUnknownKeys(path+"."+typ, fields, keys, add)
 		}
 		entry := inlineCheckEntry(fields, typ)
 		rejectLevels(path+"."+typ, entry, "an inline rule probe", add)
@@ -677,6 +705,10 @@ func validateMinMatches(prefix string, window map[string]any, cycles int, hasCyc
 
 var windowLengthKeys = set(rules.WindowKeyCycles, rules.WindowKeyDuration)
 var withinWindowKeys = set(rules.WindowKeyCycles, rules.WindowKeyDuration, rules.WindowKeyMinMatches)
+
+// ruleWindowSectionKeys accepts min_matches in either mode: a service that
+// overrides only the mode of a `within` default still inherits it.
+var ruleWindowSectionKeys = set(rules.WindowKeyCycles, rules.WindowKeyDuration, rules.WindowKeyMinMatches, rules.FieldMode)
 
 func inlineCheckEntry(fields map[string]any, typ string) map[string]any {
 	entry := make(map[string]any, len(fields)+1)

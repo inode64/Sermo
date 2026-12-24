@@ -480,21 +480,21 @@ func (c Controller) unmount(ctx context.Context, spec Spec, opts ReleaseOptions)
 	if !mounted {
 		return Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultOK, Message: mountMessageAlreadyUnmounted, Mounted: false}, nil
 	}
-	if err := c.run(ctx, ActionUmount, spec.Path); err == nil {
-		return Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultOK, Message: mountMessageUnmounted, Mounted: false}, nil
-	}
+	// A umount that fails because the mount went away meanwhile reached its goal.
 	// Only treat the path as unmounted when the recheck succeeds and reports so;
 	// a read failure must not be mistaken for "unmounted" and skip escalation.
-	if ok, rerr := c.isMounted(spec.Path); rerr == nil && !ok {
+	unmounted := func(args ...string) bool {
+		if c.run(ctx, ActionUmount, args...) == nil {
+			return true
+		}
+		mounted, err := c.isMounted(spec.Path)
+		return err == nil && !mounted
+	}
+	if unmounted(spec.Path) {
 		return Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultOK, Message: mountMessageUnmounted, Mounted: false}, nil
 	}
-	if opts.AllowForce {
-		if err := c.run(ctx, ActionUmount, "-f", spec.Path); err == nil {
-			return Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultOK, Message: mountMessageForceUnmounted, Mounted: false, Forced: true}, nil
-		}
-		if ok, rerr := c.isMounted(spec.Path); rerr == nil && !ok {
-			return Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultOK, Message: mountMessageForceUnmounted, Mounted: false, Forced: true}, nil
-		}
+	if opts.AllowForce && unmounted("-f", spec.Path) {
+		return Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultOK, Message: mountMessageForceUnmounted, Mounted: false, Forced: true}, nil
 	}
 
 	blockers, derr := c.discoverUsers(ctx, spec.Path)
@@ -537,18 +537,16 @@ func (c Controller) unmount(ctx context.Context, spec Spec, opts ReleaseOptions)
 			}
 			result.Message = fmt.Sprintf("%s (signal failed: %s)", result.Message, strings.Join(failures, "; "))
 		}
-		if err := c.run(ctx, ActionUmount, spec.Path); err == nil {
+		if unmounted(spec.Path) {
 			return Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultOK, Message: mountMessageUnmountedAfterSignal, Mounted: false, Signalled: reaped.Signalled}, nil
 		}
 	}
-	if opts.AllowLazy {
-		if err := c.run(ctx, ActionUmount, "-l", spec.Path); err == nil {
-			result.Status = ResultOK
-			result.Message = mountMessageLazyUnmounted
-			result.Mounted = false
-			result.Lazy = true
-			return result, nil
-		}
+	if opts.AllowLazy && unmounted("-l", spec.Path) {
+		result.Status = ResultOK
+		result.Message = mountMessageLazyUnmounted
+		result.Mounted = false
+		result.Lazy = true
+		return result, nil
 	}
 	return result, fmt.Errorf("%s", result.Message)
 }

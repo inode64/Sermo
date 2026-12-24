@@ -78,7 +78,6 @@ func listInstalledCatalogServices(ctx context.Context, cfg *config.Config, backe
 		}
 		out = append(out, c)
 	}
-	out = dedupeWizardCatalogCandidates(out, backend)
 
 	if units, err := servicemgr.ListActiveUnits(ctx, backend, runner, timeout); err == nil {
 		for _, unit := range units {
@@ -105,23 +104,6 @@ func listInstalledCatalogServices(ctx context.Context, cfg *config.Config, backe
 	}
 	slices.SortFunc(out, func(a, b assist.ServiceCandidate) int { return cmp.Compare(a.Name, b.Name) })
 	return out, nil
-}
-
-func dedupeWizardCatalogCandidates(cands []assist.ServiceCandidate, backend servicemgr.Backend) []assist.ServiceCandidate {
-	seen := map[string]struct{}{}
-	out := cands[:0]
-	for _, c := range cands {
-		if c.Generic || c.Unit == "" {
-			out = append(out, c)
-			continue
-		}
-		if wizardUnitKnown(seen, backend, c.Unit) {
-			continue
-		}
-		addWizardCatalogUnits(seen, backend, c.Unit)
-		out = append(out, c)
-	}
-	return out
 }
 
 func addWizardCatalogUnits(keys map[string]struct{}, backend servicemgr.Backend, units ...string) {
@@ -461,10 +443,16 @@ func (a App) writeWizardServices(p *assist.Prompt, opts options, globalPath stri
 
 func serviceStaleFile(path string, detected map[string]bool) staleFile {
 	target := serviceFileTarget(path)
-	if target == "" || !serviceTargetFamilyDetected(target, detected) || detected[target] {
+	if unprovenTarget(target) || !serviceTargetFamilyDetected(target, detected) || detected[target] {
 		return staleFile{}
 	}
 	return staleFile{path: path, label: path + " (" + target + ")"}
+}
+
+// unprovenTarget reports whether target cannot be compared with what detection
+// lists: the file names none, or holds a variable this raw read does not expand.
+func unprovenTarget(target string) bool {
+	return target == "" || strings.Contains(target, "${")
 }
 
 // serviceFileTarget returns the typed target a managed service file controls,
@@ -473,22 +461,37 @@ func serviceStaleFile(path string, detected map[string]bool) staleFile {
 // services "vm:<domain>". A service without `uses:` (a generic init unit the
 // wizard found active, or a hand-written service) is never a target: generic
 // detection only sees active units, so a stopped or failed unit — exactly the
-// one worth monitoring — would otherwise be offered for deletion.
+// one worth monitoring — would otherwise be offered for deletion. Neither is
+// one that points where detection does not look: its own `service:` unit, or a
+// container or domain behind another endpoint.
 func serviceFileTarget(path string) string {
 	doc := readYAMLMap(path)
 	if doc == nil {
 		return ""
 	}
-	if control, ok := doc[config.SectionControl].(map[string]any); ok {
-		switch cfgval.AsString(control[dockerctl.ControlKeyType]) {
-		case dockerctl.ControlType:
-			return serviceTargetKey(serviceFamilyDocker, cfgval.AsString(control[dockerctl.ControlKeyContainer]))
-		case virt.ControlType:
-			return serviceTargetKey(serviceFamilyVM, cfgval.AsString(control[virt.ControlKeyDomain]))
+	if spec, present, err := dockerctl.SpecFromTree(doc); present {
+		// Detection lists containers by name, so a full ID matches none.
+		if err != nil || spec.Socket != dockerctl.DefaultSocket || len(spec.Container) == dockerContainerIDLength {
+			return ""
 		}
+		return serviceTargetKey(serviceFamilyDocker, spec.Container)
+	}
+	if spec, present, err := virt.SpecFromTree(doc); present {
+		if err != nil || spec.URI != virt.DefaultURI || !localLibvirtSocket(spec.Socket) {
+			return ""
+		}
+		return serviceTargetKey(serviceFamilyVM, spec.Domain)
+	}
+	if _, ownUnit := doc[config.ServiceKeyService]; ownUnit {
+		return ""
 	}
 	s, _ := doc[config.ServiceKeyUses].(string)
 	return serviceTargetKey(wizardNounService, s)
+}
+
+func localLibvirtSocket(path string) bool {
+	_, local, _ := virt.FirstExistingLocalSocket(func(socket string) (bool, error) { return socket == path, nil })
+	return local
 }
 
 func serviceTargetKey(family, name string) string {

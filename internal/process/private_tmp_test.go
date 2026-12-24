@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"reflect"
+	"syscall"
 	"testing"
 )
 
@@ -76,6 +77,32 @@ func TestLostPrivateTmpIn(t *testing.T) {
 				t.Fatalf("read a namespace twice or the host's: %v", reads)
 			}
 		})
+	}
+}
+
+// A process that exits after its namespace link was read has no mount table
+// left: the kernel answers EINVAL, or ESRCH once the process is reaped. Its
+// sibling still shows the namespace both shared.
+func TestLostPrivateTmpInSkipsAProcessExitingMidScan(t *testing.T) {
+	for _, exited := range []error{syscall.EINVAL, syscall.ESRCH} {
+		s := privateTmpScanner{
+			readLink: func(path string) (string, error) {
+				if path == "/proc/self/ns/mnt" {
+					return "mnt:[1]", nil
+				}
+				return "mnt:[2]", nil
+			},
+			readFile: func(path string) ([]byte, error) {
+				if path == "/proc/10/mountinfo" {
+					return nil, &fs.PathError{Op: "open", Path: path, Err: exited}
+				}
+				return []byte(lostPrivateTmpMountInfo), nil
+			},
+		}
+		got, err := s.lost([]Process{{PID: 10}, {PID: 11}})
+		if err != nil || len(got) != 1 || got[0].PID != 11 {
+			t.Fatalf("lost() with %v = %+v, %v; want only pid 11", exited, got, err)
+		}
 	}
 }
 

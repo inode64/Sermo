@@ -4533,7 +4533,8 @@ if:
 exit status/output expectations pass. It must use array argv form and declare a
 `timeout`; `user` is available with the same meaning as on a command check. It is
 run without a shell, cached for the cycle like other inline probes, and must be
-side-effect-free. `failed`/`active` may also take an inline
+side-effect-free. `on_change` and `max_increase` are refused: a condition has no
+earlier run to compare with. `failed`/`active` may also take an inline
 probe (`tcp`, `command`, ...) instead of a `check:` reference when you need the
 named success/failure polarity.
 
@@ -4549,7 +4550,8 @@ A process that keeps running an executable a package upgrade replaced on disk
 still matches `exe`/`exe_any` by its previous path, so a backup guard keeps
 blocking while a dump started before the upgrade runs. A live process of the
 selected `user` whose executable cannot be read could be any of those paths:
-with no other match, the reading is unknown, never absent.
+with no other match, the reading is unknown, never absent. A process the kernel
+is already tearing down (`PF_EXITING`) does not count: it never runs code again.
 
 The leaf uses the check executor, with an optional positive `timeout` (otherwise
 the engine's default), and shares its result within the evaluation cycle. A

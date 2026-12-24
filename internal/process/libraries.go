@@ -173,6 +173,11 @@ func (r libraryReader) scan(ctx context.Context, procs []Process) (LibraryReport
 		}
 		libraries, err := r.processLibraries(ctx, proc, roots)
 		if err != nil {
+			// An exit breaks whichever read came next; once confirmed it is
+			// inventory churn, not a scan that proves nothing.
+			if alive, verifyErr := r.verifyProcess(proc); verifyErr == nil && !alive {
+				continue
+			}
 			failures = append(failures, fmt.Errorf("pid %d: %w", proc.PID, err))
 			continue
 		}

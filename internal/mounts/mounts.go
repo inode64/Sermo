@@ -15,6 +15,8 @@ const (
 	mountFieldNewline         = "\n"
 	mountFieldEscapeBackslash = `\134`
 	mountFieldBackslash       = "\\"
+	mountFieldEscapeHash      = `\043`
+	mountFieldHash            = "#"
 )
 
 var escapedFieldReplacer = strings.NewReplacer(
@@ -26,6 +28,8 @@ var escapedFieldReplacer = strings.NewReplacer(
 	mountFieldNewline,
 	mountFieldEscapeBackslash,
 	mountFieldBackslash,
+	mountFieldEscapeHash,
+	mountFieldHash,
 )
 
 // CleanPath normalises a configured or observed mount path: filepath.Clean,
@@ -38,7 +42,8 @@ func CleanPath(path string) string {
 }
 
 // UnescapeField decodes the octal escapes used in /proc/mounts and /etc/fstab
-// fields for space, tab, newline and backslash.
+// fields for space, tab, newline, backslash and the hash that would start a
+// comment.
 func UnescapeField(s string) string {
 	if !strings.Contains(s, `\`) {
 		return s

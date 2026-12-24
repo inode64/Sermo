@@ -151,7 +151,7 @@ func mustMultiChoose(t *testing.T, input string, opts []string) []int {
 }
 
 func TestPromptAskInt(t *testing.T) {
-	p, _ := newTestPrompt("\nnope\n42\n")
+	p, _ := newTestPrompt("\nnope\n-5\n42\n")
 	if got := p.AskInt("n", 7); got != 7 {
 		t.Fatalf("empty -> default, got %d", got)
 	}

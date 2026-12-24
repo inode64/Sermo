@@ -97,7 +97,15 @@ func (l NamedLocker) ReleaseInactive(service, name string) (Lock, error) {
 	if state == StateActive {
 		return lock, fmt.Errorf("lock %s is active; refusing release", LockID(service, name))
 	}
-	if reclaimStale(path, existing, proc, now) {
+	unlock, err := lockReleaseDir(path)
+	if err != nil {
+		if isMissingLock(err) {
+			return lock, nil
+		}
+		return lock, err
+	}
+	defer unlock()
+	if removeStale(path, existing, proc, now) {
 		return lock, nil
 	}
 	current, err := readLockFile(path)

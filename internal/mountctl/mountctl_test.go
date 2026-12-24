@@ -588,6 +588,32 @@ func TestReleaseSignalsOnlyWithKillPolicy(t *testing.T) {
 	}
 }
 
+// A mount that goes away on its own once its blocker ends (a FUSE daemon, an
+// automounter) makes the umount after the signal fail with "not mounted": the
+// release still reached its goal.
+func TestReleaseAfterSignalAcceptsAMountAlreadyGone(t *testing.T) {
+	mounted := true
+	runner := &fakeRunner{mounted: &mounted, busy: true}
+	c := testController(t, &mounted, runner)
+	sig := &fakeSignaler{}
+	c.Signaler = sig
+	c.ResolveUser = func(name string) (uint32, bool) { return 1000, name == "backup" }
+	c.DiscoverUsers = func(string) ([]process.Process, error) {
+		if sig.calls > 0 {
+			mounted = false
+			return nil, nil
+		}
+		return []process.Process{{PID: 123, Exe: "/usr/bin/rsync", ExeOK: true, UID: 1000}}, nil
+	}
+	spec := EphemeralSpec("/mnt/backup")
+	spec.KillOnlyIf = process.NewKillSelector([]string{"backup"}, []string{"/usr/bin/rsync"})
+
+	res, err := c.ReleaseWithOptions(t.Context(), spec, ReleaseOptions{KillBlockers: true})
+	if err != nil || res.Status != ResultOK || res.Mounted || len(res.Signalled) != 1 {
+		t.Fatalf("Release = %+v err=%v, want unmounted after the signal", res, err)
+	}
+}
+
 // The production signaler refuses a target without its kernel start time, so a
 // blocker built from /proc must carry it or --kill-blockers can never signal.
 func TestMountUserProcessCarriesStartTicks(t *testing.T) {

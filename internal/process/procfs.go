@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"sermo/internal/hostfs"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -214,13 +215,20 @@ func (r OSReader) IdentityWithError(pid int) (Identity, bool, error) {
 	if ok && id.StartTicksOK && !id.CmdlineUnreadable {
 		return id, true, nil
 	}
-	if _, err := hostfs.ReadFile(PIDPath(pid, ProcFileStat)); errors.Is(err, os.ErrNotExist) {
+	if _, err := hostfs.ReadFile(PIDPath(pid, ProcFileStat)); processGone(err) {
 		return Identity{}, false, nil
 	}
 	if ok && id.StartTicksOK {
 		return id, true, nil
 	}
 	return id, ok, fmt.Errorf("cannot read identity of live pid %d", pid)
+}
+
+// processGone reports a failed /proc read that proves the process exited: its
+// entry was already missing, or the process was reaped between open and read,
+// which the kernel answers with ESRCH.
+func processGone(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }
 
 // UserResolver maps a selector's user name (or numeric id) to a real UID.

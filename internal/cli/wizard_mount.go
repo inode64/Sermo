@@ -2,26 +2,26 @@ package cli
 
 import (
 	"fmt"
-	"maps"
 	"path/filepath"
 
 	"sermo/internal/assist"
 	"sermo/internal/cfgval"
 	"sermo/internal/checks"
 	"sermo/internal/config"
-	"sermo/internal/process"
 )
 
 // writeWizardMounts renders generated mount watches under paths.watches.
 func (a App) writeWizardMounts(p *assist.Prompt, opts options, globalPath string, cfg *config.Config, res assist.Result, env assist.Env) int {
-	docs := map[string]map[string]any{}
+	docs, err := watchDocsFromEntries(res.Mounts)
+	if err != nil {
+		return a.fail(opts, err.Error())
+	}
 	paths := map[string]string{}
 	watches, _ := cfg.ResolveWatches()
-	for name, body := range res.Mounts {
+	for name, doc := range docs {
 		if _, dup := watches[name]; dup {
 			return a.fail(opts, "watch "+name+" is already configured; not overwriting")
 		}
-		doc := wizardMountStorageDoc(name, body)
 		check, _ := doc[wizardFieldCheck].(map[string]any)
 		path := filepath.Clean(cfgval.String(check[wizardFieldPath]))
 		if path == "." || path == "" {
@@ -41,7 +41,6 @@ func (a App) writeWizardMounts(p *assist.Prompt, opts options, globalPath string
 			return a.fail(opts, fmt.Sprintf("mount path %s selected more than once (%s and %s)", path, prev, name))
 		}
 		paths[path] = name
-		docs[name] = doc
 	}
 
 	confirmed, code := a.confirmWizardDocs(
@@ -81,39 +80,6 @@ func (a App) finishWizardWrite(opts options, globalPath, noun string, deletes []
 	return exitSuccess
 }
 
-func wizardMountStorageDoc(name string, body any) map[string]any {
-	doc := map[string]any{wizardFieldName: name}
-	mount := map[string]any{}
-	check := map[string]any{
-		checks.CheckKeyType:    checks.CheckTypeStorage,
-		checks.CheckKeyMounted: true,
-	}
-	if b, ok := body.(map[string]any); ok {
-		for _, key := range []string{config.EntryKeyDisplayName, config.EntryKeyDescription, config.EntryKeyCategory, config.EntryKeyMonitor, config.EntryKeyInterval} {
-			if v, present := b[key]; present {
-				doc[key] = v
-			}
-		}
-		if existing, ok := b[config.WatchKeyCheck].(map[string]any); ok {
-			maps.Copy(check, existing)
-		}
-		for _, key := range []string{config.MountKeyRefcount, config.MountKeyUmount, process.SectionStopPolicy} {
-			if v, present := b[key]; present {
-				mount[key] = v
-			}
-		}
-		if existing, ok := b[config.StorageKeyMount].(map[string]any); ok {
-			maps.Copy(mount, existing)
-		}
-	}
-	if len(mount) == 0 {
-		mount[config.MountKeyRefcount] = true
-	}
-	doc[wizardFieldCheck] = check
-	doc[config.StorageKeyMount] = mount
-	return doc
-}
-
 func wizardMountTargetDir(globalPath string) string {
 	return filepath.Join(filepath.Dir(filepath.Clean(globalPath)), mountsConfigDir)
 }
@@ -129,7 +95,7 @@ func writeMountFiles(globalPath string, docs map[string]map[string]any) (string,
 
 func mountStaleFile(path string, detected map[string]bool) staleFile {
 	target := mountFileTarget(path)
-	if target == "" || detected[target] {
+	if unprovenTarget(target) || detected[target] {
 		return staleFile{}
 	}
 	return staleFile{path: path, label: path + " (" + target + ")"}

@@ -2,6 +2,7 @@ export const metricUnitPercent = "%";
 export const metricUnitBytes = "bytes";
 export const metricUnitBytesPerSecond = "B/s";
 export const metricUnitMilliseconds = "ms";
+const metricUnitSeconds = "s";
 export const percentMin = 0;
 export const percentMax = 100;
 export const percentScale = percentMax;
@@ -31,6 +32,8 @@ export function fmtNum(value, decimals = 2, fallback = "—") {
   // cannot be driven by any input reaching this dashboard.
   // eslint-disable-next-line sonarjs/super-linear-regex -- bounded toFixed output
   const trimmed = number.toFixed(decimals).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  // A negative value rounded away keeps toFixed's sign.
+  if (trimmed === "-0") return "0";
   const [whole, fraction] = trimmed.split(".");
   // eslint-disable-next-line sonarjs/super-linear-regex -- same bounded input
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -48,6 +51,11 @@ const durationSecondsCeiling = 360;
 const durationHoursCeiling = 72;
 const durationDaysCeiling = 120;
 const durationMonthsCeiling = 24;
+const secondsPerMonth = rollingMonthDays * secondsPerDay;
+const durationUnits = [
+  [monthsPerYear * secondsPerMonth, "y"], [secondsPerMonth, "mo"], [secondsPerDay, "d"],
+  [secondsPerHour, "h"], [secondsPerMinute, "m"], [1, "s"],
+];
 
 // fmtDuration is the one formatter for every user-visible duration. It renders
 // space-separated whole components, greatest-first, skipping zeros ("2h 3m
@@ -60,28 +68,36 @@ export function fmtDuration(value) {
   if (!Number.isFinite(seconds)) return "";
   if (seconds <= 0) return "0s";
   if (seconds <= durationSecondsCeiling) return seconds + "s";
-  const month = rollingMonthDays * secondsPerDay;
-  const year = monthsPerYear * month;
-  const units = [
-    [year, "y"], [month, "mo"], [secondsPerDay, "d"],
-    [secondsPerHour, "h"], [secondsPerMinute, "m"], [1, "s"],
-  ];
   // A unit leads only once the value exceeds the lower unit's ceiling
   // (e.g. days lead only past 72 hours).
   let head;
-  if (seconds > durationMonthsCeiling * month) head = 0;
+  if (seconds > durationMonthsCeiling * secondsPerMonth) head = 0;
   else if (seconds > durationDaysCeiling * secondsPerDay) head = 1;
   else if (seconds > durationHoursCeiling * secondsPerHour) head = 2;
   else head = 3;
   const parts = [];
   let rest = seconds;
-  for (const [size, suffix] of units.slice(head)) {
+  for (const [size, suffix] of durationUnits.slice(head)) {
     if (rest >= size) {
       parts.push(Math.floor(rest / size) + suffix);
       rest %= size;
     }
   }
   return parts.join(" ");
+}
+
+const durationSuffixSeconds = new Map([...durationUnits.map(([size, suffix]) => [suffix, size]), ["ms", 1 / millisecondsPerSecond]]);
+
+// parseDurationSeconds reads a formatted duration ("8mo 1d", "480h") back into
+// seconds, for a column that sorts by it; any other text by its leading number.
+export function parseDurationSeconds(raw) {
+  const text = String(raw || "").trim();
+  // The input is a duration the daemon or the configuration spells, so the
+  // backtracking below is bounded by a short fixed shape.
+  // eslint-disable-next-line sonarjs/super-linear-regex -- bounded duration input
+  const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(mo|ms|[ydhms])/g)];
+  if (!parts.length) return Number.parseFloat(text) || 0;
+  return parts.reduce((total, [, count, suffix]) => total + Number(count) * durationSuffixSeconds.get(suffix), 0);
 }
 
 // fmtCountdown spells a duration exactly in days, hours, minutes and seconds
@@ -161,6 +177,9 @@ export function fmtMetricValue(value, unit) {
       return fmtNum(number, 2) + metricUnitPercent;
     case metricUnitMilliseconds:
       return fmtNum(number, 2) + metricUnitMilliseconds;
+    // A clock offset matters to the millisecond.
+    case metricUnitSeconds:
+      return fmtNum(number, 3) + " " + unit;
     default:
       return fmtNum(number, 2) + (unit ? " " + unit : "");
   }

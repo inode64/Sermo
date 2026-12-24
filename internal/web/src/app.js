@@ -21,9 +21,9 @@ import {
   fmtSince, fmtTime, fmtUntilShort, millisecondsPerDay,
   millisecondsPerHour, millisecondsPerMinute, millisecondsPerSecond,
   metricUnitBytes, metricUnitBytesPerSecond, metricUnitMilliseconds,
-  metricUnitPercent, pctClamp, percentMax,
+  metricUnitPercent, parseDurationSeconds, pctClamp, percentMax,
   percentScale, rollingMonthDays, rollingWeekDays, rollingYearDays,
-  secondsPerHour, secondsPerMinute, isAdvisorySeverity, severityCritical, severityLevels,
+  isAdvisorySeverity, severityCritical, severityLevels,
 } from "./format.js";
 
 const $ = (s) => document.querySelector(s);
@@ -292,7 +292,7 @@ const serviceStatusFilterStates = [
 ];
 const watchStatusFilterStates = [targetStateDisabled, targetStateOK, targetStateStarting, targetStateWarning, targetStateStale, targetStateTesting, targetStateRecovering, targetStateRebuilding, targetStateRepairing, targetStateMoving, targetStateMerging, targetStateMissing, targetStateFailed];
 const appStatusFilterStates = [targetStateOK, targetStateStarting, targetStateWarning, targetStateFailed];
-const mountStatusFilterStates = [mountStateActive, mountStateInactive];
+const mountStatusFilterStates = [mountStateActive, mountStateInactive, mountStateError];
 const libraryStatusFilterStates = [targetStateOK, targetStateWarning, targetStateFailed];
 const sessionKindSSH = "ssh";
 const sessionKindSMB = "smb";
@@ -339,6 +339,8 @@ const slaNoWindowData = '<span class="muted">No SLA data yet for this window.</s
 const slaDownBandLow = 25;
 const slaDownBandMid = 50;
 const slaDownBandHigh = 75;
+// slaPctStep is the smallest share fmtPct can show.
+const slaPctStep = 0.01;
 const usageCriticalPct = 95;
 const usageHighPct = 90;
 const usageWarnPct = 75;
@@ -625,6 +627,7 @@ async function loadPrimaryDashboard() {
 
 async function performLoad() {
   const seq = ++loadSeq;
+  const metricWindow = daemonMetricWindow;
   healthIconReady = false;
   let expandedServicesPromise = Promise.resolve(true);
   const sameLoad = () => seq === loadSeq;
@@ -691,7 +694,8 @@ async function performLoad() {
   if (sessionsResult.ok) draw("sessions", () => renderSessions(sessions));
   if (notifiers) draw("notifiers", () => renderNotifiers(notifiers));
   if (daemon) draw("daemon", () => renderDaemon(daemon));
-  if (daemonMetrics) draw("daemon metrics", () => renderDaemonMetrics(daemonMetrics));
+  // A window picked meanwhile has a request of its own.
+  if (daemonMetrics && metricWindow === daemonMetricWindow) draw("daemon metrics", () => renderDaemonMetrics(daemonMetrics));
   if (locks) draw("locks", () => renderLocks(locks));
   if (activity) draw("activity", () => renderActivity(activity));
 
@@ -701,7 +705,7 @@ async function performLoad() {
     ready,
     live,
     locks: locks || latestLocks,
-    daemon: daemon || {},
+    daemon: daemon || latestDaemon,
     // The failure fallback for host metrics is [] (truthy), so keeping the
     // last known readings needs the result's ok flag, not || on the data.
     hostMetrics: hostMetricsResult.ok ? hostMetrics : latestHostMetrics,
@@ -738,7 +742,7 @@ async function performLoad() {
   // one-time reveal runs only on the initial load.
   if (!firstSnapshotDone) {
     firstSnapshotDone = true;
-    draw("overview", () => renderOverview({ ready, live, daemon: daemon || {}, locks: locks || latestLocks, hostMetrics: hostMetricsResult.ok ? hostMetrics : latestHostMetrics }));
+    draw("overview", () => renderOverview({ ready, live, daemon: daemon || latestDaemon, locks: locks || latestLocks, hostMetrics: hostMetricsResult.ok ? hostMetrics : latestHostMetrics }));
     refreshChrome();
   }
 
@@ -781,7 +785,8 @@ function redirectToLogin(res) {
   if (!res || res.status !== httpStatusUnauthorized) return false;
   if (!loginRedirectStarted) {
     loginRedirectStarted = true;
-    window.location.assign(loginPath);
+    // The form returns to the fragment it is opened with.
+    window.location.assign(loginPath + window.location.hash);
   }
   return true;
 }
@@ -1756,6 +1761,7 @@ function resetPanelFilters(p) {
   p.query = "";
   p.status = filterAll;
   p.category = filterAll;
+  if (p.typeFilters) p.typeFilters = {};
 }
 
 function togglePanelGroup(p, group) {
@@ -2139,6 +2145,7 @@ let liveOpsTimer = null;
 let latestLocks = [];
 let latestActivity = null;
 let latestReady = null;
+let latestDaemon = {};
 let latestHostMetrics = [];   // last /api/host readings (for process memory bars)
 // Defer favicon/title until load() has the full dashboard snapshot. Avoids a
 // green default flashing to red while panels hydrate.
@@ -2327,6 +2334,9 @@ function openPanelTarget(target) {
   if (statusTarget) {
     const [panels, status] = statusTarget;
     const p = statusTargetPanel(panels, status);
+    // What the panel was narrowed to must not hide what the line announces.
+    resetPanelFilters(p);
+    p.collapsedGroups.clear();
     updatePanel(p, { status });
     revealPanel(p.dom.section);
     return;
@@ -3773,6 +3783,11 @@ function slaDownBand(down) {
   return "sla-down-full";
 }
 
+// fmtSLAPct never rounds an availability with a failure in it up to 100%.
+function fmtSLAPct(pct) {
+  return fmtPct(pct < percentMax ? Math.min(pct, percentMax - slaPctStep) : pct);
+}
+
 // slaAffectedText names how much of a bucket was affected, so the colour is never
 // the only carrier of that information (WCAG 2.2 1.4.1).
 function slaAffectedText(down, downBuckets) {
@@ -3780,7 +3795,7 @@ function slaAffectedText(down, downBuckets) {
   if (down <= 0) return "no failures";
   const minutes = Number(downBuckets) || 0;
   const affected = minutes ? `, ${minutes} minute${minutes === 1 ? "" : "s"} affected` : "";
-  return `${fmtPct(down)} down${affected}`;
+  return `${fmtPct(Math.max(down, slaPctStep))} down${affected}`;
 }
 
 // slaSegmentBounds is the wall-clock range of segment idx of n covering spanMs and
@@ -3840,7 +3855,7 @@ function slaTimelineSummary(points) {
   const head = affected
     ? `<span class="bad">${affected} affected minute${affected === 1 ? "" : "s"}</span>`
     : '<span class="ok">No incidents</span>';
-  return `${head} &middot; ${fmtPct(pct)}`;
+  return `${head} &middot; ${fmtSLAPct(pct)}`;
 }
 
 function renderSLAIncidentList(incidents) {
@@ -3848,7 +3863,7 @@ function renderSLAIncidentList(incidents) {
   const shown = incidents.slice(-10);
   const hidden = incidents.length - shown.length;
   const chips = shown.map((o) => {
-    const tip = `Incident ${fmtTime(new Date(o.t).toISOString())} · ${fmtPct(o.pct)} · ${Number(o.p.up || 0)}/${Number(o.p.total || 0)}`;
+    const tip = `Incident ${fmtTime(new Date(o.t).toISOString())} · ${fmtSLAPct(o.pct)} · ${Number(o.p.up || 0)}/${Number(o.p.total || 0)}`;
     return `<span class="sla-incident" title="${esc(tip)}">${esc(slaIncidentTime(o.t))}</span>`;
   }).join("");
   const more = hidden > 0 ? `<span class="muted">+${hidden} earlier</span>` : "";
@@ -4155,7 +4170,7 @@ function slaStrip(points, win, opts = {}) {
       lastCell = cell;
     } else if (lastCell != null) { cell = lastCell; held = true; }
     if (cell == null) return `<span class="sla-bar-seg sla-gap" role="img" title="${esc(when + " · " + slaNoData)}" aria-label="${esc(when)}: ${slaNoData}"></span>`;
-    const pctText = fmtPct(cell.pct);
+    const pctText = fmtSLAPct(cell.pct);
     const affected = slaAffectedText(cell.down, cell.downBuckets);
     const tip = held
       ? `${when} · ${pctText} · held (no sample this sub-span)`
@@ -4169,7 +4184,7 @@ function slaStrip(points, win, opts = {}) {
   const incidents = slaIncidentPoints(points, startMs, endMs);
   const affectedMinutes = slaAffectedMinutes(incidents);
   const latestPct = observed[observed.length - 1].pct;
-  const slaAria = `SLA timeline: latest ${fmtPct(latestPct)}, ${affectedMinutes} affected minute${affectedMinutes === 1 ? "" : "s"}`;
+  const slaAria = `SLA timeline: latest ${fmtSLAPct(latestPct)}, ${affectedMinutes} affected minute${affectedMinutes === 1 ? "" : "s"}`;
   return {
     observed, incidents, startMs,
     band: `<div class="sla-bars" role="img" aria-label="${esc(slaAria)}">${bars}</div>`,
@@ -4193,7 +4208,7 @@ function drawCheckSLAStrip(points, win) {
   const strip = slaStrip(points, win);
   if (strip == null) return slaNoWindowData;
   const { up, total } = slaTotals(points);
-  const pctText = total > 0 ? fmtPct(up / total * percentScale) : "—";
+  const pctText = total > 0 ? fmtSLAPct(up / total * percentScale) : "—";
   return `${strip.band}<div class="sla-cell-foot"><span class="sla-pct">${pctText}</span>` +
     `<span class="sla-count">${up}/${total}</span></div>`;
 }
@@ -5361,17 +5376,12 @@ function cpuBarMini(pct, title) {
   return usageBarMini(pctClamp(v), fmtPct(v), title != null ? title : `${fmtPct(v)} of one core used by this process`);
 }
 
-// storageUsedPct returns the used percentage 0..100, or null when the volume
-// reports no usable figures — so callers render "—" instead of a misleading
-// 0% (empty/healthy-looking) bar for missing data.
+// storageUsedPct is the share the check graded, on df's base (used + available):
+// a share of the raw size counts the blocks reserved for root and reads 95% on a
+// full ext4. Null without a sample, so callers render "—" instead of an
+// empty-looking 0% bar.
 function storageUsedPct(d) {
-  if (!d) return null;
-  const used = Number(d.used_bytes);
-  const total = Number(d.total_bytes);
-  if (Number.isFinite(used) && Number.isFinite(total) && total > 0) return pctClamp((used / total) * percentScale);
-  const free = Number(d.free_bytes);
-  if (Number.isFinite(free) && Number.isFinite(total) && total > 0) return pctClamp(((total - free) / total) * percentScale);
-  return Number.isFinite(Number(d.used_pct)) ? pctClamp(d.used_pct) : null;
+  return d && d.total_bytes ? pctClamp(d.used_pct || 0) : null;
 }
 
 function notifierNames(w) {
@@ -5547,32 +5557,6 @@ function watchFilterCounts(watches) {
   return counts;
 }
 
-function parseDurationSeconds(raw) {
-  const s = String(raw || "").trim();
-  if (!s) return 0;
-  let total = 0;
-  let matched = false;
-  // The input is a duration this dashboard formatted itself (fmtDuration),
-  // never operator or network text, so the backtracking below is bounded by a
-  // short fixed shape.
-  // eslint-disable-next-line sonarjs/super-linear-regex -- bounded fmtDuration input
-  const re = /(\d+(?:\.\d+)?)(ms|s|m|h)/g;
-  let m;
-  while ((m = re.exec(s)) !== null) {
-    matched = true;
-    const n = parseFloat(m[1]);
-    switch (m[2]) {
-      case "ms": total += n / millisecondsPerSecond; break;
-      case "s": total += n; break;
-      case "m": total += n * secondsPerMinute; break;
-      case "h": total += n * secondsPerHour; break;
-    }
-  }
-  if (matched) return total;
-  const n = parseFloat(s);
-  return Number.isFinite(n) ? n : 0;
-}
-
 function renderConditionRows(conditions) {
   const list = conditions || [];
   if (!list.length) return tpl`<div class="muted condition-empty">No configured predicates.</div>`;
@@ -5601,7 +5585,7 @@ function renderStorageWatch(d) {
     ? (d.options || []).map((o, i) => i ? [" ", tpl`<code>${o}</code>`] : tpl`<code>${o}</code>`)
     : tpl`<span class="muted">none</span>`;
   const inodes = d.inodes_total
-    ? `${fmtNum(Number(d.inodes_total) - Number(d.inodes_free || 0), 0)} used / ${fmtNum(d.inodes_total, 0)} total (${fmtPct(d.inodes_used_pct)} used)`
+    ? `${fmtNum(Number(d.inodes_total) - Number(d.inodes_free || 0), 0)} used / ${fmtNum(d.inodes_total, 0)} total (${fmtPct(d.inodes_used_pct || 0)} used)`
     : tpl`<span class="muted">not reported</span>`;
   const errors = [
     d.sample_error ? `statfs: ${d.sample_error}` : "",
@@ -5614,7 +5598,7 @@ function renderStorageWatch(d) {
     <div><span class="muted">Device</span><br>${device}</div>
     <div><span class="muted">Total</span><br><b>${fmtBytes(d.total_bytes)}</b></div>
     <div><span class="muted">Used</span><br>${usedPct == null ? mutedDash : usageBar(usedPct)} <b>${fmtBytes(d.used_bytes)}</b></div>
-    <div><span class="muted">Free</span><br><b>${fmtBytes(d.free_bytes)}</b> (${fmtPct(d.free_pct)})</div>
+    <div><span class="muted">Free</span><br><b>${fmtBytes(d.free_bytes)}</b> (${d.total_bytes ? fmtPct(d.free_pct || 0) : "—"})</div>
     <div><span class="muted">Inodes</span><br>${inodes}</div>
     <div><span class="muted">Options</span><br>${options}</div>
   </div>${errors}`;
@@ -5969,10 +5953,8 @@ function typedReadingCell(w, field) {
 function meterColumn(key, label, format) {
   return {
     key, label,
-    cell: (w) => {
-      const value = w.meter && w.meter[key];
-      return value == null ? mutedDash : tpl`${format(value)}`;
-    },
+    // The API drops a zero, so a meter without the figure measured none.
+    cell: (w) => (w.meter ? tpl`${format(w.meter[key] || 0)}` : mutedDash),
     sort: (w) => numericSortValue(w.meter && w.meter[key]),
   };
 }
@@ -6305,10 +6287,17 @@ function setWatchTypeFilter(type, value) {
   updatePanel(watchPanel, {});
 }
 
+// watchTypeFilterSelection is the subtype a table is filtered to. The control
+// offers only what the listed watches have, so a selection none of them has
+// counts as none instead of emptying the table with no way back.
+function watchTypeFilterSelection(type, watches, profile) {
+  const selected = watchPanel.typeFilters[type];
+  return profile.filter && watches.some((w) => profile.filter.value(w) === selected) ? selected : filterAll;
+}
+
 function watchTypeRows(type, watches, profile) {
-  const filter = profile.filter;
-  const selected = watchPanel.typeFilters[type] || filterAll;
-  const list = filter && selected !== filterAll ? watches.filter((w) => filter.value(w) === selected) : [...watches];
+  const selected = watchTypeFilterSelection(type, watches, profile);
+  const list = watches.filter((w) => selected === filterAll || profile.filter.value(w) === selected);
   const sort = watchTypeSort(type);
   const column = profile.columns.find((item) => item.key === sort.key);
   const sharedSorts = {
@@ -6335,11 +6324,11 @@ function watchTypeFilterControl(type, watches, profile) {
     counts.set(value, (counts.get(value) || 0) + 1);
   });
   if (counts.size < 2) return nothing;
-  const selected = counts.has(watchPanel.typeFilters[type]) ? watchPanel.typeFilters[type] : filterAll;
+  const selected = watchTypeFilterSelection(type, watches, profile);
   return tpl`<label class="watch-type-filter">${profile.filter.label}
     <select data-watch-type-filter="${type}" aria-label="Filter ${watchTypeLabel(type)} by ${profile.filter.label}">
-      <option value="${filterAll}" ?selected=${selected === filterAll}>all</option>
-      ${[...counts.keys()].sort().map((value) => tpl`<option value="${value}" ?selected=${selected === value}>${value} (${counts.get(value)})</option>`)}
+      <option value="${filterAll}" .selected=${selected === filterAll}>all</option>
+      ${[...counts.keys()].sort().map((value) => tpl`<option value="${value}" .selected=${selected === value}>${value} (${counts.get(value)})</option>`)}
     </select>
   </label>`;
 }
@@ -6362,7 +6351,7 @@ function renderWatchTypeTable(type, watches) {
       <thead><tr>${columns.map((column) => column.key
         ? tpl`<th scope="col" class="sortable" tabindex="0" data-watch-type-column="${column.key}" data-watch-type-sort-type="${type}" data-watch-type-sort="${column.key}" aria-sort="${sortAriaValue(sort, column.key)}">${column.label}<span class="sort-ind">${sortArrow(sort, column.key)}</span></th>`
         : tpl`<th scope="col">${column.label}</th>`)}</tr></thead>
-      <tbody>${rows.length ? rows : tpl`<tr><td colspan="${columns.length}" class="muted">No ${watchTypeLabel(type).toLowerCase()} watches match this filter.</td></tr>`}</tbody>
+      <tbody>${rows}</tbody>
     </table>
   </section>`;
 }
@@ -7211,33 +7200,36 @@ function overviewHostUsageTile(metric, descriptor, loading) {
 function overviewHostTileOptions(data) {
   const metrics = new Map((data.hostMetrics || []).map((metric) => [metric.name, metric]));
   const tiles = [];
-  // Until the first complete snapshot the host readings may be missing or a
-  // pre-sample zero, so show a neutral loading dash — same as the Alerts tile —
-  // rather than a value that corrects a moment later.
+  // Until the first complete snapshot the host readings may be missing, and a
+  // rate is not ready before its second sample, so show a neutral loading dash —
+  // same as the Alerts tile — rather than a value that corrects a moment later.
   const loading = !firstSnapshotDone;
   for (const descriptor of overviewHostUsageDescriptors) {
     const metric = metrics.get(descriptor.metric);
     if (!metric || (descriptor.requireTotal && !metric.total)) continue;
-    tiles.push(overviewHostUsageTile(metric, descriptor, loading));
+    tiles.push(overviewHostUsageTile(metric, descriptor, loading || !metric.ready));
   }
   const load1 = metrics.get(hostMetricLoad1);
-  if (load1 && load1.absolute != null) {
+  if (load1) {
     // load1.total carries the logical CPU count and load1.percent the saturation
     // (load1/CPUs), so the tile gets the same bar as cpu/mem/swap. >100% means
     // the run queue exceeds the cores.
+    // The API drops a zero: an idle host's load carries neither figure.
+    const loadText = fmtNum(load1.absolute || 0, 2);
+    const saturation = load1.percent || 0;
     const hasCap = load1.total > 0;
-    const pct = hasCap ? pctClamp(load1.percent || 0) : 0;
+    const pct = hasCap ? pctClamp(saturation) : 0;
     const uptime = fmtDuration(data.live.uptime_seconds);
-    const loadSub = hasCap ? `${fmtNum(load1.total, 0)} CPUs · ${fmtPct(load1.percent)}` : (uptime ? `up ${uptime}` : "");
+    const loadSub = hasCap ? `${fmtNum(load1.total, 0)} CPUs · ${fmtPct(saturation)}` : (uptime ? `up ${uptime}` : "");
     const gaugeId = hasCap ? tileGaugeId("load") : nothing;
     tiles.push({
       label: "Load 1m",
-      value: loading ? overviewLoadingValue : fmtNum(load1.absolute, 2),
+      value: loading ? overviewLoadingValue : loadText,
       sub: loading ? overviewLoadingText : loadSub,
       cls: loading ? "" : (hasCap ? (pct >= percentMax ? "t-crit" : (pct >= loadWarnPct ? "t-warn" : "")) : ""),
       extra: loading || !hasCap ? nothing : usageBar(pct, fmtPct(pct), gaugeId),
       view: viewDaemon,
-      reading: loading ? undefined : fmtNum(load1.absolute, 2),
+      reading: loading ? undefined : loadText,
       describedBy: loading ? nothing : gaugeId,
     });
   }
@@ -7384,6 +7376,7 @@ function renderStatus(ctx) {
     const { ready, live, locks, daemon, hostMetrics } = ctx || {};
     latestReady = ready || {};
     latestLocks = locks || [];
+    latestDaemon = daemon;
     latestHostMetrics = hostMetrics || [];
     if (daemon && daemon.hostname) rememberDashboardHostname(daemon.hostname);
 
@@ -8544,14 +8537,13 @@ function loadServiceRuntimeMetrics(name, generation = dashboardGeneration) {
 }
 
 async function loadDaemonMetrics() {
-  try {
-    const result = await getJSONResult(daemonMetricsAPI(daemonMetricWindow), null, dashboardGeneration);
-    if (result.generationMismatch) {
-      load();
-      return;
-    }
-    if (result.data) renderDaemonMetrics(result.data);
-  } catch (_) { /* getJSON already degrades */ }
+  const win = daemonMetricWindow;
+  const result = await getJSONResult(daemonMetricsAPI(win), null, dashboardGeneration);
+  if (win !== daemonMetricWindow) return;
+  if (result.generationMismatch) load();
+  else if (result.data) renderDaemonMetrics(result.data);
+  else runtimeMetricDefs.forEach(({ key, label }) => failMetricPanel(
+    daemonMetricDomID(key, "summary"), daemonMetricDomID(key, "chart"), `${label} metrics`, new Error("request failed")));
 }
 
 function renderDaemonMetrics(body) {
@@ -8601,7 +8593,7 @@ function slaChartDataTable(observed) {
   const rows = shown.map((o) => {
     const up = Number(o.p.up || 0);
     const total = Number(o.p.total || 0);
-    return `<tr><td>${esc(fmtTime(new Date(o.t).toISOString()))}</td><td>${esc(fmtPct(o.pct))}</td><td>${up}/${total}</td></tr>`;
+    return `<tr><td>${esc(fmtTime(new Date(o.t).toISOString()))}</td><td>${esc(fmtSLAPct(o.pct))}</td><td>${up}/${total}</td></tr>`;
   }).join("");
   return `<table class="chart-data visually-hidden"><caption>SLA chart data</caption><thead><tr><th scope="col">Time</th><th scope="col">SLA</th><th scope="col">Up/Total</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -8619,13 +8611,22 @@ function drawMetricChart(points, unit, win, label) {
       b.n += p.n; b.sum += p.avg * p.n;
       b.min = Math.min(b.min, p.min); b.max = Math.max(b.max, p.max);
     });
+  let minV = 0;
   let maxV = 0;
-  buckets.forEach((b) => { if (b.n) maxV = Math.max(maxV, b.max); });
+  buckets.forEach((b) => {
+    if (!b.n) return;
+    minV = Math.min(minV, b.min);
+    maxV = Math.max(maxV, b.max);
+  });
   const pts = buckets.map((b, i) => ({ i, b })).filter((o) => o.b.n > 0);
   if (!pts.length) return '<span class="muted">No data yet for this window.</span>';
   const scaleMax = maxV > 0 ? maxV : 1;
+  // The axis is the zero line: a signed metric, such as a clock offset, hangs
+  // below it.
+  const range = minV < 0 ? maxV - minV : scaleMax;
   const x = (i) => pad + (i + 0.5) * ((W - 2 * pad) / cols);
-  const y = (v) => H - pad - (v / scaleMax) * (H - 2 * pad);
+  const y = (v) => H - pad - ((v - minV) / range) * (H - 2 * pad);
+  const zero = y(0).toFixed(1);
   const upper = pts.map((o) => `${x(o.i).toFixed(1)},${y(o.b.max).toFixed(1)}`);
   const lower = pts.slice().reverse().map((o) => `${x(o.i).toFixed(1)},${y(o.b.min).toFixed(1)}`);
   const band = pts.length > 1 ? `<polygon points="${upper.concat(lower).join(" ")}" fill="#1f6feb33"></polygon>` : "";
@@ -8634,9 +8635,9 @@ function drawMetricChart(points, unit, win, label) {
     : pts.map((o) => `<circle cx="${x(o.i).toFixed(1)}" cy="${y(o.b.sum / o.b.n).toFixed(1)}" r="3" fill="#1f6feb"></circle>`).join("");
   const axis = `
     <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${H - pad}" stroke="#8886"></line>
-    <line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" stroke="#8886"></line>
+    <line x1="${pad}" y1="${zero}" x2="${W - pad}" y2="${zero}" stroke="#8886"></line>
     <text x="2" y="${pad + 4}" font-size="10" fill="#888">${esc(fmtMetricValue(maxV, unit))}</text>
-    <text x="2" y="${H - pad}" font-size="10" fill="#888">0</text>
+    <text x="2" y="${H - pad}" font-size="10" fill="#888">${minV ? esc(fmtMetricValue(minV, unit)) : "0"}</text>
     <text x="${pad}" y="${H - 6}" font-size="10" fill="#888">${esc(fmtTime(new Date(startMs).toISOString()))}</text>
     <text x="${W - pad}" y="${H - 6}" font-size="10" fill="#888" text-anchor="end">now</text>`;
   // Transparent per-bucket strips carry a native <title> tooltip (value + time).
@@ -8649,8 +8650,9 @@ function drawMetricChart(points, unit, win, label) {
   const chartLabel = label || "Metric chart";
   // Convey the actual numbers, not just "<metric> chart", to screen readers.
   const latest = pts.length ? pts[pts.length - 1] : null;
+  const peak = Math.max(...pts.map((o) => o.b.max));
   const aria = latest
-    ? `${chartLabel}: latest ${fmtMetricValue(latest.b.sum / latest.b.n, unit)}, peak ${fmtMetricValue(maxV, unit)}`
+    ? `${chartLabel}: latest ${fmtMetricValue(latest.b.sum / latest.b.n, unit)}, peak ${fmtMetricValue(peak, unit)}`
     : chartLabel;
   const dataTable = metricChartDataTable(pts, unit, startMs, span, cols);
   return `${dataTable}<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(aria)}" style="max-width:${W}px"><title>${esc(aria)}</title>${axis}${band}${line}${hover}</svg>`;

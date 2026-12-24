@@ -1,6 +1,7 @@
 package assist
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,6 +127,34 @@ func TestServiceAssistantCatalogThenGenericServices(t *testing.T) {
 	}
 }
 
+// mysql and mariadb both name mysql.service: offering both would monitor the
+// unit twice, and the one already configured is the one to skip.
+func TestSplitServiceCandidatesOffersOneProfilePerUnit(t *testing.T) {
+	active := string(servicemgr.StatusActive)
+	cands := []ServiceCandidate{
+		{Name: "customd", Unit: "mysql.service", Status: active, Generic: true},
+		{Name: "mariadb", Unit: "mysql.service", Status: active},
+		{Name: "mysql", Unit: "mysql.service", Status: active},
+		{Name: "sshd", Unit: "sshd.service", Status: active},
+	}
+	for _, tc := range []struct {
+		configured string
+		want       []string
+	}{
+		{want: []string{"mariadb", "sshd"}},
+		{configured: "mysql", want: []string{"mysql", "sshd"}},
+	} {
+		catalog, generic := splitServiceCandidates(cands, map[string]struct{}{tc.configured: {}})
+		var names []string
+		for _, c := range catalog {
+			names = append(names, c.Name)
+		}
+		if !slices.Equal(names, tc.want) || len(generic) != 1 {
+			t.Errorf("configured %q: catalog = %v, want %v; generic = %v", tc.configured, names, tc.want, generic)
+		}
+	}
+}
+
 func TestServiceAssistantSkipsMissingStatus(t *testing.T) {
 	res, out := runServiceAssistant(t, serviceEnv(
 		ServiceCandidate{Name: "nginx", Title: "Nginx", Unit: "nginx", Status: string(servicemgr.StatusActive)},
@@ -190,6 +219,19 @@ func TestServiceAssistantSkipsGenericServicesWithNone(t *testing.T) {
 	), "y", config.SelectionKeywordNone)
 	if len(res.Services) != 0 {
 		t.Fatalf("services = %v, want none", res.Services)
+	}
+}
+
+// A port outside the TCP range would make the written service fail validation.
+func TestServiceAssistantRepromptsForAnInvalidPort(t *testing.T) {
+	res, out := runServiceAssistant(t, serviceTestEnv(), "2", "70000", "0", "5353", "1", "", "n")
+	body, _ := res.Services["named"].(map[string]any)
+	vars, _ := body[config.SectionVariables].(map[string]any)
+	if vars[config.VariableKeyPort] != 5353 {
+		t.Fatalf("port = %v, want 5353", vars[config.VariableKeyPort])
+	}
+	if got := strings.Count(out, "use a port in"); got != 2 {
+		t.Fatalf("re-prompted %d times, want 2:\n%s", got, out)
 	}
 }
 

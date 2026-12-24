@@ -3,7 +3,6 @@ package process
 import (
 	"errors"
 	"fmt"
-	"os"
 
 	"sermo/internal/hostfs"
 )
@@ -22,7 +21,7 @@ func generationExited(pid int, ticks uint64, identity func(int) (Identity, bool)
 		return id.StartTicks != ticks || id.State == ProcStateZombie, nil
 	}
 	_, err := readFile(PIDPath(pid, ProcFileStat))
-	if errors.Is(err, os.ErrNotExist) {
+	if processGone(err) {
 		return true, nil
 	}
 	return false, fmt.Errorf("cannot verify exit of pid %d", pid)

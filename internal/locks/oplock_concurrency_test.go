@@ -130,7 +130,7 @@ func TestReleasePreservesNewAcquisitionBySameProcess(t *testing.T) {
 	}
 }
 
-// The directory exclusion is shared by every service, so both releases wait out
+// The directory exclusion is shared by every service, so every release waits out
 // a holder that is about to finish and never unlink without it.
 func TestReleasesRequireDirectoryExclusion(t *testing.T) {
 	for _, tc := range []struct {
@@ -139,6 +139,11 @@ func TestReleasesRequireDirectoryExclusion(t *testing.T) {
 	}{
 		{name: "owner", release: func(_ NamedLocker, h *Handle) error { return h.Release() }},
 		{name: "explicit", release: func(l NamedLocker, _ *Handle) error { return l.Release("mysql", "backup") }},
+		{name: "expired", release: func(l NamedLocker, _ *Handle) error {
+			l.Now = func() time.Time { return fixedNow.Add(2 * time.Hour) }
+			_, err := l.ReleaseInactive("mysql", "backup")
+			return err
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

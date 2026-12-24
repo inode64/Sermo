@@ -273,6 +273,25 @@ func TestOSReaderProcessThreadCPU(t *testing.T) {
 	r := OSReader{}
 	pid := os.Getpid()
 
+	// Pin one goroutine to its own OS thread and spin it, leaving the rest idle. The
+	// spin is the point: this test needs one thread to accumulate jiffies that its
+	// siblings do not, which is precisely what cpu_thread has to surface. It never
+	// yields: Gosched from a locked goroutine parks its thread and hands the work to
+	// the siblings, which spreads the jiffies across all of them.
+	var stop atomic.Bool
+	defer stop.Store(true)
+	spinning := make(chan struct{})
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		close(spinning)
+		for !stop.Load() {
+		}
+	}()
+	<-spinning
+
+	// The baseline follows the spin's start: the runtime may create the locked
+	// thread for it, and a thread missing from the baseline has no delta.
 	first, ok := r.ProcessThreadCPU(pid)
 	if !ok {
 		t.Fatalf("ProcessThreadCPU(%d) not ok; want this process's own threads", pid)
@@ -281,43 +300,26 @@ func TestOSReaderProcessThreadCPU(t *testing.T) {
 		t.Skipf("runtime exposed only %d thread(s); nothing to distinguish", len(first))
 	}
 
-	// Pin one goroutine to its own OS thread and spin it, leaving the rest idle. The
-	// spin is the point: this test needs one thread to accumulate jiffies that its
-	// siblings do not, which is precisely what cpu_thread has to surface.
-	var stop atomic.Bool
-	spinning := make(chan struct{})
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		close(spinning)
-		for !stop.Load() {
-			runtime.Gosched()
-		}
-	}()
-	<-spinning
-	deadline := time.Now().Add(300 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		runtime.Gosched()
-	}
-	stop.Store(true)
-
-	second, ok := r.ProcessThreadCPU(pid)
-	if !ok {
-		t.Fatal("second ProcessThreadCPU read failed")
-	}
-
+	// On a loaded host one window of wall time can hold less than a jiffy of CPU
+	// time, so the window repeats until a thread shows some.
 	var deltas []uint64
 	var sum, peak uint64
-	for tid, cur := range second {
-		prev, seen := first[tid]
-		if !seen || cur < prev {
-			continue
+	for deadline := time.Now().Add(5 * time.Second); peak == 0 && time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+		second, ok := r.ProcessThreadCPU(pid)
+		if !ok {
+			t.Fatal("second ProcessThreadCPU read failed")
 		}
-		d := cur - prev
-		deltas = append(deltas, d)
-		sum += d
-		if d > peak {
-			peak = d
+		deltas, sum, peak = nil, 0, 0
+		for tid, cur := range second {
+			prev, seen := first[tid]
+			if !seen || cur < prev {
+				continue
+			}
+			d := cur - prev
+			deltas = append(deltas, d)
+			sum += d
+			peak = max(peak, d)
 		}
 	}
 	if len(deltas) < 2 {

@@ -402,3 +402,33 @@ func TestScanLibrariesConfirmedExitIsNotFailure(t *testing.T) {
 		}
 	}
 }
+
+// Whatever /proc read an exiting process breaks, its confirmed exit is the
+// same inventory churn; a live process whose read fails stays a failure.
+func TestScanLibrariesExitThatBreaksAReadIsNotFailure(t *testing.T) {
+	for _, exits := range []bool{true, false} {
+		for _, broken := range []string{ProcFileRoot, procFileMaps} {
+			r, p := libraryFixture()
+			reader := &exitingLibraryReader{fakeReader: r.reader.(fakeReader)}
+			r.reader = reader
+			read, stat := r.readFile, r.stat
+			r.readFile = func(path string) ([]byte, error) {
+				if path == PIDPath(p.PID, broken) {
+					reader.exited = exits
+					return nil, os.ErrNotExist
+				}
+				return read(path)
+			}
+			r.stat = func(path string) (libraryFile, error) {
+				if path == PIDPath(p.PID, broken) {
+					reader.exited = exits
+					return libraryFile{}, os.ErrNotExist
+				}
+				return stat(path)
+			}
+			if _, err := r.scan(t.Context(), []Process{p}); (err != nil) == exits {
+				t.Fatalf("exits=%v broken=%s: scan error = %v", exits, broken, err)
+			}
+		}
+	}
+}

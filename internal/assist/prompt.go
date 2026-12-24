@@ -206,8 +206,8 @@ func (p *Prompt) MultiChooseKeyword(question string, options []string, keywords 
 	}
 }
 
-// AskInt reads an integer, returning def on an empty line and re-prompting on a
-// non-numeric answer.
+// AskInt reads a count or threshold, returning def on an empty line and
+// re-prompting on an answer that is not a whole number or is negative.
 func (p *Prompt) AskInt(question string, def int) int {
 	for {
 		p.printf("%s [%d]: ", question, def)
@@ -215,10 +215,10 @@ func (p *Prompt) AskInt(question string, def int) int {
 		if line == "" {
 			return def
 		}
-		if n, err := strconv.Atoi(line); err == nil {
+		if n, err := strconv.Atoi(line); err == nil && n >= 0 {
 			return n
 		}
-		p.printf("  enter a whole number\n")
+		p.printf("  enter a whole number, 0 or more\n")
 	}
 }
 

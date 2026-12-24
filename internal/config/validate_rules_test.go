@@ -226,6 +226,11 @@ func TestValidateRuleGrammarRejectsWhatTheEvaluatorIgnores(t *testing.T) {
 		{name: "metric", cond: `{ metric: { scope: service, name: memory, op: ">", value: 1000, windw: 5m } }`, want: "rules.r.if.metric.windw is not supported"},
 		{name: "process", cond: "{ process: { exe: /usr/bin/x, usr: root } }", want: "rules.r.if.process.usr is not supported"},
 		{name: "changed path", cond: "{ changed: { path: /etc/x, level: minor } }", want: "rules.r.if.changed.level is not supported"},
+		{name: "command", cond: "{ command: { command: [/bin/true], timeout: 2s, expect_exti: 3 } }", want: "rules.r.if.command.expect_exti is not supported"},
+		{name: "command compared with an earlier run", cond: "{ command: { command: [/bin/true], timeout: 2s, on_change: true } }", want: "rules.r.if.command.on_change is not supported"},
+		{name: "command probe", cond: "{ failed: { command: { command: [/bin/true], timeout: 2s, expect_exti: 3 } } }", want: "rules.r.if.failed.command.expect_exti is not supported"},
+		{name: "metric probe", cond: `{ active: { metric: { scpe: system, name: total_cpu, op: ">", value: 90% } } }`, want: "rules.r.if.active.metric.scpe is not supported"},
+		{name: "process probe", cond: "{ active: { process: { exe: /usr/bin/x, usr: root } } }", want: "rules.r.if.active.process.usr is not supported"},
 		{name: "action list item key", then: "{ actions: [ { type: alert, mesage: x, message: y } ] }", want: "rules.r.then.actions[0].mesage is not supported"},
 		{name: "action list item without type", then: "{ actions: [ { type: alert, message: y }, { action: restart } ] }", want: `then.action "" is not one of`},
 		{name: "action list item scalar", then: "{ actions: [ { type: alert, message: y }, restart ] }", want: "rules.r.then.actions[1] must be a mapping"},
@@ -242,7 +247,10 @@ func TestValidateRuleGrammarRejectsWhatTheEvaluatorIgnores(t *testing.T) {
         - { process: { exe_any: [/usr/bin/x], user: root, state: running, timeout: 2s } }
         - { metric: { scope: service, name: memory, op: ">", value: 1000 } }
         - { changed: { path: /etc/x } }
-        - { command: { command: [/bin/true], timeout: 2s } }`},
+        - { command: { command: [/bin/true], timeout: 2s, skip_when_idle: virtqemud, summary: "exit ${value}" } }
+        - { failed: { command: { command: [/bin/true], expect_stdout: ok, severity: warning, summary: "${value}" } } }
+        - { active: { metric: { name: memory, op: ">", value: 1000, timeout: 2s } } }
+        - { failed: { tcp: { host: 127.0.0.1, port: 80 } } }`},
 		{name: "single action", then: "{ action: alert, message: y }"},
 		{name: "action list", then: "{ actions: [ { type: alert, message: y } ] }"},
 	}

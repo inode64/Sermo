@@ -123,8 +123,8 @@ func (b *WebBackend) ServiceButton(ctx context.Context, service, button string) 
 	action := "button:" + button
 	if err != nil || res.ExitCode != 0 {
 		msg := fmt.Sprintf("%s: %s", found.label, execx.OperatorFailureOr(err, res, timeout, fmt.Sprintf("exit %d", res.ExitCode)))
-		if line := output.FirstNonEmptyLine(res.Stderr); line != "" {
-			msg += ": " + line
+		if cause := output.FailureCause(res.Stdout, res.Stderr); cause != "" {
+			msg += ": " + cause
 		}
 		b.serviceEmitter(service)(action, eventKindError, eventStatusFailed, msg)
 		return web.ActionResult{Message: msg}

@@ -444,6 +444,26 @@ rules:
 func TestServiceValidationChecksAndPolicy(t *testing.T) {
 	runServiceIssueCases(t, []serviceIssueCase{
 		{
+			name: "null drops an inherited block",
+			service: `
+name: svc
+service: x
+version: null
+config: null
+stop_policy: null
+`,
+			absent: []string{"must be a mapping"},
+		},
+		{
+			name: "null drops an inherited kill selector",
+			service: `
+name: svc
+service: x
+stop_policy: { kill_only_if: null }
+`,
+			absent: []string{"must be a mapping"},
+		},
+		{
 			name: "force kill requires selector",
 			service: `
 name: svc
@@ -978,6 +998,29 @@ checks:
   http: { type: http, url: "http://127.0.0.1/" }
 `,
 			want: []string{"rule_window.min_matches must be > 0"},
+		},
+		{
+			// A default's min_matches stays in the merged block of a service that
+			// overrides only the mode.
+			name: "rule window keys",
+			good: `
+name: svc
+service: x
+policy: { cooldown: 5m }
+rule_window: { cycles: 5, mode: consecutive, min_matches: 3 }
+checks:
+  http: { type: http, url: "http://127.0.0.1/" }
+`,
+			goodToken: "rule_window",
+			bad: `
+name: svc
+service: x
+policy: { cooldown: 5m }
+rule_window: { cycles: 5, mode: within, min_match: 3 }
+checks:
+  http: { type: http, url: "http://127.0.0.1/" }
+`,
+			want: []string{"rule_window.min_match is not supported"},
 		},
 		{
 			name: "rule window duration",
