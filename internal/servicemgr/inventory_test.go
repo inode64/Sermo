@@ -43,19 +43,27 @@ func TestParseSystemdActiveUnitsStaysServiceOnly(t *testing.T) {
 	}
 }
 
-// `crashed` is OpenRC's failure state, and only service runlevels are scanned —
-// the same gating the active listing uses.
+// `crashed` is OpenRC's failure state and a fault in every runlevel, one of the
+// operator's own included; only the active listing is limited to the runlevels
+// that hold services.
 func TestParseOpenRCFailedUnits(t *testing.T) {
-	stdout := "Runlevel: default\n" +
+	stdout := "Runlevel: sysinit\n" +
+		" udev                    [  crashed  ]\n" +
+		" devfs                   [  started  ]\n" +
+		"Runlevel: boot\n" +
+		" syslog-ng               [  crashed  ]\n" +
+		" hostname                [  started  ]\n" +
+		"Runlevel: default\n" +
 		" sshd                    [  started  ]\n" +
 		" crashed-reporter        [  started  ]\n" +
 		" backup                  [  crashed  ]\n" +
 		" nfs                     [  stopped  ]\n" +
 		"Dynamic Runlevel: manual\n" +
 		" custom                  [  crashed  ]\n" +
-		"Runlevel: shutdown\n" +
-		" killprocs               [  crashed  ]\n"
-	want := []string{"backup", "custom"}
+		"Runlevel: maintenance\n" +
+		" mirror                  [  crashed  ]\n" +
+		" rsyncd                  [  started  ]\n"
+	want := []string{"udev", "syslog-ng", "backup", "custom", "mirror"}
 	if got := ParseOpenRCFailedUnits(stdout); !slices.Equal(got, want) {
 		t.Fatalf("ParseOpenRCFailedUnits() = %v, want %v", got, want)
 	}

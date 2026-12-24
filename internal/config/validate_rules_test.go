@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 )
@@ -204,6 +205,65 @@ func TestValidateMetricConditionMustBeAMapping(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			issues := validateService(t, "name: svc\nservice: svc\nrules:\n  r:\n    type: remediation\n    if: "+tc.condition+"\n    then: { action: restart }\n")
 			mustHave(t, issues, "metric must be a mapping")
+		})
+	}
+}
+
+// A key the evaluator never reads is a condition or an action that silently
+// does not apply, so every level of the rule grammar rejects it by name.
+func TestValidateRuleGrammarRejectsWhatTheEvaluatorIgnores(t *testing.T) {
+	tests := []struct {
+		name, cond, then string
+		want             string // empty: the rule is valid
+	}{
+		{name: "second operator misspelt", cond: "{ failed: { check: http }, nto: { active: { check: http } } }", want: "rules.r.if.nto is not supported"},
+		{name: "nested operator misspelt", cond: "{ and: [ { failed: { check: http } }, { actve: { check: http } } ] }", want: "rules.r.if.and[1].actve is not supported"},
+		{name: "probe reference", cond: "{ failed: { check: http, cycles: 3 } }", want: "rules.r.if.failed.cycles is not supported"},
+		{name: "file", cond: "{ file: { path: /run/x, exist: false } }", want: "rules.r.if.file.exist is not supported"},
+		{name: "service", cond: "{ service: { state: active, unit: y } }", want: "rules.r.if.service.unit is not supported"},
+		{name: "service without state", cond: "{ service: {} }", want: `rules.r.if.service.state "" is not one of`},
+		{name: "service scalar", cond: "{ service: active }", want: "rules.r.if.service must be a mapping"},
+		{name: "metric", cond: `{ metric: { scope: service, name: memory, op: ">", value: 1000, windw: 5m } }`, want: "rules.r.if.metric.windw is not supported"},
+		{name: "process", cond: "{ process: { exe: /usr/bin/x, usr: root } }", want: "rules.r.if.process.usr is not supported"},
+		{name: "changed path", cond: "{ changed: { path: /etc/x, level: minor } }", want: "rules.r.if.changed.level is not supported"},
+		{name: "action list item key", then: "{ actions: [ { type: alert, mesage: x, message: y } ] }", want: "rules.r.then.actions[0].mesage is not supported"},
+		{name: "action list item without type", then: "{ actions: [ { type: alert, message: y }, { action: restart } ] }", want: `then.action "" is not one of`},
+		{name: "action list item scalar", then: "{ actions: [ { type: alert, message: y }, restart ] }", want: "rules.r.then.actions[1] must be a mapping"},
+		{name: "action list scalar", then: "{ actions: restart }", want: "rules.r.then.actions requires a non-empty list"},
+		{name: "action beside the list", then: "{ action: alert, actions: [ { type: alert, message: y } ] }", want: "rules.r.then.actions cannot be combined with action"},
+		{name: "then key", then: "{ action: alert, message: y, notfy: [ops] }", want: "rules.r.then.notfy is not supported"},
+		{name: "then without action", then: "{ message: y }", want: `then.action "" is not one of`},
+
+		{name: "every leaf", cond: `
+      and:
+        - { failed: { check: http } }
+        - { not: { service: { state: failed } } }
+        - { file: { path: /run/x, exists: false } }
+        - { process: { exe_any: [/usr/bin/x], user: root, state: running, timeout: 2s } }
+        - { metric: { scope: service, name: memory, op: ">", value: 1000 } }
+        - { changed: { path: /etc/x } }
+        - { command: { command: [/bin/true], timeout: 2s } }`},
+		{name: "single action", then: "{ action: alert, message: y }"},
+		{name: "action list", then: "{ actions: [ { type: alert, message: y } ] }"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			issues := validateService(t, `
+name: svc
+service: x
+checks:
+  http: { type: http, url: "http://127.0.0.1/" }
+rules:
+  r:
+    type: alert
+    if: `+cmp.Or(tc.cond, "{ failed: { check: http } }")+`
+    then: `+cmp.Or(tc.then, "{ action: alert, message: y }")+`
+`)
+			if tc.want == "" {
+				mustNotHave(t, issues, "rules.r")
+				return
+			}
+			mustHave(t, issues, tc.want)
 		})
 	}
 }

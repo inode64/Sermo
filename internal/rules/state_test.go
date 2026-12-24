@@ -152,6 +152,38 @@ func TestBackoffExtendsEffectiveCooldown(t *testing.T) {
 	}
 }
 
+// The state outlives a reload, so the policy now in force, not the one that grew
+// the delay, decides how much of it still holds.
+func TestBackoffFollowsThePolicyInForce(t *testing.T) {
+	grown := Policy{Cooldown: time.Minute, Backoff: &Backoff{Initial: 4 * time.Hour, Factor: 2}}
+	for _, tc := range []struct {
+		name          string
+		backoff       *Backoff
+		current, cool time.Duration
+	}{
+		{"removed", nil, 0, time.Minute},
+		{"lower max", &Backoff{Initial: time.Minute, Factor: 2, Max: 10 * time.Minute}, 10 * time.Minute, 10 * time.Minute},
+		{"higher max", &Backoff{Initial: time.Minute, Factor: 2, Max: 8 * time.Hour}, 4 * time.Hour, 4 * time.Hour},
+		{"no max", &Backoff{Initial: time.Minute, Factor: 2}, 4 * time.Hour, 4 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &RemediationState{}
+			st.Record(t0, grown)
+			p := Policy{Cooldown: time.Minute, Backoff: tc.backoff}
+			rep := p.Report(st, t0)
+			if rep.CurrentBackoff != tc.current || rep.EffectiveCooldown != tc.cool {
+				t.Fatalf("report backoff = %s, cooldown = %s; want %s, %s", rep.CurrentBackoff, rep.EffectiveCooldown, tc.current, tc.cool)
+			}
+			if ok, _ := p.Allow(st, t0.Add(tc.cool)); !ok {
+				t.Fatalf("Allow after %s = false, want the action allowed", tc.cool)
+			}
+			if ok, _ := p.Allow(st, t0.Add(tc.cool-time.Second)); ok {
+				t.Fatalf("Allow before %s = true, want the cooldown to hold", tc.cool)
+			}
+		})
+	}
+}
+
 func TestBackoffCapsBeforeDurationOverflow(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

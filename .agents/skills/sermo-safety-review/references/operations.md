@@ -79,5 +79,6 @@
    A backend PID query that ran out of its own timeout (PID 1 busy with a
    daemon-reload) is no snapshot error: after the stop request, or with the
    service found down, `askAgain` repeats it until it answers or the operation
-   deadline ends. Nothing before the stop request waits for it; that wait would
+   deadline ends. The state query inside systemd's `ResetState` is repeated the
+   same way. Nothing before the stop request waits for it; that wait would
    spend the deadline the stop and start need.

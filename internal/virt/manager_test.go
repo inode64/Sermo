@@ -1,6 +1,7 @@
 package virt
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -87,6 +88,11 @@ func (c *fakeClient) DomainResume(libvirt.Domain) error {
 	return c.resumeErr
 }
 
+func (c *fakeClient) DomainPmWakeup(libvirt.Domain, uint32) error {
+	c.calls = append(c.calls, "wakeup")
+	return nil
+}
+
 func (c *fakeClient) DomainDestroyFlags(_ libvirt.Domain, flags libvirt.DomainDestroyFlagsValues) error {
 	if flags != libvirt.DomainDestroyGraceful {
 		return errors.New("destroy must not escalate to SIGKILL")
@@ -144,18 +150,20 @@ func TestStatusFromDomainState(t *testing.T) {
 
 func TestManagerActions(t *testing.T) {
 	tests := []struct {
-		name string
-		run  func(Manager) error
-		want []string
+		name  string
+		state libvirt.DomainState // zero means running
+		run   func(Manager) error
+		want  []string
 	}{
 		{name: "start", run: func(m Manager) error { return m.Start(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "create", "disconnect"}},
 		{name: "stop", run: func(m Manager) error { return m.Stop(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "state", "shutdown", "disconnect"}},
-		{name: "resume", run: func(m Manager) error { return m.Resume(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "resume", "disconnect"}},
+		{name: "resume", state: libvirt.DomainPaused, run: func(m Manager) error { return m.Resume(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "state", "resume", "disconnect"}},
+		{name: "resume suspended to RAM", state: libvirt.DomainPmsuspended, run: func(m Manager) error { return m.Resume(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "state", "wakeup", "disconnect"}},
 		{name: "pause", run: func(m Manager) error { return m.Pause(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "suspend", "disconnect"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := &fakeClient{state: libvirt.DomainRunning}
+			client := &fakeClient{state: cmp.Or(tt.state, libvirt.DomainRunning)}
 			mgr := managerFor(client, Spec{URI: "qemu:///system", Domain: "vm01"})
 			if err := tt.run(mgr); err != nil {
 				t.Fatalf("action error = %v", err)

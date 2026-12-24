@@ -147,12 +147,14 @@ sermoctl patterns [catalog]                                           # pattern 
 
 sermoctl sla [TARGET]                   # availability windows for every service and availability watch, or one
 sermoctl sla --series TARGET [--since DURATION]   # stored series; --since default 24h
+                                        # --since needs --series and a positive duration
 
 sermoctl events [SERVICE] [--limit N]   # list recent events (global or for SERVICE), with outcome and severity
 sermoctl events clear [--before TIME]   # omit TIME to clear all; TIME may be non-future RFC3339 or positive duration
                                         # only events strictly before the timestamp are removed
                                         # an empty or repeated --before is rejected
 sermoctl activity clear [--before TIME] # clears the same log shown in Events
+                                        # both clears reject --since, --limit and --for
 
 sermoctl state compact [--before TIME]  # consolidates and prunes stored history, then vacuums the state database
                                         # omit TIME for the configured retention; TIME additionally drops older history (non-future RFC3339 or positive duration)

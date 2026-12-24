@@ -440,6 +440,45 @@ func TestWatchAnnouncesUnavailabilityAfterItsForWindow(t *testing.T) {
 	}
 }
 
+// Cycles on either side of a pause are not consecutive, and the paused time is
+// not time the check was seen failing: the outage is counted from the resume.
+func TestWatchPauseInterruptsAnUnannouncedUnavailability(t *testing.T) {
+	gone := checks.Result{Check: "nfs", Unavailable: true, Message: "dial tcp 192.168.0.243:2049: i/o timeout"}
+	for _, tc := range []struct {
+		name   string
+		window rules.Rule
+		cycles int
+	}{
+		{name: "no window", cycles: minUnavailableCycles},
+		{name: "five minutes", window: rules.Rule{For: &rules.ForWindow{Duration: 5 * time.Minute}}, cycles: 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(1_794_000_000, 0)
+			paused := false
+			var events []Event
+			w := &Watch{
+				Name: "nfs-nas", CheckType: checks.CheckTypeTCP, FireOnFail: true, Window: tc.window,
+				Check:    &scriptedCheck{results: []checks.Result{gone}},
+				IsPaused: func() bool { return paused },
+				Now:      func() time.Time { return now },
+				Emit:     func(e Event) { events = append(events, e) },
+			}
+			w.RunCycle(t.Context())
+			paused = true
+			w.RunCycle(t.Context())
+			paused = false
+			now = now.Add(8 * time.Hour)
+			for cycle := 1; cycle <= tc.cycles; cycle++ {
+				w.RunCycle(t.Context())
+				if announced := countEvents(events, eventKindError) != 0; announced != (cycle == tc.cycles) {
+					t.Fatalf("cycle %d after the pause announced = %t, want it at cycle %d", cycle, announced, tc.cycles)
+				}
+				now = now.Add(time.Minute)
+			}
+		})
+	}
+}
+
 func TestWatchConfirmsAnUnavailabilityBeforeAnnouncingIt(t *testing.T) {
 	ok := checks.Result{Check: "clock", OK: true, Message: "offset 2ms"}
 	gone := checks.Result{Check: "clock", Unavailable: true, Message: "lookup time.cloudflare.com: i/o timeout"}

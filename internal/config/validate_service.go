@@ -61,6 +61,24 @@ var validProcessSelectorKeys = set(
 	keyEnableIf,
 )
 
+// The keys each policy-like block of a service reads. An unread one is a typo
+// that would leave the default in force: no max_actions, no keep_children.
+var (
+	policyKeys     = set(rules.PolicyKeyCooldown, rules.PolicyKeyMaxActions, rules.PolicyKeyMaxActionsWindow, rules.PolicyKeyBackoff)
+	backoffKeys    = set(rules.BackoffKeyInitial, rules.BackoffKeyFactor, rules.BackoffKeyMax)
+	reloadKeys     = set(ReloadKeyWhen, ReloadKeySignal, ReloadKeyCommand, reloadOnUpgrade)
+	stopPolicyKeys = set(
+		process.StopPolicyKeyGracefulTimeout, process.StopPolicyKeyTermTimeout, process.StopPolicyKeyKillTimeout,
+		process.StopPolicyKeyForceKill, process.StopPolicyKeyKillOnlyIf, process.StopPolicyKeyKeepChildren,
+		keyPidfileAbsent, keyFilesAbsent, keyCleanAfterStop, keyCleanOnStop,
+	)
+	killOnlyIfKeys      = set(process.StopPolicyKeyUsers, process.StopPolicyKeyExeAny)
+	cleanOnStopKeys     = set(keyPath, keyRecursive)
+	versionMonitorKeys  = set(ServiceMonitorKeyOnChange)
+	configMonitorKeys   = set(ServiceMonitorKeyOnChange, checks.CheckKeyPath)
+	monitorOnChangeKeys = set(rules.RuleFieldNotify, ServiceMonitorKeyLevel)
+)
+
 func validateMonitorMode(path string, mode any, add addFunc) {
 	s, isStr := mode.(string)
 	if _, ok := validMonitorModes[s]; !isStr || !ok {
@@ -74,10 +92,12 @@ func validateMonitorMode(path string, mode any, add addFunc) {
 // the catalog service (commands.version / preflight.config) and validated there.
 func validateServiceMonitors(tree map[string]any, notifiers map[string]struct{}, add addFunc) {
 	for _, key := range []string{ServiceMonitorKeyVersion, ServiceMonitorKeyConfig} {
-		block, ok := tree[key].(map[string]any)
-		if !ok {
-			continue
+		block := validateMappingSection(tree, key, add)
+		allowed := configMonitorKeys
+		if key == ServiceMonitorKeyVersion {
+			allowed = versionMonitorKeys
 		}
+		rejectUnknownKeys(key, block, allowed, add)
 		oc, present := block[ServiceMonitorKeyOnChange]
 		if !present {
 			continue
@@ -87,6 +107,7 @@ func validateServiceMonitors(tree map[string]any, notifiers map[string]struct{},
 			add(validationMappingFormat, serviceMonitorOnChangePath(key))
 			continue
 		}
+		rejectUnknownKeys(serviceMonitorOnChangePath(key), ocMap, monitorOnChangeKeys, add)
 		if _, present := ocMap[rules.RuleFieldNotify]; present {
 			validateNotifySelection(serviceMonitorOnChangeFieldPath(key, rules.RuleFieldNotify), ocMap[rules.RuleFieldNotify], notifiers, add)
 		}
@@ -115,10 +136,18 @@ func validateAllowDependencies(tree map[string]any, add addFunc) {
 }
 
 func validateStopPolicy(tree map[string]any, add addFunc) {
-	sp, ok := tree[process.SectionStopPolicy].(map[string]any)
-	if !ok {
+	sp := validateMappingSection(tree, process.SectionStopPolicy, add)
+	if sp == nil {
 		return
 	}
+	// kill_only_if authorizes a SIGKILL: an extra key would read as a limit on
+	// it that nothing applies.
+	killPath := process.StopPolicyFieldPath(process.StopPolicyKeyKillOnlyIf)
+	killOnlyIf, ok := sp[process.StopPolicyKeyKillOnlyIf].(map[string]any)
+	if _, present := sp[process.StopPolicyKeyKillOnlyIf]; present && !ok {
+		add(validationMappingFormat, killPath)
+	}
+	rejectUnknownKeys(killPath, killOnlyIf, killOnlyIfKeys, add)
 	policy, warnings := process.ParseStopPolicy(tree)
 	for _, warning := range warnings {
 		add("%s", warning)
@@ -174,6 +203,7 @@ func validateCleanOnStop(raw any, add addFunc) {
 		case string:
 			path = e
 		case map[string]any:
+			rejectUnknownKeys(entryPath, e, cleanOnStopKeys, add)
 			path = cfgval.AsString(e[keyPath])
 			if rawRecursive, present := e[keyRecursive]; present {
 				var ok bool
@@ -257,10 +287,8 @@ func validatePidfiles(tree map[string]any, add addFunc) {
 }
 
 func validatePolicyExtras(tree map[string]any, add addFunc) {
-	policy, ok := tree[sectionPolicy].(map[string]any)
-	if !ok {
-		return
-	}
+	policy := validateMappingSection(tree, sectionPolicy, add)
+	rejectUnknownKeys(sectionPolicy, policy, policyKeys, add)
 	if _, present := policy[rules.PolicyKeyMaxActions]; present {
 		validatePositiveIntField(policy, rules.PolicyKeyMaxActions, policyPathMaxActions, add)
 		if _, hasWindow := policy[rules.PolicyKeyMaxActionsWindow]; !hasWindow {
@@ -268,7 +296,12 @@ func validatePolicyExtras(tree map[string]any, add addFunc) {
 		}
 	}
 	validatePositiveDurationField(policy, rules.PolicyKeyMaxActionsWindow, policyPathMaxActionsWindow, add)
-	if bo, ok := policy[rules.PolicyKeyBackoff].(map[string]any); ok {
+	bo, ok := policy[rules.PolicyKeyBackoff].(map[string]any)
+	if !ok && policy[rules.PolicyKeyBackoff] != nil { // null drops an inherited backoff
+		add(validationMappingFormat, policyPathBackoff)
+	}
+	if ok {
+		rejectUnknownKeys(policyPathBackoff, bo, backoffKeys, add)
 		if raw, present := bo[rules.BackoffKeyFactor]; present {
 			factor, valid := cfgval.Float(raw)
 			if !valid || math.IsNaN(factor) || math.IsInf(factor, 0) {
@@ -342,6 +375,7 @@ func validateControlKeys(control map[string]any, allowed map[string]struct{}, la
 // process selector with exact exe and user so the signal target can be verified
 // before signaling.
 func validateReload(tree map[string]any, backend string, add addFunc) {
+	rejectUnknownKeys(sectionReload, SectionMap(tree, sectionReload), reloadKeys, add)
 	spec, err := ParseReload(tree)
 	if err != nil {
 		add("%s", err)

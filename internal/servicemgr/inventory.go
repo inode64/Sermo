@@ -204,14 +204,15 @@ func parseSystemdUnitNames(stdout string, keep func(name string) bool) []string 
 	return strutil.Unique(out)
 }
 
-// ParseOpenRCActiveUnits extracts started services from rc-status output.
+// ParseOpenRCActiveUnits extracts started services from the service runlevels
+// of rc-status output.
 func ParseOpenRCActiveUnits(stdout string) []string {
 	return parseOpenRCUnits(stdout, StatusActive)
 }
 
 // ParseOpenRCFailedUnits extracts crashed services from rc-status output.
 // `crashed` is OpenRC's failure state: the service was started and its process
-// is gone.
+// is gone, a fault in whatever runlevel the operator put it.
 func ParseOpenRCFailedUnits(stdout string) []string {
 	return parseOpenRCUnits(stdout, StatusFailed)
 }
@@ -226,7 +227,7 @@ func parseOpenRCUnits(stdout string, wanted Status) []string {
 			inServiceRunlevel = openRCServiceRunlevel(name)
 			continue
 		}
-		if !inServiceRunlevel {
+		if wanted == StatusActive && !inServiceRunlevel {
 			continue
 		}
 		if name := openRCServiceWithStatus(line, wanted); name != "" {

@@ -416,6 +416,43 @@ func TestLegacyRestoredEpisodeRecoversAtTheWatchGrade(t *testing.T) {
 	}
 }
 
+// An episode that opened while its notifications were muted was heard by no
+// one: a restart must not take its record for one from before severity was kept
+// and announce the recovery.
+func TestRestoredMutedEpisodeRecoversSilently(t *testing.T) {
+	store := openRuleStateStore(t)
+	at := time.Date(2026, 9, 30, 9, 0, 0, 0, time.UTC)
+	now := func() time.Time { return at }
+	if err := store.SetNotificationMute(WatchMonitorKey("disk-root"), at.Add(time.Hour), state.SourceWeb); err != nil {
+		t.Fatal(err)
+	}
+	n := &fakeNotifier{name: "ops"}
+	build := func(results ...checks.Result) *Watch {
+		return &Watch{
+			Name: "disk-root", CheckType: checks.CheckTypeStorage, Severity: severity.Warning,
+			Check:       &scriptedCheck{results: results},
+			Notifiers:   []notify.Notifier{n},
+			StateStore:  store,
+			Now:         now,
+			notifyMuted: notifyMuteGate(store, now, WatchMonitorKey("disk-root")),
+			Emit:        func(Event) {},
+		}
+	}
+	build(graded(severity.Warning)).RunCycle(t.Context())
+	rec, found, err := store.WatchRuntimeState("disk-root", watchStateDefaultSlot)
+	if err != nil || !found || !rec.Firing || rec.NotifiedSeverity != "" {
+		t.Fatalf("record = %+v found = %t err = %v, want an open episode nobody heard", rec, found, err)
+	}
+
+	restarted := build(graded(severity.Warning), checks.Result{Check: "disk", Condition: true})
+	restarted.RunCycle(t.Context())
+	at = at.Add(2 * time.Hour) // the mute has expired
+	restarted.RunCycle(t.Context())
+	if restarted.firing || len(n.msgs) != 0 {
+		t.Fatalf("firing = %t, heard %q; want a silent recovery", restarted.firing, subjects(n.msgs))
+	}
+}
+
 // An advisory watch whose probe becomes unavailable raises an error graded
 // below an outage. It stays a health incident, as the advisory kind it replaced
 // was: the probe's return closes it and reaches the notifier that heard it.

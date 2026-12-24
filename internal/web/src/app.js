@@ -108,6 +108,7 @@ const domEventChange = "change";
 const domEventClick = "click";
 const domEventClose = "close";
 const eventSourceAPIName = "EventSource";
+const domEventError = "error";
 const domEventHashChange = "hashchange";
 const domEventInput = "input";
 const domEventKeydown = "keydown";
@@ -925,6 +926,12 @@ async function refreshPanel(btn) {
 
 let eventNextBeforeID = 0;
 let eventHasMore = false;
+// Counts filter changes: an answer to an earlier filter can arrive after the
+// current one's and must not replace it.
+let eventFilterSeq = 0;
+// Set once the operator pages back under the current filter: a refresh reads
+// only the newest page and must not drop the ones behind it.
+let eventOlderLoaded = false;
 
 function eventPageEvents(page) {
   return Array.isArray(page.events) ? page.events : [];
@@ -949,6 +956,7 @@ function eventFilterValue(field) {
 }
 
 async function loadEvents(seq = 0, append = false, generation = dashboardGeneration) {
+  const filterSeq = eventFilterSeq;
   try {
     const params = new URLSearchParams({ [apiQueryLimit]: eventLogLimit });
     for (const field of eventFilterFields) {
@@ -975,15 +983,20 @@ async function loadEvents(seq = 0, append = false, generation = dashboardGenerat
     if (!res.ok) return { ok: false };
     const page = await res.json();
     const events = eventPageEvents(page);
-    if (seq && seq !== loadSeq) return { ok: true };
-    if (append) {
-      const known = new Set(allEvents.map((event) => event.id));
-      allEvents = allEvents.concat(events.filter((event) => !known.has(event.id)));
+    if (filterSeq !== eventFilterSeq || (seq && seq !== loadSeq)) return { ok: true };
+    const known = new Set(allEvents.map((event) => event.id));
+    const unseen = events.filter((event) => !known.has(event.id));
+    // A page that shares no event with the list would leave a gap in it, and
+    // one with nothing behind it is already the whole log: both replace it.
+    const joins = !events.length || unseen.length < events.length;
+    if (!append && eventOlderLoaded && page.has_more && joins) {
+      allEvents = unseen.concat(allEvents);
     } else {
-      allEvents = events;
+      allEvents = append ? allEvents.concat(unseen) : events;
+      if (!append) eventOlderLoaded = false;
+      eventNextBeforeID = Number(page.next_before_id) || 0;
+      eventHasMore = !!page.has_more;
     }
-    eventNextBeforeID = Number(page.next_before_id) || 0;
-    eventHasMore = !!page.has_more;
     renderGlobalEvents();
     return { ok: true };
   } catch {
@@ -994,11 +1007,14 @@ async function loadEvents(seq = 0, append = false, generation = dashboardGenerat
 async function loadOlderEvents() {
   const button = $("#event-more");
   if (button) button.disabled = true;
+  eventOlderLoaded = true;
   await loadEvents(0, true);
   if (button) button.disabled = false;
 }
 
 function flushLoadEvents() {
+  eventFilterSeq++;
+  eventOlderLoaded = false;
   saveUIState();
   loadEvents();
 }
@@ -1008,14 +1024,13 @@ function eventFilterKey(e) {
 }
 
 function clearEventFilters() {
-  eventFilterFields.forEach(({ id }) => {
+  eventFilterFields.forEach(({ id, key }) => {
     const el = $(id);
-    if (el) el.value = "";
+    if (el) el.value = key === "range" ? eventRangeDefault : "";
   });
   const err = $("#event-errors");
   if (err) err.checked = false;
-  saveUIState();
-  loadEvents();
+  flushLoadEvents();
 }
 
 // ---- Panic mode ----
@@ -2388,9 +2403,9 @@ function openGlobalTarget(target) {
   p.collapsedGroups.delete(p.groupOf(target.item));
   updatePanel(p, {});
   if (target.kind.prefix) {
+    setFragment(target.kind.prefix + target.name);
     // applyHash does the rest for a fragment it has not applied yet.
     hashApplied = false;
-    history.replaceState(null, "", "#" + target.kind.prefix + target.name);
     applyHash();
   } else {
     setFragment(p.dom.section.id);
@@ -3277,8 +3292,19 @@ function scheduleHashExpansion(key) {
 // so that applyHash, which runs after every render, does not carry it out a
 // second time and pull the operator back from the view they move to next.
 function setFragment(fragment) {
-  history.replaceState(null, "", fragment ? "#" + fragment : location.pathname + location.search);
+  history.replaceState(null, "", fragment ? "#" + encodeURI(fragment) : location.pathname + location.search);
   hashApplied = true;
+}
+
+// currentFragment is the fragment as setFragment was given it. A link typed by
+// hand can carry a "%" that encodes nothing; it is then taken as written.
+function currentFragment() {
+  const raw = location.hash.slice(1);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 // dropExpansion forgets an open expansion and what was drawn for it.
@@ -3304,7 +3330,7 @@ function forgetGoneServiceExpansions() {
 function toggleExpand(key) {
   if (expanded.has(key)) {
     dropExpansion(key);
-    if (location.hash === "#" + key) setFragment("");
+    if (currentFragment() === key) setFragment("");
   } else {
     expanded.add(key);
     if (targetKindOfKey(key)) setFragment(key); // shareable deep-link
@@ -3410,7 +3436,7 @@ async function refreshExpandedWatches(generation = dashboardGeneration) {
 // would drag the operator back from wherever they scrolled to.
 let hashApplied = false;
 function applyHash() {
-  const h = decodeURIComponent(location.hash.slice(1));
+  const h = currentFragment();
   if (!h) return;
   const section = document.getElementById(h);
   if (section && section.classList.contains("panel")) {
@@ -7835,7 +7861,11 @@ async function testNotifier(name) {
 async function fetchMountBlockers(name, generation) {
   const { stale, res } = await fetchPinned(mountBlockersAPI(name), generation);
   if (stale) throw new Error("configuration changed; refresh and try again");
-  return jsonOrThrow(res);
+  const info = await jsonOrThrow(res);
+  // The page stays usable during the request. A question opened now would take
+  // the click meant for the one the operator is already answering.
+  if ($("dialog[open]")) throw new Error("another confirmation is open; try again");
+  return info;
 }
 
 function mountBlockerSummary(blockers) {
@@ -8206,7 +8236,8 @@ async function confirmAction(name, action, generation = dashboardGeneration) {
       danger: isDangerServiceAction(action),
     });
   }
-  confirmCtx = { name, action, generation, detail: null, lastEvent: null, preflight: null };
+  const ctx = { name, action, generation, detail: null, lastEvent: null, preflight: null };
+  confirmCtx = ctx;
   confirmNoCascade = false;
   $("#confirm-title").textContent = `${action.toUpperCase()} ${name}`;
   $("#confirm-subtitle").textContent = "Review the current service context before sending the operation.";
@@ -8222,6 +8253,13 @@ async function confirmAction(name, action, generation = dashboardGeneration) {
   const cascadeBox = $("#confirm-no-cascade");
   if (cascadeWrap) cascadeWrap.classList.add("is-hidden");
   if (cascadeBox) cascadeBox.checked = false;
+  // Open before loading: the modal keeps a second action from being chosen
+  // while this one's context is on its way.
+  const answer = new Promise((resolve) => {
+    confirmResolve = resolve;
+    dlg.oncancel = () => closeActionConfirm(false);
+    dlg.showModal();
+  });
 
   try {
     const [detailRes, eventRes] = await Promise.all([
@@ -8233,26 +8271,22 @@ async function confirmAction(name, action, generation = dashboardGeneration) {
       throw new Error("configuration changed; refresh and try again");
     }
     if (!detailRes.ok) throw new Error("HTTP " + detailRes.status);
-    confirmCtx.detail = await detailRes.json();
-    if (eventRes.ok) {
-      const events = await eventRes.json();
-      confirmCtx.lastEvent = (events || [])[0] || null;
-    }
+    const detail = await detailRes.json();
+    const events = eventRes.ok ? await eventRes.json() : null;
+    // Dismissed meanwhile: the dialog may be asking about another action.
+    if (confirmCtx !== ctx) return answer;
+    ctx.detail = detail;
+    ctx.lastEvent = (events || [])[0] || null;
     syncConfirmPreflightButton(action);
-    const alsoApply = (confirmCtx.detail?.also_apply || []);
+    const alsoApply = (detail?.also_apply || []);
     const showCascade = alsoApply.length > 0 && isServiceCascadeAction(action);
     if (cascadeWrap) cascadeWrap.classList.toggle("is-hidden", !showCascade);
     renderActionConfirm();
     if (actionBtn) actionBtn.disabled = false;
   } catch (e) {
-    litRender(tpl`<span class="bad">Failed to load context: ${e.message}</span>`, $("#confirm-body"));
+    if (confirmCtx === ctx) litRender(tpl`<span class="bad">Failed to load context: ${e.message}</span>`, $("#confirm-body"));
   }
-
-  return new Promise((resolve) => {
-    confirmResolve = resolve;
-    dlg.oncancel = () => closeActionConfirm(false);
-    dlg.showModal();
-  });
+  return answer;
 }
 
 function closeActionConfirm(ok) {
@@ -9025,8 +9059,9 @@ function refreshInterval() {
 // nothing pushes when a metric sample changes, so host CPU/memory/load, service
 // runtime and watch readings still depend on the operator's chosen cadence.
 const streamLoadDebounceMs = 500;
+const streamReconnectMs = 5 * millisecondsPerSecond;
 let streamLoadTimer = null;
-(function initChangeStream() {
+(function connectChangeStream() {
   if (!(eventSourceAPIName in window)) return;
   const source = new EventSource(apiStreamPath);
   source.addEventListener(domEventChange, () => {
@@ -9044,6 +9079,11 @@ let streamLoadTimer = null;
       }
       load();
     }, streamLoadDebounceMs);
+  });
+  source.addEventListener(domEventError, () => {
+    // The browser retries a dropped connection by itself, but an HTTP error,
+    // such as a proxy's 502 while the daemon restarts, closes the source.
+    if (source.readyState === EventSource.CLOSED) setTimeout(connectChangeStream, streamReconnectMs);
   });
 })();
 

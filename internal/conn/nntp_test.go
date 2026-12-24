@@ -98,6 +98,16 @@ func TestNNTPProbeAuth(t *testing.T) {
 	}
 }
 
+func TestNNTPProbeAcceptedLoginIsNotBusy(t *testing.T) {
+	port := serveNNTP(t, "200 ready\r\n", map[string]string{
+		"AUTHINFO USER": "281 accepted, maximum number of connections is 4\r\n",
+	})
+	res, err := nntpProtocol{}.Probe(context.Background(), Config{Host: "127.0.0.1", Port: port, User: "joe", Password: "pw"})
+	if err != nil || res.Busy {
+		t.Fatalf("accepted login = %+v, %v; want up and not busy", res, err)
+	}
+}
+
 func TestNNTPProbeAuthRejected(t *testing.T) {
 	port := serveNNTP(t, "200 ready\r\n", map[string]string{
 		"AUTHINFO USER": "481 authentication rejected\r\n",

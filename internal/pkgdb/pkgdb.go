@@ -253,7 +253,9 @@ func (x *Index) join(rel string) string {
 
 // detect finds the first database marker present under Root and returns the
 // backend with its change fingerprint. A marker that exists but cannot be
-// inspected is an error; a missing one is skipped.
+// inspected is an error; a missing one is skipped, and so is an empty file: it
+// lists no installed package, as on a host of another distribution that only has
+// the dpkg or apk tools, and choosing it would answer NotOwned for every path.
 func (x *Index) detect() (Backend, string, error) {
 	markers := []struct {
 		backend Backend
@@ -275,7 +277,7 @@ func (x *Index) detect() (Backend, string, error) {
 			}
 			return BackendNone, "", fmt.Errorf("pkgdb: %s database marker %s: %w", m.backend, path, err)
 		}
-		if info.IsDir() != m.dir {
+		if info.IsDir() != m.dir || !m.dir && info.Size() == 0 {
 			continue
 		}
 		marker := mtimeStamp(info)

@@ -137,7 +137,7 @@ func List(ctx context.Context, runner execx.Runner, cfg *config.Config, category
 	if cfg == nil {
 		return nil
 	}
-	var reports []Report
+	reports := []Report{}
 	for _, r := range InspectCategory(ctx, runner, cfg, category, cfg.CatalogNamesInCategory(category), ProbeParallelism, opts...) {
 		// A cancelled context leaves the entries it never reached unnamed.
 		if r.Name == "" || (!r.Installed && !includeMissing) {

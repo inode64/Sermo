@@ -54,13 +54,13 @@ func (e Engine) observeStopped(ctx context.Context, previous ...process.Process)
 	return observation, err
 }
 
-// askAgain repeats a process query the backend did not answer within the
-// query's own timeout, until it answers or the operation deadline ends. PID 1
-// answers no systemctl query while a daemon-reload runs its generators, which
-// can take as long as their own 90 s timeout, and a restart that gave up there
-// had already stopped its unit and never started it. A late answer is as fresh
-// as a prompt one, so waiting for it grants nothing; every other error, an
-// answered but incomplete observation included, still refuses at once.
+// askAgain repeats a query the backend did not answer within the query's own
+// timeout, until it answers or the operation deadline ends. PID 1 answers no
+// systemctl query while a daemon-reload runs its generators, which can take as
+// long as their own 90 s timeout, and a restart that gave up there had already
+// stopped its unit and never started it. A late answer is as fresh as a prompt
+// one, so waiting for it grants nothing; every other error, an answered but
+// incomplete observation included, still refuses at once.
 func askAgain(ctx context.Context, sleep func(time.Duration), query func() error) error {
 	for {
 		err := query()
@@ -241,7 +241,7 @@ func (e Engine) resetStopped(ctx context.Context, requireAbsence bool, previous 
 			return err
 		}
 	}
-	resetErr := e.Manager.ResetState(ctx, e.Unit)
+	resetErr := askAgain(ctx, e.Sleep, func() error { return e.Manager.ResetState(ctx, e.Unit) })
 	status, err := e.Manager.Status(ctx, e.Unit)
 	if resetErr != nil {
 		// OpenRC cannot zap a removed script. With process absence already

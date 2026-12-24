@@ -175,10 +175,13 @@ func validateRule(path string, entry map[string]any, notifiers, checkNames, syst
 		add("%s has no if condition", path)
 	}
 	then, hasThen := entry[rules.RuleFieldThen].(map[string]any)
-	if !hasThen {
+	var actions []rules.Action
+	if hasThen {
+		validateRuleThen(path+"."+rules.RuleFieldThen, then, add)
+		actions = rules.ParseActions(then)
+	} else {
 		add("%s has no then action", path)
 	}
-	actions := rules.ParseActions(then)
 	validateRuleActions(path, entry, ruleType, actions, hasThen, add)
 	validateWindow(path, entry, add)
 	// A clear window holds the episode firing while the condition is false; a
@@ -221,6 +224,32 @@ func validateRuleType(path string, entry map[string]any, add addFunc) string {
 	return ruleType
 }
 
+// validateRuleThen checks the shape rules.ParseActions reads: one action with
+// its message, or an actions list that replaces both.
+func validateRuleThen(path string, then map[string]any, add addFunc) {
+	raw, hasList := then[rules.RuleFieldActions]
+	if !hasList {
+		rejectUnknownKeys(path, then, ruleThenKeys, add)
+		return
+	}
+	path += "." + rules.RuleFieldActions
+	for key := range unknownBlockKeys(then, ruleThenListKeys) {
+		add("%s cannot be combined with %s", path, key)
+	}
+	list, ok := raw.([]any)
+	if !ok || len(list) == 0 {
+		add("%s requires a non-empty list", path)
+	}
+	for i, item := range list {
+		itemPath := fmt.Sprintf(validationListIndexFormat, path, i)
+		action, ok := item.(map[string]any)
+		if !ok {
+			add(validationMappingFormat, itemPath)
+		}
+		rejectUnknownKeys(itemPath, action, ruleListActionKeys, add)
+	}
+}
+
 func validateRuleActions(path string, entry map[string]any, ruleType string, actions []rules.Action, hasThen bool, add addFunc) {
 	isGuard := ruleType == string(rules.RuleGuard)
 	blocks, blocksErr := cfgval.StrictStringList(entry[rules.RuleFieldBlocks])
@@ -251,7 +280,7 @@ func generatedRuleType(then map[string]any) rules.RuleType {
 func validateRuleActionForms(path string, actions []rules.Action, isGuard bool, add addFunc) bool {
 	hasBlock := false
 	for _, action := range actions {
-		if action.Type != "" && !action.Type.Valid() {
+		if !action.Type.Valid() {
 			add("%s then.action %q is not one of %s", path, action.Type, rules.RuleActionSummary)
 		}
 		if action.Type == rules.ActionBlock {
@@ -321,10 +350,28 @@ var conditionOperators = []string{
 	rules.ConditionChanged,
 }
 
+// The keys each block of the rule grammar reads. An unread one is a typo that
+// would drop a filter, a window or a whole action without a word.
+var (
+	conditionOperatorKeys = set(conditionOperators...)
+	ruleThenKeys          = set(rules.RuleFieldAction, rules.RuleFieldMessage)
+	ruleThenListKeys      = set(rules.RuleFieldActions)
+	ruleListActionKeys    = set(rules.RuleFieldType, rules.RuleFieldMessage)
+	probeReferenceKeys    = set(rules.FieldCheck)
+	serviceConditionKeys  = set(rules.FieldState)
+	fileConditionKeys     = set(rules.FieldPath, rules.FieldExists)
+	metricConditionKeys   = set(checks.CheckKeyScope, rules.FieldName, rules.FieldOp, rules.FieldValue)
+	processConditionKeys  = set(checks.CheckKeyExe, checks.CheckKeyExeAny, checks.CheckKeyUser, checks.CheckKeyCmd,
+		checks.CheckKeyState, checks.CheckKeyTimeout)
+	changedPathKeys = set(rules.FieldPath, rules.FieldLibrary)
+	changedAppKeys  = set(rules.FieldApp, rules.FieldLevel)
+)
+
 // validateCondition checks one condition node: exactly one operator/leaf, valid
 // check references, valid service/process states, command array+timeout, and
 // metric grammar (with system-scope allowed only in alert rules).
 func validateCondition(node map[string]any, path string, checkNames, systemMetricChecks map[string]struct{}, allowSystemMetric bool, add addFunc) {
+	rejectUnknownKeys(path, node, conditionOperatorKeys, add)
 	present := presentOperators(node)
 	if len(present) != 1 {
 		add("%s must contain exactly one condition/operator", path)
@@ -340,9 +387,10 @@ func validateCondition(node map[string]any, path string, checkNames, systemMetri
 	case rules.ConditionFailed, rules.ConditionActive:
 		validateProbe(node[key], path+"."+key, checkNames, systemMetricChecks, allowSystemMetric, add)
 	case rules.ConditionService:
-		validateState(node[rules.ConditionService], rules.FieldState, serviceStates, servicemgr.StatusSummary, path+".service", add)
+		validateServiceCondition(node[key], path+".service", add)
 	case rules.ConditionProcess:
 		if entry, ok := node[key].(map[string]any); ok {
+			rejectUnknownKeys(path+".process", entry, processConditionKeys, add)
 			validateProcessCheck(path+".process", entry, "", add)
 			if timeout, present := entry[checks.CheckKeyTimeout]; present && !isPositiveDuration(cfgval.String(timeout)) {
 				add(validationPositiveDurationFormat, path+".process.timeout", cfgval.String(timeout))
@@ -356,6 +404,7 @@ func validateCondition(node map[string]any, path string, checkNames, systemMetri
 		validateCommandCondition(node[key], path, add)
 	case rules.ConditionMetric:
 		if m, ok := node[rules.ConditionMetric].(map[string]any); ok {
+			rejectUnknownKeys(path+".metric", m, metricConditionKeys, add)
 			validateMetric(m, path+".metric", allowSystemMetric, add)
 		} else {
 			add(validationMappingFormat, path+".metric")
@@ -398,6 +447,7 @@ func validateFileCondition(value any, path string, add addFunc) {
 	if !ok {
 		return
 	}
+	rejectUnknownKeys(path+"."+rules.ConditionFile, m, fileConditionKeys, add)
 	// `exists` defaults to true at runtime; a non-boolean (e.g. the string
 	// "false") would silently act as true.
 	if v, present := m[rules.FieldExists]; present {
@@ -433,6 +483,10 @@ func validateChanged(v any, path string, appVersionChecks map[string]struct{}, a
 		add("%s requires a path or app", path)
 	case filePath != "" && app != "":
 		add("%s must use either path or app, not both", path)
+	case app != "":
+		rejectUnknownKeys(path, m, changedAppKeys, add)
+	default:
+		rejectUnknownKeys(path, m, changedPathKeys, add)
 	}
 	if app == "" {
 		return
@@ -465,6 +519,7 @@ func validateProbe(v any, path string, checkNames, systemMetricChecks map[string
 		return
 	}
 	if ref := cfgval.String(m[rules.FieldCheck]); ref != "" {
+		rejectUnknownKeys(path, m, probeReferenceKeys, add)
 		if _, ok := checkNames[ref]; !ok {
 			add("%s references unknown check %q", path, ref)
 		} else if _, isSys := systemMetricChecks[ref]; isSys && !allowSystemMetric {
@@ -494,18 +549,18 @@ func validateProbe(v any, path string, checkNames, systemMetricChecks map[string
 	}
 }
 
-func validateState(v any, field string, valid map[string]struct{}, list, path string, add addFunc) {
+// validateServiceCondition checks a service: leaf. The evaluator has no default
+// state, so a leaf without one would fail on every cycle.
+func validateServiceCondition(v any, path string, add addFunc) {
 	m, ok := v.(map[string]any)
 	if !ok {
 		add(validationMappingFormat, path)
 		return
 	}
-	st := cfgval.String(m[field])
-	if st == "" {
-		return // defaulted
-	}
-	if _, ok := valid[st]; !ok {
-		add("%s.%s %q is not one of %s", path, field, st, list)
+	rejectUnknownKeys(path, m, serviceConditionKeys, add)
+	state := cfgval.String(m[rules.FieldState])
+	if _, ok := serviceStates[state]; !ok {
+		add("%s.%s %q is not one of %s", path, rules.FieldState, state, servicemgr.StatusSummary)
 	}
 }
 

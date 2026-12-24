@@ -64,10 +64,10 @@ func nntpHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 				return Result{}, err
 			}
 		}
-		if busy, ok := loginRefusalBusy(code, text, nntpStatusServiceUnavailable); ok {
-			return busyResult(res, busy), nil
-		}
 		if code != nntpStatusAuthAccepted {
+			if busy, ok := loginRefusalBusy(code, text, nntpStatusServiceUnavailable); ok {
+				return busyResult(res, busy), nil
+			}
 			return Result{}, fmt.Errorf("auth failed: %d %s", code, text)
 		}
 	}

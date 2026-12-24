@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/config"
@@ -30,6 +32,20 @@ func (b *silentBackend) unanswered() bool {
 	}
 	b.asked++
 	return b.asked <= b.silence
+}
+
+// silentReset leaves the state query of a reset unanswered while its backend is
+// silent.
+type silentReset struct {
+	*fakeManager
+	backend *silentBackend
+}
+
+func (m silentReset) ResetState(ctx context.Context, unit string) error {
+	if m.backend.unanswered() {
+		return errUnanswered
+	}
+	return m.fakeManager.ResetState(ctx, unit)
 }
 
 func (b *silentBackend) engine(observeSilent, discoverSilent bool) Engine {
@@ -65,17 +81,22 @@ func (b *silentBackend) engine(observeSilent, discoverSilent bool) Engine {
 func TestRestartOutlastsAnUnansweredBackendAfterStop(t *testing.T) {
 	const silence = 3
 	for _, tc := range []struct {
-		name                          string
-		observeSilent, discoverSilent bool
+		name                                       string
+		observeSilent, discoverSilent, resetSilent bool
 	}{
 		{name: "graceful stop wait", observeSilent: true},
 		{name: "residual discovery", discoverSilent: true},
 		{name: "both", observeSilent: true, discoverSilent: true},
+		{name: "reset of the stopped state", resetSilent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := defaultHarness()
 			b := &silentBackend{h: h, silence: silence}
-			result := b.engine(tc.observeSilent, tc.discoverSilent).Do(t.Context(), actionRestart)
+			e := b.engine(tc.observeSilent, tc.discoverSilent)
+			if tc.resetSilent {
+				e.Manager = silentReset{fakeManager: h.mgr, backend: b}
+			}
+			result := e.Do(t.Context(), actionRestart)
 			if result.Status != ResultOK || !h.mgr.did("start mysqld") {
 				t.Fatalf("result=%+v calls=%v, want the service started again", result, h.mgr.calls)
 			}
@@ -106,6 +127,48 @@ func TestRestartWithASilentBackendEndsAtTheDeadline(t *testing.T) {
 	}
 	if len(h.emitted) != 1 || h.released != 1 {
 		t.Fatalf("events=%d releases=%d, want one of each", len(h.emitted), h.released)
+	}
+}
+
+// A reset whose state query is never answered is repeated only until the
+// operation deadline; any other reset error is an answer and fails at once.
+func TestRestartRepeatsOnlyAnUnansweredReset(t *testing.T) {
+	const operationTimeout = time.Minute
+	for _, tc := range []struct {
+		name     string
+		resetErr error
+		repeated bool
+		elapsed  time.Duration
+	}{
+		{name: "never answered", resetErr: errUnanswered, repeated: true, elapsed: operationTimeout},
+		{name: "refused", resetErr: errors.New("permission denied")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := defaultHarness()
+				h.mgr.resetErr = tc.resetErr
+				e := (&silentBackend{h: h}).engine(false, false)
+				e.Sleep = nil
+				e.OperationTimeout = operationTimeout
+				began := time.Now()
+				result := e.Do(t.Context(), actionRestart)
+				if elapsed := time.Since(began); elapsed != tc.elapsed {
+					t.Fatalf("elapsed = %v, want %v", elapsed, tc.elapsed)
+				}
+				if result.Status != ResultFailed || !strings.Contains(result.Message, tc.resetErr.Error()) || h.mgr.did("start mysqld") {
+					t.Fatalf("result=%+v calls=%v, want the reset failure and no start", result, h.mgr.calls)
+				}
+				resets := 0
+				for _, call := range h.mgr.calls {
+					if call == "reset mysqld" {
+						resets++
+					}
+				}
+				if resets == 0 || resets > 1 != tc.repeated {
+					t.Fatalf("calls=%v, want repeated resets = %v", h.mgr.calls, tc.repeated)
+				}
+			})
+		})
 	}
 }
 

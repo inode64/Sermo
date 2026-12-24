@@ -2084,6 +2084,70 @@ test("a failed confirmation context cannot authorize an action", async ({ page }
   await page.keyboard.press("Escape");
 });
 
+test("a confirmation keeps its target when another action's context arrives late", async ({ page }) => {
+  const release = {};
+  for (const name of ["web", "db"]) {
+    const held = new Promise((resolve) => { release[name] = resolve; });
+    await page.route(`**/api/services/${name}`, async (route) => {
+      await held;
+      await route.fulfill({ json: serviceDetail(name) });
+    });
+  }
+  const dialog = page.locator("#action-confirm");
+  const confirm = page.locator("#confirm-action-btn");
+  const late = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/services/web");
+  await page.locator('#svc-row-web [data-service-action="restart"]').click();
+  // The dialog opens before its context, so no second action can start behind it.
+  await expect(page.locator("#confirm-title")).toHaveText("RESTART web");
+  await expect(dialog).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await page.locator('#svc-row-db [data-service-action="stop"]').click();
+  await expect(dialog).toBeVisible();
+  release.web();
+  await (await late).finished();
+  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+  await expect(confirm).toBeDisabled();
+  release.db();
+  await expect(page.locator("#confirm-body")).toContainText("db.service");
+  await expect(page.locator("#confirm-title")).toHaveText("STOP db");
+  const request = page.waitForRequest((req) => req.method() === "POST");
+  await confirm.click();
+  expect(new URL((await request).url()).pathname).toBe("/api/services/db/stop");
+});
+
+for (const action of ["umount", "alert"]) {
+  test(`a late mount ${action} answer does not take over an open confirmation`, async ({ page }) => {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const blockers = [{ pid: 4242, user: "ops", exe: "/usr/bin/tail" }];
+    await page.route("**/api/mounts/*/blockers**", async (route) => {
+      const slow = route.request().url().includes("data.mount");
+      if (slow) await held;
+      await route.fulfill({ json: { can_umount: true, can_alert: true, blockers } });
+    });
+    if (await page.locator("#mounts-section").getAttribute("open") === null) {
+      await page.locator("#mounts-section > summary").click();
+    }
+    const dialog = action === "umount" ? "#mount-umount-confirm" : "#simple-confirm";
+    const late = page.waitForResponse((response) => response.url().includes("/api/mounts/data.mount/blockers"));
+    await page.locator(`[data-mount="data.mount"][data-mount-action="${action}"]`).click();
+    await page.locator(`[data-mount="backup.mount"][data-mount-action="${action}"]`).click();
+    await expect(page.locator(dialog)).toContainText("backup.mount");
+    release();
+    await (await late).finished();
+    await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+    await expect(page.locator(dialog)).toContainText("backup.mount");
+    await expect(page.locator(dialog)).not.toContainText("data.mount");
+    await expect(page.locator("#err")).toContainText(`${action} data.mount`);
+    const request = page.waitForRequest((req) => req.method() === "POST");
+    await page.locator(`${dialog} .danger-btn, ${dialog} #simple-confirm-ok`).click();
+    expect(new URL((await request).url()).pathname).toBe(`/api/mounts/backup.mount/${action}`);
+  });
+}
+
 test("service SLA renders a status-page bar strip with incidents", async ({ page }) => {
   await page.locator("#svc-row-web .row-toggle").click();
   const detail = page.locator('[data-service-detail="web"]');
@@ -3837,6 +3901,118 @@ test("an empty event log names a narrowed view and stays quiet otherwise", async
   await page.locator("#event-errors").uncheck();
   await page.locator("#event-group").check();
   await expect(body).toHaveText("No events yet.");
+});
+
+test("a slow answer to an earlier event filter does not replace the current one", async ({ page }) => {
+  const event = (id, message) => ({ id, time: "2026-07-12T12:00:00Z", watch: "disk", kind: "action", action: "refresh", status: "ok", message });
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route("**/api/events**", async (route) => {
+    const errorsOnly = new URL(route.request().url()).searchParams.has("only_errors");
+    if (errorsOnly) await held;
+    await route.fulfill({ json: { events: [errorsOnly ? event(1, "errors view") : event(2, "full view")], has_more: false } });
+  });
+  const body = page.locator("#events");
+  const slow = page.waitForResponse((response) => response.url().includes("only_errors"));
+  await page.locator("#event-errors").check();
+  await page.locator("#event-errors").uncheck();
+  await expect(body).toContainText("full view");
+  release();
+  await (await slow).finished();
+  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+  await expect(body).toContainText("full view");
+  await expect(body).not.toContainText("errors view");
+});
+
+test("clearing the event filters returns to the default window", async ({ page }) => {
+  await page.locator("#event-range").selectOption("1h");
+  const request = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/events");
+  await page.locator("#event-range").press("Escape");
+  expect(new URL((await request).url()).searchParams.get("since")).toBe("24h");
+  await expect(page.locator("#event-range")).toHaveValue("24h");
+});
+
+test("a refresh keeps the older event pages until the filter changes", async ({ page }) => {
+  const event = (id) => ({ id, time: "2026-07-12T12:00:00Z", watch: `w${id}`, kind: "action", action: `a${id}`, status: "ok", message: `event-${id}` });
+  let newest = 6;
+  const cursors = [];
+  await page.route("**/api/events?**", (route) => {
+    const before = Number(new URL(route.request().url()).searchParams.get("before_id")) || 0;
+    if (before) cursors.push(before);
+    const top = before ? before - 1 : newest;
+    const ids = [top, top - 1].filter((id) => id > 0);
+    return route.fulfill({ json: { events: ids.map(event), has_more: top > 2, next_before_id: top - 1 } });
+  });
+  const body = page.locator("#events");
+  await refreshDashboard(page);
+  await expect(body).toContainText("event-5");
+  await page.locator("#event-more").click();
+  await expect(body).toContainText("event-3");
+
+  newest = 7;
+  await refreshDashboard(page);
+  await expect(body).toContainText("event-7");
+  await expect(body).toContainText("event-3");
+  await page.locator("#event-more").click();
+  await expect(body).toContainText("event-1");
+  expect(cursors).toEqual([5, 3]);
+
+  // A page with nothing in common would leave a gap, so it starts over.
+  newest = 20;
+  await refreshDashboard(page);
+  await expect(body).toContainText("event-20");
+  await expect(body).not.toContainText("event-7");
+
+  await page.locator("#event-more").click();
+  await expect(body).toContainText("event-17");
+  await page.locator("#event-errors").check();
+  await expect(body).not.toContainText("event-17");
+  await expect(body).toContainText("event-20");
+});
+
+test("the change stream reconnects after an HTTP error closed it", async ({ page }) => {
+  let connections = 0;
+  await page.route("**/api/stream", (route) => {
+    connections++;
+    return connections === 1
+      ? route.fulfill({ status: 502, body: "bad gateway" })
+      : route.fulfill({ contentType: "text/event-stream", body: "retry: 600000\n\n" });
+  });
+  await page.clock.install();
+  const refused = page.waitForResponse((response) => response.url().endsWith("/api/stream"));
+  await page.reload();
+  await refused;
+  await expect(page.locator("#svc-row-web")).toBeVisible();
+  expect(connections).toBe(1);
+  const again = page.waitForResponse((response) => response.url().endsWith("/api/stream"));
+  await page.clock.fastForward(5000);
+  expect((await again).status()).toBe(200);
+});
+
+test("closing an expansion clears a fragment the address bar encoded", async ({ page }) => {
+  const name = "disk 50% full";
+  await page.route("**/api/watches", (route) => route.fulfill({ json: [{
+    name, display_name: "Half disk", check_type: "storage", enabled: true, monitored: true, state: "ok", summary: "Space 50%",
+  }] }));
+  await refreshDashboard(page);
+  const row = page.locator("#watches-section tr", { hasText: "Half disk" }).first();
+  const toggle = row.locator(".row-toggle");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page).toHaveURL(/#wat:disk%2050%25%20full$/);
+  await refreshDashboard(page);
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await toggle.click();
+  await expect(page).not.toHaveURL(/#/);
+  await refreshDashboard(page);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a fragment with a stray percent sign does not break the dashboard", async ({ page }) => {
+  await page.goto("/#wat:50%");
+  await page.reload();
+  await expect(page.locator("#svc-row-web")).toBeVisible();
+  await expect(page.locator("#err")).toBeEmpty();
 });
 
 test("a date bound that hides every loaded event says the view is empty", async ({ page }) => {

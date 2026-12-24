@@ -91,9 +91,38 @@ func TestSettlingSharedKeyObservesEveryMetricWatch(t *testing.T) {
 
 func TestSettlingMarkObservedBulk(t *testing.T) {
 	s := NewSettling(nil)
-	s.Reset([]string{"a", "b"})
-	s.MarkObservedBulk([]string{"a"})
+	s.Reset([]string{"a", "b", "shared", "shared"})
+	s.MarkObservedBulk([]string{"a", "shared"})
 	if !s.Observed("a") || s.Observed("b") {
 		t.Fatalf("bulk mark should clear only named targets")
+	}
+	if s.Observed("shared") {
+		t.Fatal("one observed object settled a key another still holds")
+	}
+	s.MarkObserved("shared")
+	if !s.Observed("shared") {
+		t.Fatal("a shared key must settle once each of its objects has")
+	}
+}
+
+// A first scan that a reload cancels has observed nothing: the watch stays
+// unsettled and its next cycle only observes.
+func TestSettlingCancelledScanIsNotAnObservation(t *testing.T) {
+	settling := NewSettling(nil)
+	settling.Reset([]string{SettlingWatchKey("queries")})
+	ctx, cancel := context.WithCancel(t.Context())
+	var observing []bool
+	w := &Watch{Name: "queries", Settling: settling, Cycle: func(ctx context.Context) {
+		observing = append(observing, observeOnlyCycle(ctx))
+		cancel()
+	}}
+	w.RunCycle(ctx)
+	if w.settled || settling.Observed(SettlingWatchKey("queries")) {
+		t.Fatal("a cancelled scan completed the startup observation")
+	}
+	w.RunCycle(t.Context())
+	w.RunCycle(t.Context())
+	if !slices.Equal(observing, []bool{true, true, false}) {
+		t.Fatalf("observe-only cycles = %v, want [true true false]", observing)
 	}
 }

@@ -103,20 +103,6 @@ func staleMounts(table []Mount, gone mountDeviceGoneFunc) []Mount {
 	return stale
 }
 
-// visibleMount returns the filesystem a path under m's mount point actually
-// reaches: of the mounts stacked on that point, the last one listed. A disk
-// that came back under another name is mounted over the stale mount of its
-// predecessor, and it is the one on top that answers and that an unmount of
-// the path would take.
-func visibleMount(table []Mount, m *Mount) *Mount {
-	for i := len(table) - 1; i >= 0; i-- {
-		if table[i].MountPoint == m.MountPoint {
-			return &table[i]
-		}
-	}
-	return m
-}
-
 // staleMountsCheck counts and names the filesystems still mounted from a block
 // device the kernel no longer has.
 //

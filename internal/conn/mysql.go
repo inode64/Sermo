@@ -169,7 +169,10 @@ func buildMySQLConfigWithTarget(target probeTarget) *mysql.Config {
 	case cfg.Interface != "":
 		c.DialFunc = target.dialer().DialContext
 	}
-	if tls := netutil.NormalizeTLS(cfg.TLS); tls != "" {
+	// A socket has no host name to verify a certificate against, and the driver
+	// refuses to verify without one. The unverified modes still work there, and an
+	// account that requires TLS needs them.
+	if tls := netutil.NormalizeTLS(cfg.TLS); tls != "" && (cfg.Socket == "" || tls != netutil.TLSModeTrue) {
 		c.TLSConfig = tls
 	}
 	return c

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -129,24 +130,45 @@ func TestReleasePreservesNewAcquisitionBySameProcess(t *testing.T) {
 	}
 }
 
+// The directory exclusion is shared by every service, so both releases wait out
+// a holder that is about to finish and never unlink without it.
 func TestReleasesRequireDirectoryExclusion(t *testing.T) {
-	locker := namedLocker(t.TempDir(), fakeProc{})
-	h, err := locker.Hold("mysql", "backup", "", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	unlock, err := lockReclaimDir(h.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
-	if err := h.Release(); err == nil {
-		t.Fatal("owner release bypassed directory exclusion")
-	}
-	if err := locker.Release("mysql", "backup"); err == nil {
-		t.Fatal("explicit release bypassed directory exclusion")
-	}
-	if _, err := readLockFile(h.path); err != nil {
-		t.Fatalf("blocked release removed the lock: %v", err)
+	for _, tc := range []struct {
+		name    string
+		release func(NamedLocker, *Handle) error
+	}{
+		{name: "owner", release: func(_ NamedLocker, h *Handle) error { return h.Release() }},
+		{name: "explicit", release: func(l NamedLocker, _ *Handle) error { return l.Release("mysql", "backup") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				locker := namedLocker(t.TempDir(), fakeProc{})
+				h, err := locker.Hold("mysql", "backup", "", time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				unlock, err := lockReclaimDir(h.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := tc.release(locker, h); err == nil {
+					t.Fatal("release bypassed directory exclusion")
+				}
+				if _, err := readLockFile(h.path); err != nil {
+					t.Fatalf("blocked release removed the lock: %v", err)
+				}
+
+				released := make(chan error, 1)
+				go func() { released <- tc.release(locker, h) }()
+				synctest.Wait()
+				unlock()
+				if err := <-released; err != nil {
+					t.Fatalf("release did not wait for a brief exclusion: %v", err)
+				}
+				if _, err := readLockFile(h.path); !isMissingLock(err) {
+					t.Fatalf("released lock is still present: %v", err)
+				}
+			})
+		})
 	}
 }

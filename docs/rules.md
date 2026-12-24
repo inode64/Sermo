@@ -1621,7 +1621,9 @@ keep the per-protocol entries short:
   extra modes. The PostgreSQL sslmodes are accepted only by `postgres` (and a
   `sql` check with a postgres engine); validation rejects them elsewhere, so
   `tls: disable` can never switch TLS on for another protocol.
-- **Auth** is noted per entry; many protocols are anonymous.
+- **Auth** is noted per entry; many protocols are anonymous. Quote an all-digit
+  user, password or name (`password: "12345678"`): validation rejects an
+  unquoted number.
 - **`socket`** (a Unix socket path) dials the socket instead of `host`/`port`
   for the protocols that can reach a Unix endpoint: `amqp`, `asterisk`, `avahi`,
   `ceph`, `chrony`, `clamd`, `dbus`, `docker`, `fpm`, `ftp`, `imap`, `kafka`, `libvirt`,
@@ -1760,7 +1762,10 @@ Protocols, in the order of the table above:
   `github.com/go-sql-driver/mysql` (the deeper
   check). An ERR handshake that says the server is saturated (too many
   connections, host blocked, …) is [busy](#busy-servers); any other ERR fails
-  the probe with the server's message and error number.
+  the probe with the server's message and error number. `socket` takes the
+  socket file, such as `/run/mysqld/mysqld.sock`. A socket has no host name to
+  verify, so `tls: true` is ignored there; `tls: skip-verify` still encrypts, for
+  an account that requires TLS.
 - `mongodb` (alias `mongo`) — default port 27017; `tls` supported. `user` is
   **optional** (MongoDB may run without auth); with credentials it authenticates
   against `auth_source` (defaults to `database`, then `admin`). It connects
@@ -2568,7 +2573,8 @@ watches:
 
 The heal limits only apply to replicated volumes: `gluster volume heal` fails on
 a pure distribute volume, so declaring them for one makes the whole check report
-Unavailable.
+Unavailable. An absent or stopped volume is not asked for its heal entries: the
+check fails and names that volume.
 
 A brick that cannot answer a heal query — Gluster reports `-` instead of a count,
 usually for a disconnected one — is listed as its own issue naming the brick and
@@ -2693,7 +2699,8 @@ checks:
   and **require a `user`**; `sqlite` takes a `path` and opens it **read-only**. The `mysql`/`mariadb` and `postgres` engines also accept `socket`
   (a Unix socket path, e.g. `/run/mysqld/mysqld.sock` or
   `/run/postgresql/.s.PGSQL.5432`) in place of `host`/`port`; the
-  `replication` check honours it the same way.
+  `replication` check honours it the same way. PostgreSQL ignores `tls` on a
+  socket and MySQL ignores `tls: true`, because there is no host name to verify.
 - **`defaults_file`** (`mysql`/`mariadb` only, an absolute path) reads a MySQL
   option file exactly as [`db_queries`](#running-database-statements-db_queries)
   does: the `[client]` groups fill every connection field the check leaves
@@ -4112,7 +4119,8 @@ time and graphed** in the service detail so gradual degradation is visible.
   array is **degraded**; an `inactive` array (listed but not started, so its
   data is unavailable) counts as degraded and reads `inactive`, except an IMSM
   or DDF container, which is always inactive and leaves its health to the
-  volumes inside it. Predicates add
+  volumes inside it. A `broken` raid0 or linear array (it lost a member) also
+  counts as degraded. Predicates add
   `degraded`, `recovering` and `arrays` counts. `array: md0` scopes the check to one array. With `sysfs_changes: true`,
   Sermo tracks `mismatch_cnt` and each member's `state`, `errors` and
   `bad_blocks` between cycles. A host with no md arrays never alerts.
@@ -5035,7 +5043,9 @@ these processes exit", and the worker owes the service that start:
 
 `backoff` grows the effective cooldown after each consecutive remediation:
 `initial` the first time, then multiplied by `factor` each subsequent time,
-capped at `max`, including when `factor` is very large. It resets after a cycle
+capped at `max`, including when `factor` is very large. After a reload the policy
+in force applies: a removed `backoff` stops counting and a lower `max` caps the
+delay already grown. It resets after a cycle
 that observed every remediation rule false; a cycle in which one of them could
 not be decided (busy, skipped or unevaluable) leaves it as it is. `factor` must be a finite
 number; it **defaults to `2`** when omitted (or set to ≤0).

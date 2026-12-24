@@ -172,13 +172,19 @@ func NewManager(spec Spec) Manager {
 // Client is the small libvirt surface Manager needs. Tests inject a fake.
 type Client interface {
 	rpcSession
+	domainPower
 	ConnectListAllDomains(needResults int32, flags libvirt.ConnectListAllDomainsFlags) ([]libvirt.Domain, uint32, error)
 	DomainLookupByName(name string) (libvirt.Domain, error)
 	DomainLookupByUUID(domainUUID libvirt.UUID) (libvirt.Domain, error)
 	DomainGetState(dom libvirt.Domain, flags uint32) (int32, int32, error)
+}
+
+// domainPower is the part of Client that changes whether a guest runs.
+type domainPower interface {
 	DomainCreate(dom libvirt.Domain) error
 	DomainShutdown(dom libvirt.Domain) error
 	DomainResume(dom libvirt.Domain) error
+	DomainPmWakeup(dom libvirt.Domain, flags uint32) error
 	DomainSuspend(dom libvirt.Domain) error
 	DomainDestroyFlags(dom libvirt.Domain, flags libvirt.DomainDestroyFlagsValues) error
 }
@@ -289,9 +295,17 @@ func (Manager) Reload(context.Context, string) error {
 	return errors.New("reload is not supported for libvirt domains")
 }
 
-// Resume unpauses a paused libvirt domain.
+// Resume unpauses a paused libvirt domain. A guest that suspended itself to RAM
+// also reads as paused, but libvirt refuses to resume it: it has to be woken.
 func (m Manager) Resume(ctx context.Context, _ string) error {
 	return m.withDomainAction(ctx, domainActionResume, func(c Client, dom libvirt.Domain) error {
+		state, _, err := c.DomainGetState(dom, 0)
+		if err != nil {
+			return fmt.Errorf("state: %w", err)
+		}
+		if libvirt.DomainState(state) == libvirt.DomainPmsuspended {
+			return c.DomainPmWakeup(dom, 0)
+		}
 		return c.DomainResume(dom)
 	})
 }

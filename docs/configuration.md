@@ -3618,6 +3618,8 @@ loses its `rw` flag. Use `read_only: true` to require `ro` on a protected mount.
 Omit `read_only` to accept either mode. Sermo checks the mount flags without
 writing a test file. A mismatch skips capacity evaluation and never requests
 `then.remount` or `then.expand`. The kernel may have protected a damaged filesystem.
+When several filesystems are mounted on the same path, the check judges and
+reports the last one mounted, which is the one the path reaches.
 
 Without `mounted: true` a hung mount makes the check unavailable instead. The mount is checked first from `/proc/mounts`: if
 it is missing when `mounted: true` (or present when `mounted: false`), the check
@@ -4104,7 +4106,7 @@ measurement that failed (a probe timing out on a loaded host, a dropped packet),
 not news: the watch announces the loss only once observation has stayed
 unavailable for two consecutive cycles, and for its whole `for:` window when
 that is longer (`for: { cycles: 3 }` waits three cycles, `for: { duration: 5m }`
-five minutes). It then emits one `error` event, and one `recovered` event when a
+five minutes). A pause starts that count again. It then emits one `error` event, and one `recovered` event when a
 valid sample returns; a cycle that answers before that leaves no event at all.
 This edge state survives daemon restarts and configuration reloads. Within a
 cycle, a watch that had observed before probes once more, two seconds later,
@@ -5660,9 +5662,11 @@ sermoctl config validate          # whole Sermo configuration
 Unknown top-level keys are errors in `sermo.yml`, in service and catalog
 service documents and in host watch documents, as they are under `engine`,
 `paths`, `defaults` and `web`, and in each `rules.<name>` and service
-`watches.<name>` entry. A misspelling such as `dryrun: true` would otherwise
-be ignored and leave the service performing real remediation, and a misspelt
-`for:` would let a restart act on the first failing cycle.
+`watches.<name>` entry. The same holds inside a rule's conditions and `then`,
+and in `policy`, `stop_policy`, `reload`, `version` and `config`. A misspelling
+such as `dryrun: true` would otherwise be ignored and leave the service
+performing real remediation, and a misspelt `for:` would let a restart act on
+the first failing cycle.
 
 ## Diagnostics
 

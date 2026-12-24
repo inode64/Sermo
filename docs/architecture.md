@@ -296,8 +296,9 @@ evaluates alert rules.
 A paused service is skipped. So is a cycle that arrives while an operation on
 that service is still running; if startup settling was still open, that skip
 marks the service observed, so the operation does not hold readiness. The
-first cycle after startup, the first cycle of a service a reload added, and
-the first cycle after an operation are observation-only when they run checks:
+first cycle after startup, the first cycle of a service a reload added, the
+cycle that replaces a first cycle a reload cancelled, and the first cycle
+after an operation are observation-only when they run checks:
 they publish those readings, run no rules and record no SLA sample. If the
 init backend answers with a verdict other than `active` or `unknown`, that
 observation ends on the status probe: no checks run, nothing is published and

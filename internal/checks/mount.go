@@ -157,8 +157,8 @@ func MountForPath(table []Mount, path string) *Mount {
 	return best
 }
 
-// MountAtPath returns the mount whose mountpoint exactly matches path, preferring
-// a real filesystem over an autofs placeholder when both entries share the path.
+// MountAtPath returns the mount whose mountpoint exactly matches path: the
+// visible one of a stack, and a real filesystem over an autofs placeholder.
 func MountAtPath(table []Mount, path string) *Mount {
 	cleanPath := filepath.Clean(path)
 	if !filepath.IsAbs(cleanPath) {
@@ -173,12 +173,13 @@ func MountAtPath(table []Mount, path string) *Mount {
 	return best
 }
 
+// betterMount picks which of two mounts on one point answers for it. The table
+// lists a stack oldest first and the last filesystem hides the ones below: a
+// disk that came back under another name is mounted over the stale mount of its
+// predecessor, and it is the one on top that an unmount of the path would take.
 func betterMount(current, candidate *Mount) *Mount {
-	if current == nil {
-		return candidate
+	if current != nil && candidate.FSType == FSTypeAutofs && current.FSType != FSTypeAutofs {
+		return current
 	}
-	if current.FSType == FSTypeAutofs && candidate.FSType != FSTypeAutofs {
-		return candidate
-	}
-	return current
+	return candidate
 }

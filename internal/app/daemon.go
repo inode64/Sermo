@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -887,13 +888,15 @@ func checkEpisodesFromSnapshots(snapshots *Snapshots, service string, checkTypes
 func workerCheckRunner(worker *Worker, built []checks.Built, every map[string]int, maxParallel int, recordMeasurement func(checks.Result), setCycleMetrics func(checks.MetricReader)) func(context.Context, checks.Deps) map[string]checks.Result {
 	cache := map[string]checks.Result{}
 	graced := map[string]bool{}
-	runAndCache := func(ctx context.Context, due []checks.Built, ran map[string]bool) {
+	// runAndCache returns the checks that kept their previous result.
+	runAndCache := func(ctx context.Context, due []checks.Built, ran map[string]bool) (reused []string) {
 		for _, r := range checks.Run(ctx, due, maxParallel) {
 			if !r.NotStarted {
 				delete(graced, r.Check)
 			} else if _, prior := cache[r.Check]; prior && !graced[r.Check] {
 				graced[r.Check] = true
 				delete(ran, r.Check)
+				reused = append(reused, r.Check)
 				continue
 			}
 			cache[r.Check] = r
@@ -901,6 +904,7 @@ func workerCheckRunner(worker *Worker, built []checks.Built, every map[string]in
 				recordMeasurement(r)
 			}
 		}
+		return reused
 	}
 	return func(ctx context.Context, d checks.Deps) map[string]checks.Result {
 		setCycleMetrics(d.Metrics)
@@ -913,9 +917,14 @@ func workerCheckRunner(worker *Worker, built []checks.Built, every map[string]in
 			ran[b.Check.Name()] = true
 		}
 		worker.cycleRan = ran
-		runAndCache(ctx, due, ran)
-		extra := worker.gatedChecksDue(built, cache)
-		extra = append(extra, worker.configurationRecheckDue(built, clockOrNow(worker.Now)())...)
+		candidates := built
+		if reused := runAndCache(ctx, due, ran); len(reused) > 0 {
+			// ran no longer lists them, but they had this cycle's attempt: a
+			// second one would wait in the same stall and spend their grace.
+			candidates = slices.DeleteFunc(slices.Clone(built), func(b checks.Built) bool { return slices.Contains(reused, b.Check.Name()) })
+		}
+		extra := worker.gatedChecksDue(candidates, cache)
+		extra = append(extra, worker.configurationRecheckDue(candidates, clockOrNow(worker.Now)())...)
 		for _, b := range extra {
 			ran[b.Check.Name()] = true
 		}

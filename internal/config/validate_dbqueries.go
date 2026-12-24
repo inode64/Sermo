@@ -22,6 +22,7 @@ func validateDBQueriesWatch(name string, check, entry map[string]any, service bo
 	for key := range unknownBlockKeys(check, dbQueriesCheckKeys) {
 		add(validationNotSupportedFormat, watchCheckFieldPath(name, key))
 	}
+	validateConnStrings(checkPath, check, add)
 	if _, present := check[checks.CheckKeyLevels]; present {
 		add("%s is not supported on a db_queries watch: each statement is graded by the watch's severity", watchCheckFieldPath(name, checks.CheckKeyLevels))
 	}

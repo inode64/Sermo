@@ -85,6 +85,17 @@ func TestResolveUsesSharedMountSelection(t *testing.T) {
 			wantFSType: "ext4",
 			wantDevice: "/dev/mapper/vg0-archive",
 		},
+		{
+			name: "filesystem mounted over another",
+			path: "/data/records",
+			mounts: []checks.Mount{
+				{Device: "/dev/mapper/vg0-old", MountPoint: "/data", FSType: "ext4"},
+				{Device: "/dev/mapper/vg0-new", MountPoint: "/data", FSType: "xfs"},
+			},
+			wantMount:  "/data",
+			wantFSType: "xfs",
+			wantDevice: "/dev/mapper/vg0-new",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

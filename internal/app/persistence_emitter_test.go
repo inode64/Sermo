@@ -72,11 +72,11 @@ func TestPersistenceEventsQueryPolicyRetriesWithoutAnotherAction(t *testing.T) {
 	f.w.stateStore = store
 	f.w.emit = NewPersistenceEvents(f.w.emit, nil).Emit
 	f.w.policyState.LastActionAt = f.now
-	f.w.persistPolicyState()
+	f.w.persistRecord()
 	store.writeErr = nil
 	f.cycle() // no statements and no killer: retry must not repeat an action
 	f.cycle()
-	rec, found, err := store.WatchRuntimeState(f.w.name, dbQueryPolicyStateSlot)
+	rec, found, err := store.WatchRuntimeState(f.w.name, dbQueryStateSlot)
 	if err != nil || !found || !rec.Policy.LastActionAt.Equal(f.now) || store.writes != 2 || len(f.events) != 2 || f.events[1].Kind != eventKindRecovered {
 		t.Fatalf("record=%+v found=%t err=%v writes=%d events=%+v", rec, found, err, store.writes, f.events)
 	}

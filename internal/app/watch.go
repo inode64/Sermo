@@ -285,6 +285,7 @@ func (w *Watch) prepareCycle() (observeOnly, skip bool) {
 		}
 		w.loadRuntimeState()
 		w.state.Unobserved()
+		w.unavailableStreak = 0
 		return false, true
 	}
 	return pending, false
@@ -292,7 +293,8 @@ func (w *Watch) prepareCycle() (observeOnly, skip bool) {
 
 func (w *Watch) runCustomCycle(ctx context.Context, observeOnly bool) {
 	w.Cycle(withObserveOnly(ctx, observeOnly))
-	if observeOnly {
+	// A scan a reload cancelled observed nothing: the next generation repeats it.
+	if observeOnly && ctx.Err() == nil {
 		w.markSettled()
 	}
 }

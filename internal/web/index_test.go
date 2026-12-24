@@ -271,7 +271,7 @@ func TestSourceProvidesGlobalTargetSearch(t *testing.T) {
 		`resetPanelFilters(p);`,
 		`function openGlobalTarget(target)`,
 		`function submitGlobalTargetSearch()`,
-		`history.replaceState(null, "", "#" + target.kind.prefix + target.name)`,
+		`setFragment(target.kind.prefix + target.name);`,
 		`record.value.toLowerCase().includes(query)`,
 		`e.key.toLowerCase() === "k"`,
 		"`mount-row-${detailDomKey(m.name || m.path || \"mount\")}`",

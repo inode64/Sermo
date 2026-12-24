@@ -32,7 +32,9 @@ func (w *Watch) loadRuntimeState() {
 	w.firing = rec.Firing
 	w.unavailable = rec.Unavailable
 	w.lastNotifyAt = rec.LastNotifyAt
-	w.legacyNotified = rec.Firing && rec.NotifiedSeverity == "" && !rec.LastNotifyAt.IsZero()
+	// A graded episode without a notified severity is one a mute or a dry run
+	// kept quiet, not a record from before severities were kept.
+	w.legacyNotified = rec.Firing && rec.Severity == "" && rec.NotifiedSeverity == "" && !rec.LastNotifyAt.IsZero()
 	w.transitionHeard = severity.Level(rec.TransitionSeverity)
 	w.state = *watchWindowStateFromRecord(rec)
 	w.policyState = *remediationFromRecord(rec.Policy)

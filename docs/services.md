@@ -877,7 +877,9 @@ libvirt operations:
 - `restart` is still Sermo's safe stop+start flow.
 - `pause` suspends a running domain in place (`DomainSuspend`, like
   `virsh suspend`): its vCPUs stop and its memory stays resident.
-- `resume` resumes a paused domain (`DomainResume`).
+- `resume` resumes a paused domain (`DomainResume`). A guest suspended to RAM
+  (`pmsuspended`) is woken instead (`DomainPmWakeup`). libvirt refuses to shut
+  such a guest down, so `stop` and `restart` fail until it is resumed.
 - `reload` is unsupported for VM domains unless a future service-specific
   mechanism is added.
 

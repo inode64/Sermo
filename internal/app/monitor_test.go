@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/checks"
@@ -484,4 +486,110 @@ func TestMonitorReloadDuringStartupDelay(t *testing.T) {
 	if elapsed := time.Since(start); elapsed < delay {
 		t.Fatalf("daemon became ready after %s, before startup_delay %s elapsed", elapsed, delay)
 	}
+}
+
+// TestMonitorReloadRepeatsOnlyAnIncompleteObservation: a reload that cancels a
+// service's first cycle leaves its startup observation undone, so the next
+// generation observes again before it may act, and a daemon still starting
+// waits for it. A completed observation is not repeated, and a ready daemon
+// stays ready.
+func TestMonitorReloadRepeatsOnlyAnIncompleteObservation(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		ready       bool
+		completed   bool
+		wantObserve bool
+		wantReady   bool
+	}{
+		{name: "cancelled while starting", wantObserve: true},
+		{name: "cancelled while ready", ready: true, wantObserve: true, wantReady: true},
+		{name: "completed", completed: true, wantReady: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+				if tc.ready {
+					ready.ExpectFirstCycles(0)
+				}
+				settling := NewSettling(ready)
+				service := func(run func(context.Context)) *Worker {
+					w := activeGateWorker("web", settling, nil)
+					w.Interval = time.Hour
+					w.Checks = func(ctx context.Context, _ checks.Deps) map[string]checks.Result {
+						run(ctx)
+						return nil
+					}
+					return w
+				}
+				old := service(func(ctx context.Context) {
+					if !tc.completed {
+						<-ctx.Done()
+					}
+				})
+				mon := NewMonitor(&config.Config{}, Deps{Settling: settling, Interval: time.Hour}, Scheduler{Interval: time.Hour}, ready, nil, nil, []*Worker{old}, nil)
+				startTestGeneration(t, mon, true)
+				synctest.Wait()
+
+				release := make(chan struct{})
+				var observing []bool
+				next := service(func(context.Context) {
+					observing = append(observing, !settling.Observed(SettlingServiceKey("web")))
+					<-release
+				})
+				mon.mu.Lock()
+				mon.stopGenerationLocked(false)
+				applyWorkerState([]*Worker{next}, captureWorkerState([]*Worker{old}))
+				mon.workers = []*Worker{next}
+				mon.startGenerationLocked(t.Context(), false)
+				mon.mu.Unlock()
+				synctest.Wait()
+				if !slices.Equal(observing, []bool{tc.wantObserve}) {
+					t.Errorf("first cycle after the reload observing = %v, want %t", observing, tc.wantObserve)
+				}
+				if rep := ready.Report(t.Context()); rep.Ready != tc.wantReady {
+					t.Errorf("readiness during that cycle = %+v, want ready=%t", rep, tc.wantReady)
+				}
+				close(release)
+				synctest.Wait()
+				if rep := ready.Report(t.Context()); !rep.Ready || !settling.Observed(SettlingServiceKey("web")) {
+					t.Errorf("after that cycle = %+v, want the service observed and the daemon ready", rep)
+				}
+			})
+		})
+	}
+}
+
+// TestMonitorReloadObservesAMetricAddedToAWatch: the metrics of a watch share
+// one settling key, and those that were already observed must not vouch for one
+// the reload added.
+func TestMonitorReloadObservesAMetricAddedToAWatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ready := NewReadiness(string(servicemgr.BackendSystemd), 0, 1)
+		settling := NewSettling(ready)
+		var kept, added []bool // observe-only mode of each cycle
+		metric := func(slot string, observing *[]bool) *Watch {
+			return &Watch{Name: "uplink", StateSlot: slot, Settling: settling, Cycle: func(ctx context.Context) {
+				*observing = append(*observing, observeOnlyCycle(ctx))
+			}}
+		}
+		old := metric("state", &kept)
+		mon := NewMonitor(&config.Config{}, Deps{Settling: settling, Interval: time.Second}, Scheduler{Interval: time.Second}, ready, nil, nil, nil, []*Watch{old})
+		startTestGeneration(t, mon, true)
+		synctest.Wait()
+
+		watches := []*Watch{metric("state", &kept), metric("errors", &added)}
+		mon.mu.Lock()
+		mon.stopGenerationLocked(false)
+		applyWatchState(watches, captureWatchState([]*Watch{old}))
+		mon.watches = watches
+		mon.startGenerationLocked(t.Context(), false)
+		mon.mu.Unlock()
+		synctest.Sleep(1900 * time.Millisecond) // two cycles of each metric
+		if !slices.Equal(kept, []bool{true, false, false}) || !slices.Equal(added, []bool{true, false}) {
+			t.Fatalf("observe-only cycles: kept metric = %v, added metric = %v; want only the first of each", kept, added)
+		}
+		if rep := ready.Report(t.Context()); !rep.Ready || !settling.Observed(SettlingWatchKey("uplink")) {
+			t.Fatalf("after both metrics observed = %+v, want ready and settled", rep)
+		}
+	})
 }

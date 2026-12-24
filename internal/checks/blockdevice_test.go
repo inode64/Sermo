@@ -90,6 +90,13 @@ func TestBusFromDevicePath(t *testing.T) {
 			want:   BusNVMe,
 		},
 		{
+			// Native multipath hangs the namespace off its subsystem, a virtual
+			// device, instead of off one of the controllers that reach it.
+			name:   "multipath nvme namespace",
+			target: "../../devices/virtual/nvme-subsystem/nvme-subsys0/nvme0n1",
+			want:   BusNVMe,
+		},
+		{
 			name:   "md array has no bus",
 			target: "../../devices/virtual/block/md126",
 			want:   BusVirtual,

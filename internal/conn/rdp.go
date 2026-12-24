@@ -3,8 +3,8 @@ package conn
 import (
 	"context"
 	"encoding/binary"
-	"errors"
 	"fmt"
+	"io"
 )
 
 // RDP negotiation requested protocols (MS-RDPBCGR): standard RDP security, TLS
@@ -16,7 +16,6 @@ const (
 	rdpProtocolHybrid          = "hybrid"
 	rdpProtocolHybridEx        = "hybrid-ex"
 	rdpProtocolTLS             = "tls"
-	rdpReadBufferBytes         = 512
 	rdpSecurityCredSSPHybrid   = 2
 	rdpSecurityCredSSPHybridEx = 8
 	rdpSecurityStandard        = 0
@@ -24,6 +23,7 @@ const (
 )
 
 const (
+	rdpMaxConfirmBytes          = 512
 	rdpMinConfirmBytes          = 11
 	rdpNegFailureType           = 0x03
 	rdpNegPacketTypeOffset      = 0
@@ -76,12 +76,7 @@ func (rdpProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	if _, err := c.Write(request); err != nil {
 		return Result{}, probeErr(ProtocolNameRDP, stepRDPNegotiationRequest, err)
 	}
-	buf := make([]byte, rdpReadBufferBytes)
-	n, err := c.Read(buf)
-	if err != nil {
-		return Result{}, probeErr(ProtocolNameRDP, stepRDPNegotiationResponse, err)
-	}
-	security, err := parseRDPConfirm(buf[:n])
+	security, err := readRDPConfirm(c)
 	if err != nil {
 		return Result{}, err
 	}
@@ -110,15 +105,26 @@ func buildRDPNegRequest() []byte {
 	return append(pkt, x224...)
 }
 
-// parseRDPConfirm validates a TPKT + X.224 Connection Confirm and returns the
-// negotiated security protocol. Any valid Connection Confirm proves an RDP
-// server; a negotiation failure still counts as up (it answered).
-func parseRDPConfirm(b []byte) (string, error) {
-	if len(b) < rdpMinConfirmBytes {
-		return "", errors.New("short RDP response")
+// readRDPConfirm reads and validates a TPKT + X.224 Connection Confirm and
+// returns the negotiated security protocol. Any valid Connection Confirm proves
+// an RDP server; a negotiation failure still counts as up (it answered). The
+// packet can arrive in several segments, so its own length says where it ends.
+func readRDPConfirm(r io.Reader) (string, error) {
+	var header [tpktHeaderBytes]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return "", probeErr(ProtocolNameRDP, stepRDPNegotiationResponse, err)
 	}
-	if b[tpktVersionOffset] != tpktVersion {
-		return "", fmt.Errorf("not a TPKT response (0x%02x)", b[tpktVersionOffset])
+	if header[tpktVersionOffset] != tpktVersion {
+		return "", fmt.Errorf("not a TPKT response (0x%02x)", header[tpktVersionOffset])
+	}
+	size := int(binary.BigEndian.Uint16(header[tpktLengthOffset:]))
+	if size < rdpMinConfirmBytes || size > rdpMaxConfirmBytes {
+		return "", fmt.Errorf("invalid RDP response length %d", size)
+	}
+	b := make([]byte, size)
+	copy(b, header[:])
+	if _, err := io.ReadFull(r, b[tpktHeaderBytes:]); err != nil {
+		return "", probeErr(ProtocolNameRDP, stepRDPNegotiationResponse, err)
 	}
 	if b[x224PDUTypeOffset]&x224PDUTypeMask != x224ConnectionConfirm {
 		return "", fmt.Errorf("not an X.224 Connection Confirm (0x%02x)", b[x224PDUTypeOffset])

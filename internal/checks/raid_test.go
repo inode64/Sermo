@@ -73,6 +73,58 @@ unused devices: <none>
 	}
 }
 
+// A raid0 or linear array that lost a member is listed as "broken". Neither
+// level has redundancy, so there is no [n/m] ratio or [U_] map to show the loss.
+func TestParseMdstatBrokenArrayIsDegraded(t *testing.T) {
+	const mdstatBroken = `Personalities : [raid0] [linear]
+md1 : broken linear sdd1[1] sdc1[0]
+      1953260544 blocks super 1.2 0k rounding
+
+md0 : broken raid0 sdb1[1] sda1[0]
+      1953260544 blocks super 1.2 512k chunks
+
+md2 : active raid0 sdf1[1] sde1[0]
+      1953260544 blocks super 1.2 512k chunks
+
+unused devices: <none>
+`
+	st := parseMdstat(mdstatBroken)
+	if st.Arrays != 3 || st.Degraded != 2 || !slices.Equal(st.DegradedNames, []string{"md1", "md0"}) {
+		t.Fatalf("status = %+v, want md1 and md0 as the degraded arrays", st)
+	}
+	res := (&raidCheck{name: "r", timeout: time.Second, array: "md0", sampler: func() (RaidStatus, error) { return st, nil }}).Run(t.Context())
+	if !res.OK || res.Message != "raid md0: degraded" {
+		t.Fatalf("result = %v %q, want alert for the broken array", res.OK, res.Message)
+	}
+}
+
+// mdadm's "CREATE names=yes" gives an array a kernel name such as md_web-data.
+func TestParseMdstatNamedArray(t *testing.T) {
+	const mdstatNamed = `Personalities : [raid1]
+md_web-data.1 : active raid1 sda1[0]
+      976630464 blocks super 1.2 [2/1] [U_]
+
+unused devices: <none>
+`
+	st := parseMdstat(mdstatNamed)
+	if st.Arrays != 1 || !slices.Equal(st.DegradedNames, []string{"md_web-data.1"}) {
+		t.Fatalf("status = %+v, want md_web-data.1 as the only degraded array", st)
+	}
+}
+
+// The name builds the sysfs path a rebuild pause writes to.
+func TestValidRaidArrayName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"md0": true, "md_d0": true, "md_web-data.1": true,
+		"": false, "md": false, ".": false, "..": false, "md.": false, "md..": false,
+		"md_a/b": false, "md0/../sda": false, "sda": false,
+	} {
+		if got := validRaidArrayName(name); got != want {
+			t.Errorf("validRaidArrayName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 // An IMSM or DDF container is always listed as inactive: it only groups the
 // member disks, and the volume inside it is the array that carries data. A
 // volume that did not start is still an array whose data is unavailable.

@@ -531,3 +531,43 @@ watches:
 		mustHave(t, validateService(t, "\nname: cache\nservice: x\nchecks:\n  c:\n    type: command\n    command: [/usr/bin/vinylstat]\n    "+body+"\n"), want)
 	}
 }
+
+// The probes read these fields as strings: an unquoted number would reach the
+// server as an empty password or name.
+func TestConnStringsRejectUnquotedScalars(t *testing.T) {
+	const quote = " must be a string; quote a value YAML reads as a number or boolean"
+	for _, tc := range []struct {
+		name, check string
+		fields      []string
+	}{
+		{"connection", "{ type: mysql, user: 1001, password: 12345678, database: 2024 }", []string{"user", "password", "database"}},
+		{"mongodb", "{ type: mongodb, user: m, password: 'x', auth_source: 1 }", []string{"auth_source"}},
+		{"docker", "{ type: docker, container: 20240101 }", []string{"container"}},
+		{"libvirt", "{ type: libvirt, domain: 100, network: 200 }", []string{"domain", "network"}},
+		{"nut", "{ type: nut, ups: 1500 }", []string{"ups"}},
+		{"sql", `{ type: sql, engine: mysql, user: 1001, password: 12345678, query: "select 1", op: "==", value: 1 }`, []string{"user", "password"}},
+		{"replication", "{ type: replication, engine: mysql, user: m, password: 12345678 }", []string{"password"}},
+		{"mongodb query", "{ type: mongodb-query, password: 12345678, database: 2024, collection: 7, op: '>', value: 1 }", []string{"password", "database", "collection"}},
+		{"influxdb query", "{ type: influxdb-query, token: 12345678, org: 42, query: 'x', op: '>', value: 1 }", []string{"token", "org"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issues := validateService(t, "\nname: db\nservice: x\nchecks:\n  c: "+tc.check+"\n")
+			for _, field := range tc.fields {
+				mustHave(t, issues, "checks.c."+field+quote)
+			}
+			mustNotHave(t, issues, "12345678")
+		})
+	}
+
+	// A reference always expands to a string, whatever its value looks like.
+	t.Setenv("DB_PASS", "12345678")
+	mustNotHave(t, validateService(t, `
+name: db
+service: x
+variables: { pw: 12345678 }
+checks:
+  quoted: { type: mysql, user: "1001", password: "0123" }
+  reference: { type: mysql, user: probe, password: "${pw}" }
+  env: { type: mysql, user: probe, password: "${env:DB_PASS}" }
+`), "must be a string")
+}

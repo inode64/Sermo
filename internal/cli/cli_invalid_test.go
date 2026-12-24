@@ -78,9 +78,14 @@ func TestCLIRejectsMalformedCommands(t *testing.T) {
 		{name: "umount extra", args: []string{"umount", "/mnt/data", "extra"}, want: "umount takes exactly one mount name or path"},
 		{name: "events list extra", args: []string{"events", "web", "extra"}, want: "events accepts at most one service name"},
 		{name: "events clear extra", args: []string{"events", "clear", "extra"}, want: "events clear accepts only optional --before TIME"},
+		{name: "events clear since", args: []string{"events", "clear", "--since", "24h"}, want: "--since is only supported by sla --series"},
+		{name: "events clear limit", args: []string{"events", "clear", "--limit", "5"}, want: "events clear accepts only optional --before TIME"},
+		{name: "activity clear for", args: []string{"activity", "clear", "--for", "1h"}, want: "activity clear accepts only optional --before TIME"},
 		{name: "activity extra", args: []string{"activity", "clear", "extra"}, want: "activity clear accepts only optional --before TIME"},
 		{name: "activity bad subcommand", args: []string{"activity", "list"}, want: "activity supports only"},
 		{name: "config validate service arg", args: []string{"config", "validate", "web"}, want: "config validate takes no service name"},
+		{name: "sla since without series", args: []string{"sla", "web", "--since", "1h"}, want: "--since is only supported by sla --series"},
+		{name: "sla series zero since", args: []string{"sla", "--series", "web", "--since", "0"}, want: "--since must be a positive duration"},
 		{name: "sla extra", args: []string{"sla", "web", "extra"}, want: "sla accepts at most one service or watch name"},
 		{name: "state compact extra", args: []string{"state", "compact", "extra"}, want: "state supports only"},
 
@@ -88,6 +93,9 @@ func TestCLIRejectsMalformedCommands(t *testing.T) {
 		{name: "lock acquire extra", args: []string{"lock", "acquire", "web", "extra", "--reason", "test", "--ttl", "1m"}, want: "lock acquire takes exactly one service name"},
 		{name: "lock release extra", args: []string{"lock", "release", "web", "extra"}, want: "lock release takes exactly one service name"},
 		{name: "lock wrap extra service", args: []string{"lock", "web", "extra", "--reason", "test", "--ttl", "1m", "--", "true"}, want: "lock wrap takes exactly one service name before --"},
+		{name: "restart with a command", args: []string{"restart", "web", "--", "true"}, want: "a command after -- is only supported by lock SERVICE"},
+		{name: "lock acquire with a command", args: []string{"lock", "acquire", "web", "--reason", "test", "--ttl", "1m", "--", "true"}, want: "a command after -- is only supported by lock SERVICE"},
+		{name: "lock release with a command", args: []string{"lock", "release", "web", "--", "true"}, want: "a command after -- is only supported by lock SERVICE"},
 		{name: "lock wrap missing command", args: []string{"lock", "web", "--reason", "test", "--ttl", "1m", "--"}, want: "requires a command after --"},
 	}
 

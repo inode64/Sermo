@@ -106,6 +106,7 @@ func TestGlusterClusterCheckReportsTopologyFailures(t *testing.T) {
 <volStatus><volumes><volume><volName>images</volName>
   <node><hostname>node2</hostname><path>/bricks/images0</path><status>0</status></node>
 </volume></volumes></volStatus>`)
+	refuseGlusterHeals(results, "Volume images is not started")
 	runner := cliRunner(results, nil)
 	peers, volumes, err := parseGlusterClusterConfig(glusterClusterExpectation())
 	if err != nil {
@@ -122,6 +123,37 @@ func TestGlusterClusterCheckReportsTopologyFailures(t *testing.T) {
 	}
 	if issues, ok := result.Data[DataKeyGlusterIssues].([]string); !ok || len(issues) < 5 {
 		t.Errorf("issue data = %#v, want topology details", result.Data[DataKeyGlusterIssues])
+	}
+}
+
+// refuseGlusterHeals answers both heal views the way the CLI does for a volume
+// it cannot query.
+func refuseGlusterHeals(results map[string]execx.Result, reason string) {
+	for _, line := range []string{
+		"gluster --mode=script --xml volume heal images info",
+		"gluster --mode=script --xml volume heal images info split-brain",
+	} {
+		results[line] = execx.Result{ExitCode: glusterCLIExitSuccess + 1, Stderr: reason}
+	}
+}
+
+// A volume that does not exist has no heal state to ask for, and asking must
+// not hide that it is absent or what the other queries already found.
+func TestGlusterClusterCheckReportsAbsentVolume(t *testing.T) {
+	results := glusterClusterResults()
+	results["gluster --mode=script --xml volume info"] = glusterXML(`<volInfo><volumes></volumes></volInfo>`)
+	results["gluster --mode=script --xml volume status"] = glusterXML(`<volStatus><volumes></volumes></volStatus>`)
+	refuseGlusterHeals(results, "Volume images does not exist")
+	peers, volumes, err := parseGlusterClusterConfig(glusterClusterExpectation())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := (glusterClusterCheck{name: "cluster", timeout: time.Second, runner: cliRunner(results, nil), peers: peers, volumes: volumes}).Run(context.Background())
+	if result.OK || result.Unavailable || !strings.Contains(result.Message, "volume images is absent") {
+		t.Fatalf("result = %+v, want the absent volume as a health failure", result)
+	}
+	if got := result.Data[DataKeyGlusterPeersConnected]; got != 1 {
+		t.Errorf("peers connected = %v, want 1", got)
 	}
 }
 

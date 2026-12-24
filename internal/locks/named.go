@@ -59,7 +59,7 @@ func (l NamedLocker) Release(service, name string) error {
 	if err != nil {
 		return err
 	}
-	unlock, err := lockReclaimDir(path)
+	unlock, err := lockReleaseDir(path)
 	if err != nil {
 		if isMissingLock(err) {
 			return nil

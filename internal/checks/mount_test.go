@@ -103,6 +103,32 @@ func TestStorageAccessMode(t *testing.T) {
 	}
 }
 
+// The access mode and the published device are those of the filesystem on top
+// of a stack: the one below it neither takes the writes nor refuses them.
+func TestStorageAccessModeJudgesTheVisibleMount(t *testing.T) {
+	writable, readOnly := dataMount, dataMount
+	writable.Device, writable.Options = "/dev/sdb1", []string{"rw"}
+	readOnly.Device, readOnly.Options = "/dev/sdc1", []string{"ro"}
+	for _, tc := range []struct {
+		name       string
+		stack      []Mount
+		fires      bool
+		wantDevice string
+	}{
+		{"writable over read-only", []Mount{readOnly, writable}, false, writable.Device},
+		{"read-only over writable", []Mount{writable, readOnly}, true, readOnly.Device},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := storageMount(parseMountCond(map[string]any{CheckKeyMounted: true, CheckKeyReadOnly: false}), fakeMounts(tc.stack...))
+			c.usage = func(string) (StorageStats, error) { return StorageStats{}, nil }
+			res := c.Run(t.Context())
+			if res.OK != tc.fires || res.Data[DataKeyDevice] != tc.wantDevice {
+				t.Fatalf("result = ok %v %q device %v, want ok %v device %s", res.OK, res.Message, res.Data[DataKeyDevice], tc.fires, tc.wantDevice)
+			}
+		})
+	}
+}
+
 func TestStorageExpectUnmounted(t *testing.T) {
 	mountedNow := storageMount(mountCond{active: true, expectMount: false}, fakeMounts(dataMount))
 	if !mountedNow.Run(context.Background()).OK {
@@ -202,6 +228,33 @@ func TestMountForPathPrefersRealMountOverAutofsPlaceholder(t *testing.T) {
 			got := MountForPath(tt.mounts, "/var/lib/libvirt/images/base.qcow2")
 			if got == nil || got.FSType != "ceph" {
 				t.Fatalf("MountForPath = %+v, want ceph mount", got)
+			}
+		})
+	}
+}
+
+// The mounts stacked on one point are listed oldest first, and only the last one
+// answers for the path. An autofs trigger anywhere in the stack is not a
+// filesystem and never hides one.
+func TestMountSelectionReturnsTheVisibleMountOfAStack(t *testing.T) {
+	hidden := Mount{Device: "/dev/sdb1", MountPoint: "/data", FSType: "ext4"}
+	visible := Mount{Device: "/dev/sdc1", MountPoint: "/data", FSType: "xfs"}
+	trigger := Mount{Device: "systemd-1", MountPoint: "/data", FSType: FSTypeAutofs}
+	for _, tt := range []struct {
+		name  string
+		table []Mount
+	}{
+		{name: "two filesystems", table: []Mount{hidden, visible}},
+		{name: "autofs below", table: []Mount{trigger, hidden, visible}},
+		{name: "autofs between", table: []Mount{hidden, trigger, visible}},
+		{name: "autofs on top", table: []Mount{hidden, visible, trigger}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := MountAtPath(tt.table, "/data"); got == nil || got.Device != visible.Device {
+				t.Errorf("MountAtPath = %+v, want %s", got, visible.Device)
+			}
+			if got := MountForPath(tt.table, "/data/app"); got == nil || got.Device != visible.Device {
+				t.Errorf("MountForPath = %+v, want %s", got, visible.Device)
 			}
 		})
 	}

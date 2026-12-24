@@ -611,6 +611,82 @@ processes:
 			},
 		},
 		{
+			name: "policy blocks reject unknown keys",
+			service: `
+name: svc
+service: x
+policy: { cooldown: 5m, max_action: 3, backoff: { inital: 1m, factor: 2 } }
+stop_policy:
+  keep_childs: true
+  kill_only_if: { users: [mysql], exe_any: [/usr/sbin/mysqld], exe: /usr/sbin/mysqld }
+  clean_on_stop: [ { path: /run/x.sock, recursve: true } ]
+reload: { signal: HUP, wen: always }
+version: { on_changes: { notify: [none] } }
+config: { on_change: { notfy: [none] }, paths: [/etc/x] }
+`,
+			want: []string{
+				"policy.max_action is not supported",
+				"policy.backoff.inital is not supported",
+				"stop_policy.keep_childs is not supported",
+				"stop_policy.kill_only_if.exe is not supported",
+				"stop_policy.clean_on_stop[0].recursve is not supported",
+				"reload.wen is not supported",
+				"version.on_changes is not supported",
+				"config.on_change.notfy is not supported",
+				"config.paths is not supported",
+			},
+		},
+		{
+			name: "policy blocks must be mappings",
+			service: `
+name: svc
+service: x
+policy: { cooldown: 5m, backoff: 10m }
+stop_policy: true
+version: true
+config: /etc/x
+`,
+			want: []string{
+				"policy.backoff must be a mapping",
+				"stop_policy must be a mapping",
+				"version must be a mapping",
+				"config must be a mapping",
+			},
+		},
+		{
+			name: "policy must be a mapping",
+			service: `
+name: svc
+service: x
+policy: 5m
+`,
+			want: []string{"policy must be a mapping"},
+		},
+		{
+			name: "every policy block key",
+			service: `
+name: svc
+service: x
+policy: { cooldown: 5m, max_actions: 3, max_actions_window: 1h, backoff: { initial: 1m, factor: 2, max: 30m } }
+processes: { main: { exe: /usr/sbin/mysqld, user: mysql } }
+stop_policy:
+  graceful_timeout: 30s
+  term_timeout: 10s
+  kill_timeout: 5s
+  force_kill: false
+  kill_only_if: { users: [mysql], exe_any: [/usr/sbin/mysqld] }
+  keep_children: false
+  pidfile_absent: true
+  files_absent: [/run/x.sock]
+  clean_after_stop: true
+  clean_on_stop: [ { path: /run/x.sock, recursive: false } ]
+reload: { signal: HUP, when: always, on_upgrade: false }
+version: { on_change: { notify: [none], level: minor } }
+config: { on_change: { notify: [none] }, path: [/etc/x] }
+`,
+			absent: []string{"is not supported", "must be a mapping"},
+		},
+		{
 			name: "percent bound",
 			service: `
 name: svc
@@ -785,6 +861,8 @@ stop_policy:
     exe_any: [/usr/sbin/mysqld]
 `)
 	mustHave(t, invalidList, "kill_only_if must define both users and exe_any")
+
+	mustHave(t, validateService(t, "name: svc\nservice: x\nstop_policy:\n  kill_only_if: mysql\n"), "stop_policy.kill_only_if must be a mapping")
 }
 
 func TestValidateStopPolicyKeepChildrenNeedsStrictPrincipal(t *testing.T) {

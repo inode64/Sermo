@@ -285,12 +285,12 @@ func (m *Monitor) startGenerationLocked(ctx context.Context, firstBoot bool) {
 	// read once per generation (see Scheduler.Run).
 	firstCycles := 0
 	if m.deps.Settling != nil {
-		names := monitorTargetNames(m.workers, m.watches)
-		m.deps.Settling.Reset(names)
+		var preserved []string
 		if !firstBoot {
-			var preserved []string
 			for _, w := range m.workers {
-				if w != nil && w.cycle > 0 {
+				// The cycle count marks a service the previous generation ran;
+				// only Settling, before Reset, knows whether a cycle completed.
+				if w != nil && w.cycle > 0 && m.deps.Settling.Observed(SettlingServiceKey(w.Service)) {
 					preserved = append(preserved, SettlingServiceKey(w.Service))
 				}
 			}
@@ -299,8 +299,9 @@ func (m *Monitor) startGenerationLocked(ctx context.Context, firstBoot bool) {
 					preserved = append(preserved, settlingKeyForWatch(wt))
 				}
 			}
-			m.deps.Settling.MarkObservedBulk(preserved)
 		}
+		m.deps.Settling.Reset(monitorTargetNames(m.workers, m.watches))
+		m.deps.Settling.MarkObservedBulk(preserved)
 		firstCycles = m.deps.Settling.Pending()
 	}
 

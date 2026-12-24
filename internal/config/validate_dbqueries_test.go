@@ -22,6 +22,7 @@ func TestDBQueriesResourceValidation(t *testing.T) {
 			{name: "bad operator", check: map[string]any{"cpu_thread": map[string]any{"op": "above", "value": "90%"}}, want: "cpu_thread has an invalid op"},
 			{name: "bad memory", check: map[string]any{"memory": map[string]any{"op": ">", "value": "50%"}}, want: "memory value"},
 			{name: "no thresholds", check: map[string]any{}, want: "requires min_duration"},
+			{name: "unquoted password", check: map[string]any{"min_duration": "30s", "password": 12345678}, want: "check.password must be a string"},
 			{name: "unknown field", check: map[string]any{"min_duration": "30s", "cpu_total": map[string]any{"op": ">", "value": 20}}, want: "cpu_total is not supported"},
 			{name: "unsafe automatic kill", check: map[string]any{"min_duration": "30s", "cpu_thread": map[string]any{"op": ">", "value": 90}}, kill: true, want: "kill_query"},
 		} {

@@ -999,14 +999,10 @@ func validateStorageMount(mount map[string]any, add addFunc) {
 		}
 	}
 
-	if sp, ok := mount[process.SectionStopPolicy].(map[string]any); ok {
-		for key := range unknownBlockKeys(sp, mountStopPolicyKeys) {
-			add("%s key %q is not one of %s", mountPathStopPolicy, key, process.StopPolicyKeyKillOnlyIf)
-		}
-	} else if _, present := mount[process.SectionStopPolicy]; present {
-		add(validationMappingFormat, mountPathStopPolicy)
+	for key := range unknownBlockKeys(SectionMap(mount, process.SectionStopPolicy), mountStopPolicyKeys) {
+		add("%s key %q is not one of %s", mountPathStopPolicy, key, process.StopPolicyKeyKillOnlyIf)
 	}
-	validateStopPolicy(map[string]any{process.SectionStopPolicy: mount[process.SectionStopPolicy]}, func(format string, args ...any) {
+	validateStopPolicy(mount, func(format string, args ...any) {
 		add(mountPath + "." + fmt.Sprintf(format, args...))
 	})
 }
@@ -1080,6 +1076,7 @@ func validateResolved(name string, tree map[string]any, runtime string, notifier
 	validateCheckSection(tree, sectionPreflight, locksDir, add)
 	validateProcesses(tree, add)
 	validatePidfiles(tree, add)
+	rejectUnknownKeys(process.SectionStopPolicy, SectionMap(tree, process.SectionStopPolicy), stopPolicyKeys, add)
 	validateStopPolicy(tree, add)
 	validateAllowDependencies(tree, add)
 	if err := ValidateOperationGroup(tree); err != nil {

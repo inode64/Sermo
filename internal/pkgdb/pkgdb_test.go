@@ -126,6 +126,41 @@ func TestDetectionOrderPrefersGentoo(t *testing.T) {
 	})
 }
 
+// An empty status or installed file belongs to the dpkg or apk tools installed on
+// another distribution, whose own database must keep answering.
+func TestDetectionSkipsEmptyDatabaseFiles(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, dpkgStatusFile, "")
+	writeFile(t, root, apkInstalledFile, "")
+	x := refreshed(t, root)
+	if got := x.Backend(); got != BackendNone {
+		t.Fatalf("Backend = %q, want %q", got, BackendNone)
+	}
+	expectOwnership(t, x, map[string]Ownership{"/usr/bin/bash": Unknown})
+
+	pacmanFixture(t, root)
+	if err := x.Refresh(t.Context()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if got := x.Backend(); got != BackendPacman {
+		t.Fatalf("Backend = %q, want %q", got, BackendPacman)
+	}
+	expectOwnership(t, x, map[string]Ownership{"/usr/bin/bash": Owned})
+}
+
+// The path was computed to share the FNV-1a 64-bit hash of /usr/bin/bash: a
+// predictable hash lets any user name an executable that reads as packaged.
+func TestCraftedPathDoesNotReadAsPackaged(t *testing.T) {
+	const crafted = "/home/u/36-\n?-\f8 a\x03\xf8\f`\x12o<b~"
+	root := t.TempDir()
+	pacmanFixture(t, root)
+	x := refreshed(t, root)
+	expectOwnership(t, x, map[string]Ownership{
+		"/usr/bin/bash": Owned,
+		crafted:         NotOwned,
+	})
+}
+
 func TestRefreshSkipsUnchangedMarker(t *testing.T) {
 	root := t.TempDir()
 	gentooFixture(t, root)

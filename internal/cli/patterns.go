@@ -36,7 +36,7 @@ func (a App) runPatterns(opts options) int {
 
 	usedBy := a.patternSetUsers(opts, cfg)
 	names := strutil.SortedUnique(cfg.PatternNames)
-	var reports []setReport
+	reports := []setReport{}
 	for _, name := range names {
 		doc := cfg.Patterns[name]
 		if doc == nil || (!catalog && len(usedBy[name]) == 0) {

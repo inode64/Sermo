@@ -477,6 +477,28 @@ func validateConnFields(prefix, protocol string, fields map[string]any, requireU
 	validateConnChangeFlags(prefix, fields, add)
 }
 
+// connTargetFields names the object each protocol's check reads as a string, an
+// identifier that can be all digits.
+var connTargetFields = map[string][]string{
+	conn.ProtocolNameMongoDB: {checks.CheckKeyAuthSource},
+	conn.ProtocolNameNUT:     {checks.CheckKeyUPS},
+	conn.ProtocolNameDocker:  {checks.CheckKeyContainer},
+	conn.ProtocolNameLibvirt: {checks.CheckKeyDomain, checks.CheckKeyNetwork},
+}
+
+// validateConnStrings rejects an account field, or one of the check's own extra
+// fields, that YAML did not read as a string. The probe reads an unquoted
+// `password: 12345678` as no password at all, and turning the number back into
+// text would lose a leading zero. The value is left out of the message: it may
+// be a secret.
+func validateConnStrings(prefix string, fields map[string]any, add addFunc, extra ...string) {
+	for _, key := range append([]string{checks.CheckKeyUser, checks.CheckKeyPassword, checks.CheckKeyDatabase}, extra...) {
+		if _, ok := fields[key].(string); !ok && fields[key] != nil {
+			add("%s.%s must be a string; quote a value YAML reads as a number or boolean", prefix, key)
+		}
+	}
+}
+
 // validateDNSFields checks the dns-only keys: `resolvconf` (a boolean that
 // excludes `host`), `qtype` (one of the record types the probe can send) and
 // `query` (a name the probe can pack).
@@ -1040,6 +1062,7 @@ func validateSingleShotCheckFields(path, typ string, entry map[string]any, locks
 		// the conn registry, validated generically below.
 		if proto, isProto := conn.Lookup(typ); isProto {
 			validateConnFields(path, typ, entry, proto.RequiresUser(), add)
+			validateConnStrings(path, entry, add, connTargetFields[proto.Name()]...)
 			switch proto.Name() {
 			case conn.ProtocolNameRPCBind:
 				validateParsedCheck(path, conn.ValidateRPCBindParams(checks.RPCBindParams(entry)), add)
@@ -1619,6 +1642,7 @@ func validateWebsocketFields(prefix string, fields map[string]any, add addFunc) 
 func validateMongoFields(prefix string, fields map[string]any, add addFunc) {
 	validateAssertionFields(prefix, fields, add)
 	validateConnTLS(prefix, conn.ProtocolNameMongoDB, fields, add)
+	validateConnStrings(prefix, fields, add, checks.CheckKeyAuthSource, checks.CheckKeyCollection)
 
 	collection := cfgval.String(fields[checks.CheckKeyCollection])
 	command := cfgval.String(fields[checks.CheckKeyCommand])
@@ -1683,6 +1707,7 @@ func validateInfluxFields(prefix string, fields map[string]any, add addFunc) {
 	requireCheckField(prefix, checks.CheckKeyQuery, "an influxdb-query check", fields, add)
 	validateAssertionFields(prefix, fields, add)
 	validateConnTLS(prefix, conn.ProtocolNameInfluxDB, fields, add)
+	validateConnStrings(prefix, fields, add, checks.CheckKeyOrg, checks.CheckKeyToken)
 	language := cfgval.String(fields[checks.CheckKeyLanguage])
 	if language == "" {
 		language = checks.InfluxLanguageInfluxQL
@@ -1729,6 +1754,7 @@ func validateSQLFields(prefix string, fields map[string]any, add addFunc) {
 	case checks.SQLEnginePostgres:
 		requireCheckField(prefix, checks.CheckKeyUser, "a "+engine+" sql check", fields, add)
 		validateConnTLS(prefix, engine, fields, add)
+		validateConnStrings(prefix, fields, add)
 	}
 	if defaultsFile != "" && !checks.IsMySQLEngine(engine) {
 		add("%s.%s applies to mysql and mariadb sql checks only", prefix, checks.CheckKeyDefaultsFile)
@@ -1752,6 +1778,7 @@ func validateMySQLAccount(prefix, what string, fields map[string]any, add addFun
 	if cfgval.String(fields[checks.CheckKeyDefaultsFile]) == "" {
 		requireCheckField(prefix, checks.CheckKeyUser, what+" without a defaults_file", fields, add)
 	}
+	validateConnStrings(prefix, fields, add)
 	validateAbsoluteCheckPaths(prefix, fields, add, checks.CheckKeyDefaultsFile)
 }
 

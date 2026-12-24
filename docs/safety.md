@@ -887,7 +887,9 @@ a name-only authority.
    there leaves the service stopped and never started. systemd answers no
    `systemctl` query while a `daemon-reload` runs its generators, which can
    last as long as their 90-second timeout. The late answer is judged like any
-   other. Before the stop request an unanswered query still refuses the
+   other. The state query before a `reset-failed` of the stopped unit is
+   repeated the same way; any other reset error still fails at once. Before the
+   stop request an unanswered query still refuses the
    operation at once, with the service left running. A later
    absent or stale pidfile candidate cannot erase an earlier read error; a live
    candidate or backend process still supplies positive discovery evidence.

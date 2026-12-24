@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"sermo/internal/rules"
 	"sermo/internal/servicemgr"
 	"sermo/internal/severity"
+	"sermo/internal/state"
 	"sermo/internal/web"
 )
 
@@ -137,6 +139,102 @@ func TestDBQueryWatchReportsUnavailableOnce(t *testing.T) {
 	f.err = nil
 	if got := f.cycle(); len(got) != 1 || got[0].Kind != eventKindRecovered {
 		t.Fatalf("availability must recover once: %v", kinds(got))
+	}
+}
+
+// The availability incident outlives the watcher that opened it: after a reload
+// or a restart the outage is not announced again, the database answering closes
+// it, and the next outage is news.
+func TestDBQueryWatchClosesAnOutageOpenedBeforeAReload(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "reload", true: "restart"}[restart], func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), state.Filename)
+			open := func() *failingWatchStateStore {
+				store, err := state.OpenContextWith(t.Context(), path, state.Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = store.Close() })
+				return &failingWatchStateStore{Store: store}
+			}
+			build := func(store *failingWatchStateStore) (*dbQueryFixture, *Watch) {
+				f := newDBQueryFixture(t)
+				f.w.stateStore = store
+				f.w.emit = NewPersistenceEvents(f.w.emit, nil).Emit
+				return f, newStatefulWatch(f.w.name, checks.CheckTypeDBQueries, nil, Deps{WatchState: store}, time.Minute, f.w.runCycle)
+			}
+			store := open()
+			router, target, now := outageRouter(t, store, time.Hour)
+			cycle := func(f *dbQueryFixture, w *Watch, observeOnly bool) int {
+				before := len(f.events)
+				if observeOnly {
+					f.w.runCycle(withObserveOnly(t.Context(), true))
+				} else {
+					w.RunCycle(t.Context())
+				}
+				for _, e := range f.events[before:] {
+					router.deliver(t.Context(), eventNotification{Event: e})
+				}
+				return len(drainEventNotify(target))
+			}
+
+			f, w := build(store)
+			// A record written before the flag was kept holds only the kill pacing.
+			killedAt := f.now.Add(-time.Hour)
+			if err := store.Store.SetWatchRuntimeState(f.w.name, dbQueryStateSlot, state.WatchRuntimeRecord{Policy: state.RemediationRecord{LastActionAt: killedAt}}); err != nil {
+				t.Fatal(err)
+			}
+			if got := cycle(f, w, false); got != 0 {
+				t.Fatalf("a record without the flag opened or closed an outage: %+v", f.events)
+			}
+			f.err = errors.New("connection refused")
+			if first, second := cycle(f, w, false), cycle(f, w, false); first != 1 || second != 0 || store.writes != 1 {
+				t.Fatalf("outage messages = %d then %d with %d writes, want one of each", first, second, store.writes)
+			}
+
+			old := w
+			if restart {
+				if err := store.Close(); err != nil {
+					t.Fatal(err)
+				}
+				store = open()
+				router, target, now = outageRouter(t, store, time.Hour)
+			}
+			store.writes = 0
+			f, w = build(store)
+			if !restart {
+				applyWatchState([]*Watch{w}, captureWatchState([]*Watch{old}))
+			}
+			router.Retain(eventNotifyScopeOf(nil, []*Watch{w}))
+
+			f.err = errors.New("connection refused")
+			if got := cycle(f, w, false); got != 0 {
+				t.Fatalf("the outage still open was announced again: %+v", f.events)
+			}
+			f.err = nil
+			if got := cycle(f, w, true); got != 0 {
+				t.Fatalf("an observe-only cycle announced a recovery: %+v", f.events)
+			}
+			if first, second := cycle(f, w, false), cycle(f, w, false); first != 1 || second != 0 || f.events[0].Kind != eventKindRecovered {
+				t.Fatalf("recovery messages = %d then %d, events = %+v; want one recovery", first, second, f.events)
+			}
+			*now = now.Add(2 * time.Hour)
+			router.remind(t.Context())
+			if got := drainEventNotify(target); len(got) != 0 {
+				t.Fatalf("a closed outage was reminded: %+v", got)
+			}
+			f.err = errors.New("connection refused")
+			if got := cycle(f, w, false); got != 1 || store.writes != 2 {
+				t.Fatalf("next outage messages = %d with %d writes, want 1 and one write per edge", got, store.writes)
+			}
+			rec, _, err := store.WatchRuntimeState(f.w.name, dbQueryStateSlot)
+			if err != nil || !rec.Unavailable || !rec.Policy.LastActionAt.Equal(killedAt) {
+				t.Fatalf("record = %+v err = %v, want the open outage beside the kill pacing", rec, err)
+			}
+			if rec, found, err := store.WatchRuntimeState(f.w.name, watchStateDefaultSlot); err != nil || found {
+				t.Fatalf("the generic episode also holds the outage: %+v err = %v", rec, err)
+			}
+		})
 	}
 }
 

@@ -268,6 +268,10 @@ func TestListFiltersMissingBinaries(t *testing.T) {
 	if len(all) != 2 {
 		t.Fatalf("includeMissing = %+v, want 2 reports", all)
 	}
+	// The CLI prints the list as JSON: nothing installed is [], not null.
+	if none := List(context.Background(), fakeRunner(nil), cfg, config.CategoryLibrary, false); none == nil || len(none) != 0 {
+		t.Fatalf("no entry = %#v, want an empty list", none)
+	}
 	if List(context.Background(), fakeRunner(nil), nil, config.CategoryApp, true) != nil {
 		t.Fatal("nil config must yield nil")
 	}

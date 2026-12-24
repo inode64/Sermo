@@ -53,11 +53,14 @@ type BlockDeviceBusFunc func(device string) string
 
 // busMarkers maps a device-path component to the transport it proves, in the
 // order they must be tested: a USB disk's path carries the scsi host and target
-// its bridge emulates, so the outer bus has to win over the inner one.
+// its bridge emulates, so the outer bus has to win over the inner one. An NVMe
+// namespace with native multipath hangs off its subsystem, which the kernel
+// registers as a virtual device.
 var busMarkers = []struct {
 	prefix string
 	bus    string
 }{
+	{"nvme-subsystem", BusNVMe},
 	{"virtual", BusVirtual},
 	{"nvme", BusNVMe},
 	{"usb", BusUSB},

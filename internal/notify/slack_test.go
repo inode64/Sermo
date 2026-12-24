@@ -12,6 +12,16 @@ func TestBuildSlackRequiresWebhook(t *testing.T) {
 		"https://hooks.slack.com/services/x", "slack.com/x")
 }
 
+func TestSlackPayloadEscapesReservedCharacters(t *testing.T) {
+	got := slackAttachment(t, Message{Subject: "[sermo] <web> & db", Body: "SERMO_OUTPUT=<!channel> a & b"})
+	if want := "[sermo] &lt;web&gt; &amp; db"; got[slackTitleKey] != want {
+		t.Errorf("title = %q, want %q", got[slackTitleKey], want)
+	}
+	if want := "```\nSERMO_OUTPUT=&lt;!channel&gt; a &amp; b\n```"; got[slackTextKey] != want {
+		t.Errorf("text = %q, want %q", got[slackTextKey], want)
+	}
+}
+
 func TestSlackSendPostsPayload(t *testing.T) {
 	var gotURL string
 	var gotPayload []byte

@@ -78,6 +78,13 @@ func validateMappingSection(tree map[string]any, key string, add addFunc) map[st
 	return section
 }
 
+// rejectUnknownKeys reports each key of block that nothing reads, under path.
+func rejectUnknownKeys(path string, block map[string]any, allowed map[string]struct{}, add addFunc) {
+	for key := range unknownBlockKeys(block, allowed) {
+		add(validationNotSupportedFormat, path+"."+key)
+	}
+}
+
 // serviceSectionErrors runs before expansion can add generated entries to a
 // section and accidentally replace an operator's malformed declaration.
 func serviceSectionErrors(tree map[string]any) []string {

@@ -118,12 +118,13 @@ func (c glusterClusterCheck) Run(ctx context.Context) Result {
 }
 
 type glusterClusterObservation struct {
-	expectedPeers, connectedPeers   int
-	expectedVolumes, startedVolumes int
-	expectedBricks, onlineBricks    int
-	selfHealOnline, selfHealTotal   int
-	healEntries, splitBrainEntries  int
-	disconnectedPeers, issues       []string
+	expectedPeers, connectedPeers  int
+	expectedVolumes                int
+	expectedBricks, onlineBricks   int
+	selfHealOnline, selfHealTotal  int
+	healEntries, splitBrainEntries int
+	startedVolumes                 []string
+	disconnectedPeers, issues      []string
 }
 
 func (c glusterClusterCheck) evaluatePeers(peers []glusterPeerXML, observation *glusterClusterObservation) {
@@ -169,7 +170,7 @@ func (c glusterClusterCheck) evaluateVolumes(volumes []glusterVolumeXML, statuse
 			continue
 		}
 		if volume.started() {
-			observation.startedVolumes++
+			observation.startedVolumes = append(observation.startedVolumes, name)
 		} else {
 			observation.issues = append(observation.issues, "volume "+name+" is not started")
 		}
@@ -233,8 +234,10 @@ type healQuery struct {
 	noun  string
 }
 
+// evaluateHeals asks only the started volumes: the CLI refuses the query for any
+// other, and that error would replace the issue already recorded for it.
 func (c glusterClusterCheck) evaluateHeals(ctx context.Context, observation *glusterClusterObservation) error {
-	for _, name := range slices.Sorted(maps.Keys(c.volumes)) {
+	for _, name := range observation.startedVolumes {
 		expectation := c.volumes[name]
 		for _, query := range []healQuery{
 			{args: []string{"info"}, limit: expectation.maxHealEntries, total: &observation.healEntries, noun: "pending self-heal entries"},
@@ -318,7 +321,7 @@ func (c glusterClusterCheck) resultFor(observation glusterClusterObservation, st
 	r.Data = map[string]any{
 		DataKeyGlusterPeersConnected:    observation.connectedPeers,
 		DataKeyGlusterPeersExpected:     observation.expectedPeers,
-		DataKeyGlusterVolumesStarted:    observation.startedVolumes,
+		DataKeyGlusterVolumesStarted:    len(observation.startedVolumes),
 		DataKeyGlusterVolumesExpected:   observation.expectedVolumes,
 		DataKeyGlusterBricksOnline:      observation.onlineBricks,
 		DataKeyGlusterBricksExpected:    observation.expectedBricks,

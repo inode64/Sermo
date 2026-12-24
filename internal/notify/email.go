@@ -193,18 +193,18 @@ func newSMTPClient(d emailDSN, tlsCfg *tls.Config, timeout time.Duration) (*goma
 		gomail.WithTLSConfig(tlsCfg),
 		gomail.WithoutNoop(),
 	}
-	if !d.implicitTLS {
-		opts = append(opts, gomail.WithDialContextFunc(smtpDialContext(timeout)))
-	}
 
+	var implicitTLS *tls.Config
 	switch {
 	case d.implicitTLS:
+		implicitTLS = tlsCfg
 		opts = append(opts, gomail.WithSSL())
 	case d.user != "":
 		opts = append(opts, gomail.WithTLSPolicy(gomail.TLSMandatory))
 	default:
 		opts = append(opts, gomail.WithTLSPolicy(gomail.TLSOpportunistic))
 	}
+	opts = append(opts, gomail.WithDialContextFunc(smtpDialContext(timeout, implicitTLS)))
 
 	if d.user != "" {
 		auth := gomailsmtp.PlainAuth("", d.user, d.pass, d.host, false)
@@ -218,7 +218,11 @@ func newSMTPClient(d emailDSN, tlsCfg *tls.Config, timeout time.Duration) (*goma
 	return client, nil
 }
 
-func smtpDialContext(timeout time.Duration) gomail.DialContextFunc {
+// smtpDialContext dials with every later deadline clamped to the context's:
+// go-mail restarts its own timeout at each step of the conversation. It also
+// leaves the TLS of an smtps connection to a custom dialer, so a non-nil
+// implicitTLS is negotiated here, over the clamped connection.
+func smtpDialContext(timeout time.Duration, implicitTLS *tls.Config) gomail.DialContextFunc {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		dialer := &net.Dialer{Timeout: timeout}
 		conn, err := dialer.DialContext(ctx, network, address)
@@ -228,7 +232,15 @@ func smtpDialContext(timeout time.Duration) gomail.DialContextFunc {
 		if deadline, ok := ctx.Deadline(); ok {
 			conn = &boundedDeadlineConn{Conn: conn, limit: deadline}
 		}
-		return conn, nil
+		if implicitTLS == nil {
+			return conn, nil
+		}
+		tlsConn := tls.Client(conn, implicitTLS)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("SMTP TLS handshake with %s: %w", address, err)
+		}
+		return tlsConn, nil
 	}
 }
 

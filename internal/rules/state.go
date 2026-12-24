@@ -79,7 +79,7 @@ func (p Policy) Report(state *RemediationState, now time.Time) RemediationReport
 		Reason:            reason,
 		Cooldown:          p.Cooldown,
 		EffectiveCooldown: effective,
-		CurrentBackoff:    state.CurrentBackoff,
+		CurrentBackoff:    p.currentBackoff(state),
 		LastActionAt:      state.LastActionAt,
 		CooldownUntil:     until,
 		NextEligibleAt:    next,
@@ -92,7 +92,20 @@ func (p Policy) Report(state *RemediationState, now time.Time) RemediationReport
 // effectiveCooldown is the gate between actions: the configured cooldown, or the
 // grown backoff when it is longer.
 func (p Policy) effectiveCooldown(state *RemediationState) time.Duration {
-	return max(state.CurrentBackoff, p.Cooldown)
+	return max(p.currentBackoff(state), p.Cooldown)
+}
+
+// currentBackoff is the grown backoff as this policy allows it. The state
+// outlives a reload, so it may hold a delay grown under a policy that has since
+// dropped its backoff or lowered its max.
+func (p Policy) currentBackoff(state *RemediationState) time.Duration {
+	if p.Backoff == nil {
+		return 0
+	}
+	if p.Backoff.Max > 0 {
+		return min(state.CurrentBackoff, p.Backoff.Max)
+	}
+	return state.CurrentBackoff
 }
 
 func (p Policy) cooldownStatus(state *RemediationState, now time.Time) (effective time.Duration, until time.Time) {

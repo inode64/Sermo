@@ -310,6 +310,12 @@ func (o options) service() string {
 	return o.args[0]
 }
 
+// wrapsCommand reports whether the command runs the tokens after `--`. Any other
+// one would drop them and leave the operator believing they ran.
+func (o options) wrapsCommand() bool {
+	return o.command == commandLock && o.service() != commandLockAcquire && o.service() != commandLockRelease
+}
+
 // Main runs sermoctl using process IO.
 func Main(ctx context.Context, args []string) int {
 	cliApp := App{
@@ -474,28 +480,36 @@ func (a App) prepareOptions(args []string) (options, int, bool) {
 		}
 		opts.backend = envBackend
 	}
-	if opts.command != commandUmount && (opts.force || opts.lazy || opts.kill) {
-		return options{}, a.commandUsageError(opts.command, "--force, --lazy and --kill-blockers are only supported by umount"), true
-	}
-	if opts.command != commandLock && opts.inactive {
-		return options{}, a.commandUsageError(opts.command, "--inactive is only supported by "+commandLock+" "+commandLockRelease), true
-	}
-	if opts.command != commandMCP && opts.sudo {
-		return options{}, a.commandUsageError(opts.command, "--sudo is only supported by "+commandMCP), true
-	}
-	if opts.command != commandMCP && opts.command != commandMCPHelper && opts.mcpClient != "" {
-		return options{}, a.commandUsageError(opts.command, "--client is only supported by "+commandMCP+" and "+commandMCPHelper), true
-	}
-	if opts.command != commandSessions && opts.connection {
-		return options{}, a.commandUsageError(opts.command, "--connection is only supported by "+commandSessions+" kill"), true
-	}
-	if opts.command != commandWatch && opts.escalate {
-		return options{}, a.commandUsageError(opts.command, "--escalate is only supported by "+commandWatch+" "+commandWatchKill), true
-	}
-	if opts.command != commandWatch && opts.expandBy != "" {
-		return options{}, a.commandUsageError(opts.command, "--by is only supported by "+commandWatch+" "+commandWatchExpand), true
+	if msg := opts.misplaced(); msg != "" {
+		return options{}, a.commandUsageError(opts.command, msg), true
 	}
 	return opts, exitSuccess, false
+}
+
+// misplaced describes a flag, or a command after `--`, given to a command that
+// would ignore it; it is empty when there is none.
+func (o options) misplaced() string {
+	switch {
+	case o.command != commandUmount && (o.force || o.lazy || o.kill):
+		return "--force, --lazy and --kill-blockers are only supported by umount"
+	case o.command != commandLock && o.inactive:
+		return "--inactive is only supported by " + commandLock + " " + commandLockRelease
+	case o.command != commandMCP && o.sudo:
+		return "--sudo is only supported by " + commandMCP
+	case o.command != commandMCP && o.command != commandMCPHelper && o.mcpClient != "":
+		return "--client is only supported by " + commandMCP + " and " + commandMCPHelper
+	case o.command != commandSessions && o.connection:
+		return "--connection is only supported by " + commandSessions + " kill"
+	case o.command != commandWatch && o.escalate:
+		return "--escalate is only supported by " + commandWatch + " " + commandWatchKill
+	case o.command != commandWatch && o.expandBy != "":
+		return "--by is only supported by " + commandWatch + " " + commandWatchExpand
+	case o.since != 0 && (o.command != commandSLA || !o.series):
+		return "--since is only supported by " + commandSLA + " --series"
+	case len(o.commandArgs) > 0 && !o.wrapsCommand():
+		return "a command after -- is only supported by " + commandLock + " SERVICE"
+	}
+	return ""
 }
 
 func (a App) dispatchCommand(ctx context.Context, opts options) int {
@@ -664,6 +678,9 @@ func parseArgs(args []string) (options, error) {
 	// instead of engine.operation_timeout for `watch pause`).
 	if opts.timeoutSet && opts.timeout <= 0 {
 		return opts, errors.New("--timeout must be a positive duration")
+	}
+	if fs.Changed(cliFlagSince) && opts.since <= 0 {
+		return opts, errors.New("--since must be a positive duration")
 	}
 	// --limit defaults to 0 (unset → runEvents applies its default). An explicit
 	// 0 or negative is rejected rather than silently falling back to the default,

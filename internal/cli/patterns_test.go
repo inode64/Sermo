@@ -81,3 +81,20 @@ func TestPatternsNoneInUse(t *testing.T) {
 		t.Fatalf("output = %q", got)
 	}
 }
+
+// A script iterates the list, so an empty one is [] and not null.
+func TestPatternsJSONEmptyListIsAnArray(t *testing.T) {
+	root, global := writeCatalogServiceConfig(t)
+	var stdout bytes.Buffer
+	app := monitorTestApp(t, root, &stdout)
+	if code := app.Run(context.Background(), []string{"--config", global, "--json", "patterns"}); code != exitSuccess {
+		t.Fatalf("patterns exit = %d", code)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v\n%s", err, stdout.String())
+	}
+	if got := string(payload["patterns"]); got != "[]" {
+		t.Fatalf("patterns = %s, want []", got)
+	}
+}

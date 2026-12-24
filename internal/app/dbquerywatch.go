@@ -39,11 +39,13 @@ const (
 const (
 	// dbQueryEventCheckPrefix keys each statement's own event_notify incident.
 	dbQueryEventCheckPrefix = "query:"
-	dbQueryPolicyStateSlot  = "db-queries-policy"
-	dbQueryChangeLong       = "long"
-	dbQueryChangeEnded      = "ended"
-	dbQueryChangeThreshold  = "threshold"
-	dbQueryChangeCleared    = "cleared"
+	// dbQueryStateSlot keeps the name stored before the record also held the
+	// outage, so the kill pacing already saved is still found.
+	dbQueryStateSlot       = "db-queries-policy"
+	dbQueryChangeLong      = "long"
+	dbQueryChangeEnded     = "ended"
+	dbQueryChangeThreshold = "threshold"
+	dbQueryChangeCleared   = "cleared"
 )
 
 // dbQueryKillFunc stops one listed statement (checks.KillDBQuery).
@@ -134,11 +136,12 @@ type dbQueryWatcher struct {
 	stateStore WatchStateStore
 
 	// state is nil until loadState restored the previous daemon's statements.
-	state        map[string]*dbQueryState
-	unavailable  bool
-	policyState  rules.RemediationState
-	policyLoaded bool
-	policyDirty  bool
+	state map[string]*dbQueryState
+	// unavailable and policyState share one runtime record; recordDirty retries
+	// a failed write of it.
+	unavailable bool
+	policyState rules.RemediationState
+	recordDirty bool
 }
 
 // buildDBQueriesWatch builds a db_queries watch. kill is only reachable from a
@@ -231,8 +234,8 @@ func restoreDBQueries(snapshots *WatchSnapshots, name string) []checks.DBQuery {
 func (w *dbQueryWatcher) runCycle(ctx context.Context) {
 	// Persist an already executed action without executing it again, even if
 	// its statement has ended or the monitored service is now stopped.
-	if w.policyDirty && ctx.Err() == nil {
-		w.persistPolicyState()
+	if w.recordDirty && ctx.Err() == nil {
+		w.persistRecord()
 	}
 	w.loadState()
 	if st, stopped := w.serviceStopped(ctx); stopped {
@@ -396,14 +399,15 @@ func (w *dbQueryWatcher) measure(st *dbQueryState, q *checks.DBQuery, now time.T
 	}
 }
 
-// loadState restores the statements the previous daemon already alerted, so a
-// statement still running is not re-announced and one that ended meanwhile is
-// recovered on the first live cycle.
+// loadState restores the statements and the outage the previous daemon already
+// alerted, so one still open is not re-announced and one that ended meanwhile
+// is recovered on the first live cycle.
 func (w *dbQueryWatcher) loadState() {
 	if w.state != nil {
 		return
 	}
 	w.state = map[string]*dbQueryState{}
+	w.loadRecord()
 	if w.restore == nil {
 		return
 	}
@@ -561,9 +565,11 @@ func (w *dbQueryWatcher) reportAvailability(ctx context.Context, failure *sample
 	switch {
 	case failure != nil && !w.unavailable:
 		w.unavailable = true
+		w.persistRecord()
 		w.emitEvent(Event{Watch: w.name, Kind: eventKindError, Severity: w.severity, Check: watchAvailabilityCheck, Message: checkUnavailablePrefix + failure.message})
 	case failure == nil && w.unavailable:
 		w.unavailable = false
+		w.persistRecord()
 		w.emitEvent(Event{Watch: w.name, Kind: eventKindRecovered, Check: watchAvailabilityCheck, Message: "check available: " + w.cfg.Engine})
 	}
 }
@@ -734,7 +740,6 @@ func (w *dbQueryWatcher) autoKill(ctx context.Context, now time.Time, seen map[s
 		}
 		return
 	}
-	w.loadPolicyState()
 	if allowed, reason := w.policy.Allow(&w.policyState, now); !allowed {
 		// Retried once the policy allows it; the hold-back is reported once.
 		if reason != "" && !target.killHeld {
@@ -753,7 +758,7 @@ func (w *dbQueryWatcher) autoKill(ctx context.Context, now time.Time, seen map[s
 	// ended before the re-verification was never killed.
 	if result.Status == operation.ResultOK {
 		w.policyState.Record(now, w.policy)
-		w.persistPolicyState()
+		w.persistRecord()
 		w.emitEvent(Event{Watch: w.name, Kind: eventKindKill, Check: check, Severity: w.severity, Message: result.Message})
 		return
 	}
@@ -763,42 +768,38 @@ func (w *dbQueryWatcher) autoKill(ctx context.Context, now time.Time, seen map[s
 // decayKillBackoff ends the kill budget's backoff, as a watch's, on a cycle with
 // no statement open.
 func (w *dbQueryWatcher) decayKillBackoff(now time.Time) {
-	if w.kill == nil || w.dryRun {
-		return
-	}
-	w.loadPolicyState()
-	if w.policyState.CurrentBackoff == 0 || len(w.openIncidents()) > 0 {
+	if w.kill == nil || w.dryRun || w.policyState.CurrentBackoff == 0 || len(w.openIncidents()) > 0 {
 		return
 	}
 	w.policy.RecoverAfterCooldown(&w.policyState, now)
 	if w.policyState.CurrentBackoff == 0 {
-		w.persistPolicyState()
+		w.persistRecord()
 	}
 }
 
-func (w *dbQueryWatcher) loadPolicyState() {
-	if w.policyLoaded || w.stateStore == nil {
+func (w *dbQueryWatcher) loadRecord() {
+	if w.stateStore == nil {
 		return
 	}
-	w.policyLoaded = true
-	rec, found, err := w.stateStore.WatchRuntimeState(w.name, dbQueryPolicyStateSlot)
+	rec, found, err := w.stateStore.WatchRuntimeState(w.name, dbQueryStateSlot)
 	if err != nil {
-		w.emitEvent(Event{Watch: w.name, Kind: eventKindError, Message: "load kill_query policy state: " + err.Error()})
+		w.emitEvent(Event{Watch: w.name, Kind: eventKindError, Message: "load db_queries state: " + err.Error()})
 		return
 	}
 	if found {
+		w.unavailable = rec.Unavailable
 		w.policyState = *remediationFromRecord(rec.Policy)
 	}
 }
 
-func (w *dbQueryWatcher) persistPolicyState() {
+func (w *dbQueryWatcher) persistRecord() {
 	if w.stateStore == nil {
 		return
 	}
-	rec := state.WatchRuntimeRecord{Policy: remediationToRecord(&w.policyState)}
-	err := w.stateStore.SetWatchRuntimeState(w.name, dbQueryPolicyStateSlot, rec)
-	w.policyDirty = err != nil
-	reportPersistenceResult(w.emitEvent, Event{Watch: w.name}, dbQueryPolicyStateSlot, "persist kill_query policy state", err)
+	rec := state.WatchRuntimeRecord{Unavailable: w.unavailable, Policy: remediationToRecord(&w.policyState)}
+	err := w.stateStore.SetWatchRuntimeState(w.name, dbQueryStateSlot, rec)
+	w.recordDirty = err != nil
+	reportPersistenceResult(w.emitEvent, Event{Watch: w.name}, dbQueryStateSlot, "persist db_queries state", err)
 }
 
 // watchLocalName is a service watch's own name ("<service>:<watch>" → "<watch>").

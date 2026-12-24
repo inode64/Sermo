@@ -95,21 +95,23 @@ func (s *Settling) MarkObserved(name string) {
 		return
 	}
 	s.mu.Lock()
-	remaining, pending := s.pending[name]
-	if !pending {
-		s.mu.Unlock()
-		return
-	}
-	if remaining > 1 {
-		s.pending[name] = remaining - 1
-		s.mu.Unlock()
-		return
-	}
-	delete(s.pending, name)
+	settled := s.observeLocked(name)
 	s.mu.Unlock()
-	if s.ready != nil {
+	if settled {
 		s.ready.markFirstCycle()
 	}
+}
+
+// observeLocked counts one observed object of name and reports whether it was
+// the last one pending. s.mu must be held.
+func (s *Settling) observeLocked(name string) bool {
+	remaining, pending := s.pending[name]
+	if remaining > 1 {
+		s.pending[name] = remaining - 1
+		return false
+	}
+	delete(s.pending, name)
+	return pending
 }
 
 // Observed reports whether name has completed its startup observation cycle.
@@ -123,18 +125,17 @@ func (s *Settling) Observed(name string) bool {
 	return !pending
 }
 
-// MarkObservedBulk marks several targets observed without advancing readiness.
-// Used on config reload to preserve settled state for targets that already
-// cycled in a prior generation.
+// MarkObservedBulk is MarkObserved for several objects, a shared name listed
+// once per object, without advancing readiness. Used on config reload to
+// preserve the settled state of what a prior generation already observed: a
+// metric the reload added to a watch still has to observe.
 func (s *Settling) MarkObservedBulk(names []string) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	for _, name := range names {
-		if name != "" {
-			delete(s.pending, name)
-		}
+		s.observeLocked(name)
 	}
 	s.mu.Unlock()
 }

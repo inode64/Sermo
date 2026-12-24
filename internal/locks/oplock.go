@@ -17,12 +17,12 @@ import (
 // fails fast as held rather than spinning.
 const maxAcquireAttempts = 5
 
-// Owner release retries the directory exclusion briefly. Every release and
-// reclaim in the directory — of any service, and each goroutine in sermod with
-// its own open file description — holds it for one read and unlink, so a
-// single non-blocking attempt could strand a finished operation's lock until
-// its TTL and block that service with "operation in progress". The total wait
-// stays well under a second; exhausting it still never removes without
+// Owner and explicit release retry the directory exclusion briefly. Every
+// release and reclaim in the directory — of any service, and each goroutine in
+// sermod with its own open file description — holds it for one read and unlink,
+// so a single non-blocking attempt could strand a finished operation's lock
+// until its TTL and block that service with "operation in progress". The total
+// wait stays well under a second; exhausting it still never removes without
 // exclusion.
 const (
 	releaseExclusionAttempts   = 12

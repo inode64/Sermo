@@ -125,6 +125,21 @@ func TestBuildDSNDefaultsAndPlaintext(t *testing.T) {
 	}
 }
 
+// Only the verified mode has no use on a socket: the driver refuses it there for
+// want of a host name.
+func TestBuildDSNDropsVerifiedTLSOnSocket(t *testing.T) {
+	const socket = "/run/mysqld/mysqld.sock"
+	for mode, want := range map[string]string{"true": "", "required": "", "skip-verify": "skip-verify", "preferred": "preferred"} {
+		c, err := mysql.ParseDSN(mysqlDSNForTest(Config{User: "u", Socket: socket, TLS: mode}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Net != networkUnix || c.Addr != socket || c.TLSConfig != want {
+			t.Fatalf("tls %q: dsn = %s %q tls %q, want the socket with tls %q", mode, c.Net, c.Addr, c.TLSConfig, want)
+		}
+	}
+}
+
 func mysqlDSNForTest(cfg Config) string {
 	return buildMySQLConfigWithTarget(newProbeTarget(cfg, defaultPortMySQL)).FormatDSN()
 }

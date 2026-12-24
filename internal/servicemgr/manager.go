@@ -331,7 +331,13 @@ func (m systemdManager) ResetState(ctx context.Context, service string) error {
 	unit := systemdUnit(service)
 	result, err := runSystemctlShow(ctx, m.runner, defaultDetectTimeout, systemctlPropertyActiveState, unit)
 	if err != nil || result.ExitCode != 0 {
-		return fmt.Errorf("query state before resetting %s: %s", unit, execx.OperatorFailure(err, result, defaultDetectTimeout))
+		failure := execx.OperatorFailure(err, result, defaultDetectTimeout)
+		if errors.Is(err, context.DeadlineExceeded) {
+			// Lets the operation engine tell a query systemd never answered,
+			// which it repeats, from every other reset failure.
+			return fmt.Errorf("query state before resetting %s: %s: %w", unit, failure, context.DeadlineExceeded)
+		}
+		return fmt.Errorf("query state before resetting %s: %s", unit, failure)
 	}
 	state := strings.TrimSpace(result.Stdout)
 	if state == systemdStateActivating {

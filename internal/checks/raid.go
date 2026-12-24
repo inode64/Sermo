@@ -284,12 +284,16 @@ func defaultRaidSampler() (RaidStatus, error) {
 	return st, nil
 }
 
+// mdArrayNamePattern admits the names mdadm gives an array ("md0", "md_d0",
+// "md_web-data"). The name builds a sysfs path, so it holds no "/".
+const mdArrayNamePattern = `md[[:alnum:]_][[:alnum:]_.-]*`
+
 var (
-	mdHeadRe      = regexp.MustCompile(`^(md\w+)\s*:`)
+	mdHeadRe      = regexp.MustCompile(`^(` + mdArrayNamePattern + `)\s*:`)
 	mdRatioRe     = regexp.MustCompile(`\[(\d+)/(\d+)\]`)
 	mdStatusRe    = regexp.MustCompile(`\[([U_]+)\]`)
 	mdProgressRe  = regexp.MustCompile(`\b(recovery|resync|reshape|check)\s*=\s*([0-9]+(?:\.[0-9]+)?)%`)
-	mdArrayNameRe = regexp.MustCompile(`^md[[:alnum:]_]+$`)
+	mdArrayNameRe = regexp.MustCompile(`^` + mdArrayNamePattern + `$`)
 	// mdContainerRe matches the metadata of an external container. A volume
 	// inside one names its container instead ("super external:/md127/0").
 	mdContainerRe = regexp.MustCompile(`\bsuper external:[^/\s]+`)
@@ -304,6 +308,7 @@ const (
 	mdProgressValueGroup = 2
 	mdMemberPrefix       = "dev-"
 	mdArrayStateInactive = "inactive"
+	mdArrayStateBroken   = "broken"
 	raidSysBlockPath     = "/sys/block"
 	raidSectorBytes      = uint64(512)
 	raidSyncActionFile   = "sync_action"
@@ -321,8 +326,9 @@ const (
 
 // parseMdstat parses /proc/mdstat. An array is degraded when its active count
 // is short, its [U_…] map has a down member, or it is inactive (assembled but
-// not started, so its data is unavailable). recovery/resync/reshape/check
-// are reported as active operations; only the first three are reconstruction.
+// not started, so its data is unavailable) or broken (a raid0 or linear array
+// that lost a member). recovery/resync/reshape/check are reported as active
+// operations; only the first three are reconstruction.
 func parseMdstat(s string) RaidStatus {
 	var st RaidStatus
 	var cur RaidArrayStatus
@@ -346,11 +352,11 @@ func parseMdstat(s string) RaidStatus {
 		if h := mdHeadRe.FindStringSubmatch(trimmed); h != nil {
 			flush()
 			cur.Name = h[mdArrayNameGroup]
-			// An inactive array carries no [n/m] ratio or [U_] map, so only the
-			// header state token can tell it apart from a healthy one.
-			if state := strings.Fields(trimmed[len(h[0]):]); len(state) > 0 && state[0] == mdArrayStateInactive {
-				cur.Inactive = true
-				cur.Degraded = true
+			// An inactive or broken array carries no [n/m] ratio or [U_] map, so
+			// only the header state token can tell it apart from a healthy one.
+			if state := strings.Fields(trimmed[len(h[0]):]); len(state) > 0 {
+				cur.Inactive = state[0] == mdArrayStateInactive
+				cur.Degraded = cur.Inactive || state[0] == mdArrayStateBroken
 			}
 			continue
 		}

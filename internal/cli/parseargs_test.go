@@ -90,6 +90,8 @@ func TestParseArgsErrors(t *testing.T) {
 		{"--since"},           // missing value
 		{"--since", "nope"},   // bad duration
 		{"--timeout", "nope"}, // bad duration
+		{"--since", "0"},      // would silently become the series default
+		{"--since", "-1h"},    // negative
 		{"--backend", "nope"}, // bad backend
 		{"start", "web", "--if-running"},
 		{"status", "web", "--if-running"},

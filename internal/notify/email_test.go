@@ -18,6 +18,7 @@ import (
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -117,6 +118,49 @@ func TestSMTPSendImplicitTLSAuthenticates(t *testing.T) {
 	}
 	if !hasSMTPCommand(commands, "AUTH PLAIN") {
 		t.Fatal("SMTPS send did not authenticate")
+	}
+}
+
+// TestSMTPDialClampsLaterDeadlines covers a server that answers slowly: go-mail
+// moves the deadline forward at each step, and neither scheme may let it pass
+// the context's.
+func TestSMTPDialClampsLaterDeadlines(t *testing.T) {
+	serverTLS, clientTLS := testSMTPServerTLS(t)
+	for name, implicitTLS := range map[string]*tls.Config{"smtp": nil, "smtps": clientTLS} {
+		t.Run(name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listen: %v", err)
+			}
+			defer ln.Close()
+			if implicitTLS != nil {
+				ln = tls.NewListener(ln, serverTLS)
+			}
+			go func() {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer c.Close()
+				_, _ = io.Copy(io.Discard, c) // handshakes, then stays silent
+			}()
+
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			conn, err := smtpDialContext(time.Second, implicitTLS)(ctx, "tcp", ln.Addr().String())
+			if err != nil {
+				t.Fatalf("dial: %v", err)
+			}
+			defer conn.Close()
+			if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+				t.Fatalf("SetDeadline: %v", err)
+			}
+			start := time.Now()
+			_, err = conn.Read(make([]byte, 1))
+			if waited := time.Since(start); !errors.Is(err, os.ErrDeadlineExceeded) || waited > 5*time.Second {
+				t.Fatalf("read = %v after %v, want the context deadline", err, waited)
+			}
+		})
 	}
 }
 

@@ -92,11 +92,9 @@ func (c storageCheck) Run(_ context.Context) Result {
 
 	// Before any statfs: a filesystem whose disk was pulled still answers it,
 	// from the superblock the kernel holds, with numbers that mean nothing.
-	if info != nil {
-		if visible := visibleMount(mounts, info); mountStale(visible, c.deviceGone) {
-			data[DataKeyMountFailure] = MountFailureStale
-			return c.mountFailure(fmt.Sprintf("%s is mounted from %s, a device the kernel no longer has", c.path, visible.Device), data, start)
-		}
+	if info != nil && mountStale(info, c.deviceGone) {
+		data[DataKeyMountFailure] = MountFailureStale
+		return c.mountFailure(fmt.Sprintf("%s is mounted from %s, a device the kernel no longer has", c.path, info.Device), data, start)
 	}
 	if info != nil && c.mount.access != "" && !slices.Contains(info.Options, c.mount.access) {
 		data[DataKeyMountFailure] = MountFailureAccess
