@@ -233,6 +233,36 @@ func TestConfigMonitorPreservesCommandUser(t *testing.T) {
 	}
 }
 
+// The monitor repeats the preflight's own test: the same optional file, expected
+// exit and timeout decide whether the configuration is valid.
+func TestConfigMonitorRunsTheTestAsThePreflightDoes(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "daemon.json")
+	deps := monitorTestDeps()
+	runner := execxtest.Queued(execx.Result{ExitCode: 3}, execx.Result{ExitCode: 1})
+	deps.ExecxRunner = runner
+	watch, warn := configMonitor("docker", map[string]any{
+		"preflight": map[string]any{"config": map[string]any{
+			"type": "command", "command": []any{"dockerd", "--validate"}, "if_exists": config, "expect_exit": 3, "timeout": "30s",
+		}},
+		"config": map[string]any{"on_change": map[string]any{}},
+	}, deps, time.Minute)
+	if warn != "" || watch == nil {
+		t.Fatalf("watch = %v, %s", watch, warn)
+	}
+	if result := watch.Check.Run(t.Context()); !result.OK || len(runner.Calls()) != 0 {
+		t.Fatalf("absent file = %+v after %d runs, want a pass without running the test", result, len(runner.Calls()))
+	}
+	if err := os.WriteFile(config, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if result := watch.Check.Run(t.Context()); !result.OK {
+		t.Fatalf("expected exit = %+v, want valid", result)
+	}
+	if result := watch.Check.Run(t.Context()); result.OK || result.Unavailable {
+		t.Fatalf("unexpected exit = %+v, want invalid", result)
+	}
+}
+
 func TestServiceChangeMonitorsInheritDryRun(t *testing.T) {
 	tree := map[string]any{
 		"dry_run":  true,

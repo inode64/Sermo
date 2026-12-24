@@ -116,7 +116,7 @@ func (a App) serviceStatus(ctx context.Context, opts options, cfg *config.Config
 			resolved, errs := cfg.Resolve(service)
 			if len(errs) > 0 {
 				a.reportError(opts, fmt.Sprintf("config resolve failed: %v", errs[0]))
-				return servicemgr.ServiceStatus{}, "", false, exitRuntimeError
+				return servicemgr.ServiceStatus{}, "", false, exitConfigInvalid
 			}
 			target, err = a.resolveControlTarget(ctx, opts, service, resolved.Tree, dependencies.backend, dependencies.manager, dependencies.resolver)
 			if err != nil {

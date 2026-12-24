@@ -231,6 +231,36 @@ func TestLVMThinPredicateEvaluatesEveryPool(t *testing.T) {
 	}
 }
 
+// Each configured limit counts on its own: a pool whose metadata alone is full
+// stops accepting writes just the same.
+func TestLVMJudgesEachLimitOnItsOwn(t *testing.T) {
+	limits := []levelPred{
+		{field: DataKeyLVMThinDataPct, op: ">=", value: 80},
+		{field: DataKeyLVMThinMetadataPct, op: ">=", value: 80},
+		{field: DataKeyLVMFreePct, op: "<", value: 5},
+	}
+	for _, tc := range []struct {
+		name, free, data, metadata, want string
+	}{
+		{name: "within every limit", free: "100", data: "10", metadata: "10", want: LVMHealthOK},
+		{name: "metadata alone", free: "100", data: "10", metadata: "97", want: LVMHealthError},
+		{name: "data alone", free: "100", data: "97", metadata: "10", want: LVMHealthError},
+		{name: "headroom alone", free: "0", data: "10", metadata: "10", want: LVMHealthWarning},
+		{name: "headroom and metadata", free: "0", data: "10", metadata: "97", want: LVMHealthError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := fmt.Sprintf(`{"report":[{"lv":[
+				{"vg_name":"vg0","lv_name":"root","lv_attr":"-wi-a-----","vg_free":%[1]q,"vg_size":"1000"},
+				{"vg_name":"vg0","lv_name":"pool","lv_attr":"twi-a-tz--","vg_free":%[1]q,"vg_size":"1000","data_percent":%[2]q,"metadata_percent":%[3]q}
+			]}]}`, tc.free, tc.data, tc.metadata)
+			check := &lvmCheck{name: "lvm", timeout: time.Second, runner: execxtest.Outputs(report), volumeGroup: "vg0", preds: limits}
+			if result := check.Run(t.Context()); result.Data[DataKeyHealth] != tc.want || result.OK != (tc.want == LVMHealthOK) {
+				t.Fatalf("result = %+v, want health %s", result, tc.want)
+			}
+		})
+	}
+}
+
 // lvs prints an empty JSON report and exits non-zero when it cannot read a
 // volume group: that is not evidence the target is gone.
 func TestLVMCommandFailureIsUnavailableNotAbsent(t *testing.T) {

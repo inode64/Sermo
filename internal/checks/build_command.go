@@ -19,10 +19,6 @@ func buildCommandCheck(b base, entry map[string]any, runner execx.Runner) (Check
 	if len(argv) == 0 {
 		return nil, "command check requires a non-empty command array"
 	}
-	expect := []int{CommandDefaultExpectedExit}
-	if v, ok := cfgval.IntList(entry[CheckKeyExpectExit]); ok {
-		expect = v
-	}
 	stdout, warn := ParseOutputMatcher(entry[CheckKeyExpectStdout])
 	if warn != "" {
 		return nil, "command check expect_stdout " + warn
@@ -55,13 +51,20 @@ func buildCommandCheck(b base, entry map[string]any, runner execx.Runner) (Check
 	if warn != "" {
 		return nil, "command check " + warn
 	}
-	c := commandCheck{base: b, runner: runner, argv: argv, user: cfgval.String(entry[CheckKeyUser]), ifExists: ifExists, expectExit: expect, stdout: stdout, stdoutGrades: outputGrades(b.levels), stderr: stderr, version: version, exports: exports, analyzer: analyzer,
+	c := commandCheck{base: b, runner: runner, argv: argv, user: cfgval.String(entry[CheckKeyUser]), ifExists: ifExists, expectExit: parseExpectExit(entry), stdout: stdout, stdoutGrades: outputGrades(b.levels), stderr: stderr, version: version, exports: exports, analyzer: analyzer,
 		numeric: cfgval.AsString(entry[CheckKeyUnit]) != "", expectJSON: expectJSON, increases: increases, window: window}
 	if c.onChange = cfgval.Bool(entry[CheckKeyOnChange]); c.onChange {
 		c.changeLevel, _ = cfgval.Int(entry[CheckKeyChangeLevel])
 		c.state = &cmdState{}
 	}
 	return c, ""
+}
+
+func parseExpectExit(entry map[string]any) []int {
+	if v, ok := cfgval.IntList(entry[CheckKeyExpectExit]); ok {
+		return v
+	}
+	return []int{CommandDefaultExpectedExit}
 }
 
 // ValidateCommandIfExists uses the builder's parser without touching the host.

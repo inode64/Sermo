@@ -97,6 +97,12 @@ func validateThresholdPreds(prefix string, fieldsMap map[string]any, fields []st
 	}
 }
 
+// validateEdacFields validates the optional ce and ue predicates of an edac check;
+// without any it alerts on every uncorrectable error.
+func validateEdacFields(prefix string, fields map[string]any, add addFunc) {
+	validatePresentThresholds(prefix, fields, checks.EdacPredFields, add)
+}
+
 // validateOomFields validates the optional delta {op, value} of an oom or
 // coredump check (the default fires on any kill or dump, so a bare check is
 // valid).
@@ -918,7 +924,7 @@ var singleShotCheckValidators = map[string]singleShotCheckValidator{
 	checks.CheckTypeSSACLI:             validateHardwareRAIDCheck,
 	checks.CheckTypeGlusterCluster:     singleShotNoLock(validateGlusterClusterCheck),
 	checks.CheckTypeLVM:                validateLVMCheck,
-	checks.CheckTypeEDAC:               singleShotThreshold(checks.EdacPredFields),
+	checks.CheckTypeEDAC:               singleShotNoLock(validateEdacFields),
 	checks.CheckTypeConfig:             validateConfigCheck,
 	checks.CheckTypeFDS:                singleShotThreshold(checks.FdsPredFields),
 	checks.CheckTypeMemory:             singleShotThreshold(checks.MemoryPredFields),

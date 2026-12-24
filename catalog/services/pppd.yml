@@ -39,12 +39,14 @@ watches:
       interface: ${ppp_iface}
       metric: state
       expect: up
+      reports: health
   ip:
     check:
       type: net
       interface: ${ppp_iface}
       metric: address
       expect: present
+      reports: health
   route:
     check:
       type: route
@@ -56,6 +58,7 @@ watches:
       interface: ${ppp_iface}
       metric: state
       expect: up
+      reports: health
       timeout: 5s
   dns:
     check:

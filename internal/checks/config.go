@@ -20,13 +20,15 @@ import (
 // persists until a config reload/worker rebuild creates a fresh baseline.
 type configCheck struct {
 	base
-	runner   execx.Runner
-	argv     []string // config-test command (optional)
-	user     string
-	format   string
-	paths    []string // config file(s) to watch (optional)
-	onChange bool
-	state    *cmdState
+	runner     execx.Runner
+	argv       []string // config-test command (optional)
+	user       string
+	ifExists   string
+	expectExit []int
+	format     string
+	paths      []string // config file(s) to watch (optional)
+	onChange   bool
+	state      *cmdState
 }
 
 func (c configCheck) Run(ctx context.Context) Result {
@@ -45,14 +47,14 @@ func (c configCheck) Run(ctx context.Context) Result {
 			return c.unavailableResult(err.Error(), start)
 		}
 	}
-	// Validity: a non-zero exit from the config-test command means invalid config.
-	if len(c.argv) > 0 {
+	// Validity: an unexpected exit from the config-test command means invalid config.
+	if len(c.argv) > 0 && !targetAbsent(c.ifExists) {
 		res, err := runCheckCommand(ctx, c.runner, c.user, c.argv)
 		if res.ExitCode == execx.ExitCodeRunFailure {
 			msg := execx.OperatorFailureOr(err, res, c.timeout, execx.CommandDidNotStart)
 			return c.unavailableResult("config unavailable: "+msg, start)
 		}
-		if res.ExitCode != execx.ExitCodeSuccess {
+		if !ExitCodeExpected(res.ExitCode, c.expectExit) {
 			msg := "config invalid"
 			if s := output.FirstNonEmptyLine(res.Stderr); s != "" {
 				msg += ": " + s

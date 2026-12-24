@@ -70,6 +70,33 @@ func TestCatalogHealthOverrides(t *testing.T) {
 	}
 }
 
+// net and icmp are condition-style: `expect: up` alone is a condition that holds
+// while the link is fine, so the service would read as failing. A profile that
+// names the healthy side has to say that it reports health.
+func TestLinkChecksNamingTheHealthySideReportHealth(t *testing.T) {
+	seen := 0
+	for _, dir := range []string{"catalog/services", "examples/services"} {
+		walkCatalogDocs(t, filepath.Join(repoRoot(t), dir), func(path string, body map[string]any) {
+			watches, _ := body["watches"].(map[string]any)
+			for name, raw := range watches {
+				watch, _ := raw.(map[string]any)
+				check, _ := watch["check"].(map[string]any)
+				typ, expect := cfgval.String(check["type"]), cfgval.String(check["expect"])
+				if (typ != checks.CheckTypeNet && typ != checks.CheckTypeICMP) || (expect != "up" && expect != "present") {
+					continue
+				}
+				seen++
+				if got := cfgval.String(check[checks.CheckKeyReports]); got != checks.ReportsHealth {
+					t.Errorf("%s: watch %s expects %q with reports %q, want %q", path, name, expect, got, checks.ReportsHealth)
+				}
+			}
+		})
+	}
+	if seen == 0 {
+		t.Fatal("no profile was checked")
+	}
+}
+
 func TestCatalogHTTPHealthVerdicts(t *testing.T) {
 	for _, service := range []string{"grafana", "prometheus"} {
 		watch := "health"

@@ -461,6 +461,28 @@ func TestStatusFallsBackToConfiguredServiceUnit(t *testing.T) {
 	}
 }
 
+// A service whose configuration does not resolve is a configuration problem for
+// every command, not a failed status query.
+func TestStatusOfAServiceThatDoesNotResolveExitsConfigInvalid(t *testing.T) {
+	global := writeFallbackUnitConfig(t)
+	mustWrite(t, filepath.Join(filepath.Dir(global), "services", "orphan.yml"), "name: orphan\nuses: no-such-profile\n")
+	for _, command := range []string{commandStatus, commandIsActive} {
+		var stderr bytes.Buffer
+		app := hermeticApp(t, App{
+			LoadConfig: testConfigLoader(t),
+			Detector:   fakeBackendDetector{detection: servicemgr.BackendSystemd},
+			NewManager: fakeStatusManager(servicemgr.ServiceStatus{Status: servicemgr.StatusActive}, nil),
+			Env:        func(string) string { return "" },
+			Stdout:     &bytes.Buffer{},
+			Stderr:     &stderr,
+		})
+		code := app.Run(context.Background(), []string{"--config", global, command, "orphan"})
+		if code != exitConfigInvalid || !strings.Contains(stderr.String(), "no-such-profile") {
+			t.Errorf("%s exit = %d, want %d; stderr=%s", command, code, exitConfigInvalid, stderr.String())
+		}
+	}
+}
+
 // Every single-service command must refuse a missing service name with a usage
 // exit and a message that names the command, then print that command's focused
 // usage. They share one production path — requireSingleServiceName into

@@ -4149,7 +4149,8 @@ time and graphed** in the service detail so gradual degradation is visible.
   or a configured thin-pool capacity threshold. Explicit `severity:` overrides
   the default grade without changing the raw check verdict. Select a target
   with `volume_group` and optional `logical_volume`; `free_pct`, `thin_data_pct`
-  and `thin_metadata_pct` are ordinary numeric predicates. Without
+  and `thin_metadata_pct` are ordinary numeric predicates, and breaching any one
+  of them is enough: a pool with full metadata fails while its data still fits. Without
   `logical_volume` the watch covers every LV of the group, hidden ones
   included: any faulty LV or any thin pool over its threshold fails it,
   `lvm_reasons` names each faulty LV (`data:partial`), and the thin-pool

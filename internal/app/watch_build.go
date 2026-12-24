@@ -1182,6 +1182,11 @@ func versionMonitor(name string, tree map[string]any, deps Deps, interval time.D
 	return monitorWatch(watchName, checks.CheckTypeCommand, check, notifyNames, config.DryRun(tree), deps, interval), ""
 }
 
+// configTestKeys are the preflight.config settings its monitor runs with too:
+// without them it would run a test the preflight skips, cut it short or call its
+// expected exit invalid.
+var configTestKeys = []string{checks.CheckKeyCommand, checks.CheckKeyUser, checks.CheckKeyTimeout, checks.CheckKeyIfExists, checks.CheckKeyExpectExit}
+
 // configMonitor synthesizes a watch that alerts when the service's config is
 // invalid (the daemon's preflight.config test fails) or — with a `path` — when a
 // config file changes. nil when the service declares no `config.on_change`.
@@ -1193,11 +1198,10 @@ func configMonitor(name string, tree map[string]any, deps Deps, interval time.Du
 	}
 	entry := map[string]any{checks.CheckKeyType: checks.CheckTypeConfig, checks.CheckKeyOnChange: true}
 	if cmdEntry := configTestCommandEntry(tree); cmdEntry != nil {
-		if cmd := cmdEntry[checks.CheckKeyCommand]; cmd != nil {
-			entry[checks.CheckKeyCommand] = cmd
-		}
-		if user := cmdEntry[checks.CheckKeyUser]; user != nil {
-			entry[checks.CheckKeyUser] = user
+		for _, key := range configTestKeys {
+			if value := cmdEntry[key]; value != nil {
+				entry[key] = value
+			}
 		}
 		if format := cmdEntry[checks.CheckKeyFormat]; format != nil {
 			entry[checks.CheckKeyFormat] = format

@@ -101,14 +101,9 @@ func (c *lvmCheck) Run(ctx context.Context) Result {
 		health = LVMHealthError
 	}
 	reasons := scan.reasons
-	if scan.breached {
-		// Free extents are allocation headroom, not filesystem free space. A
-		// fully allocated VG can have healthy LVs; thin-pool capacity and actual
-		// volume faults still require the error grade.
-		if health == LVMHealthOK && len(c.preds) == 1 && c.preds[0].field == DataKeyLVMFreePct {
-			health = LVMHealthWarning
-		} else {
-			health = LVMHealthError
+	if scan.limits != LVMHealthOK {
+		if health == LVMHealthOK {
+			health = scan.limits
 		}
 		reasons = append(reasons, "capacity_threshold")
 	}
@@ -137,31 +132,34 @@ func (c *lvmCheck) selectRows(report lvmReport) []lvmRow {
 	return rows
 }
 
-// lvmScan is the verdict over every row in scope: the faults of each LV, whether
-// any row breaches the predicates, the readings to publish, the row that names
-// the result (the first faulty or breaching one) and the first row with device
-// activity.
+// lvmScan is the verdict over every row in scope: the faults of each LV, the
+// worst health the configured limits give, the readings to publish, the row that
+// names the result (the first faulty or breaching one) and the first row with
+// device activity.
 type lvmScan struct {
 	reasons       []string
-	breached      bool
+	limits        string
 	values        map[string]float64
 	target, state lvmRow
 }
 
 func (c *lvmCheck) scanRows(rows []lvmRow) lvmScan {
-	scan := lvmScan{values: c.scopedValues(rows[0]), target: rows[0]}
+	scan := lvmScan{limits: LVMHealthOK, values: c.scopedValues(rows[0]), target: rows[0]}
 	named := len(rows) > 1
 	targeted := false
 	for _, row := range rows {
 		values := c.scopedValues(row)
 		faults := lvmReasons(row)
 		scan.reasons = append(scan.reasons, lvmNamedReasons(row, faults, named)...)
-		breach := len(c.preds) > 0 && levelPredsHold(c.preds, values)
-		if breach && !scan.breached {
-			scan.breached = true
+		limits := c.limitsHealth(values)
+		breach := limits != LVMHealthOK
+		if breach && scan.limits == LVMHealthOK {
 			// Publish the VG readings of the group that breached; the thin-pool
 			// readings below keep the fullest pool of the scope.
 			copyLVMReadings(scan.values, values, lvmVGReadingKeys)
+		}
+		if breach && scan.limits != LVMHealthError {
+			scan.limits = limits
 		}
 		if (breach || len(faults) > 0) && !targeted {
 			scan.target, targeted = row, true
@@ -175,6 +173,24 @@ func (c *lvmCheck) scanRows(rows []lvmRow) lvmScan {
 		scan.state = scan.target
 	}
 	return scan
+}
+
+// limitsHealth grades one row against the configured limits. Each counts on its
+// own, as in SMART: a pool's metadata can fill up while its data does not. Free
+// extents are allocation headroom, not filesystem free space, and a fully
+// allocated VG can have healthy LVs, so breaching that limit alone only warns.
+func (c *lvmCheck) limitsHealth(values map[string]float64) string {
+	health := LVMHealthOK
+	for i := range c.preds {
+		if !levelPredsHold(c.preds[i:i+1], values) {
+			continue
+		}
+		if c.preds[i].field != DataKeyLVMFreePct {
+			return LVMHealthError
+		}
+		health = LVMHealthWarning
+	}
+	return health
 }
 
 var lvmVGReadingKeys = []string{DataKeyLVMFreeBytes, DataKeyLVMSizeBytes, DataKeyLVMUsedBytes, DataKeyLVMFreePct}

@@ -442,7 +442,11 @@ func buildConfigCheck(b base, entry map[string]any, runner execx.Runner) (Check,
 	if len(argv) == 0 && len(paths) == 0 {
 		return nil, "config check requires a command and/or path"
 	}
-	c := configCheck{base: b, runner: runner, argv: argv, user: cfgval.String(entry[CheckKeyUser]), paths: paths, format: cfgval.AsString(entry[CheckKeyFormat])}
+	ifExists, warn := parseIfExists(entry)
+	if warn != "" {
+		return nil, "config check " + warn
+	}
+	c := configCheck{base: b, runner: runner, argv: argv, user: cfgval.String(entry[CheckKeyUser]), ifExists: ifExists, expectExit: parseExpectExit(entry), paths: paths, format: cfgval.AsString(entry[CheckKeyFormat])}
 	if c.onChange = cfgval.Bool(entry[CheckKeyOnChange]); c.onChange {
 		c.state = &cmdState{}
 	}

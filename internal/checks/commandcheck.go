@@ -120,12 +120,8 @@ func (c commandCheck) Run(ctx context.Context) Result {
 	defer run.close()
 	start := run.start
 
-	// Only observed absence skips the command: any other answer lets it run
-	// and report on the path itself.
-	if c.ifExists != "" {
-		if _, err := hostfs.StatTarget(c.ifExists); errors.Is(err, fs.ErrNotExist) {
-			return c.result(true, c.ifExists+" does not exist; command not run", start)
-		}
+	if targetAbsent(c.ifExists) {
+		return c.result(true, c.ifExists+" does not exist; command not run", start)
 	}
 	res, err := runCheckCommand(ctx, c.runner, c.user, c.argv)
 	if res.ExitCode == execx.ExitCodeRunFailure {
@@ -303,6 +299,17 @@ func (c commandCheck) changeKey(raw string) string {
 		return short
 	}
 	return raw
+}
+
+// targetAbsent reports whether the if_exists path is missing. Only observed
+// absence skips the command: any other answer lets it run and report on the
+// path itself.
+func targetAbsent(path string) bool {
+	if path == "" {
+		return false
+	}
+	_, err := hostfs.StatTarget(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // runCheckCommand runs a check's argv, switching to user when configured.
