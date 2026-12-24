@@ -666,7 +666,8 @@ Service operations (`start`, `stop`, `restart`, `reload`, `pause`, `resume`,
 active named lock or a guard), `1` on `preflight_failed`, `postflight_failed`
 or `orphan_processes`, and `2` on `failed`. With `--json` they print the
 operation result: `service`, `action`, `status` and, when set, `message`,
-`guard` (the guard rule that blocked the action), `backend`, `warnings`,
+`requested_action`, `created_container`, `guard` (the guard rule that blocked the
+action), `guard_evidence` (the readings that made it hold), `backend`, `warnings`,
 `checks`, `locks`, `processes` and `signals`, plus a `cascade` array with one
 `{service, action, status, message, error}` entry per `also_apply` target that
 `start`, `stop` or `restart` reached. `repair` is manual-only; see

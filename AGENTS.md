@@ -157,8 +157,8 @@ error says what was attempted, for a sysadmin reader. No new package-level
 mutable state: registration goes in the existing registry, and Linux-specific
 behavior stays behind an interface with a fake.
 `.golangci.yml` is the linter source of truth. A necessary `//nolint` names
-the exact analyzer and the design reason. Custom analyzers are configured in
-`.custom-gcl.yml`. Never weaken a gate or broaden an
+the exact analyzer and the design reason. `.custom-gcl.yml` pins the analyzer
+plugins compiled into `bin/custom-gcl`; their settings are in `.golangci.yml`. Never weaken a gate or broaden an
 exclusion to land a change. How to add a `.semgrep/` call-boundary rule is in
 [`.semgrep/README.md`](.semgrep/README.md).
 

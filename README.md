@@ -40,7 +40,7 @@ Take MariaDB during a backup. If the packaged profile detects a backup process s
   firewall rules, clock drift, file/dir size growth, and process/count metrics.
 - **Replaced code detection** — services still running a binary or shared
   library replaced on disk by an update, and `restart_on_change` to restart a
-  service when one of its apps or configuration files changes.
+  service when one of its apps, libraries or configuration files changes.
 - **Check interdependencies** (`requires` / `skip_when_changed` /
   `skip_when_idle`) so a probe is only run when its prerequisites hold and, with
   `skip_when_idle`, does not wake a socket-activated daemon waiting for its socket.
@@ -165,7 +165,9 @@ code-anchored diagrams (operation pipeline, lock states, monitoring cycle).
 - **`sermoctl`** — the operator CLI: status, safe start/stop/restart/reload/
   resume/repair (and pause for libvirt VMs and Docker containers), config
   validate, locks, processes, preflight, availability/SLA, inventory and events.
-  Read-only commands do not need root.
+  `status`, `services`, `apps` and `config validate` do not need root. `locks`,
+  `sla`, `notifier list` and `panic status` read `/run/sermo` or `/var/lib/sermo`,
+  which only root can open.
 - **`sermod`** — the daemon: one independent worker per service runs checks,
   evaluates rules and drives remediation through the same safe operation engine
   `sermoctl` uses. It also runs **host watches** that fire hook commands and/or
@@ -226,7 +228,8 @@ packaged units run it as root; it warns at startup if it is not. The config is
 therefore trusted, root-owned input — `command` checks and `hook`s run as root
 (never via a shell), so keep `/etc/sermo` root-only and put secrets in the
 environment (`${env:NAME}`). See [safety](docs/safety.md#privileges-the-daemon-runs-as-root).
-Read-only `sermoctl` commands (status, config, etc.) do not need root.
+The `sermoctl` commands that read only the configuration and the init system
+(`status`, `services`, `apps`, `config validate`) do not need root.
 
 ## Install
 

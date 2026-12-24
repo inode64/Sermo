@@ -112,8 +112,8 @@ A tool result carries the same JSON object in its text content and in
 
 Exit code 0 means done and 1 a service that is not active: both are results,
 with `isError: false`. Every other code is an error result: 2 a runtime error,
-64 an invalid request, 75 an action Sermo refused (guard, lock, panic mode,
-changed process identity) and 78 an invalid configuration. A refusal's
+64 an invalid request, 75 an action Sermo refused (guard, lock, changed
+process identity) and 78 an invalid configuration. A refusal's
 reason is in `data` or `diagnostics`; it is not a reason to retry another way.
 
 JSON numbers keep their precision, including integers beyond the exact range of
@@ -255,8 +255,9 @@ the finish cannot be recorded, the reply is an error that still says the
 command ran and with which exit code, so the client does not repeat it.
 
 The commands themselves record what they do as on the command line: the same
-events, and the same `engine.access` record for a state-changing command. They are attributed to the sudo caller: the helper
-passes them only `SUDO_USER`, `SUDO_UID`, `LOGNAME` and `USER`. A command that
+events, and the same `engine.access` record for a state-changing command. They
+are attributed to the sudo caller: the helper passes them only `SUDO_USER`,
+`DOAS_USER`, `LOGNAME` and `USER`. A command that
 the daemon serves (`watch expand`, `button`, `sessions close`, …) authenticates
 as root does, with `<runtime>/web.token`.
 
@@ -297,8 +298,9 @@ Keep the client's tool timeout above the longest operation it may run,
 `engine.operation_timeout` (90 seconds by default) for lifecycle actions. A
 client that gives up earlier does not stop a `write` or `admin` command, which
 still runs to its end. Starting the server shows no greeting: it waits for MCP
-input. The SDK negotiates protocol version `2025-11-25`, and answers a client
-that asks for a newer one, such as `2026-07-28`, with it.
+input. `initialize` negotiates up to protocol version `2025-11-25`. A client that
+uses `2026-07-28` skips `initialize` and names that version in each request,
+which the server also accepts.
 
 ### Without sudo
 
@@ -332,9 +334,12 @@ does not load: only `sermoctl config validate`, run as root, shows that error.
 
 The tools run the same code as `sermoctl`, and so keep its invariants: lifecycle
 actions go through the operation engine with its guards, locks and preflight;
-signals need the process authority described in [safety](safety.md); panic mode
-and `dry_run` apply. MCP adds no operation of its own. The level decides which
-of these commands a client can start. It does not make any of them safer.
+signals need the process authority described in [safety](safety.md). Panic mode
+and `dry_run` hold back automatic actions only: a `service_action` acts on the
+service even with `dry_run: true` or panic mode on. The one exception is the
+unowned-process kill, which honours the `dry_run` of its watch. MCP adds no
+operation of its own. The level decides which of these commands a client can
+start. It does not make any of them safer.
 
 The root helper trusts nothing that the unprivileged server checked. It reads
 only `/etc/sermo/sermo.yml`, refuses `--config` and setuid, and checks the

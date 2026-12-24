@@ -246,10 +246,12 @@ allowing a dependency declaration to control another target implicitly.
       stubbing `binDirSearch` alone breaks ~90 assertions that rely on today's
       first-candidate fallback.
 - [ ] Hermetic tests — remaining `/proc` defaults in `internal/app`:
-      `daemon.go`, `procwatch.go`, `restartnotice.go` and `serviceruntime.go`
-      still build `process.OSReader{}` when their caller injects nothing; route
-      them through `Deps.ProcReader` so a test never reads the host process
-      table by omission.
+      `procwatch.go`, `selfreap.go`, `webbackend.go` and
+      `webbackend_ssh_sessions.go` still build a `process.OSReader`, and
+      `daemon.go`, `daemonmetrics.go`, `restartnotice.go` and
+      `serviceruntime.go` a `metrics.OSReader{}`, when their caller injects
+      nothing; route them through injected readers so a test never reads the
+      host process table by omission.
 
 - [ ] Service priorities: configurable per-service `priority` (integer or named
       tier), validation and defaults; use in remediation ordering when multiple

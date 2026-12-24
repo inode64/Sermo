@@ -40,8 +40,8 @@ Piensa en MariaDB durante una copia de seguridad. Si el perfil del catálogo det
   métricas de proceso/conteo.
 - **Detección de código reemplazado** — servicios que siguen ejecutando un
   binario o una librería compartida que una actualización reemplazó en disco, y
-  `restart_on_change` para reiniciar un servicio cuando cambia una de sus apps o
-  de sus ficheros de configuración.
+  `restart_on_change` para reiniciar un servicio cuando cambia una de sus apps,
+  librerías o ficheros de configuración.
 - **Interdependencias entre checks** (`requires` / `skip_when_changed` /
   `skip_when_idle`) para que un probe solo se ejecute cuando se cumplen sus
   prerrequisitos y, con `skip_when_idle`, no despierte a un demonio activado por
@@ -176,7 +176,9 @@ al código (pipeline de operación, estados de locks, ciclo de monitorización).
 - **`sermoctl`** — la CLI del operador: status, start/stop/restart/reload/
   resume/repair seguros (y pause para VMs de libvirt y contenedores Docker),
   validación de config, locks, procesos, preflight, disponibilidad/SLA,
-  inventario y eventos. Los comandos de solo lectura no necesitan root.
+  inventario y eventos. `status`, `services`, `apps` y `config validate` no
+  necesitan root. `locks`, `sla`, `notifier list` y `panic status` leen
+  `/run/sermo` o `/var/lib/sermo`, que solo root puede abrir.
 - **`sermod`** — el daemon: un worker independiente por servicio ejecuta los
   checks, evalúa las reglas y dirige la remediación a través del mismo engine de
   operación segura que usa `sermoctl`. También ejecuta **host watches** que
@@ -242,7 +244,8 @@ unidades empaquetadas lo ejecutan como root; avisa al arrancar si no lo es. Por 
 entrada confiable, propiedad de root — los checks `command` y los `hook`s se ejecutan como root
 (nunca a través de un shell), así que mantén `/etc/sermo` solo para root y pon los secretos en el
 entorno (`${env:NAME}`). Ver [safety](docs/safety.md#privileges-the-daemon-runs-as-root).
-Los comandos de `sermoctl` de solo lectura (status, config, etc.) no necesitan root.
+Los comandos de `sermoctl` que solo leen la configuración y el sistema de init
+(`status`, `services`, `apps`, `config validate`) no necesitan root.
 
 ## Instalación
 
@@ -258,7 +261,7 @@ El script de OpenRC escribe su log en `/var/log/sermod.log`, e `install-openrc`
 añade la regla de logrotate que lo rota en el sitio (`copytruncate`):
 
 ```sh
-sudo make install PREFIX=/usr                 # /usr/bin, /usr/sbin or merged-/usr /usr/bin, /etc/sermo, ...
+sudo make install PREFIX=/usr                 # /usr/bin, /usr/sbin (o /usr/bin con merged-/usr), /etc/sermo, ...
 make install DESTDIR=/tmp/stage PREFIX=/usr    # preparar el árbol para empaquetarlo
 ```
 
@@ -351,8 +354,8 @@ Para investigar qué cambió en un fichero de configuración, consulta [fsledger
 - [MCP](docs/mcp.md) — herramientas, niveles de acceso, el helper de root y el
   acceso por SSH para clientes MCP.
 - [Seguridad](docs/safety.md) — requisitos para operar un servicio, verificar procesos y enviar señales.
-- [Web dashboard](docs/configuration.md#web-ui) — qué significa cada panel,
-  badge y gráfica del dashboard.
+- [Web dashboard](docs/configuration.md#web-ui) — cómo activar el dashboard, su
+  modelo de acceso y qué muestra.
 - [Architecture](docs/architecture.md) — diagramas de extremo a extremo del
   daemon, el pipeline de operación, los estados de locks y el ciclo de
   monitorización.

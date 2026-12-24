@@ -15,8 +15,8 @@ any `security:` toggle that tries to disable them.
    never runs. A guard that references a malformed check also denies the action,
    reporting the original construction error, including for optional checks.
    A guard that blocks `start` also denies `restart` and `repair`, and one that
-   blocks `stop` also denies `restart`: what an action performs, not its name,
-   decides which guards apply.
+   blocks `stop` also denies `restart` and `pause`: what an action performs, not
+   its name, decides which guards apply.
 3. **Active named runtime locks always block service actions.** The operation
    engine checks `<runtime>/locks` automatically — no rule needed.
 4. **Never signal an unverified residual.** `force_kill: auto` derives authority
@@ -365,11 +365,11 @@ event. A panic is audited as `failed`, never as the `ok` the result starts
 with, and still propagates to the caller. In `sermod` the worker audits its
 own remediation (to name the rule), so it recovers that panic, records the
 failure with the rule and the cooldown, closes the operation marker and only
-then lets it propagate. Result statuses: `ok`, `blocked`, `preflight_failed`,
-`postflight_failed`, `failed`, `orphan_processes`. A reload (SIGHUP) or shutdown
+then lets it propagate. Result statuses: `ok`, `skipped`, `blocked`,
+`preflight_failed`, `postflight_failed`, `failed`, `orphan_processes`. A reload (SIGHUP) or shutdown
 cancels an in-flight operation, so the engine's bounded waits report
 `operation cancelled during <phase>` instead of a timeout: an interrupted action
-must not read as a slow service, and every `--with-config` deployment reloads the
+must not read as a slow service, and every configuration deployment reloads the
 daemon. The engine does not
 implement cooldown itself — that gates the *decision* to act and runs in the
 daemon's rule evaluation before the engine is called, which is how manual and
@@ -523,8 +523,8 @@ outage, and the disk is still full when it comes back.
 So a rule or watch whose `then` restarts, starts, stops, reloads or resumes
 the service reads a busy check as unknown: it does not fire, and a busy cycle
 resets its `for:` window. A watch whose check is busy runs none of its
-actions either — no hook, expand, makestep or remount — so a hook cannot
-restart the server behind Sermo's back. Alerts and `event_notify` still report
+actions either — no hook, expand, makestep, remount or drain_output — so a
+hook cannot restart the server behind Sermo's back. Alerts and `event_notify` still report
 the failure, and guards still fail closed. A server that does not answer at all — refused,
 timed out, closed — is not busy, and its restart rule fires as before. The
 codes each protocol reports as busy are listed in
@@ -597,8 +597,9 @@ Because the daemon runs as root:
   root helper rechecks every call against the `mcp` block of
   `/etc/sermo/sermo.yml` before building a fixed command line from validated
   values. Only `admin` reaches service operations. See [MCP](mcp.md).
-- **No shell, no name-based kills, no SIGKILL by default** — see the hard
-  invariants above; these bound what even a misconfiguration can do.
+- **No shell, no name-based kills, and SIGKILL only where `force_kill` allows
+  it** (the engine default is `false`; the shipped `sermo.yml` sets `auto`) — see
+  the hard invariants above; these bound what even a misconfiguration can do.
 
 A failure to rediscover processes between signal rounds stops escalation and
 records a failed outcome. An unreadable process table is never treated as
@@ -1040,7 +1041,7 @@ $ sermoctl restart myapp
 myapp restart orphan_processes
 reason: 1 residual process(es) remain after stop (1 stray, unaccounted for by any
   selector; set stop_policy.keep_children if the unit keeps it alive on purpose)
-  residual pid=4711 exe=/usr/bin/tmux stray=true
+  residual pid=4711 exe=/usr/bin/tmux stray=true user=root role=main
 ```
 
 The operator then chooses:

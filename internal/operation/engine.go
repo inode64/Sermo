@@ -645,7 +645,7 @@ func cancelledDuring(phase string) string { return "operation cancelled during "
 
 // failWait marks result failed for a bounded wait the context ended, telling a
 // real deadline apart from a cancellation. A config reload (SIGHUP) or shutdown
-// cancels the operation context, and every `--with-config` deployment reloads the
+// cancels the operation context, and every configuration deployment reloads the
 // daemon — so reporting that as a timeout sends the operator looking for a slow
 // service that does not exist. The phase names the wait in the operator's terms.
 func failWait(ctx context.Context, result *Result, phase string) bool {
