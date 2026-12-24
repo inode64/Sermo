@@ -147,7 +147,7 @@ action on a service — manual or automatic — goes through `operation.Engine`,
 which coordinates locks, preflight, guards and the init backend, so the CLI and
 the daemon can never diverge in how they act.
 
-```
+```text
 clients ── sermoctl (CLI) ─┐                    ┌── operation.Engine ── systemd / OpenRC
            browser (Web UI) ┤                    ├── named locks (oplock + scanner)
                             │   sermod (daemon)  │

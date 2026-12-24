@@ -197,8 +197,8 @@ def check_language_parity() -> list[str]:
     problems = []
     for en, es in LANG_PAIRS:
         english, spanish = read(en), read(es)
-        heads_en = len(re.findall(r"^#", english, re.M))
-        heads_es = len(re.findall(r"^#", spanish, re.M))
+        heads_en = len(re.findall(r"^#", english, re.MULTILINE))
+        heads_es = len(re.findall(r"^#", spanish, re.MULTILINE))
         if heads_en != heads_es:
             problems.append(f"{en}/{es}: {heads_en} vs {heads_es} headings")
         # A unit written apart ("360 s") is typography, not a different value.

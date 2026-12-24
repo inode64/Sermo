@@ -13,7 +13,7 @@ from yaml_format_check import canonicalize, yamllint_command
 
 
 class YAMLFormattingTest(unittest.TestCase):
-    def test_inventory_includes_both_extensions_and_analyzer_configs(self):
+    def test_inventory_includes_both_extensions_and_analyzer_configs(self) -> None:
         included = (
             ".golangci.yml", ".custom-gcl.yml", ".yamllint.yml", ".markdownlint.yml", ".yamlfmt",
             ".github/workflows/new.yaml", ".semgrep/rules/new.yml", "catalog/services/new.yaml",
@@ -28,7 +28,7 @@ class YAMLFormattingTest(unittest.TestCase):
                 path.write_text("name: fixture\n", encoding="utf-8")
             self.assertEqual({str(p.relative_to(root)) for p in iter_yaml_files(root)}, set(included))
 
-    def test_flow_spacing_preserves_scalars_and_block_patterns(self):
+    def test_flow_spacing_preserves_scalars_and_block_patterns(self) -> None:
         source = '''name: fixture
 check: {type: command, nested: {enabled: true}, empty: {}}
 regex: 'a{1,3}'
@@ -44,7 +44,7 @@ command: ["${binary}", "--format={x,y}"]
         self.assertEqual(yaml.safe_load(formatted), yaml.safe_load(source))
         self.assertEqual(normalize_flow(formatted), formatted)
 
-    def test_actual_formatter_is_idempotent_and_preserves_scalar_values(self):
+    def test_actual_formatter_is_idempotent_and_preserves_scalar_values(self) -> None:
         source = '''rules:
   - message: >-
       A folded diagnostic keeps readable source lines
@@ -60,10 +60,10 @@ command: ["${binary}", "--format={x,y}"]
         self.assertEqual(yaml.safe_load(formatted), yaml.safe_load(source))
         self.assertEqual(canonicalize(formatted), formatted)
 
-    def test_missing_final_newline_is_repaired(self):
+    def test_missing_final_newline_is_repaired(self) -> None:
         self.assertEqual(canonicalize("name: fixture"), "name: fixture\n")
 
-    def test_yamllint_paths_stay_relative_to_the_repository(self):
+    def test_yamllint_paths_stay_relative_to_the_repository(self) -> None:
         command = yamllint_command([
             ROOT / ".yamllint.yml",
             ROOT / "catalog" / "services" / "nginx.yml",

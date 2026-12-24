@@ -3,6 +3,7 @@
 ## Contents
 
 - [Checks](#checks)
+  - [Grading output with analyze: (pattern sets)](#grading-output-with-analyze-pattern-sets)
   - [Service health conditions (version / state / config)](#service-health-conditions-version--state--config)
   - [Egress interface (interface)](#egress-interface-interface)
   - [Check interdependencies (requires / skip_when_changed / skip_when_idle)](#check-interdependencies-requires--skip_when_changed--skip_when_idle)
@@ -340,7 +341,7 @@ Choose a narrow expression for the jobs of interest. Unlike a `log` check,
 this queries retained journal history even on its first cycle and after reload.
 It requires readable systemd journals and a journalctl version with `--grep`.
 
-#### Grading output with `analyze:` (pattern sets)
+### Grading output with `analyze:` (pattern sets)
 
 `expect_*` is a single pass/fail assertion. To grade an *otherwise-passing*
 command's output into **warning** or **error**, add an `analyze:` block. It references reusable rule sets from `catalog/patterns/`
@@ -448,10 +449,12 @@ config:
 - **State not errored** — the existing `service` check covers this: it alerts when
   the unit is not in the expected state (`failed`/`unknown`) or the backend cannot
   be queried.
+
   ```yaml
   checks:
     state: { type: service, expect: active }
   ```
+
   A systemd service that is inactive while an active socket, timer or path unit
   would start it on demand reads `idle`: it passes `expect: active` and shows no
   missing processes. `virtlogd` on a host with no running guest is the usual case.
@@ -2020,6 +2023,7 @@ Protocols, in the order of the table above:
       type: dhcp
       host: 10.0.0.1             # unicast to a known server/relay (no interface)
   ```
+
 - `dhclient` (alias `dhcp-client`) — default port 68 (UDP). **Linux only.** This
   is a local DHCP client check: `dhclient` receives offers on UDP/68 and does not
   provide a request/response server protocol. The check reads `/proc/net/udp` and
@@ -2085,6 +2089,7 @@ Protocols, in the order of the table above:
       expect:
         domain.state: { op: "==", value: running }
   ```
+
 - `dbus` — connects to a D-Bus daemon and completes its SASL auth +
   `org.freedesktop.DBus.Hello` handshake — which alone proves the bus is up — then
   calls `org.freedesktop.DBus.GetId` to read the bus UUID. With both `bus_name`
@@ -2159,6 +2164,7 @@ Protocols, in the order of the table above:
       expect:
         property_value: { op: "=~", value: "^[0-9]+\\." }
   ```
+
 - `avahi` (alias `avahi-daemon`) — the Avahi mDNS/DNS-SD (zeroconf) daemon, probed
   over its D-Bus API (`org.freedesktop.Avahi`). Connects to the system bus (SASL
   auth + Hello), resolves Avahi's unique owner without activation, and calls
@@ -2185,6 +2191,7 @@ Protocols, in the order of the table above:
       # tls: skip-verify            # if the GUI is on HTTPS
       # password: "${env:ST_KEY}"   # optional API key -> also reports version
   ```
+
 - `unifi` (aliases `unifi-controller`, `unifi-network`) — a UniFi Network
   controller (Ubiquiti). Default port 8443, **HTTPS-only** with a self-signed
   certificate, so `tls` here selects only verification: it is **skipped by
@@ -2320,6 +2327,7 @@ Protocols, in the order of the table above:
       password: "${env:SMB_PASS}"
       query: "data"                   # optional: verify this share mounts
   ```
+
 - `acpid` — the ACPI event daemon. **Socket-only** (no TCP port; `host` and
   `port` are rejected; defaults to
   `/run/acpid.socket`, override with `socket`). It is an event broadcaster with
@@ -2472,6 +2480,7 @@ Protocols, in the order of the table above:
       socket: /run/ceph/ceph-mon.node1.asok
       query: mon_status
   ```
+
 - `glusterfs` (aliases `glusterd`, `gluster`) — default port 24007 (TCP, the
   glusterd management daemon). No auth. The check only establishes a TCP
   connection: GlusterFS deliberately leaves the RPC NULL actor in its handshake
@@ -3976,7 +3985,6 @@ flapped two hundred times is not the same situation as one that has been up sinc
 boot, and a check sampling once a cycle cannot see the flaps between its own
 samples.
 
-
 ### Hardware sensors
 
 Physical-health checks are **condition-style**: predicates are alerting
@@ -4311,7 +4319,7 @@ checks:
 Service metrics measure the discovered process set; system metrics measure the
 machine. `value` is a number with an optional trailing `%`.
 
-```
+```text
 scope: service   memory, swap, cpu, cpu_thread, process_count, io, io_read, io_write, fds, threads
 scope: system    total_memory, total_swap, total_cpu, cpu_user, cpu_system, cpu_iowait, load1, load5, load15
 ```
@@ -5046,7 +5054,6 @@ global defaults. `dry_run: true` on one alert or remediation rule rehearses that
 rule alone; its `false` cannot lift a service's dry run, and a guard refuses the
 key, because it refuses operations in dry-run mode too.
 
-
 ### Explicit init-unit checks
 
 A `service` check may name `service: example` and `backend: systemd` or
@@ -5076,7 +5083,6 @@ An incomplete process observation, transition, chroot or custom `status()` funct
 unavailable; keep the application's status command when it implements additional
 readiness semantics. Runtime state alone does not hide a crashed registered
 daemon. These observations grant no authority to signal a process.
-
 
 ### Supervised workers (`supervised_process`)
 

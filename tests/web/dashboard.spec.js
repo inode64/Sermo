@@ -2760,7 +2760,7 @@ test("database summary values stay on one line and details use the full width", 
   await page.setViewportSize({ width: 1440, height: 1000 });
   const table = page.locator(".db-queries-table");
   const row = table.locator(".db-query-row").first();
-  const wrapped = await row.evaluate(row => [...row.cells].filter(cell => {
+  const wrapped = await row.evaluate(tr => [...tr.cells].filter(cell => {
     const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
       if (!text.textContent.trim() || text.parentElement.closest(".visually-hidden")) continue;
@@ -3510,9 +3510,9 @@ test("monitor toggles send one request even on a double click", async ({ page })
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, message: "unmonitored" }) });
   });
 
-  const serviceButton = page.locator('#svc-row-web [data-service-action="unmonitor"]');
-  await serviceButton.click();
-  await serviceButton.click({ force: true }).catch(() => {});
+  const unmonitor = webButton(page, "unmonitor");
+  await unmonitor.click();
+  await unmonitor.click({ force: true }).catch(() => {});
   const watchButton = page.locator('#wat-row-process-queue [data-watch-action="unmonitor"]');
   await watchButton.click();
   await watchButton.click({ force: true }).catch(() => {});

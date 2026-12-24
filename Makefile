@@ -188,8 +188,8 @@ scripts-lint:
 	@$(LINT_PATH) $(SHELLCHECK) --shell=sh $(OPENRC_SCRIPT)
 	@echo "ruff check $(SCRIPT_PY)"
 	@$(LINT_PATH) $(RUFF) check $(SCRIPT_PY)
-	@echo "mypy $(SCRIPT_PY)"
-	@$(LINT_PATH) $(MYPY) --ignore-missing-imports --cache-dir "$(LINT_CACHE_DIR)/mypy" $(SCRIPT_PY)
+	@echo "mypy --strict $(SCRIPT_PY)"
+	@$(LINT_PATH) $(MYPY) --strict --ignore-missing-imports --cache-dir "$(LINT_CACHE_DIR)/mypy" $(SCRIPT_PY)
 
 scripts-test:
 	@echo "script unit tests"

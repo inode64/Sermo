@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 HIGH_SECURITY_SEVERITY = 7.0
 EXIT_OK = 0
@@ -21,13 +22,13 @@ EXIT_FINDINGS = 1
 EXIT_USAGE = 2
 
 
-def rule_index(run: dict) -> dict[str, dict]:
+def rule_index(run: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Map rule id to the driver rule object."""
     driver = ((run.get("tool") or {}).get("driver") or {})
     return {rule.get("id"): rule for rule in driver.get("rules") or [] if rule.get("id")}
 
 
-def security_severity(result: dict, rules: dict[str, dict]) -> float | None:
+def security_severity(result: dict[str, Any], rules: dict[str, dict[str, Any]]) -> float | None:
     """Return CVSS-like security-severity from the result or its rule."""
     props = result.get("properties") or {}
     raw = props.get("security-severity")
@@ -43,7 +44,7 @@ def security_severity(result: dict, rules: dict[str, dict]) -> float | None:
         return None
 
 
-def result_level(result: dict, rules: dict[str, dict]) -> str:
+def result_level(result: dict[str, Any], rules: dict[str, dict[str, Any]]) -> str:
     """SARIF level: result override, else the rule default, else warning."""
     if level := result.get("level"):
         return str(level)
@@ -55,14 +56,14 @@ def result_level(result: dict, rules: dict[str, dict]) -> str:
     return "warning"
 
 
-def result_message(result: dict) -> str:
+def result_message(result: dict[str, Any]) -> str:
     message = result.get("message") or {}
     if text := message.get("text"):
         return str(text)
     return ""
 
 
-def result_location(result: dict) -> str:
+def result_location(result: dict[str, Any]) -> str:
     for loc in result.get("locations") or []:
         phys = (loc.get("physicalLocation") or {})
         art = (phys.get("artifactLocation") or {})
@@ -76,14 +77,14 @@ def result_location(result: dict) -> str:
     return ""
 
 
-def is_blocking(result: dict, rules: dict[str, dict]) -> bool:
+def is_blocking(result: dict[str, Any], rules: dict[str, dict[str, Any]]) -> bool:
     if result_level(result, rules) == "error":
         return True
     severity = security_severity(result, rules)
     return severity is not None and severity >= HIGH_SECURITY_SEVERITY
 
 
-def findings_from_sarif(data: dict) -> list[str]:
+def findings_from_sarif(data: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     for run in data.get("runs") or []:
         rules = rule_index(run)

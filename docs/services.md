@@ -130,7 +130,7 @@ alongside the init unit because the daemon's pidfile varies across packages.
 Catalog documents are grouped by the subdirectory they live in under the
 packaged catalog root:
 
-```
+```text
 catalog/
   services/   # long-running services (apache, nginx, mariadb, ...)
   apps/       # installed tools/runtimes (java, perl, sqlite, go, git, ...)
@@ -986,6 +986,7 @@ too; enable them again, or nothing listens after the next boot:
 systemctl disable virtnetworkd.service
 systemctl enable virtnetworkd.socket virtnetworkd-ro.socket virtnetworkd-admin.socket
 ``` Without the key, every status
+
 read dials the socket and starts the daemon at Sermo's first cycle. A
 `start`, `stop` or `restart` still dials, and so starts the daemon. The key
 cannot be combined with `host`: only a local unit's state can be read.

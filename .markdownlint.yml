@@ -2,14 +2,30 @@ default: false
 
 # Keep this focused on structural Markdown issues that break rendered docs or
 # match IDE inspections. Broader prose/style checks belong in a separate pass.
+MD001: true  # headings go down one level at a time
 MD009: true  # no trailing spaces
 MD010: true  # no hard tabs
+MD011: true  # link text and target not reversed
+MD012: true  # one blank line at a time
 MD018: true  # heading marker followed by a space
 MD019: true  # heading marker followed by one space
+MD022: true  # blank lines around headings
+MD023: true  # headings start at the beginning of the line
 MD029:
   style: ordered
+MD031: true  # blank lines around code fences
+MD032: true  # blank lines around lists
+MD037: true  # no spaces inside emphasis markers
+MD038: true  # no spaces inside code spans
+MD039: true  # no spaces inside link text
+MD040: true  # code fences name their language
+MD042: true  # no empty links
+MD045: true  # images have alternate text
 MD047: true  # files end with one newline
 MD051: true  # link fragments resolve to headings
+MD052: true  # reference links and images are defined
+MD053: true  # link definitions are used
 MD055:
   style: leading_and_trailing
 MD056: true  # table rows have a consistent column count
+MD058: true  # blank lines around tables

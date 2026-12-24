@@ -3,40 +3,27 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
+
+import codeql_fail_on_findings as gate
 
 
-def gate_module():
-    path = Path(__file__).with_name("codeql_fail_on_findings.py")
-    spec = importlib.util.spec_from_file_location("codeql_fail_on_findings", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("cannot load codeql_fail_on_findings.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-gate = gate_module()
-
-
-def sarif(*results: dict, rules: list[dict] | None = None) -> dict:
-    run: dict = {"results": list(results)}
+def sarif(*results: dict[str, Any], rules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    run: dict[str, Any] = {"results": list(results)}
     if rules is not None:
         run["tool"] = {"driver": {"rules": rules}}
     return {"runs": [run]}
 
 
 class CodeQLFailOnFindingsTest(unittest.TestCase):
-    def test_empty_results_are_clean(self):
+    def test_empty_results_are_clean(self) -> None:
         self.assertEqual(gate.findings_from_sarif(sarif()), [])
 
-    def test_note_and_low_warning_are_ignored(self):
+    def test_note_and_low_warning_are_ignored(self) -> None:
         data = sarif(
             {"ruleId": "js/unused", "level": "note", "message": {"text": "unused"}},
             {
@@ -48,7 +35,7 @@ class CodeQLFailOnFindingsTest(unittest.TestCase):
         )
         self.assertEqual(gate.findings_from_sarif(data), [])
 
-    def test_error_level_blocks(self):
+    def test_error_level_blocks(self) -> None:
         data = sarif(
             {
                 "ruleId": "go/unsafe-use",
@@ -69,7 +56,7 @@ class CodeQLFailOnFindingsTest(unittest.TestCase):
             ["internal/x.go:12: go/unsafe-use: unsafe.Pointer"],
         )
 
-    def test_high_security_severity_on_rule_blocks(self):
+    def test_high_security_severity_on_rule_blocks(self) -> None:
         data = sarif(
             {"ruleId": "go/sql-injection", "message": {"text": "query concat"}},
             rules=[
@@ -85,7 +72,7 @@ class CodeQLFailOnFindingsTest(unittest.TestCase):
             ["go/sql-injection: query concat"],
         )
 
-    def test_collect_reads_directory(self):
+    def test_collect_reads_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             (path / "go.sarif").write_text(

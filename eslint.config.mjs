@@ -2,6 +2,40 @@ import js from "@eslint/js";
 import globals from "globals";
 import sonarjs from "eslint-plugin-sonarjs";
 
+// Rules for both the dashboard modules and their browser tests. Everything from
+// array-callback-return down reports a defect class the tree is already clean of,
+// so a regression fails the gate.
+const sharedRules = {
+  "no-empty": ["error", { allowEmptyCatch: true }],
+  "no-constant-binary-expression": "error",
+  "no-promise-executor-return": "error",
+  "no-unused-vars": [
+    "error",
+    { argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
+  ],
+  "array-callback-return": "error",
+  // `x == null` is the deliberate spelling of "null or undefined".
+  eqeqeq: ["error", "always", { null: "ignore" }],
+  "no-constructor-return": "error",
+  "no-duplicate-imports": "error",
+  "no-eval": "error",
+  "no-implied-eval": "error",
+  "no-loop-func": "error",
+  "no-new-func": "error",
+  "no-return-assign": "error",
+  "no-self-compare": "error",
+  "no-sequences": "error",
+  "no-shadow": "error",
+  "no-template-curly-in-string": "error",
+  "no-throw-literal": "error",
+  "no-unmodified-loop-condition": "error",
+  "no-unreachable-loop": "error",
+  "no-unused-expressions": "error",
+  "no-var": "error",
+  "prefer-const": "error",
+  radix: "error",
+};
+
 export default [
   {
     ignores: [
@@ -11,6 +45,9 @@ export default [
     ],
   },
   js.configs.recommended,
+  // The counterpart of nolintlint: a suppression that no longer suppresses
+  // anything fails instead of only warning.
+  { linterOptions: { reportUnusedDisableDirectives: "error" } },
   {
     files: ["internal/web/src/**/*.js"],
     plugins: { sonarjs },
@@ -20,13 +57,7 @@ export default [
       globals: globals.browser,
     },
     rules: {
-      "no-empty": ["error", { allowEmptyCatch: true }],
-      "no-constant-binary-expression": "error",
-      "no-promise-executor-return": "error",
-      "no-unused-vars": [
-        "error",
-        { argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
-      ],
+      ...sharedRules,
       // Complexity budgets, the JavaScript counterpart of gocyclo/gocognit/
       // maintidx on the Go side. The thresholds are the current ceiling, so they
       // are a no-regression gate rather than a cleanup backlog: nothing may get
@@ -51,20 +82,12 @@ export default [
     },
   },
   {
-    files: ["tests/web/**/*.{js,mjs}"],
+    files: ["tests/web/**/*.{js,mjs}", "playwright.config.js"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
       globals: { ...globals.browser, ...globals.node },
     },
-    rules: {
-      "no-empty": ["error", { allowEmptyCatch: true }],
-      "no-constant-binary-expression": "error",
-      "no-promise-executor-return": "error",
-      "no-unused-vars": [
-        "error",
-        { argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
-      ],
-    },
+    rules: sharedRules,
   },
 ];

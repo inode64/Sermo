@@ -123,7 +123,7 @@ normalized to `/run`, must be documented as explicit exceptions at the owner.
 
 ## Layout
 
-```
+```text
 /etc/sermo/sermo.yml              global config
 /usr/share/sermo/catalog/{services,apps,libs,patterns}/*.yml   packaged catalog
 /usr/share/sermo/examples/        packaged examples operators may copy/adapt
@@ -479,7 +479,6 @@ unavailable. The daemon records one `alert` notice (`warning`) when such an
 episode begins, not one per check. Reload preserves running
 checks in the same budget. A standalone `sermoctl` command has its own budget;
 separate processes do not share this in-memory limit.
-
 
 Optional `engine.access`, `engine.events` and `engine.diagnostics` enable
 append-only JSON Lines export under absolute paths. Each path must be absolute
@@ -1389,7 +1388,7 @@ to the form.
 A credential may be stored **hashed**, so the file never holds a password anyone
 can read — the `/etc/shadow` model, with no decryption key to provision:
 
-```
+```text
 # /etc/sermo/secrets/web.pass
 $2a$12$K3JqR7uH...                          # ana
 $sha256$c2FsdA$9b74c9bd...                  # provisioning
@@ -3561,6 +3560,7 @@ filesystem size.
 `B`/`iB`), e.g. `10G`; unitless byte values such as `10` are rejected.
 Inode predicates catch the "disk full" that `df` hides: a filesystem out of
 inodes (millions of tiny files) rejects new files while bytes are still free.
+
 ```yaml
 # /etc/sermo/storages/storage-root.yml
 name: storage-root
@@ -5346,7 +5346,7 @@ A service is resolved into a flat definition, lowest precedence first:
 4. `${var}` expansion, once, over the merged result.
 5. Validation of the flattened service.
 
-```
+```text
 global defaults  <  daemon (uses) or clone source  <  service overrides
 ```
 
@@ -5425,7 +5425,6 @@ exists to survive. Listing a `.local` directory in `paths` is rejected.
   entries to merge, so `templates.local/<name>.yml` shadows the packaged template
   entirely rather than merging into it.
 
-
 Worked examples (cloning, disabling, multiple instances) live in
 [services](services.md#cloning). Catalog templates for installed
 versions/instances use `%v`, `%n` and `%i`; see [versioned
@@ -5497,7 +5496,7 @@ When the only difference between the candidates is the standard binary
 directory, use the `${bindir}` prefix instead of listing them by hand. It
 expands at load time into one candidate per standard search directory, in order:
 
-```
+```text
 /usr/bin → /usr/sbin → /usr/local/bin → /usr/local/sbin
 ```
 

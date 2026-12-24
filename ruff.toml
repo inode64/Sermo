@@ -1,14 +1,27 @@
 [lint]
 select = [
+  "A",    # shadowed builtins
+  "ARG",  # unused arguments
   "B",    # likely bugs and design problems
+  "BLE",  # blind except
   "C4",   # unnecessary collection construction
+  "DTZ",  # naive datetimes
   "E4",   # import errors
   "E7",   # statement errors
   "E9",   # runtime and syntax errors
+  "ERA",  # commented-out code
   "F",    # Pyflakes
+  "FURB", # standard-library idioms
   "I",    # import ordering
+  "N",    # naming conventions
   "PERF", # avoidable performance costs
+  "PGH",  # blanket suppressions
   "PIE",  # miscellaneous unnecessary code
+  "PLC",  # pylint conventions
+  "PLE",  # pylint errors
+  "PLW",  # pylint warnings
+  "PTH",  # pathlib instead of os.path
+  "RET",  # redundant or inconsistent returns
   "RUF",  # ruff's own correctness checks, incl. RUF100 stale-suppression
   "S",    # bandit: security defects — the counterpart of gosec for scripts/
   "SIM",  # simplifiable control flow

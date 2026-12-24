@@ -613,10 +613,10 @@ async function loadPrimaryDashboard() {
   ]);
   const [servicesResult, sessionsResult, mountsResult, notifiersResult, daemonResult, daemonMetricsResult,
     locksResult, activityResult, readyResult, liveResult, hostMetricsResult] = results;
-  const { generation, mismatch: generationMismatch } = sharedBackendGeneration(results);
+  const { generation, mismatch } = sharedBackendGeneration(results);
   return { servicesResult, sessionsResult, mountsResult, notifiersResult, daemonResult, daemonMetricsResult,
     locksResult, activityResult, readyResult, liveResult,
-    hostMetricsResult, generation, generationMismatch,
+    hostMetricsResult, generation, generationMismatch: mismatch,
     // Derived from the same collection the endpoints live in, so adding a new
     // endpoint to the Promise.all above keeps reachability in sync for free.
     daemonReachable: results.some((r) => r && r.ok) };
@@ -632,9 +632,9 @@ async function performLoad() {
   // on a host's data must cost its own panel — not the tiles and every panel
   // drawn after it — and is named with the stale sections when the refresh ends.
   const drawFailures = [];
-  const draw = (what, render) => {
+  const draw = (what, paint) => {
     try {
-      render();
+      paint();
     } catch (err) {
       console.error(err);
       drawFailures.push(`${what} (display error: ${err.message})`);
@@ -642,10 +642,10 @@ async function performLoad() {
   };
   const { servicesResult, sessionsResult, mountsResult, notifiersResult, daemonResult,
     daemonMetricsResult, locksResult, activityResult, readyResult, liveResult,
-    hostMetricsResult, generation, generationMismatch,
+    hostMetricsResult, generation, generationMismatch: mixedGenerations,
     daemonReachable } = await loadPrimaryDashboard();
   if (!sameLoad()) return;
-  if (generationMismatch) {
+  if (mixedGenerations) {
     load();
     return;
   }
@@ -1196,7 +1196,7 @@ function groupedEvents(events) {
 // Column sort for the global events feed: empty key keeps the API order (newest
 // first); clicking a header sorts by it, clicking again flips direction. Mirrors
 // the list panels via the shared toggleSort/sortedBy helpers.
-let evSort = { key: "", dir: 1 };
+const evSort = { key: "", dir: 1 };
 const evSortKeys = {
   time: (e) => e.time || "",
   subject: (e) => eventSubject(e).toLowerCase(),
@@ -2110,7 +2110,7 @@ let allEvents = [];
 const expCache = new Map();       // last rendered expansion HTML per key (avoids flicker)
 const expDetailCache = new Map(); // last /api/services/{name} JSON per svc expansion key
 const expCellCache = new Map(); // live detail cells preserved across outer table renders
-let eventExpanded = new Set();
+const eventExpanded = new Set();
 const liveOps = new Map(); // operations started from this browser session, keyed by service
 // Monitor/unmonitor requests in flight, keyed by expansionPrefixService /
 // expansionPrefixWatch + name (serviceExpansionKey / watchExpansionKey). These
@@ -2283,7 +2283,7 @@ function isWatchWarning(w) {
 
 // scrollToSection is the one spelling of "bring this panel into view".
 function scrollToSection(el) {
-  el && el.scrollIntoView({ block: scrollBlockStart, behavior: scrollBehaviorSmooth });
+  if (el) el.scrollIntoView({ block: scrollBlockStart, behavior: scrollBehaviorSmooth });
 }
 
 // statusTargets are the jump targets that also filter: the panels that can
@@ -2429,9 +2429,9 @@ function themeHealthColor(status) {
 function setFavicon(status) {
   if (!healthIconReady) return;
   const color = themeHealthColor(status);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="${color}"/></svg>`;
+  const icon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="${color}"/></svg>`;
   const link = $("#favicon");
-  if (link) link.href = "data:image/svg+xml," + encodeURIComponent(svg);
+  if (link) link.href = "data:image/svg+xml," + encodeURIComponent(icon);
   // The brand dot in the topbar mirrors the same overall health color.
   const dot = $("#brand-dot");
   if (dot) {
@@ -2630,12 +2630,12 @@ function acquireMonitorToggle(prefix, name, action) {
 // releaseMonitorToggleAfterRefresh triggers the post-action refresh and, for a
 // monitor/unmonitor toggle, holds the pending guard until that refresh lands so
 // an intermediate re-render cannot re-enable the button against stale state.
-function releaseMonitorToggleAfterRefresh(toggleKey, render) {
+function releaseMonitorToggleAfterRefresh(toggleKey, repaint) {
   const refresh = load();
   if (!toggleKey) return;
   refresh.finally(() => {
     pendingMonitorToggles.delete(toggleKey);
-    render();
+    repaint();
   });
 }
 // serviceBusy reports an engine action in flight on a service: one this browser
@@ -3834,10 +3834,10 @@ function renderSLAIncidentList(incidents) {
 // another daemon generation triggers a full reload; a response that arrives
 // after the operator picked a different window is dropped instead of
 // overwriting the fresh panel — on the error path too, which is easy to forget
-// when the protocol is copied. url(win) builds the request, render(body, win)
+// when the protocol is copied. url(win) builds the request, paint(body, win)
 // fills the panel and fail(error) paints the failure. Returns false only when
 // the caller should treat its refresh as failed.
-async function loadServiceWindowGraph(name, generation, url, render, fail) {
+async function loadServiceWindowGraph(name, generation, url, paint, fail) {
   const win = serviceMetricState(name).window;
   const windowChanged = () => serviceMetricState(name).window !== win;
   try {
@@ -3846,7 +3846,7 @@ async function loadServiceWindowGraph(name, generation, url, render, fail) {
     if (!res.ok) throw new Error("HTTP " + res.status);
     const body = await res.json();
     if (windowChanged()) return true;
-    render(body, win);
+    paint(body, win);
     return true;
   } catch (e) {
     if (windowChanged()) return true;
@@ -7194,24 +7194,24 @@ function overviewHostTileOptions(data) {
     if (!metric || (descriptor.requireTotal && !metric.total)) continue;
     tiles.push(overviewHostUsageTile(metric, descriptor, loading));
   }
-  const load = metrics.get(hostMetricLoad1);
-  if (load && load.absolute != null) {
-    // load.total carries the logical CPU count and load.percent the saturation
+  const load1 = metrics.get(hostMetricLoad1);
+  if (load1 && load1.absolute != null) {
+    // load1.total carries the logical CPU count and load1.percent the saturation
     // (load1/CPUs), so the tile gets the same bar as cpu/mem/swap. >100% means
     // the run queue exceeds the cores.
-    const hasCap = load.total > 0;
-    const pct = hasCap ? pctClamp(load.percent || 0) : 0;
+    const hasCap = load1.total > 0;
+    const pct = hasCap ? pctClamp(load1.percent || 0) : 0;
     const uptime = fmtDuration(data.live.uptime_seconds);
-    const loadSub = hasCap ? `${fmtNum(load.total, 0)} CPUs · ${fmtPct(load.percent)}` : (uptime ? `up ${uptime}` : "");
+    const loadSub = hasCap ? `${fmtNum(load1.total, 0)} CPUs · ${fmtPct(load1.percent)}` : (uptime ? `up ${uptime}` : "");
     const gaugeId = hasCap ? tileGaugeId("load") : nothing;
     tiles.push({
       label: "Load 1m",
-      value: loading ? overviewLoadingValue : fmtNum(load.absolute, 2),
+      value: loading ? overviewLoadingValue : fmtNum(load1.absolute, 2),
       sub: loading ? overviewLoadingText : loadSub,
       cls: loading ? "" : (hasCap ? (pct >= percentMax ? "t-crit" : (pct >= loadWarnPct ? "t-warn" : "")) : ""),
       extra: loading || !hasCap ? nothing : usageBar(pct, fmtPct(pct), gaugeId),
       view: viewDaemon,
-      reading: loading ? undefined : fmtNum(load.absolute, 2),
+      reading: loading ? undefined : fmtNum(load1.absolute, 2),
       describedBy: loading ? nothing : gaugeId,
     });
   }
@@ -7464,7 +7464,7 @@ const notifyMuteTargets = {
 // are untouched, so neither asks for the operation confirmation.
 async function setNotifyMute(kind, name, action) {
   const generation = dashboardGeneration;
-  const { prefix, items, api, render, label: labelOf = displayName } = notifyMuteTargets[kind];
+  const { prefix, items, api, render: repaint, label: labelOf = displayName } = notifyMuteTargets[kind];
   const target = (items() || []).find((item) => item && item.name === name) || { name };
   const label = `${kind} ${labelOf(target) || name}`;
   let query = "";
@@ -7477,7 +7477,7 @@ async function setNotifyMute(kind, name, action) {
   if (pendingMonitorToggles.has(key)) return;
   pendingMonitorToggles.add(key);
   try {
-    render();
+    repaint();
     setStatus("");
     const res = await fetch(api(name, apiActionSuffix(action, query)), targetPostOptions({}, generation));
     await jsonOrThrow(res);
@@ -7485,7 +7485,7 @@ async function setNotifyMute(kind, name, action) {
   } catch (e) {
     setStatus(`${action} ${label}: ${e.message}`, feedbackStatusErr);
   } finally {
-    releaseMonitorToggleAfterRefresh(key, render);
+    releaseMonitorToggleAfterRefresh(key, repaint);
   }
 }
 
@@ -7982,7 +7982,6 @@ async function confirmMountAlert(name, generation) {
 async function actMount(name, action) {
   const generation = dashboardGeneration;
   if (!name) return;
-  let postAction = action;
   let query = "";
   const tracked = action === actionMount || action === actionUmount;
   try {
@@ -8005,7 +8004,7 @@ async function actMount(name, action) {
   setStatus("");
   if (tracked) startMountOperation(name, action);
   try {
-    const res = await fetch(mountAPI(name, apiActionSuffix(postAction, query)), targetPostOptions({}, generation));
+    const res = await fetch(mountAPI(name, apiActionSuffix(action, query)), targetPostOptions({}, generation));
     const { body, failed, status } = await actionResult(res);
     if (failed) {
       const blockers = body.blockers && body.blockers.length ? `; blockers: ${mountBlockerSummary(body.blockers)}` : "";

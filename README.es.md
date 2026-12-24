@@ -158,7 +158,7 @@ sobre un servicio — manual o automática — pasa por `operation.Engine`, que
 coordina locks, preflight, guards y el backend de init, de modo que la CLI y el
 daemon nunca puedan divergir en cómo actúan.
 
-```
+```text
 clientes ── sermoctl (CLI) ─┐                    ┌── operation.Engine ── systemd / OpenRC
             navegador (Web) ─┤                    ├── locks con nombre (oplock + scanner)
                             │   sermod (daemon)   │
