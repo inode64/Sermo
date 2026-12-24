@@ -485,7 +485,7 @@ append-only JSON Lines export under absolute paths. Each path must be absolute
 when set; parent directories are created as needed (`0750` dirs, `0640` files).
 Omit a key to leave that channel off.
 
-- `engine.events` mirrors every daemon event the web UI and `sermoctl activity`
+- `engine.events` mirrors every daemon event the web UI and `sermoctl events`
   already record (actions, alerts, hooks, suppressions, …) in addition to the
   SQLite store.
 - `engine.access` records mutating operator traffic: POST actions through the web
@@ -550,7 +550,7 @@ process whose real uptime is below `uptime_below`. It runs in the first active
 daemon cycle too, so it detects a restart that occurred while `sermod` was
 stopped. This is an event and notification only: it never changes the service,
 does not affect SLA, and appears through the normal Web UI and `sermoctl
-activity` feed.
+events` feed.
 
 ```yaml
 engine:
@@ -584,7 +584,7 @@ which prevents a CLI, Web UI, or automatic Sermo restart from being reported as
 external.
 
 Outbound delivery follows normal alert safety: panic mode suppresses it and
-dry-run mode uses only the enabled terminal route. A notifier template also
+dry-run mode delivers only to `wall` notifiers. A notifier template also
 receives `SERMO_RESTART_SERVICE`, `SERMO_RESTART_UNIT`,
 `SERMO_RESTART_PROCESS`, `SERMO_RESTART_PID`, `SERMO_RESTART_UPTIME`,
 `SERMO_RESTART_UPTIME_SECONDS`, `SERMO_RESTART_STARTED_AT`, and
@@ -874,9 +874,10 @@ monitor loop.
 
 The daemon writes `<engine.runtime>/sermod.pid` (default `/run/sermo/sermod.pid`,
 mode `0600`) at startup to make `sermoctl daemon reload` reliable. Before signalling, the CLI
-checks that the PID is still a `sermod` process (its `/proc/<pid>/exe` basename
-is `sermod`); a pidfile left behind by a killed daemon whose PID now belongs to
-another program is skipped, never signalled. If no pidfile names a live
+checks that the PID runs the `sermod` installed alongside this `sermoctl`, as the
+calling user (root may reload any account's); a pidfile left behind by a killed
+daemon whose PID now belongs to another program is skipped, never signalled. If
+no pidfile names a live
 `sermod`, `sermoctl daemon reload` falls back to locating the running `sermod`
 process by name — a native scan of `/proc`, no external `pidof`/`pgrep` needed —
 and applies the same executable check to each candidate.
@@ -973,10 +974,7 @@ A per-check `interval` **cannot be shorter than the resolution** and should be a
 
 For a GlusterFS service, `gluster_cluster` is a local service watch that uses
 the already configured `gluster` client to check peer membership, volume and
-brick availability, self-heal daemons, and optional pending-heal limits. The
-remote deployment generator derives its expected peers and volumes from the
-host's read-only Gluster XML inventory; an explicit configuration follows the
-same shape. See [the check reference](rules.md#gluster-cluster-gluster_cluster) for its full contract.
+brick availability, self-heal daemons, and optional pending-heal limits. See [the check reference](rules.md#gluster-cluster-gluster_cluster) for its full contract.
 
 ```yaml
 watches:
@@ -1436,8 +1434,8 @@ The interactive prompt turns terminal echo off while you type; interrupting it
 Because a hash cannot be turned back into a password, `sermoctl` cannot send one.
 It authenticates with the **runtime token** `sermod` writes to
 `<engine.runtime>/web.token` (mode `0600`, removed when the daemon stops), which
-grants admin access to whoever can read it — the same trust model as the control
-socket. `sermoctl` resolves its credential in this order:
+grants admin access to whoever can read it. `sermoctl` resolves its credential in
+this order:
 
 1. `$SERMO_WEB_PASSWORD` — needed for a remote daemon, or when running as a user
    that cannot read the token.
@@ -1556,9 +1554,8 @@ Read-only endpoints:
 
 - `GET /` — the dashboard.
 - `GET /livez` — liveness, see below.
-- `GET /readyz` — readiness, see below. The dashboard polls `/readyz?verbose` to
-  show a **Starting** or **Shutting down** banner while monitoring is not active
-  yet.
+- `GET /readyz` — readiness, see below. The dashboard reads `/readyz?verbose` to
+  show **starting** or **stopping** beside the daemon's state icon.
 - `GET /api/whoami` — caller role, permissions and feature visibility.
 - `GET /api/dashboard?since=24h` — aggregate snapshot used by the Web UI for
   frequently refreshed service, host and daemon panels. Its `generation` field
@@ -1630,6 +1627,8 @@ Read-only endpoints:
   paused watch and before the scheduler has started it, and a manual refresh
   does not move it. The dashboard shows both in each watch's detail, with how
   long ago the last check ran and a countdown to the next.
+- `GET /api/mounts`, `GET /api/mounts/{name}/blockers` — mount units and the
+  processes keeping one busy.
 - `GET /api/notifiers` — configured notifier targets. A muted one reports
   `notify_muted_until` and `notify_mute_source`.
 - `POST /api/notifiers/{name}/test` — sends an explicit test message through one enabled notifier.
@@ -1749,6 +1748,9 @@ accepted operation cannot switch targets during a concurrent reload.
   [`then.expand`](#thenexpand--volume-growth-storage-watch)). `expand` and
   `replication-start` are also `sermoctl watch expand` and
   `sermoctl watch replication-start`.
+- `POST /api/mounts/{name}/{action}` — `mount`, `umount` (optional `force=1`,
+  `lazy=1`, `kill=1`) or `alert`.
+- `POST /api/panic/{action}` — turn panic mode `on` or `off`.
 - `POST /api/locks/{service}/release?name=NAME` — release an inactive
   stale/expired named runtime lock; active locks are refused.
 - `POST /api/events/clear?before=TIME` — clear the persisted event/activity log;
@@ -1795,8 +1797,8 @@ finished `engine.startup_delay` (if any) **and every monitored target —
 services, host watches and installed apps — has completed its first cycle**, so
 the daemon actually has data rather than merely having launched. While settling,
 the verbose `message` reports progress (`starting: 3/10 monitored targets have
-reported`) and the web UI header shows `status: starting` with a neutral grey
-tab favicon. Each monitored service, host watch and installed app also reports
+reported`) and the web UI's top bar shows **starting** with a neutral grey tab
+favicon. Each monitored service, host watch and installed app also reports
 `state: starting` until its first observation cycle has completed, except a
 service with fresh trusted process evidence may report `state: active` (process
 confirmed, not check health). Services still waiting for an `active` init
@@ -2391,8 +2393,9 @@ body: |
 
 Template names may contain letters, digits, `_`, `-` and `.`, but no path
 separators or `..`. Sermo validates referenced template files when the
-configuration is loaded; a missing or invalid template is reported as a config
-issue, and the affected notifier is skipped by `sermod`.
+configuration is loaded. A missing or invalid template is a configuration error:
+`sermod` refuses to start (exit `78`), and a reload keeps the running
+configuration.
 
 ### Default selection and precedence
 
@@ -2593,7 +2596,7 @@ outbound-only posture. The bot token stays inside the API URL and is scrubbed
 from logs and errors, exactly like the `telegram` notifier.
 
 ```yaml
-# /etc/sermo/sermo.yml (or a drop-in fragment)
+# /etc/sermo/sermo.yml
 telegram_bot:
   token: "${env:TELEGRAM_BOT_TOKEN}"   # bot token from @BotFather
   allowed_chats:                       # required: only these chats are answered
@@ -2630,9 +2633,10 @@ consecutive messages, split at line breaks; beyond eight messages the rest is
 cut and marked `… (truncated)`.
 
 Reloading (`sermoctl daemon reload` / `SIGHUP`) applies changes to `token`,
-`allowed_chats` and `poll_interval` without a restart. Because the goroutine is
-only started at boot when the section is present, **enabling the bot for the
-first time requires a restart** (the same rule the web UI follows for its port).
+`allowed_chats` and `poll_interval` without a restart. The bot starts only at
+boot, when the section is present and enabled. **Enabling it after `sermod`
+started without it, `enabled: false` included, requires a restart** (the same
+rule the web UI follows for its port).
 On startup, after a reload that changes the `token`, and when a bot with
 `enabled: false` is enabled again, the bot discards the commands already queued
 for that token, so it never replays old requests.
@@ -2744,15 +2748,16 @@ document never merges into a service. (A service can also declare its own
 A watch's `then` block (when present) declares the actions taken when it
 fires — a `hook`, a `notify` list, an `expand` or `remount` (storage only), a
 `kill` (`process` and `unowned_processes` only), a `makestep` (clock only), a
-`kill_query` (service `db_queries` only), or any combination. A single-check
+`kill_query` (service `db_queries` only), a `drain_output` (`terminal_output`
+only), or any combination. A single-check
 watch may add a `recover_hook` that runs once when it stops firing (see
 [Checks](rules.md#checks)).
 
 **Omitting `then` entirely** is supported and means *alert-only / monitor-only*:
 the `check` + `for` (or per-metric conditions) are still evaluated; when the
 window is satisfied the watch emits a `firing` event (visible in the web UI
-Alerts/Watches tiles, "failed" state badge, failed filter, and in the event
-log under the watch expansion). When a previously firing watch clears, it emits
+Watches tile, "failed" state badge, failed filter, and in the event log under
+the watch expansion). When a previously firing watch clears, it emits
 `recovered` and the watch returns to `ok`. No hook is executed and no
 notifications are delivered (global `notify:` defaults are **not** inherited
 for bare watches).
@@ -2870,7 +2875,7 @@ Dry-run applies only to automatic actions driven by monitoring/rules:
 - service-owned `version.on_change` / `config.on_change` monitors inherit the
   service's `dry_run` flag, so their non-console notifications are suppressed;
 - watch actions (`hook`, `recover_hook`, `expand`, `remount`, `kill`,
-  `kill_query`, `makestep`) are evaluated but not executed;
+  `kill_query`, `makestep`, `drain_output`) are evaluated but not executed;
 - notifications are suppressed except `wall`, which is still delivered for local
   console visibility. The separate top-level `event_notify` event route remains
   active unless panic mode is enabled.
@@ -2886,9 +2891,13 @@ run. If an expansion or remediation would currently be blocked by policy, the
 cooldown/backoff state.
 
 ```yaml
+# /etc/sermo/sermo.yml
 defaults:
   dry_run: true
+```
 
+```yaml
+# /etc/sermo/services/apache-main.yml
 name: apache-main
 uses: apache
 dry_run: false  # override the global default for this service
@@ -2899,7 +2908,10 @@ rules:
     type: remediation
     if: { failed: { check: http } }
     then: { action: restart }
+```
 
+```yaml
+# /etc/sermo/sermo.yml
 watches:
   load:
     monitor: previous
@@ -3375,7 +3387,8 @@ an operator who may act sees them.
 A service can carry its own `watches:` block — the same entry shape as a host
 watch (a `check:`, an optional `for`/`within` window, and a `then` block with a
 fire-and-forget `hook`, `recover_hook`, `notify`, `expand`, `remount`,
-`makestep` or a `db_queries` watch's `kill_query`, or a service `action`) —
+`makestep`, `drain_output` or a `db_queries` watch's `kill_query`, or a service
+`action`) —
 declared **inside the service document**. Events are labelled
 `<service>:<watch>`, so a service name, a host watch name and a check name
 must not contain `:`. Fire-and-forget entries reuse the host-watch runtime
@@ -3424,10 +3437,11 @@ monitoring, or a host watch). A system-scope metric, `scope: system`, is allowed
 but only ever alerts — it must never drive a service operation action.
 
 The watch name must not be `version` or `config` (reserved for the service's
-version/config monitors). A service watch is visible and pausable like a global
-watch: it appears in the web UI Watches panel and responds to
-`sermoctl watch monitor|unmonitor <service>:<watch>`. Unmonitoring the **service**
-does not touch its watches — their monitor state is independent.
+version/config monitors). An entry that keeps its own watch runtime (a `then`
+without `action`) appears in the web UI Watches panel and responds to
+`sermoctl watch monitor|unmonitor <service>:<watch>`; its monitor state is
+independent of the service's. A check-only or `then.action` entry becomes a check
+of the service and follows `sermoctl monitor|unmonitor <service>`.
 
 #### Unified `then.action` (operation / guard / alert)
 
@@ -3907,8 +3921,10 @@ Predicates (each a stall percentage, 10s/60s/300s rolling windows):
 `full_avg300`. `some` means at least one task stalled; `full` means every
 non-idle task stalled (the severe form; for `cpu` it is 0 or absent on older
 kernels). Prefer `some_avg60`/`full_avg60` with a `for` window for sustained
-pressure. A kernel built without PSI (`CONFIG_PSI=n`) never fires. Hook extras:
-`SERMO_RESOURCE` and all six `SERMO_SOME_*`/`SERMO_FULL_*` averages.
+pressure. A kernel built without PSI (`CONFIG_PSI=n`) makes the check
+unavailable: no condition fires, but after two cycles (or the `for:` window, if
+longer) the watch emits one `error` event, which `event_notify` delivers. Hook
+extras: `SERMO_RESOURCE` and all six `SERMO_SOME_*`/`SERMO_FULL_*` averages.
 
 ### `oom` — kernel OOM kills
 
@@ -3924,8 +3940,10 @@ watches:
 ```
 
 The common case is "alert on any OOM kill", so `delta` may be omitted (defaults to
-`> 0`); set a higher threshold to alert only on a burst. A host whose kernel does
-not expose `oom_kill` never fires. Hook extras: `SERMO_TOTAL` (cumulative kills).
+`> 0`); set a higher threshold to alert only on a burst. A kernel that does not
+expose `oom_kill` makes the check unavailable, which the watch reports as one
+`error` event, as for [`pressure`](#pressure--kernel-psi-stall-time).
+Hook extras: `SERMO_TOTAL` (cumulative kills).
 
 ### `coredump` — process core dumps
 
@@ -4011,9 +4029,11 @@ Predicates: `util_pct` (0–100), `await_ms` (plain ms), and `read_bytes`/
 units, so that threshold reads back as `52.43 MB/s` in events and the web UI).
 All present predicates must hold (AND), so `util_pct` +
 `await_ms` together distinguish "busy and slow" from merely busy. A device
-missing from `/proc/diskstats` never fires (the check reports the error). Hook
-extras: `SERMO_DEVICE`, `SERMO_UTIL_PCT`, `SERMO_READ_BYTES`,
-`SERMO_WRITE_BYTES`, `SERMO_AWAIT_MS`.
+missing from `/proc/diskstats` makes the check unavailable, which the watch
+reports as one `error` event, as for
+[`pressure`](#pressure--kernel-psi-stall-time). Hook extras:
+`SERMO_DEVICE`, `SERMO_UTIL_PCT`, `SERMO_READ_BYTES`, `SERMO_WRITE_BYTES`,
+`SERMO_AWAIT_MS`.
 
 ### `pids` — kernel PID table
 
@@ -4052,8 +4072,9 @@ check:                                   # in a watch body like `load` above
 
 Predicates: `used_pct` (percent of the max), `free` (`nf_conntrack_max − count`)
 and `count` (absolute). Needs the `nf_conntrack` module loaded; without it the
-check never fires. Hook extras: `SERMO_COUNT`, `SERMO_MAX`, `SERMO_USED_PCT`,
-`SERMO_FREE`.
+check is unavailable, which the watch reports as one `error` event, as for
+[`pressure`](#pressure--kernel-psi-stall-time). Hook extras:
+`SERMO_COUNT`, `SERMO_MAX`, `SERMO_USED_PCT`, `SERMO_FREE`.
 
 ### `firewall_rules` — loaded firewall rules
 
@@ -4189,8 +4210,9 @@ The conditions (declare at least one):
   crossing and fires, the same way `older_than` reports a path that is already
   stale, so a file whose very appearance is the event (a `dead.letter`, a crash
   dump) is caught — on the first real cycle, since the startup observation cycle
-  reports nothing. The baseline lives with the watch, so a reload re-arms it and
-  a still-breaching path is reported once more, exactly as `older_than` behaves.
+  reports nothing. The baseline survives a reload unless the watch's `check`
+  changed. A `sermod` restart re-arms it and reports a still-breaching path once
+  more, exactly as `older_than` behaves.
 - **`checksum`** — `{ on: change }` reports one transition per changed file,
   including rewrites of the same size. List regular files explicitly in `paths`
   and leave `recursive` off. Each cycle streams up to 256 MiB per file through
@@ -4507,7 +4529,7 @@ itself mean the service is down. `OK` means no stale libraries; use `failed:`,
 not `active:`, to alert. A service `watches:` entry with `then: {action: alert}`
 generates that `failed:` condition automatically, as the host watch does, at
 the severity its check declares. The catalog profiles of php-fpm, nginx, Apache, Exim, Dovecot,
-ProFTPD, MariaDB and PostgreSQL ship that advisory alert
+ProFTPD, MariaDB, PostgreSQL and Gitea ship that advisory alert
 (`alert-if-libraries-replaced`); no restart rule is injected automatically.
 OpenSSH does not: its sessions survive a restart and would keep the alert
 firing until they close.
@@ -4709,7 +4731,8 @@ discovery attributes, and a guest, a container or a user's shell near its own
 limit says nothing about the daemon. Among the packaged profiles that skips
 `ssh`, `glusterd`, `docker`, `containerd`, `virtnetworkd`, `virtqemud`,
 `libvirtd`, `cron`, `fcron`, `networkmanager` and `lxc-monitord`, all through
-`keep_children`; `libvirtd` also sets an explicit `fds_limit: false`. Like
+`keep_children`; `libvirtd` and `pve-container` set an explicit
+`fds_limit: false`. Like
 every remediation the restart only simulates under `dry_run: true`.
 
 Choose host-specific thresholds from representative normal and peak load.
@@ -4789,6 +4812,7 @@ The injected check is enough for "tell me when anything is unaccounted for":
 ```yaml
 rules:
   alert-on-strays:
+    type: alert
     if: { failed: { check: strays } }
     for: { cycles: 3 }        # ignore a leftover that clears itself
     then:
@@ -4854,8 +4878,7 @@ Every other instrument counts a superset and cannot separate them:
 
 | Instrument | Counts | Includes strays |
 | --- | --- | --- |
-| `process_count` in a service's `checks:` | host PIDs passing `user`/`exe`/`exe_dir` | only incidentally — it is host-wide |
-| `process_count` in a service's `watches:` | everything discovery attributes to the service | yes |
+| `process_count` in a service's `checks:` or `watches:` | everything discovery attributes to the service, narrowed by `user`/`exe`/`exe_dir` | yes |
 | `process_count` metric (`scope: service`) | the same set, sampled per cycle | yes |
 | Dashboard process totals (count, memory, FDs, threads) | the same set | yes |
 | `strays` | that set minus the principal, its live tree, pidfile and selector matches, and delegated or kept processes | it is only that |
@@ -5348,12 +5371,13 @@ A service is resolved into a flat definition, lowest precedence first:
 
 1. The effective global `defaults` (target-safe parts).
 2. The `uses` daemon, or the `clone` chain, merged on top.
-3. The service's own fields (highest precedence).
+3. The service's own fields, with its `<dir>.local` override folded in (highest
+   precedence).
 4. `${var}` expansion, once, over the merged result.
 5. Validation of the flattened service.
 
 ```text
-global defaults  <  daemon (uses) or clone source  <  service overrides
+global defaults  <  daemon (uses) or clone source  <  service overrides  <  host override
 ```
 
 `uses` and `clone` are taken **unexpanded**, so a clone can override a single
@@ -5686,7 +5710,7 @@ array. Every finding has `level` (`error` / `warning` / `info`), `scope` and
 
 - **Configuration** — every `config validate` issue (errors).
 - **Interval alignment** — per-check `interval`s that are **not a multiple of the
-  global resolution** (`engine.interval`) or below it, so they will be rounded
+  service's `interval`** (or `engine.interval`) or below it, so they will be rounded
   (see [per-check interval](#per-check-interval)).
 - **Host resources** — referenced things that **do not exist on this host**:
   network interfaces (`net` watches), files/directories (`storage`/`count` checks,
@@ -5696,7 +5720,7 @@ array. Every finding has `level` (`error` / `warning` / `info`), `scope` and
   reported as such), **block devices** (`diskio` names without a
   `/sys/class/block` entry; `hdparm`/`smart` device paths) and **kernel PSI**
   (a `pressure` check on a kernel without `/proc/pressure` — `CONFIG_PSI=n` —
-  which would otherwise silently never fire).
+  which reports the check unavailable).
 - **Locks** — malformed lock files under `<engine.runtime>/locks`.
 
 Rotate and retain `engine.diagnostics` with your host's log tooling (see
