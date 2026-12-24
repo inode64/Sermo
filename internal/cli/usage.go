@@ -41,7 +41,7 @@ var commandGroups = []commandGroup{
 	},
 	{
 		Title:    "History And State",
-		Commands: []string{commandEvents, commandActivity, commandSLA, commandState},
+		Commands: []string{commandEvents, commandActivity, commandSLA, commandMetrics, commandState},
 	},
 	{
 		Title:    "Emergency",
@@ -796,6 +796,23 @@ var commandUsages = []commandUsage{
 			"sermoctl sla apache-main",
 			"sermoctl sla net-eth0",
 			"sermoctl sla --series apache-main --since 168h",
+		},
+	},
+	{
+		Name:    commandMetrics,
+		Summary: "Print the daemon's view of services and watches as Prometheus text.",
+		Usage: []string{
+			"sermoctl metrics",
+		},
+		Notes: []string{
+			"Reads the running daemon through its web API and ends; it probes nothing",
+			"itself. The output suits the textfile collector of node_exporter.",
+			"A list the daemon does not give is left out with a warning. Without any",
+			"the command fails with exit code 2.",
+		},
+		Examples: []string{
+			"sermoctl metrics",
+			"sermoctl metrics --timeout 5s",
 		},
 	},
 	{

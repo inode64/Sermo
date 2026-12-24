@@ -44,6 +44,7 @@ const (
 	commandActivity  = "activity"
 	commandSLA       = "sla"
 	commandState     = "state"
+	commandMetrics   = "metrics"
 	commandPanic     = "panic"
 	commandValidate  = "validate"
 	commandWeb       = config.SectionWeb

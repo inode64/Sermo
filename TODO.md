@@ -161,9 +161,9 @@ per cycle from `/proc/<pid>/io`, CPU per cycle, seconds to `/readyz`).
 - [ ] `levels:` for latency thresholds (tcp, http, connection protocols) and
       for the capacity and temperature predicates of `lvm`, `storcli` and
       `ssacli`, whose verdicts are composite today.
-- [ ] Sermo metrics export (Prometheus / OpenMetrics scrape endpoint — distinct
-      from *monitoring* a Prometheus server; log/slog, JSON file, syslog and
-      webhook sinks are likewise pending)
+- [ ] Prometheus / OpenMetrics scrape endpoint in sermod (`sermoctl metrics`
+      prints the text format; see docs/cli.md#metrics). log/slog, JSON file,
+      syslog and webhook sinks are likewise pending.
 - [ ] gRPC API (MCP is served by `sermoctl mcp`; see docs/mcp.md)
 - [ ] PolicyKit (polkit) integration beyond basic catalog service
 - [ ] Native systemd D-Bus backend for service control (the command-based

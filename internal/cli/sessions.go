@@ -3,12 +3,9 @@ package cli
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"sermo/internal/checks"
@@ -123,16 +120,9 @@ func (a App) runSessionsKill(ctx context.Context, opts options) int {
 // best-effort enrichment helpers, a missing daemon is an error here: the
 // inventory is the command's whole output.
 func (a App) fetchDaemonSessions(ctx context.Context, cfg *config.Config) (web.SessionInventory, error) {
-	body, status, err := a.daemonAPIGetWithConfig(ctx, cfg, web.APIPathSessions)
-	if err != nil {
-		return web.SessionInventory{}, err
-	}
-	if status != http.StatusOK {
-		return web.SessionInventory{}, fmt.Errorf("daemon answered %d %s%s", status, strings.TrimSpace(string(body)), daemonWebStatusHint(status))
-	}
 	var inventory web.SessionInventory
-	if err := json.Unmarshal(body, &inventory); err != nil {
-		return web.SessionInventory{}, fmt.Errorf("decode sessions response: %w", err)
+	if err := a.daemonAPIRead(ctx, cfg, web.APIPathSessions, &inventory); err != nil {
+		return web.SessionInventory{}, err
 	}
 	return inventory, nil
 }

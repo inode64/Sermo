@@ -222,14 +222,23 @@ func readDaemonWebToken(runtimeDir string) string {
 // daemonAPIJSONWithConfig performs best-effort enrichment using the command's
 // configuration. Missing configuration, transport or decoding failures are silent.
 func (a App) daemonAPIJSONWithConfig(ctx context.Context, cfg *config.Config, path string, out any) bool {
-	if cfg == nil {
-		return false
-	}
+	return cfg != nil && a.daemonAPIRead(ctx, cfg, path, out) == nil
+}
+
+// daemonAPIRead decodes the daemon's answer to one GET into out. The commands
+// whose whole output is that answer use it, because it says why there is none.
+func (a App) daemonAPIRead(ctx context.Context, cfg *config.Config, path string, out any) error {
 	body, status, err := a.daemonAPIGetWithConfig(ctx, cfg, path)
-	if err != nil || status != http.StatusOK {
-		return false
+	if err != nil {
+		return err
 	}
-	return json.Unmarshal(body, out) == nil
+	if status != http.StatusOK {
+		return fmt.Errorf("daemon answered %d %s%s", status, strings.TrimSpace(string(body)), daemonWebStatusHint(status))
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("decode daemon API response for %s: %w", path, err)
+	}
+	return nil
 }
 
 func (a App) daemonAPIGetWithConfig(ctx context.Context, cfg *config.Config, path string) ([]byte, int, error) {

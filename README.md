@@ -73,6 +73,8 @@ Take MariaDB during a backup. If the packaged profile detects a backup process s
   watch, stored as one archive per graph window so a year of history stays
   bounded without losing an incident.
 - An **event/activity log** with retention and compaction of the state store.
+- **Prometheus metrics** of every service and watch with `sermoctl metrics`, for
+  the textfile collector of `node_exporter`. [Metrics](docs/cli.md#metrics)
 
 **Operate**
 

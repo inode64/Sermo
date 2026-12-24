@@ -19,8 +19,8 @@ or `--help` for the command index, and use `sermoctl help COMMAND` or
 Global flags may be placed before or after the command. Command-specific flags
 are shown by `sermoctl help COMMAND`.
 
-Without `--timeout`, live service queries (`status` and `is-active`) use the
-10-second engine check budget; service operations (and `watch pause|resume`) use
+Without `--timeout`, live service queries (`status` and `is-active`) and
+`metrics` use the 10-second engine check budget; service operations (and `watch pause|resume`) use
 `engine.operation_timeout` (default `90s`), the same budget as the daemon and the
 Web UI, which a service's `stop_policy` or, for a `stop` or `restart`, its
 systemd unit's `TimeoutStopSec=` may raise. `sessions kill` waits for the same
@@ -148,6 +148,8 @@ sermoctl patterns [catalog]                                           # pattern 
 sermoctl sla [TARGET]                   # availability windows for every service and availability watch, or one
 sermoctl sla --series TARGET [--since DURATION]   # stored series; --since default 24h
                                         # --since needs --series and a positive duration
+
+sermoctl metrics                        # the daemon's view as Prometheus text (see Metrics)
 
 sermoctl events [SERVICE] [--limit N]   # list recent events (global or for SERVICE), with outcome and severity
 sermoctl events clear [--before TIME]   # omit TIME to clear all; TIME may be non-future RFC3339 or positive duration
@@ -497,6 +499,45 @@ the command exits `2`.
 `sermoctl patterns` lists only the output-analysis pattern sets that configured
 services name in `analyze.use`, with their rule count and the services using
 them (`USED BY`).
+
+## Metrics
+
+`sermoctl metrics` prints what the running daemon knows about its services and
+watches in the Prometheus text format (0.0.4) and ends. It asks the daemon's
+[web API](configuration.md#web-ui) and probes nothing itself, so it needs
+`sermod` running with a `web` block. Run it as root, which can read
+`web.token`, or set `SERMO_WEB_PASSWORD`.
+
+| Metric (all gauges) | Labels | Value |
+| --- | --- | --- |
+| `sermo_service_state` | `service`, `state` | Always 1; `state` is the one `sermoctl services` shows |
+| `sermo_service_needs_attention` | `service` | 1 in the `failed`, `warning`, `stale` and `restart_required` states, else 0 |
+| `sermo_service_monitored` | `service` | 1 while Sermo monitors the service, else 0 |
+| `sermo_service_start_time_seconds` | `service` | Start of its oldest process, as Unix time |
+| `sermo_service_resident_memory_bytes` | `service` | Resident memory of its processes |
+| `sermo_service_open_fds` | `service` | Open file descriptors of its processes |
+| `sermo_service_threads` | `service` | Threads of its processes |
+| `sermo_service_cpu_ratio` | `service` | Share of all the host's CPUs its processes use, from 0 to 1 |
+| `sermo_watch_state` | `watch`, `state` | Always 1; `state` is the one the dashboard shows |
+| `sermo_watch_alarm` | `watch` | 1 while the watch has a confirmed alarm, silenced or not, else 0 |
+
+The labels are only the configured names of services and watches and their
+states. A value the daemon does not have, such as the memory of a stopped
+service, is left out.
+
+If the daemon gives only services or only watches, the command prints those, a
+warning on stderr, and exits `0`. If it gives neither, it prints no metrics and
+exits `2` with the reason on stderr. `--json` is a usage error.
+
+For the textfile collector of `node_exporter`, run this from a timer as root.
+Writing beside the target and renaming keeps the collector from reading half a
+file. After a failure the old file stays, so alert on the age of
+`node_textfile_mtime_seconds` too:
+
+```sh
+dir=/var/lib/node_exporter/textfile
+sermoctl metrics > "$dir/sermo.prom.new" && mv "$dir/sermo.prom.new" "$dir/sermo.prom"
+```
 
 ## Catalog inventory
 

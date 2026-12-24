@@ -78,6 +78,8 @@ Piensa en MariaDB durante una copia de seguridad. Si el perfil del catálogo det
   de historial siga acotado sin perder ningún incidente.
 - Un **registro de eventos/actividad** con retención y compactación del almacén
   de estado.
+- **Métricas de Prometheus** de cada servicio y watch con `sermoctl metrics`,
+  para el colector textfile de `node_exporter`. [Metrics](docs/cli.md#metrics)
 
 **Herramientas de operación**
 

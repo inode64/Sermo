@@ -431,6 +431,7 @@ var commandHandlers = map[string]commandHandler{
 	commandMute:      func(a App, ctx context.Context, opts options) int { return a.runMute(ctx, opts, true) },
 	commandUnmute:    func(a App, ctx context.Context, opts options) int { return a.runMute(ctx, opts, false) },
 	commandSLA:       App.runSLA,
+	commandMetrics:   App.runMetrics,
 	commandWizard:    App.runWizard,
 	commandWeb:       func(a App, _ context.Context, opts options) int { return a.runWeb(opts) },
 }
@@ -599,10 +600,11 @@ func defaultTimeout(command string) time.Duration {
 	switch command {
 	case commandStart, commandStop, commandRestart, commandReload, commandResume, commandPause, commandRepair, commandMount, commandUmount, commandState:
 		return app.DefaultEngineOperationTimeout
-	case commandStatus, commandIsActive:
+	case commandStatus, commandIsActive, commandMetrics:
 		// Config loading and control-target resolution are part of a live service
 		// query. On large hosts they can legitimately exceed the short probe CLI
-		// budget before the init backend is reached.
+		// budget before the init backend is reached. metrics waits for the daemon,
+		// which may query the init system for every service first.
 		return app.DefaultEngineCheckTimeout
 	case commandServices:
 		return defaultListCommandTimeout
