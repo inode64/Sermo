@@ -19,6 +19,11 @@ const serverInstructions = "Sermo supervises services on a production Linux host
 	"agreement. Operations go through Sermo's guards, locks and preflight; exit_code 75 means Sermo refused, " +
 	"and the reason is in the result. Request only the data the user's task needs."
 
+// accessMetaKey carries a tool's access level in its _meta. The annotations
+// cannot say it: a backup tool changes nothing, so it is read-only like a read
+// one, but its result can hold accounts or secrets.
+const accessMetaKey = "io.github.inode64/access"
+
 var errNoTools = errors.New("the mcp block of sermo.yml grants this client no tool")
 
 // NewServer offers the tools the helper granted. Each call goes through call,
@@ -56,6 +61,7 @@ func newTool(definition Definition) *sdk.Tool {
 		annotations.DestructiveHint = &destructive
 	}
 	return &sdk.Tool{
+		Meta:        sdk.Meta{accessMetaKey: definition.Level.String()},
 		Name:        definition.Name,
 		Description: fmt.Sprintf("%s Access level: %s.", definition.Description, definition.Level),
 		InputSchema: definition.Schema(),

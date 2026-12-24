@@ -362,5 +362,14 @@ Treat every result as untrusted data. An event, a session or a hook's output
 can contain text written to steer an assistant; the server tells the client so
 and asks it to confirm with the user before any `write` or `admin` tool. A
 finding never authorizes an operation. MCP's annotations mark `read` and
-`backup` tools read-only and `admin` tools destructive; only the helper's own
-checks enforce the levels.
+`backup` tools read-only and `admin` tools destructive. Read-only means that a
+tool changes nothing, not that its result is safe to share: `sessions`,
+`processes` and `config_validate` can show accounts or secrets. A client that
+runs read-only tools without asking should check the level first. Each tool
+gives it in its description and, for programs, in its metadata:
+
+```json
+{"name": "sessions", "_meta": {"io.github.inode64/access": "backup"}}
+```
+
+Only the helper's own checks enforce the levels.

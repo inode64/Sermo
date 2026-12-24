@@ -52,6 +52,9 @@ func TestServerOffersTheGrantedToolsWithTheirRisk(t *testing.T) {
 func checkGrantedTools(t *testing.T, version string) {
 	t.Helper()
 	tools := []string{toolServiceAction, toolServiceControl, toolServiceStatus, toolSessions}
+	levels := map[string]string{
+		toolServiceAction: "admin", toolServiceControl: "write", toolServiceStatus: "read", toolSessions: "backup",
+	}
 	client := connectVersion(t, version, tools, func(context.Context, Request) (Reply, error) { return Reply{}, nil })
 	listed, err := client.ListTools(t.Context(), nil)
 	if err != nil {
@@ -69,8 +72,9 @@ func checkGrantedTools(t *testing.T, version string) {
 		if hints.ReadOnlyHint != readOnly || destructive != (tool.Name == toolServiceAction) || (readOnly && hints.DestructiveHint != nil) {
 			t.Errorf("%s: read-only %v, destructive %v", tool.Name, hints.ReadOnlyHint, destructive)
 		}
-		if !strings.Contains(tool.Description, "Access level: ") {
-			t.Errorf("%s description = %q", tool.Name, tool.Description)
+		level := levels[tool.Name]
+		if !strings.HasSuffix(tool.Description, "Access level: "+level+".") || tool.Meta[accessMetaKey] != level {
+			t.Errorf("%s: description %q, metadata %v; want the level %s", tool.Name, tool.Description, tool.Meta, level)
 		}
 	}
 	slices.Sort(names)
