@@ -321,6 +321,7 @@ func (o serviceObservation) staleFindings(e *webEntry) iter.Seq[staleFinding] {
 		// A service may declare its own stale_binary check beside the injected
 		// one, and a replaced binary either check found is still one. When only
 		// a launcher or helper is outdated the daemon is not.
+		reported := false
 		for check, cs := range o.currentSnapshotsOfType(e, checks.CheckTypeStaleBinary) {
 			scope := cs.Data[checks.DataKeyReplacedScope]
 			if cs.OK || scope == checks.StaleScopeHelper {
@@ -328,6 +329,7 @@ func (o serviceObservation) staleFindings(e *webEntry) iter.Seq[staleFinding] {
 			}
 			f := finding(check, cs, stateReasonStaleBinary)
 			f.unexplained = scope == checks.StaleScopeRemoved
+			reported = true
 			if !yield(f) {
 				return
 			}
@@ -340,7 +342,7 @@ func (o serviceObservation) staleFindings(e *webEntry) iter.Seq[staleFinding] {
 				continue
 			}
 			f := finding(check, cs, stateReasonStaleBinary)
-			f.unexplained = true
+			f.unexplained = !reported
 			if !yield(f) {
 				return
 			}

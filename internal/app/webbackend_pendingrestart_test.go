@@ -90,6 +90,34 @@ func TestPendingRestartWithAnAutomaticCauseNeedsAttention(t *testing.T) {
 	}
 }
 
+// A process check that sees the binary the stale_binary check already reported
+// adds nothing; one that is alone in noticing it has no rule or date to wait by.
+func TestPendingRestartNoticedByAProcessCheck(t *testing.T) {
+	for name, tc := range map[string]struct {
+		staleOK bool
+		want    string
+	}{
+		"beside the stale_binary check": {want: TargetStateMaintenancePending},
+		"alone":                         {staleOK: true, want: TargetStateRestartRequired},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, entry := staleBinaryBackend(t, false)
+			entry.renewedChecks = nil
+			entry.checkNames = append(entry.checkNames, "process")
+			entry.checkTypes["process"] = checks.CheckTypeProcess
+			entry.checkReports["process"] = checks.ReportsHealth
+			entry.checkIntervals["process"] = time.Minute
+			b.snapshots.publishWithCheckTypes("web", map[string]checks.Result{
+				"stale-binary": {Check: "stale-binary", OK: tc.staleOK, Reports: checks.ReportsState, Data: map[string]any{checks.DataKeyReplacedScope: checks.StaleScopeDaemon}},
+				"process":      {Check: "process", Reports: checks.ReportsState, Data: map[string]any{checks.DataKeyReplacedBinaries: "/usr/bin/web"}},
+			}, map[string]bool{"stale-binary": true, "process": true}, entry.checkTypes)
+			if svc := b.view(t.Context(), "web", entry); svc.State != tc.want {
+				t.Fatalf("state = %q, want %q", svc.State, tc.want)
+			}
+		})
+	}
+}
+
 // Which checks renew the service comes from the resolved rules, so the
 // generated ones count and an alert-only or deleted one does not.
 func TestRenewedChecksFollowTheResolvedRules(t *testing.T) {
