@@ -238,8 +238,10 @@ The `sermoctl` commands that read only the configuration and the init system
 `make install` honors the standard GNU directory variables and `DESTDIR`
 staging, and installs the binaries, the full catalog (keeping the
 `services/apps/libs/patterns` layout), the examples, a sample `sermo.yml`, the
-default notification template, the tmpfiles.d config, and both the systemd unit and the
-OpenRC init script (with their binary/config paths rewritten to match). Both
+default notification template, the tmpfiles.d config, the
+[description for other tools](docs/mcp.md#description-for-other-tools), and both
+the systemd unit and the OpenRC init script (with their binary/config paths
+rewritten to match). Both
 bring `sermod` back five seconds after it dies: the systemd unit with
 `Restart=on-failure`, the OpenRC script through `supervise-daemon`, which gives
 up after more than five deaths within a minute. The
@@ -253,10 +255,10 @@ make install DESTDIR=/tmp/stage PREFIX=/usr    # stage for packaging
 
 Key variables (override on the command line): `DESTDIR`, `PREFIX`/`prefix`,
 `bindir`, `sbindir`, `datadir`, `sysconfdir`, `TMPFILESDIR`,
-`SYSTEMD_UNITDIR`, `OPENRC_INITDIR`, `LOGROTATEDIR`. Granular targets are available too:
+`SYSTEMD_UNITDIR`, `OPENRC_INITDIR`, `LOGROTATEDIR`, `MCP_PROGRAMSDIR`. Granular targets are available too:
 `install-bin`, `install-catalog`, `install-examples`, `install-config`,
-`install-templates`, `install-tmpfiles`, `install-systemd`, `install-openrc`
-(and `uninstall`). An
+`install-templates`, `install-tmpfiles`, `install-systemd`, `install-openrc`,
+`install-mcp-programs` (and `uninstall`). An
 existing `sermo.yml` is never overwritten. `make install` does not create
 `/var/lib/sermo`; the installed tmpfiles.d config owns that directory creation.
 

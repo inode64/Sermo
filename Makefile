@@ -50,6 +50,7 @@ SYSTEMD_UNITDIR ?= /usr/lib/systemd/system
 TMPFILESDIR ?= /usr/lib/tmpfiles.d
 OPENRC_INITDIR ?= $(sysconfdir)/init.d
 LOGROTATEDIR ?= $(sysconfdir)/logrotate.d
+MCP_PROGRAMSDIR ?= /usr/share/mcp-programs
 
 INSTALL ?= install
 install_dirs = @set -e; for d in $(1); do \
@@ -77,13 +78,15 @@ LINT_CACHE_ENV = $(LINT_PATH) XDG_CACHE_HOME="$${XDG_CACHE_HOME:-$(LINT_CACHE_DI
 # Render the init/unit files for the chosen paths: rewrite the binary and config
 # locations baked into the packaging templates.
 unit_subst = sed -e 's|/usr/bin/sermod|$(sbindir)/sermod|g' -e 's|/etc/sermo|$(SERMO_CONFDIR)|g'
+# Rewrite the program path in the description other tools read.
+mcp_program_subst = sed -e 's|/usr/bin/sermoctl|$(bindir)/sermoctl|g'
 # Rewrite config paths in the sample config to the chosen dirs.
 config_subst = sed -e 's|/usr/share/sermo|$(SERMO_DATADIR)|g' -e 's|/etc/sermo|$(SERMO_CONFDIR)|g' -e 's|/run/sermo|$(SERMO_RUNDIR)|g' -e 's|/var/lib/sermo|$(SERMO_STATEDIR)|g'
 # Rewrite runtime/state dirs in the tmpfiles config.
 tmpfiles_subst = sed -e 's|/run/sermo|$(SERMO_RUNDIR)|g' -e 's|/var/lib/sermo|$(SERMO_STATEDIR)|g'
 
 .PHONY: all build build-candidate-sermoctl test vet fmt fmt-check lint production-staticcheck production-deadcode unused-globals modules-check actions-lint analyzer-pins-check race fuzz deadcode capslock quality-report cover-gate custom-gcl scripts-lint scripts-test semgrep yaml-fmt yaml-fmt-check yaml-lint yaml-validate markdown-check web web-check web-lint web-e2e validate check cover tidy clean \
-        install install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc \
+        install install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc install-mcp-programs \
         uninstall
 
 all: build
@@ -448,10 +451,11 @@ clean:
 	rm -rf $(BIN)
 	rm -f coverage.out coverage.html coverage-safety.out
 
-# Full install: binaries, the catalog, examples, sample config, tmpfiles.d, and
-# both init systems. The persistent state directory is intentionally not created
-# here; tmpfiles.d creates it with the same policy as the runtime directory.
-install: install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc
+# Full install: binaries, the catalog, examples, sample config, tmpfiles.d, both
+# init systems, and the description other tools read. The persistent state
+# directory is intentionally not created here; tmpfiles.d creates it with the
+# same policy as the runtime directory.
+install: install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc install-mcp-programs
 
 install-bin: build
 	$(INSTALL) -Dm755 $(BIN)/sermoctl $(DESTDIR)$(bindir)/sermoctl
@@ -513,10 +517,18 @@ install-openrc:
 	chmod 755 $(DESTDIR)$(OPENRC_INITDIR)/sermod
 	$(INSTALL) -m644 packaging/logrotate/sermod $(DESTDIR)$(LOGROTATEDIR)/sermod
 
+# Tells other tools how to start `sermoctl mcp` and `sermoctl metrics`. See
+# docs/mcp.md.
+install-mcp-programs:
+	$(call install_dirs,$(DESTDIR)$(MCP_PROGRAMSDIR))
+	$(mcp_program_subst) packaging/mcp-programs/sermo.yml > $(DESTDIR)$(MCP_PROGRAMSDIR)/sermo.yml
+	chmod 644 $(DESTDIR)$(MCP_PROGRAMSDIR)/sermo.yml
+
 uninstall:
 	rm -f $(DESTDIR)$(bindir)/sermoctl $(DESTDIR)$(sbindir)/sermod
 	rm -f $(DESTDIR)$(SYSTEMD_UNITDIR)/sermod.service $(DESTDIR)$(OPENRC_INITDIR)/sermod $(DESTDIR)$(LOGROTATEDIR)/sermod
 	rm -f $(DESTDIR)$(TMPFILESDIR)/sermo.conf
+	rm -f $(DESTDIR)$(MCP_PROGRAMSDIR)/sermo.yml
 	rm -rf $(DESTDIR)$(SERMO_DATADIR)/catalog
 	rm -rf $(DESTDIR)$(SERMO_EXAMPLEDIR)
 	@echo "left $(DESTDIR)$(SERMO_CONFDIR) (config) in place"

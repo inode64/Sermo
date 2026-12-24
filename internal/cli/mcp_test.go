@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/goccy/go-yaml"
 
 	"sermo/internal/config"
 	"sermo/internal/execx"
@@ -232,5 +235,34 @@ func TestMCPSudoAsksTheRootHelper(t *testing.T) {
 	}
 	if code != exitSuccess {
 		t.Errorf("a client that closes standard input ends the session: exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+// The packaged description tells other tools which commands to run, so it must
+// name the ones sermoctl has.
+func TestPackagedDescriptionNamesRealCommands(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "packaging", "mcp-programs", "sermo.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var description struct {
+		Program string   `yaml:"program"`
+		Actions []string `yaml:"actions"`
+		Metrics []string `yaml:"metrics"`
+	}
+	if err := yaml.Unmarshal(data, &description); err != nil {
+		t.Fatal(err)
+	}
+	if description.Program != "/usr/bin/sermoctl" {
+		t.Errorf("program = %q", description.Program)
+	}
+	for i, arg := range description.Actions {
+		description.Actions[i] = strings.ReplaceAll(arg, "{client}", "oncall")
+	}
+	if opts, err := parseArgs(description.Actions); err != nil || opts.command != commandMCP || opts.mcpClient != "oncall" || len(opts.args) > 0 {
+		t.Errorf("actions %q = %+v, %v; want the MCP server for the client", description.Actions, opts, err)
+	}
+	if opts, err := parseArgs(description.Metrics); err != nil || opts.command != commandMetrics || len(opts.args) > 0 {
+		t.Errorf("metrics %q = %+v, %v; want the metrics command", description.Metrics, opts, err)
 	}
 }

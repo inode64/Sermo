@@ -1,0 +1,9 @@
+# Tells other tools how to read Sermo and operate it through sermoctl. It grants
+# nothing: the mcp block of sermo.yml decides what each client may do.
+contract: 1
+name: sermo
+title: Service monitoring
+icon: activity
+program: /usr/bin/sermoctl
+actions: [mcp, --client, "{client}"]  # {client} is a name under mcp.clients
+metrics: [metrics]

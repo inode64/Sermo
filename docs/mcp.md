@@ -311,6 +311,29 @@ offered, but the account's own permissions are the boundary. A command that
 the daemon serves needs `SERMO_WEB_PASSWORD` or a readable `web.token`. Most
 operations need root.
 
+## Description for other tools
+
+`make install` also installs `/usr/share/mcp-programs/sermo.yml`. It tells other
+tools, such as an MCP client or a metrics collector, how to use Sermo without
+code written for it:
+
+```yaml
+contract: 1
+name: sermo
+title: Service monitoring
+icon: activity
+program: /usr/bin/sermoctl
+actions: [mcp, --client, "{client}"]
+metrics: [metrics]
+```
+
+`actions` are the arguments that start this server, with `{client}` replaced by
+a name under `mcp.clients`, and `metrics` those that print
+[Prometheus text](cli.md#metrics). The file grants nothing: a client without an
+entry in the `mcp` block gets no tool. The server it starts runs
+[without sudo](#without-sudo), with the permissions of the account that starts
+it, which must be able to read `sermo.yml` and every file it loads.
+
 ## Troubleshooting
 
 | Symptom | Check |

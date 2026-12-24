@@ -254,8 +254,9 @@ Los comandos de `sermoctl` que solo leen la configuración y el sistema de init
 `make install` respeta las variables estándar de directorios GNU y el staging de
 `DESTDIR`, e instala los binarios, el catálogo completo (manteniendo el
 layout `services/apps/libs/patterns`), los ejemplos, un `sermo.yml` de ejemplo, la plantilla de
-notificación por defecto, la config de tmpfiles.d, y tanto la unidad de systemd como el
-script de init de OpenRC (con sus rutas de binario/config reescritas para coincidir).
+notificación por defecto, la config de tmpfiles.d, la
+[descripción para otras herramientas](docs/mcp.md#description-for-other-tools), y tanto
+la unidad de systemd como el script de init de OpenRC (con sus rutas de binario/config reescritas para coincidir).
 Los dos vuelven a arrancar `sermod` cinco segundos después de que muera: la unidad de
 systemd con `Restart=on-failure` y el script de OpenRC mediante `supervise-daemon`,
 que se rinde tras más de cinco muertes en un minuto.
@@ -269,10 +270,10 @@ make install DESTDIR=/tmp/stage PREFIX=/usr    # preparar el árbol para empaque
 
 Variables clave (anula en la línea de comandos): `DESTDIR`, `PREFIX`/`prefix`,
 `bindir`, `sbindir`, `datadir`, `sysconfdir`, `TMPFILESDIR`,
-`SYSTEMD_UNITDIR`, `OPENRC_INITDIR`, `LOGROTATEDIR`. También hay targets granulares disponibles:
+`SYSTEMD_UNITDIR`, `OPENRC_INITDIR`, `LOGROTATEDIR`, `MCP_PROGRAMSDIR`. También hay targets granulares disponibles:
 `install-bin`, `install-catalog`, `install-examples`, `install-config`,
-`install-templates`, `install-tmpfiles`, `install-systemd`, `install-openrc`
-(y `uninstall`). Un
+`install-templates`, `install-tmpfiles`, `install-systemd`, `install-openrc`,
+`install-mcp-programs` (y `uninstall`). Un
 `sermo.yml` existente nunca se sobrescribe. `make install` no crea
 `/var/lib/sermo`; la config de tmpfiles.d instalada se encarga de crear ese directorio.
 

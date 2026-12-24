@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-YAML_ROOTS = ("catalog", "examples", "templates", "docs", ".github", ".semgrep")
+YAML_ROOTS = ("catalog", "examples", "templates", "docs", "packaging", ".github", ".semgrep")
 
 
 def iter_yaml_files(root: Path = ROOT) -> list[Path]:
