@@ -39,7 +39,7 @@ func (b *WebBackend) probeWatchResult(ctx context.Context, w *webWatch) (checks.
 		return checks.Result{}, fmt.Errorf("build check: %w", err)
 	}
 	if w.checkType == checks.CheckTypeDiskIO {
-		return b.probeDiskIORates(ctx, check, b.probeTimeout(w.check))
+		return probeDiskIORates(ctx, check, b.probeTimeout(w.check))
 	}
 	probeCtx, cancel := b.probeContext(ctx, w.check)
 	defer cancel()
@@ -58,7 +58,7 @@ func (b *WebBackend) probeWatchResult(ctx context.Context, w *webWatch) (checks.
 // window is a pause between samples, not check work, so it runs outside that
 // deadline. Waiting inside it failed every probe whose timeout was no longer
 // than the window.
-func (b *WebBackend) probeDiskIORates(ctx context.Context, check checks.Check, timeout time.Duration) (checks.Result, error) {
+func probeDiskIORates(ctx context.Context, check checks.Check, timeout time.Duration) (checks.Result, error) {
 	sample := func() checks.Result {
 		sampleCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -70,24 +70,15 @@ func (b *WebBackend) probeDiskIORates(ctx context.Context, check checks.Check, t
 	select {
 	case <-ctx.Done():
 		return checks.Result{}, fmt.Errorf("sample disk I/O rate window: %w", ctx.Err())
-	case <-time.After(b.diskIOProbeWindow()):
+	case <-time.After(diskIOProbeWindow):
 	}
 	return sample(), nil
 }
 
 // diskIOProbeBudget is the whole manual disk I/O probe: two bounded samples
-// around the default rate window.
+// around the rate window.
 func diskIOProbeBudget(timeout time.Duration) time.Duration {
-	return diskIOProbeSamples*timeout + defaultDiskIOProbeWindow
-}
-
-// diskIOProbeWindow is how long a manual disk I/O probe watches the counters:
-// long enough for a busy device to register, short enough to answer a click.
-func (b *WebBackend) diskIOProbeWindow() time.Duration {
-	if b.diskIOWindow > 0 {
-		return b.diskIOWindow
-	}
-	return defaultDiskIOProbeWindow
+	return diskIOProbeSamples*timeout + diskIOProbeWindow
 }
 
 func (b *WebBackend) startSmartShortTest(ctx context.Context, w *webWatch) (checks.Result, error) {
@@ -113,9 +104,9 @@ func (b *WebBackend) startSmartShortTest(ctx context.Context, w *webWatch) (chec
 	}, nil
 }
 
-// defaultDiskIOProbeWindow is the rate window a manual disk I/O probe opens when
-// the backend declares none.
-const defaultDiskIOProbeWindow = 2 * time.Second
+// diskIOProbeWindow is how long a manual disk I/O probe watches the counters:
+// long enough for a busy device to register, short enough to answer a click.
+const diskIOProbeWindow = 2 * time.Second
 
 // diskIOProbeSamples is the baseline plus the rate sample of a manual probe.
 const diskIOProbeSamples = 2

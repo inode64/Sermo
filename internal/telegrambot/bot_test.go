@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -219,31 +220,21 @@ func newFakeBotAPI() *fakeBotAPI {
 func (f *fakeBotAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/bot"), "/")
 	token, method := parts[0], parts[1]
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	switch method {
 	case telegramapi.MethodGetUpdates:
 		var body struct {
-			Offset int64 `json:"offset"`
+			Offset  int64 `json:"offset"`
+			Timeout int   `json:"timeout"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		// The Bot API's semantics: a negative offset returns the last -offset
-		// updates and forgets the earlier ones; otherwise at most one page of
-		// updates from the offset on.
-		var out []update
-		queued := f.queued[token]
-		if body.Offset < 0 {
-			queued = queued[max(len(queued)+int(body.Offset), 0):]
-			f.queued[token] = queued
-		}
-		for _, u := range queued {
-			if (body.Offset < 0 || u.UpdateID >= body.Offset) && len(out) < fakeBotAPIPageSize {
-				out = append(out, u)
+		out := f.take(token, body.Offset)
+		if len(out) == 0 && body.Timeout > 0 {
+			// Long polling: an empty queue holds the request open.
+			select {
+			case <-time.After(time.Duration(body.Timeout) * time.Second):
+			case <-r.Context().Done():
+				return
 			}
-		}
-		if !f.polled[token] {
-			f.polled[token] = true
-			f.queued[token] = append(f.queued[token], f.arrivals[token]...)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": out})
 	case telegramapi.MethodSendMessage:
@@ -251,9 +242,35 @@ func (f *fakeBotAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Text string `json:"text"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
 		f.replies[token] = append(f.replies[token], body.Text)
+		f.mu.Unlock()
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}
+}
+
+// take answers one getUpdates with the Bot API's semantics: a negative offset
+// returns the last -offset updates and forgets the earlier ones; otherwise at
+// most one page of updates from the offset on.
+func (f *fakeBotAPI) take(token string, offset int64) []update {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []update
+	queued := f.queued[token]
+	if offset < 0 {
+		queued = queued[max(len(queued)+int(offset), 0):]
+		f.queued[token] = queued
+	}
+	for _, u := range queued {
+		if (offset < 0 || u.UpdateID >= offset) && len(out) < fakeBotAPIPageSize {
+			out = append(out, u)
+		}
+	}
+	if !f.polled[token] {
+		f.polled[token] = true
+		f.queued[token] = append(f.queued[token], f.arrivals[token]...)
+	}
+	return out
 }
 
 func (f *fakeBotAPI) repliesFor(token string) []string {
@@ -266,106 +283,87 @@ func commandUpdate(id int64, text string) update {
 	return update{UpdateID: id, Message: &message{Chat: chat{ID: 42}, Text: text}}
 }
 
-// waitForReply polls until token received a reply or the deadline passes.
-func waitForReply(t *testing.T, api *fakeBotAPI, token string) []string {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if replies := api.repliesFor(token); len(replies) > 0 {
-			return replies
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("no reply for token %s", token)
-	return nil
-}
-
 // setBotConfig swaps config and client together, pointing the client at the
 // fake API (UpdateConfig would build one against the real endpoint).
-func setBotConfig(b *Bot, cfg Config, base string) {
+func setBotConfig(b *Bot, cfg Config, srv *httptest.Server) {
+	httpClient := srv.Client() // first: srv.URL is empty until then
+	cl := testClient(srv.URL, cfg.Token)
+	cl.http = httpClient
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.cfg, b.client = cfg, testClient(base, cfg.Token)
+	b.cfg, b.client = cfg, cl
+}
+
+// startBot runs b against the fake API until the test ends. Call it inside a
+// synctest bubble: polling and idling then take no real time.
+func startBot(t *testing.T, api *fakeBotAPI, cfg Config) (b *Bot, srv *httptest.Server) {
+	t.Helper()
+	srv = httptest.NewTestServer(t, api)
+	b = &Bot{reporter: &fakeReporter{status: StatusReport{Host: "h"}}, log: discardLogger()}
+	setBotConfig(b, cfg, srv)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { b.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return b, srv
+}
+
+// requireStatusReply waits long enough for the bot to poll again and fails
+// unless token was answered exactly once, with the status.
+func requireStatusReply(t *testing.T, api *fakeBotAPI, token string) {
+	t.Helper()
+	synctest.Sleep(time.Minute)
+	if replies := api.repliesFor(token); len(replies) != 1 || !strings.Contains(replies[0], "Sermo status") {
+		t.Fatalf("replies = %q, want only the /status sent while the bot was polling", replies)
+	}
 }
 
 func TestRunSkipsBacklogAfterTokenChange(t *testing.T) {
-	api := newFakeBotAPI()
-	api.queued["a"] = []update{commandUpdate(100, "/help")}
-	// The new bot's update ids are lower than the old bot's offset. Its backlog
-	// (5) predates the switch; 6 is sent afterwards and must be answered.
-	api.queued["b"] = []update{commandUpdate(5, "/help")}
-	api.arrivals["b"] = []update{commandUpdate(6, "/status")}
-	srv := httptest.NewServer(api)
-	defer srv.Close()
+	synctest.Test(t, func(t *testing.T) {
+		api := newFakeBotAPI()
+		api.queued["a"] = []update{commandUpdate(100, "/help")}
+		// The new bot's update ids are lower than the old bot's offset. Its backlog
+		// (5) predates the switch; 6 is sent afterwards and must be answered.
+		api.queued["b"] = []update{commandUpdate(5, "/help")}
+		api.arrivals["b"] = []update{commandUpdate(6, "/status")}
+		cfg := Config{Enabled: true, Token: "a", AllowedChats: []int64{42}, PollInterval: time.Second}
+		b, srv := startBot(t, api, cfg)
 
-	b := &Bot{reporter: &fakeReporter{status: StatusReport{Host: "h"}}, log: discardLogger(), idle: time.Millisecond}
-	cfg := Config{Enabled: true, Token: "a", AllowedChats: []int64{42}, PollInterval: time.Second}
-	setBotConfig(b, cfg, srv.URL)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan struct{})
-	go func() { b.Run(ctx); close(done) }()
-	defer func() { cancel(); <-done }()
-
-	time.Sleep(50 * time.Millisecond)
-	cfg.Token = "b"
-	setBotConfig(b, cfg, srv.URL)
-	replies := waitForReply(t, api, "b")
-	if len(replies) != 1 || !strings.Contains(replies[0], "Sermo status") {
-		t.Fatalf("replies = %q, want only the /status sent after the switch", replies)
-	}
-	if got := api.repliesFor("a"); len(got) != 0 {
-		t.Fatalf("old backlog replayed: %q", got)
-	}
+		synctest.Wait()
+		cfg.Token = "b"
+		setBotConfig(b, cfg, srv)
+		requireStatusReply(t, api, "b")
+		if got := api.repliesFor("a"); len(got) != 0 {
+			t.Fatalf("old backlog replayed: %q", got)
+		}
+	})
 }
 
 // A backlog longer than one getUpdates page is still skipped whole: commands
 // queued before the bot started are never run, however many there are.
 func TestRunSkipsBacklogLongerThanOnePage(t *testing.T) {
-	api := newFakeBotAPI()
-	for id := range int64(fakeBotAPIPageSize + 50) {
-		api.queued["a"] = append(api.queued["a"], commandUpdate(id+1, "/help"))
-	}
-	api.arrivals["a"] = []update{commandUpdate(fakeBotAPIPageSize+51, "/status")}
-	srv := httptest.NewServer(api)
-	defer srv.Close()
-
-	b := &Bot{reporter: &fakeReporter{status: StatusReport{Host: "h"}}, log: discardLogger(), idle: time.Millisecond}
-	setBotConfig(b, Config{Enabled: true, Token: "a", AllowedChats: []int64{42}, PollInterval: time.Second}, srv.URL)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { b.Run(ctx); close(done) }()
-	defer func() { cancel(); <-done }()
-
-	waitForReply(t, api, "a")
-	time.Sleep(50 * time.Millisecond)
-	replies := api.repliesFor("a")
-	if len(replies) != 1 || !strings.Contains(replies[0], "Sermo status") {
-		t.Fatalf("replies = %d (first %q), want only the /status sent after start", len(replies), replies[0])
-	}
+	synctest.Test(t, func(t *testing.T) {
+		api := newFakeBotAPI()
+		for id := range int64(fakeBotAPIPageSize + 50) {
+			api.queued["a"] = append(api.queued["a"], commandUpdate(id+1, "/help"))
+		}
+		api.arrivals["a"] = []update{commandUpdate(fakeBotAPIPageSize+51, "/status")}
+		startBot(t, api, Config{Enabled: true, Token: "a", AllowedChats: []int64{42}, PollInterval: time.Second})
+		requireStatusReply(t, api, "a")
+	})
 }
 
 func TestRunSkipsBacklogWhenEnabledAfterStart(t *testing.T) {
-	api := newFakeBotAPI()
-	api.queued["a"] = []update{commandUpdate(7, "/help")}
-	api.arrivals["a"] = []update{commandUpdate(8, "/status")}
-	srv := httptest.NewServer(api)
-	defer srv.Close()
+	synctest.Test(t, func(t *testing.T) {
+		api := newFakeBotAPI()
+		api.queued["a"] = []update{commandUpdate(7, "/help")}
+		api.arrivals["a"] = []update{commandUpdate(8, "/status")}
+		cfg := Config{Enabled: false, Token: "a", AllowedChats: []int64{42}, PollInterval: time.Second}
+		b, srv := startBot(t, api, cfg)
 
-	b := &Bot{reporter: &fakeReporter{status: StatusReport{Host: "h"}}, log: discardLogger(), idle: time.Millisecond}
-	cfg := Config{Enabled: false, Token: "a", AllowedChats: []int64{42}, PollInterval: time.Second}
-	setBotConfig(b, cfg, srv.URL)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan struct{})
-	go func() { b.Run(ctx); close(done) }()
-	defer func() { cancel(); <-done }()
-
-	time.Sleep(20 * time.Millisecond)
-	cfg.Enabled = true
-	setBotConfig(b, cfg, srv.URL)
-	replies := waitForReply(t, api, "a")
-	if len(replies) != 1 || !strings.Contains(replies[0], "Sermo status") {
-		t.Fatalf("replies = %q, want only the /status sent after enabling", replies)
-	}
+		synctest.Wait()
+		cfg.Enabled = true
+		setBotConfig(b, cfg, srv)
+		requireStatusReply(t, api, "a")
+	})
 }

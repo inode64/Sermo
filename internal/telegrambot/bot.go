@@ -38,8 +38,6 @@ type Bot struct {
 
 	// offset is touched only by the Run goroutine, so it needs no lock.
 	offset int64
-	// idle overrides idlePollInterval in tests; zero means the constant.
-	idle time.Duration
 }
 
 // New builds a bot from the initial config. reporter supplies report data;
@@ -99,7 +97,7 @@ func (b *Bot) Run(ctx context.Context) {
 			// Disabled or tokenless (possibly after a reload): idle rather than
 			// busy-loop, and re-check on the next tick.
 			skippedToken = ""
-			if !ctxutil.Sleep(ctx, b.idleInterval()) {
+			if !ctxutil.Sleep(ctx, idlePollInterval) {
 				return
 			}
 			continue
@@ -128,14 +126,6 @@ func (b *Bot) Run(ctx context.Context) {
 			b.handleUpdate(ctx, cfg, cl, u)
 		}
 	}
-}
-
-// idleInterval is how long Run waits between checks while inactive.
-func (b *Bot) idleInterval() time.Duration {
-	if b.idle > 0 {
-		return b.idle
-	}
-	return idlePollInterval
 }
 
 // skipBacklog advances the offset past updates already queued for cl's token

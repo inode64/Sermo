@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
 	"runtime/debug"
@@ -31,8 +30,6 @@ type Scheduler struct {
 	// WatchSchedule). nil keeps every watch untracked on its own interval.
 	// Service workers are never tracked.
 	Schedule *WatchSchedule
-	// refreshGap overrides refreshedCycleGap; zero uses it. Tests shorten it.
-	refreshGap time.Duration
 }
 
 // refreshedCycleGap is the least time a refreshed cycle starts after the
@@ -40,7 +37,7 @@ type Scheduler struct {
 // net, disk I/O) divide by the time between two samples: back-to-back cycles a
 // few milliseconds apart would read one clock tick as tens of percent and fire
 // an action on noise. It is the window a manual disk I/O probe opens.
-const refreshedCycleGap = defaultDiskIOProbeWindow
+const refreshedCycleGap = diskIOProbeWindow
 
 // cycler is anything the scheduler ticks once per interval. cycleTarget names
 // it for the panic-recovery log so one target's crash is attributable.
@@ -93,7 +90,6 @@ func (s Scheduler) Run(ctx context.Context, workers []*Worker, watches []*Watch,
 	staggerTotal := len(workers) + len(watches)
 	var wg sync.WaitGroup
 	idx := 0
-	gap := cmp.Or(s.refreshGap, refreshedCycleGap)
 	endGeneration := s.Schedule.beginGeneration()
 	defer endGeneration()
 	// launch takes the target's own interval; a target that configures none
@@ -107,7 +103,7 @@ func (s Scheduler) Run(ctx context.Context, workers []*Worker, watches []*Watch,
 		idx++
 		wg.Go(func() {
 			defer release()
-			runCycler(ctx, c, own, offset, entry, min(gap, own))
+			runCycler(ctx, c, own, offset, entry, min(refreshedCycleGap, own))
 		})
 	}
 	for _, w := range workers {

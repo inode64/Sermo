@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/checks"
@@ -83,43 +84,45 @@ func TestReadinessGateDoesNotUndoShutdown(t *testing.T) {
 }
 
 func TestSchedulerMarksReadiness(t *testing.T) {
-	ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
-	settling := NewSettling(ready)
-	settling.Reset([]string{SettlingServiceKey("a")})
-	workers := []*Worker{
-		{
-			Service:  "a",
-			Settling: settling,
-			CheckDeps: checks.Deps{
-				Status: func(context.Context) (servicemgr.Status, error) {
-					return servicemgr.StatusActive, nil
+	synctest.Test(t, func(t *testing.T) {
+		ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+		settling := NewSettling(ready)
+		settling.Reset([]string{SettlingServiceKey("a")})
+		workers := []*Worker{
+			{
+				Service:  "a",
+				Settling: settling,
+				CheckDeps: checks.Deps{
+					Status: func(context.Context) (servicemgr.Status, error) {
+						return servicemgr.StatusActive, nil
+					},
 				},
+				Checks: func(context.Context, checks.Deps) map[string]checks.Result { return nil },
 			},
-			Checks: func(context.Context, checks.Deps) map[string]checks.Result { return nil },
-		},
-	}
+		}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		Scheduler{Interval: 10 * time.Millisecond, StartupDelay: 40 * time.Millisecond}.Run(ctx, workers, nil, ready, 1)
-		close(done)
-	}()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			Scheduler{Interval: 10 * time.Millisecond, StartupDelay: 40 * time.Millisecond}.Run(ctx, workers, nil, ready, 1)
+			close(done)
+		}()
 
-	time.Sleep(10 * time.Millisecond)
-	if rep := ready.Report(context.Background()); rep.Ready {
-		t.Fatalf("should not be ready during startup delay: %+v", rep)
-	}
+		synctest.Sleep(39 * time.Millisecond)
+		if rep := ready.Report(context.Background()); rep.Ready {
+			t.Fatalf("should not be ready during startup delay: %+v", rep)
+		}
 
-	time.Sleep(60 * time.Millisecond)
-	if rep := ready.Report(context.Background()); !rep.Ready {
-		t.Fatalf("should be ready after startup delay: %+v", rep)
-	}
+		synctest.Sleep(time.Millisecond)
+		if rep := ready.Report(context.Background()); !rep.Ready {
+			t.Fatalf("should be ready after startup delay: %+v", rep)
+		}
 
-	cancel()
-	<-done
-	ready.MarkShuttingDown()
-	if rep := ready.Report(context.Background()); rep.Ready || rep.Status != readinessShuttingDown {
-		t.Fatalf("after shutdown = %+v", rep)
-	}
+		cancel()
+		<-done
+		ready.MarkShuttingDown()
+		if rep := ready.Report(context.Background()); rep.Ready || rep.Status != readinessShuttingDown {
+			t.Fatalf("after shutdown = %+v", rep)
+		}
+	})
 }

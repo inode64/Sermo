@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,8 +68,6 @@ type Helper struct {
 	// sudoers rule can pin, never from a request.
 	Client string
 	Policy mcpaccess.Policy
-	// readTimeout replaces requestReadTimeout in tests.
-	readTimeout time.Duration
 }
 
 // Caller sends one request to a helper.
@@ -146,7 +143,7 @@ func granted(level mcpaccess.Level) []string {
 // Serve reads one request from in and writes its reply to out.
 func (h Helper) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	var request Request
-	readCtx, cancel := context.WithTimeout(ctx, cmp.Or(h.readTimeout, requestReadTimeout))
+	readCtx, cancel := context.WithTimeout(ctx, requestReadTimeout)
 	err := waitIO(readCtx, func() error { return decodeLimited(in, &request, maxRequest) })
 	cancel()
 	reply := Reply{Error: "invalid helper request"}

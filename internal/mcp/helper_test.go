@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/mcpaccess"
@@ -276,15 +277,21 @@ func (r blockingReader) Read([]byte) (int, error) {
 }
 
 func TestServeStopsWaitingForARequest(t *testing.T) {
-	reader := blockingReader{release: make(chan struct{})}
-	defer close(reader.release)
-	var out bytes.Buffer
-	if err := (Helper{Policy: testPolicy(), readTimeout: time.Millisecond}).Serve(context.Background(), reader, &out); err != nil {
-		t.Fatal(err)
-	}
-	if out.String() != `{"error":"invalid helper request"}`+"\n" {
-		t.Errorf("Serve() wrote %q", out.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		reader := blockingReader{release: make(chan struct{})}
+		defer close(reader.release)
+		var out bytes.Buffer
+		started := time.Now()
+		if err := (Helper{Policy: testPolicy()}).Serve(context.Background(), reader, &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != `{"error":"invalid helper request"}`+"\n" {
+			t.Errorf("Serve() wrote %q", out.String())
+		}
+		if waited := time.Since(started); waited != requestReadTimeout {
+			t.Errorf("Serve() waited %s for a request, want %s", waited, requestReadTimeout)
+		}
+	})
 }
 
 func TestEncodeReplyBoundsTheResult(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/checks"
@@ -57,55 +58,57 @@ func TestProbeTimeoutPrefersTheChecksOwnBudget(t *testing.T) {
 // one run only baselines. Probing must open a window of its own or the operator
 // gets "baseline" and no rates — which is what a manual probe used to answer.
 func TestProbeDiskIOSamplesTwiceForARateWindow(t *testing.T) {
-	b := &WebBackend{diskIOWindow: time.Millisecond}
-	check := &countingProbeCheck{results: []checks.Result{
-		{Check: "diskio-sdd", Message: "diskio sdd baseline"},
-		{Check: "diskio-sdd", OK: true, Message: "diskio sdd util 0.0% read 0 B/s write 0 B/s await 0.0ms",
-			Data: map[string]any{checks.DataKeyDevice: "sdd"}},
-	}}
-	res, err := b.probeDiskIORates(context.Background(), check, time.Second)
-	if err != nil {
-		t.Fatalf("probeDiskIORates: %v", err)
-	}
-	if check.calls != 2 {
-		t.Errorf("check ran %d times, want 2: one baseline and one rate sample", check.calls)
-	}
-	if strings.Contains(res.Message, "baseline") || res.Data == nil {
-		t.Errorf("result = %+v, want the second sample's rates", res)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		check := &countingProbeCheck{results: []checks.Result{
+			{Check: "diskio-sdd", Message: "diskio sdd baseline"},
+			{Check: "diskio-sdd", OK: true, Message: "diskio sdd util 0.0% read 0 B/s write 0 B/s await 0.0ms",
+				Data: map[string]any{checks.DataKeyDevice: "sdd"}},
+		}}
+		res, err := probeDiskIORates(context.Background(), check, time.Second)
+		if err != nil {
+			t.Fatalf("probeDiskIORates: %v", err)
+		}
+		if check.calls != 2 {
+			t.Errorf("check ran %d times, want 2: one baseline and one rate sample", check.calls)
+		}
+		if strings.Contains(res.Message, "baseline") || res.Data == nil {
+			t.Errorf("result = %+v, want the second sample's rates", res)
+		}
 
-	// A device that cannot be sampled at all is reported straight away rather
-	// than waited on for a window that will never mean anything.
-	gone := &countingProbeCheck{results: []checks.Result{{Check: "diskio-sdd", Unavailable: true, Message: "diskio sdd: missing"}}}
-	if _, err := b.probeDiskIORates(context.Background(), gone, time.Second); err != nil {
-		t.Fatalf("probeDiskIORates: %v", err)
-	}
-	if gone.calls != 1 {
-		t.Errorf("unavailable device sampled %d times, want 1", gone.calls)
-	}
+		// A device that cannot be sampled at all is reported straight away rather
+		// than waited on for a window that will never mean anything.
+		gone := &countingProbeCheck{results: []checks.Result{{Check: "diskio-sdd", Unavailable: true, Message: "diskio sdd: missing"}}}
+		if _, err := probeDiskIORates(context.Background(), gone, time.Second); err != nil {
+			t.Fatalf("probeDiskIORates: %v", err)
+		}
+		if gone.calls != 1 {
+			t.Errorf("unavailable device sampled %d times, want 1", gone.calls)
+		}
+	})
 }
 
 // The check timeout bounds each sample, not the rate window between them: a
 // timeout no longer than the window (engine.default_timeout: 2s against the 2s
 // window) used to fail every manual probe with "context deadline exceeded".
 func TestProbeDiskIOWindowOutlivesCheckTimeout(t *testing.T) {
-	b := &WebBackend{diskIOWindow: 50 * time.Millisecond}
-	check := &countingProbeCheck{results: []checks.Result{
-		{Check: "diskio-sdd", Message: "diskio sdd baseline"},
-		{Check: "diskio-sdd", OK: true, Message: "diskio sdd util 0.0%", Data: map[string]any{checks.DataKeyDevice: "sdd"}},
-	}}
-	res, err := b.probeDiskIORates(context.Background(), check, 10*time.Millisecond)
-	if err != nil {
-		t.Fatalf("probeDiskIORates: %v, want the window to run outside the sample timeout", err)
-	}
-	if check.calls != 2 || !res.OK {
-		t.Fatalf("calls=%d result=%+v, want the rate sample", check.calls, res)
-	}
-	for i, deadline := range check.deadlines {
-		if deadline.IsZero() || time.Until(deadline) > 10*time.Millisecond {
-			t.Fatalf("sample %d deadline %v, want each sample bounded by the check timeout", i, deadline)
+	synctest.Test(t, func(t *testing.T) {
+		check := &countingProbeCheck{results: []checks.Result{
+			{Check: "diskio-sdd", Message: "diskio sdd baseline"},
+			{Check: "diskio-sdd", OK: true, Message: "diskio sdd util 0.0%", Data: map[string]any{checks.DataKeyDevice: "sdd"}},
+		}}
+		res, err := probeDiskIORates(context.Background(), check, 10*time.Millisecond)
+		if err != nil {
+			t.Fatalf("probeDiskIORates: %v, want the window to run outside the sample timeout", err)
 		}
-	}
+		if check.calls != 2 || !res.OK {
+			t.Fatalf("calls=%d result=%+v, want the rate sample", check.calls, res)
+		}
+		for i, deadline := range check.deadlines {
+			if deadline.IsZero() || time.Until(deadline) > 10*time.Millisecond {
+				t.Fatalf("sample %d deadline %v, want each sample bounded by the check timeout", i, deadline)
+			}
+		}
+	})
 }
 
 // The web dashboard and sermoctl gate the probe command on one list, so neither

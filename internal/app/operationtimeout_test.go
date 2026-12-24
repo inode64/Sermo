@@ -117,7 +117,7 @@ func TestMaxOperationTimeoutCoversDiskIOProbeWindow(t *testing.T) {
 			},
 		},
 	})
-	want := 2*2*time.Minute + defaultDiskIOProbeWindow
+	want := 2*2*time.Minute + diskIOProbeWindow
 	if got := MaxOperationTimeout(cfg, 90*time.Second); got != want {
 		t.Fatalf("MaxOperationTimeout = %v, want %v", got, want)
 	}
