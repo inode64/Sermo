@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/checks"
@@ -91,36 +92,38 @@ func TestWebBackendOperateBoundsBackendHang(t *testing.T) {
 }
 
 func TestWebBackendOperateUsesEffectiveServiceTimeout(t *testing.T) {
-	dir := t.TempDir()
-	locker := locks.NewOperationLocker(locks.RuntimeOpsDir(dir))
-	engine := operation.New(operation.Config{
-		Service: "web",
-		Unit:    "nginx",
-		Backend: string(servicemgr.BackendSystemd),
-		Tree:    map[string]any{"policy": map[string]any{"cooldown": "5m"}},
-		Manager: delayedStartManager{delay: 40 * time.Millisecond},
-		Locker:  &locker,
-		Scanner: locks.NewScanner(locks.RuntimeLocksDir(dir)),
-		CheckDeps: checks.Deps{
-			DefaultTimeout: time.Second,
-			Status: func(context.Context) (servicemgr.Status, error) {
-				return servicemgr.StatusActive, nil
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		locker := locks.NewOperationLocker(locks.RuntimeOpsDir(dir))
+		engine := operation.New(operation.Config{
+			Service: "web",
+			Unit:    "nginx",
+			Backend: string(servicemgr.BackendSystemd),
+			Tree:    map[string]any{"policy": map[string]any{"cooldown": "5m"}},
+			Manager: delayedStartManager{delay: 40 * time.Millisecond},
+			Locker:  &locker,
+			Scanner: locks.NewScanner(locks.RuntimeLocksDir(dir)),
+			CheckDeps: checks.Deps{
+				DefaultTimeout: time.Second,
+				Status: func(context.Context) (servicemgr.Status, error) {
+					return servicemgr.StatusActive, nil
+				},
 			},
-		},
-		Emit: operationEventEmitter(func(Event) {}),
-	})
-	engine.OperationTimeout = 6 * time.Second
-	b := &WebBackend{
-		entries:          map[string]*webEntry{"web": {engine: engine}},
-		operationTimeout: 10 * time.Millisecond,
-		emit:             func(Event) {},
-	}
+			Emit: operationEventEmitter(func(Event) {}),
+		})
+		engine.OperationTimeout = 6 * time.Second
+		b := &WebBackend{
+			entries:          map[string]*webEntry{"web": {engine: engine}},
+			operationTimeout: 10 * time.Millisecond,
+			emit:             func(Event) {},
+		}
 
-	started := time.Now()
-	if result := b.Operate(context.Background(), "web", "start", web.OperateOpts{}); !result.OK {
-		t.Fatalf("operate = %+v, want successful start with service timeout", result)
-	}
-	if elapsed := time.Since(started); elapsed < 4*time.Second || elapsed > 6*time.Second {
-		t.Fatalf("operate took %v, want the bounded postflight window within the service timeout", elapsed)
-	}
+		started := time.Now()
+		if result := b.Operate(context.Background(), "web", "start", web.OperateOpts{}); !result.OK {
+			t.Fatalf("operate = %+v, want successful start with service timeout", result)
+		}
+		if elapsed := time.Since(started); elapsed < 4*time.Second || elapsed > 6*time.Second {
+			t.Fatalf("operate took %v, want the bounded postflight window within the service timeout", elapsed)
+		}
+	})
 }

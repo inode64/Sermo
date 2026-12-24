@@ -138,10 +138,10 @@ func TestSchedulerHonorsPerWorkerInterval(t *testing.T) {
 
 func TestSchedulerStartupDelayHoldsBeforeFirstCycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var n int32
+		var n atomic.Int32
 		workers := []*Worker{
 			{Service: "a", Checks: func(context.Context, checks.Deps) map[string]checks.Result {
-				atomic.AddInt32(&n, 1)
+				n.Add(1)
 				return nil
 			}},
 		}
@@ -154,11 +154,11 @@ func TestSchedulerStartupDelayHoldsBeforeFirstCycle(t *testing.T) {
 		}()
 
 		synctest.Sleep(time.Hour - time.Nanosecond)
-		if got := atomic.LoadInt32(&n); got != 0 {
+		if got := n.Load(); got != 0 {
 			t.Fatalf("worker cycled during startup delay: got %d cycles, want 0", got)
 		}
 		synctest.Sleep(time.Nanosecond)
-		if got := atomic.LoadInt32(&n); got != 1 {
+		if got := n.Load(); got != 1 {
 			t.Fatalf("cycles once the startup delay ended = %d, want 1", got)
 		}
 		cancel()

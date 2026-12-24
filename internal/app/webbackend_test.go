@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/appinspect"
@@ -2659,37 +2660,39 @@ func (m mutableReloadManager) SupportsReload(context.Context, string) (bool, err
 }
 
 func TestWebBackendReloadRechecksLiveCapability(t *testing.T) {
-	supported := false
-	reloads := 0
-	cfg := &config.Config{
-		ServiceNames: []string{"nginx"},
-		Services: map[string]*config.Document{
-			"nginx": {Name: "nginx", Body: map[string]any{
-				"name":    "nginx",
-				"service": "nginx",
-			}},
-		},
-	}
-	b, warns := NewWebBackend(t.Context(), cfg, Deps{
-		Backend: servicemgr.BackendOpenRC,
-		Manager: mutableReloadManager{supported: &supported, reloads: &reloads},
-		Runtime: t.TempDir(),
-	})
-	if len(warns) != 0 {
-		t.Fatalf("NewWebBackend warnings = %v, want none", warns)
-	}
-	if b.Services(t.Context())[0].CanReload {
-		t.Fatal("CanReload = true before backend capability appeared")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		supported := false
+		reloads := 0
+		cfg := &config.Config{
+			ServiceNames: []string{"nginx"},
+			Services: map[string]*config.Document{
+				"nginx": {Name: "nginx", Body: map[string]any{
+					"name":    "nginx",
+					"service": "nginx",
+				}},
+			},
+		}
+		b, warns := NewWebBackend(t.Context(), cfg, Deps{
+			Backend: servicemgr.BackendOpenRC,
+			Manager: mutableReloadManager{supported: &supported, reloads: &reloads},
+			Runtime: t.TempDir(),
+		})
+		if len(warns) != 0 {
+			t.Fatalf("NewWebBackend warnings = %v, want none", warns)
+		}
+		if b.Services(t.Context())[0].CanReload {
+			t.Fatal("CanReload = true before backend capability appeared")
+		}
 
-	supported = true
-	result := b.Operate(t.Context(), "nginx", string(rules.ActionReload), web.OperateOpts{})
-	if !result.OK || reloads != 1 {
-		t.Fatalf("reload result = %+v, reloads = %d; want live capability to permit one reload", result, reloads)
-	}
-	if !b.Services(t.Context())[0].CanReload {
-		t.Fatal("CanReload stayed stale after the live capability check succeeded")
-	}
+		supported = true
+		result := b.Operate(t.Context(), "nginx", string(rules.ActionReload), web.OperateOpts{})
+		if !result.OK || reloads != 1 {
+			t.Fatalf("reload result = %+v, reloads = %d; want live capability to permit one reload", result, reloads)
+		}
+		if !b.Services(t.Context())[0].CanReload {
+			t.Fatal("CanReload stayed stale after the live capability check succeeded")
+		}
+	})
 }
 
 func TestWebBackendApplicationsStartingUnsettled(t *testing.T) {

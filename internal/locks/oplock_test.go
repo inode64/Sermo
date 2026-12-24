@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -234,24 +235,26 @@ func TestReleaseWaitsOutBriefDirectoryContention(t *testing.T) {
 
 // Persistent contention stays bounded and never removes without exclusion.
 func TestReleaseFailsBoundedUnderPersistentContention(t *testing.T) {
-	l := opLocker(t, fakeProc{}, nil)
-	handle, err := l.Acquire("mysql", time.Hour)
-	if err != nil {
-		t.Fatalf("Acquire() error = %v", err)
-	}
-	unlock := holdDirExclusion(t, l.Dir)
-	defer unlock()
+	synctest.Test(t, func(t *testing.T) {
+		l := opLocker(t, fakeProc{}, nil)
+		handle, err := l.Acquire("mysql", time.Hour)
+		if err != nil {
+			t.Fatalf("Acquire() error = %v", err)
+		}
+		unlock := holdDirExclusion(t, l.Dir)
+		defer unlock()
 
-	start := time.Now()
-	if err := handle.Release(); err == nil {
-		t.Fatal("Release() without directory exclusion succeeded")
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("Release() waited %s, want a bounded retry", elapsed)
-	}
-	if _, err := os.Stat(handle.path); err != nil {
-		t.Fatalf("lock must remain without exclusion: %v", err)
-	}
+		start := time.Now()
+		if err := handle.Release(); err == nil {
+			t.Fatal("Release() without directory exclusion succeeded")
+		}
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Fatalf("Release() waited %s, want a bounded retry", elapsed)
+		}
+		if _, err := os.Stat(handle.path); err != nil {
+			t.Fatalf("lock must remain without exclusion: %v", err)
+		}
+	})
 }
 
 func TestReleaseLeavesForeignLock(t *testing.T) {

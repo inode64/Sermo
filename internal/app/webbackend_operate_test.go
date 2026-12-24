@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/checks"
@@ -94,115 +95,119 @@ func (fakeManager) SupportsReload(context.Context, string) (bool, error) { retur
 func (fakeManager) ResetState(context.Context, string) error             { return nil }
 
 func TestWebBackendOperateEmitsEvent(t *testing.T) {
-	var events []Event
-	dir := t.TempDir()
-	locker := locks.NewOperationLocker(locks.RuntimeOpsDir(dir))
-	engine := operation.New(operation.Config{
-		Service: "web",
-		Unit:    "nginx",
-		Backend: string(servicemgr.BackendSystemd),
-		Tree:    map[string]any{"policy": map[string]any{"cooldown": "5m"}},
-		Manager: fakeManager{},
-		Locker:  &locker,
-		Scanner: locks.NewScanner(locks.RuntimeLocksDir(dir)),
-		CheckDeps: checks.Deps{
-			DefaultTimeout: time.Second,
-			Status: func(context.Context) (servicemgr.Status, error) {
-				return servicemgr.StatusActive, nil
+	synctest.Test(t, func(t *testing.T) {
+		var events []Event
+		dir := t.TempDir()
+		locker := locks.NewOperationLocker(locks.RuntimeOpsDir(dir))
+		engine := operation.New(operation.Config{
+			Service: "web",
+			Unit:    "nginx",
+			Backend: string(servicemgr.BackendSystemd),
+			Tree:    map[string]any{"policy": map[string]any{"cooldown": "5m"}},
+			Manager: fakeManager{},
+			Locker:  &locker,
+			Scanner: locks.NewScanner(locks.RuntimeLocksDir(dir)),
+			CheckDeps: checks.Deps{
+				DefaultTimeout: time.Second,
+				Status: func(context.Context) (servicemgr.Status, error) {
+					return servicemgr.StatusActive, nil
+				},
 			},
-		},
-		Emit: operationEventEmitter(func(e Event) { events = append(events, e) }),
+			Emit: operationEventEmitter(func(e Event) { events = append(events, e) }),
+		})
+
+		b := &WebBackend{
+			entries: map[string]*webEntry{
+				"web": {engine: engine},
+			},
+			emit: func(e Event) { events = append(events, e) },
+		}
+
+		res := b.Operate(context.Background(), "web", string(rules.ActionStart), web.OperateOpts{})
+		if !res.OK {
+			t.Fatalf("operate: %+v", res)
+		}
+		if len(events) != 1 {
+			t.Fatalf("want one action event, got %+v", events)
+		}
+		if events[0].Kind != eventKindAction || events[0].Action != string(rules.ActionStart) || events[0].Service != "web" {
+			t.Fatalf("event = %+v", events[0])
+		}
+
+		b.Operate(context.Background(), "missing", string(rules.ActionStop), web.OperateOpts{})
+		if len(events) != 2 || events[1].Kind != eventKindError {
+			t.Fatalf("unknown service should emit error: %+v", events[1:])
+		}
 	})
-
-	b := &WebBackend{
-		entries: map[string]*webEntry{
-			"web": {engine: engine},
-		},
-		emit: func(e Event) { events = append(events, e) },
-	}
-
-	res := b.Operate(context.Background(), "web", string(rules.ActionStart), web.OperateOpts{})
-	if !res.OK {
-		t.Fatalf("operate: %+v", res)
-	}
-	if len(events) != 1 {
-		t.Fatalf("want one action event, got %+v", events)
-	}
-	if events[0].Kind != eventKindAction || events[0].Action != string(rules.ActionStart) || events[0].Service != "web" {
-		t.Fatalf("event = %+v", events[0])
-	}
-
-	b.Operate(context.Background(), "missing", string(rules.ActionStop), web.OperateOpts{})
-	if len(events) != 2 || events[1].Kind != eventKindError {
-		t.Fatalf("unknown service should emit error: %+v", events[1:])
-	}
 }
 
 func TestWebBackendOperateStopStartSyncsMonitoring(t *testing.T) {
-	stopped := false
-	var events []Event
-	store := newFakeStore()
-	store.active["web"] = true
-	store.source["web"] = state.SourceConfig
+	synctest.Test(t, func(t *testing.T) {
+		stopped := false
+		var events []Event
+		store := newFakeStore()
+		store.active["web"] = true
+		store.source["web"] = state.SourceConfig
 
-	dir := t.TempDir()
-	locker := locks.NewOperationLocker(locks.RuntimeOpsDir(dir))
-	engine := operation.New(operation.Config{
-		Service: "web",
-		Unit:    "nginx",
-		Backend: string(servicemgr.BackendSystemd),
-		Tree:    map[string]any{"policy": map[string]any{"cooldown": "5m"}},
-		Manager: fakeManager{stopped: &stopped},
-		Locker:  &locker,
-		Scanner: locks.NewScanner(locks.RuntimeLocksDir(dir)),
-		CheckDeps: checks.Deps{
-			DefaultTimeout: time.Second,
-			Status: func(context.Context) (servicemgr.Status, error) {
-				return servicemgr.StatusActive, nil
+		dir := t.TempDir()
+		locker := locks.NewOperationLocker(locks.RuntimeOpsDir(dir))
+		engine := operation.New(operation.Config{
+			Service: "web",
+			Unit:    "nginx",
+			Backend: string(servicemgr.BackendSystemd),
+			Tree:    map[string]any{"policy": map[string]any{"cooldown": "5m"}},
+			Manager: fakeManager{stopped: &stopped},
+			Locker:  &locker,
+			Scanner: locks.NewScanner(locks.RuntimeLocksDir(dir)),
+			CheckDeps: checks.Deps{
+				DefaultTimeout: time.Second,
+				Status: func(context.Context) (servicemgr.Status, error) {
+					return servicemgr.StatusActive, nil
+				},
 			},
-		},
+		})
+
+		b := &WebBackend{
+			entries: map[string]*webEntry{
+				"web": {engine: engine},
+			},
+			store:             store,
+			operationSettling: store,
+			emit:              func(e Event) { events = append(events, e) },
+		}
+
+		res := b.Operate(context.Background(), "web", "stop", web.OperateOpts{})
+		if !res.OK {
+			t.Fatalf("stop: %+v", res)
+		}
+		if store.active["web"] || store.source["web"] != state.SourceWebManualStop {
+			t.Fatalf("store after stop active=%v source=%q", store.active["web"], store.source["web"])
+		}
+		if _, found, _ := store.OperationSettling("web"); found {
+			t.Fatal("stop should clear operation settling after pausing monitoring")
+		}
+		if len(events) != 1 || events[0].Action != eventActionUnmonitor || events[0].Message != "monitoring paused after manual stop" {
+			t.Fatalf("stop events = %+v", events)
+		}
+
+		res = b.Operate(context.Background(), "web", string(rules.ActionStart), web.OperateOpts{})
+		if !res.OK {
+			t.Fatalf("start: %+v", res)
+		}
+		if !store.active["web"] || store.source["web"] != state.SourceWeb {
+			t.Fatalf("store after start active=%v source=%q", store.active["web"], store.source["web"])
+		}
+		rec, found, err := store.OperationSettling("web")
+		if err != nil || !found {
+			t.Fatalf("start should leave post-operation settling: found=%v err=%v", found, err)
+		}
+		if rec.Phase != state.OperationSettlingRelaunched {
+			t.Fatalf("start settling = %+v", rec)
+		}
+		if len(events) != 2 || events[1].Action != eventActionMonitor || events[1].Message != "monitoring resumed after manual start" {
+			t.Fatalf("start events = %+v", events)
+		}
 	})
-
-	b := &WebBackend{
-		entries: map[string]*webEntry{
-			"web": {engine: engine},
-		},
-		store:             store,
-		operationSettling: store,
-		emit:              func(e Event) { events = append(events, e) },
-	}
-
-	res := b.Operate(context.Background(), "web", "stop", web.OperateOpts{})
-	if !res.OK {
-		t.Fatalf("stop: %+v", res)
-	}
-	if store.active["web"] || store.source["web"] != state.SourceWebManualStop {
-		t.Fatalf("store after stop active=%v source=%q", store.active["web"], store.source["web"])
-	}
-	if _, found, _ := store.OperationSettling("web"); found {
-		t.Fatal("stop should clear operation settling after pausing monitoring")
-	}
-	if len(events) != 1 || events[0].Action != eventActionUnmonitor || events[0].Message != "monitoring paused after manual stop" {
-		t.Fatalf("stop events = %+v", events)
-	}
-
-	res = b.Operate(context.Background(), "web", string(rules.ActionStart), web.OperateOpts{})
-	if !res.OK {
-		t.Fatalf("start: %+v", res)
-	}
-	if !store.active["web"] || store.source["web"] != state.SourceWeb {
-		t.Fatalf("store after start active=%v source=%q", store.active["web"], store.source["web"])
-	}
-	rec, found, err := store.OperationSettling("web")
-	if err != nil || !found {
-		t.Fatalf("start should leave post-operation settling: found=%v err=%v", found, err)
-	}
-	if rec.Phase != state.OperationSettlingRelaunched {
-		t.Fatalf("start settling = %+v", rec)
-	}
-	if len(events) != 2 || events[1].Action != eventActionMonitor || events[1].Message != "monitoring resumed after manual start" {
-		t.Fatalf("start events = %+v", events)
-	}
 }
 
 // Ensure fakeManager satisfies the interface at compile time.

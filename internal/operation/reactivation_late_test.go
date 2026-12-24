@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/process"
@@ -52,73 +53,75 @@ func TestLateSystemdReactivation(t *testing.T) {
 		{name: "postflight remains required", resetErr: servicemgr.ErrUnitActivating, status: servicemgr.StatusUnknown, postflight: true, want: ResultPostflightFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := defaultHarness()
-			if tc.openrc {
-				h.backend = string(servicemgr.BackendOpenRC)
-			}
-			h.mgr.resetErr = tc.resetErr
-			h.postflight.OK = !tc.postflight
-			mgr := &lateActivationManager{fakeManager: h.mgr, resetStatus: tc.status}
-			signaler := &recordingSignaler{}
-			h.reaper.Signaler = signaler
-			e := h.engine()
-			e.Manager = mgr
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			waited := false
-			e.Sleep = func(time.Duration) {
-				waited = true
-				mgr.status = servicemgr.StatusActive
-				if tc.cancel {
-					cancel()
+			synctest.Test(t, func(t *testing.T) {
+				h := defaultHarness()
+				if tc.openrc {
+					h.backend = string(servicemgr.BackendOpenRC)
 				}
-				if tc.timeout {
-					// Hold the wait until the subtest ends: a sleep that returns
-					// once ctx expires can beat the cancellation ctx propagates to
-					// the operation's own deadline, and the wait then succeeds.
-					<-t.Context().Done()
-				}
-			}
-			old := process.Identity{PID: 100, PPID: 1, UID: 1001, Exe: "/opt/mysqld", ExeOK: true, StartTicks: 10, StartTicksOK: true}
-			replacement := old
-			replacement.PID, replacement.StartTicks = 101, 20
-			if tc.wrongUser {
-				replacement.UID = 1002
-			}
-			e.ObserveProcesses = func() (process.Observation, error) {
-				ids, pids := map[int]process.Identity{100: old}, []int{100}
-				if mgr.did("stop mysqld") {
-					ids, pids = map[int]process.Identity{}, nil
-					if mgr.did("reset mysqld") && !tc.neverPID && (!tc.waitForPID || waited) {
-						ids, pids = map[int]process.Identity{101: replacement}, []int{101}
-						if tc.oldAlive {
-							ids[100] = old
-						}
+				h.mgr.resetErr = tc.resetErr
+				h.postflight.OK = !tc.postflight
+				mgr := &lateActivationManager{fakeManager: h.mgr, resetStatus: tc.status}
+				signaler := &recordingSignaler{}
+				h.reaper.Signaler = signaler
+				e := h.engine()
+				e.Manager = mgr
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				waited := false
+				e.Sleep = func(time.Duration) {
+					waited = true
+					mgr.status = servicemgr.StatusActive
+					if tc.cancel {
+						cancel()
+					}
+					if tc.timeout {
+						// Hold the wait until the subtest ends: a sleep that returns
+						// once ctx expires can beat the cancellation ctx propagates to
+						// the operation's own deadline, and the wait then succeeds.
+						<-t.Context().Done()
 					}
 				}
-				d := process.Discoverer{Reader: &countingPIDReader{ids: ids}, BackendPIDs: func() []int { return pids }, ResolveUser: func(string) (uint32, bool) { return 1001, true }}
-				return d.Observe([]process.Selector{{Name: process.RoleMain, Type: process.SelectorCommandMatch, Exe: "/opt/mysqld", User: "mysql"}})
-			}
-			action := actionRestart
-			if tc.stop {
-				action = actionStop
-			}
-			result := e.Do(ctx, action)
-			if result.Status != tc.want {
-				t.Fatalf("result=%+v calls=%v, want %s", result, mgr.calls, tc.want)
-			}
-			if mgr.did("start mysqld") || len(signaler.calls) > 0 {
-				t.Fatalf("replacement disturbed: calls=%v signals=%v", mgr.calls, signaler.calls)
-			}
-			resets := 0
-			for _, call := range mgr.calls {
-				if call == "reset mysqld" {
-					resets++
+				old := process.Identity{PID: 100, PPID: 1, UID: 1001, Exe: "/opt/mysqld", ExeOK: true, StartTicks: 10, StartTicksOK: true}
+				replacement := old
+				replacement.PID, replacement.StartTicks = 101, 20
+				if tc.wrongUser {
+					replacement.UID = 1002
 				}
-			}
-			if resets != 1 || len(h.emitted) != 1 || h.released != 1 {
-				t.Fatalf("resets=%d audit=%d releases=%d", resets, len(h.emitted), h.released)
-			}
+				e.ObserveProcesses = func() (process.Observation, error) {
+					ids, pids := map[int]process.Identity{100: old}, []int{100}
+					if mgr.did("stop mysqld") {
+						ids, pids = map[int]process.Identity{}, nil
+						if mgr.did("reset mysqld") && !tc.neverPID && (!tc.waitForPID || waited) {
+							ids, pids = map[int]process.Identity{101: replacement}, []int{101}
+							if tc.oldAlive {
+								ids[100] = old
+							}
+						}
+					}
+					d := process.Discoverer{Reader: &countingPIDReader{ids: ids}, BackendPIDs: func() []int { return pids }, ResolveUser: func(string) (uint32, bool) { return 1001, true }}
+					return d.Observe([]process.Selector{{Name: process.RoleMain, Type: process.SelectorCommandMatch, Exe: "/opt/mysqld", User: "mysql"}})
+				}
+				action := actionRestart
+				if tc.stop {
+					action = actionStop
+				}
+				result := e.Do(ctx, action)
+				if result.Status != tc.want {
+					t.Fatalf("result=%+v calls=%v, want %s", result, mgr.calls, tc.want)
+				}
+				if mgr.did("start mysqld") || len(signaler.calls) > 0 {
+					t.Fatalf("replacement disturbed: calls=%v signals=%v", mgr.calls, signaler.calls)
+				}
+				resets := 0
+				for _, call := range mgr.calls {
+					if call == "reset mysqld" {
+						resets++
+					}
+				}
+				if resets != 1 || len(h.emitted) != 1 || h.released != 1 {
+					t.Fatalf("resets=%d audit=%d releases=%d", resets, len(h.emitted), h.released)
+				}
+			})
 		})
 	}
 }

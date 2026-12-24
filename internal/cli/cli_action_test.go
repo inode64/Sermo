@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sqlite3 "modernc.org/sqlite/lib"
@@ -468,63 +469,67 @@ func TestCascadeTargetErrorDowngradesPrimary(t *testing.T) {
 // --json must keep stdout a single JSON document and carry the cascade
 // targets' outcomes instead of printing text lines before it.
 func TestCascadeJSONIsOneDocument(t *testing.T) {
-	global := writeCascadeConfig(t)
-	var stdout bytes.Buffer
-	app := actionApp(t, operation.Result{}, nil, &stdout, nil)
-	calls := map[string]int{}
-	app.Operate = func(_ context.Context, _ options, _ *config.Config, _ config.Resolved, service, action string) (operation.Result, error) {
-		calls[service]++
-		status := operation.ResultOK
-		if service == "db" && calls[service] == 1 {
-			status = operation.ResultBlocked // retried: only the final outcome is reported
+	synctest.Test(t, func(t *testing.T) {
+		global := writeCascadeConfig(t)
+		var stdout bytes.Buffer
+		app := actionApp(t, operation.Result{}, nil, &stdout, nil)
+		calls := map[string]int{}
+		app.Operate = func(_ context.Context, _ options, _ *config.Config, _ config.Resolved, service, action string) (operation.Result, error) {
+			calls[service]++
+			status := operation.ResultOK
+			if service == "db" && calls[service] == 1 {
+				status = operation.ResultBlocked // retried: only the final outcome is reported
+			}
+			return operation.Result{Service: service, Action: action, Status: status}, nil
 		}
-		return operation.Result{Service: service, Action: action, Status: status}, nil
-	}
-	if code := app.Run(t.Context(), []string{"--config", global, "--json", "restart", "web"}); code != exitSuccess {
-		t.Fatalf("Run() exit = %d, want %d", code, exitSuccess)
-	}
-	var got struct {
-		Service string `json:"service"`
-		Status  string `json:"status"`
-		Cascade []struct {
+		if code := app.Run(t.Context(), []string{"--config", global, "--json", "restart", "web"}); code != exitSuccess {
+			t.Fatalf("Run() exit = %d, want %d", code, exitSuccess)
+		}
+		var got struct {
 			Service string `json:"service"`
-			Action  string `json:"action"`
 			Status  string `json:"status"`
-		} `json:"cascade"`
-	}
-	dec := json.NewDecoder(&stdout)
-	if err := dec.Decode(&got); err != nil {
-		t.Fatalf("stdout is not JSON: %v (%q)", err, stdout.String())
-	}
-	if dec.More() {
-		t.Fatalf("stdout has more than one JSON value: %q", stdout.String())
-	}
-	if got.Service != "web" || got.Status != "ok" || len(got.Cascade) != 1 ||
-		got.Cascade[0].Service != "db" || got.Cascade[0].Action != "restart" || got.Cascade[0].Status != "ok" {
-		t.Fatalf("JSON = %+v", got)
-	}
+			Cascade []struct {
+				Service string `json:"service"`
+				Action  string `json:"action"`
+				Status  string `json:"status"`
+			} `json:"cascade"`
+		}
+		dec := json.NewDecoder(&stdout)
+		if err := dec.Decode(&got); err != nil {
+			t.Fatalf("stdout is not JSON: %v (%q)", err, stdout.String())
+		}
+		if dec.More() {
+			t.Fatalf("stdout has more than one JSON value: %q", stdout.String())
+		}
+		if got.Service != "web" || got.Status != "ok" || len(got.Cascade) != 1 ||
+			got.Cascade[0].Service != "db" || got.Cascade[0].Action != "restart" || got.Cascade[0].Status != "ok" {
+			t.Fatalf("JSON = %+v", got)
+		}
+	})
 }
 
 func TestCascadeRetriesBlockedTarget(t *testing.T) {
-	global := writeCascadeConfig(t)
-	app := actionApp(t, operation.Result{}, nil, nil, nil)
-	calls := map[string]int{}
-	app.Operate = func(_ context.Context, _ options, _ *config.Config, _ config.Resolved, service, action string) (operation.Result, error) {
-		calls[service]++
-		status := operation.ResultOK
-		if service == "db" && calls[service] == 1 {
-			status = operation.ResultBlocked
+	synctest.Test(t, func(t *testing.T) {
+		global := writeCascadeConfig(t)
+		app := actionApp(t, operation.Result{}, nil, nil, nil)
+		calls := map[string]int{}
+		app.Operate = func(_ context.Context, _ options, _ *config.Config, _ config.Resolved, service, action string) (operation.Result, error) {
+			calls[service]++
+			status := operation.ResultOK
+			if service == "db" && calls[service] == 1 {
+				status = operation.ResultBlocked
+			}
+			return operation.Result{Service: service, Action: action, Status: status}, nil
 		}
-		return operation.Result{Service: service, Action: action, Status: status}, nil
-	}
 
-	code := app.Run(t.Context(), []string{"--config", global, "restart", "web"})
-	if code != exitSuccess {
-		t.Fatalf("Run() exit = %d, want %d", code, exitSuccess)
-	}
-	if calls["web"] != 1 || calls["db"] != 2 {
-		t.Fatalf("calls = %v, want web once and blocked db twice", calls)
-	}
+		code := app.Run(t.Context(), []string{"--config", global, "restart", "web"})
+		if code != exitSuccess {
+			t.Fatalf("Run() exit = %d, want %d", code, exitSuccess)
+		}
+		if calls["web"] != 1 || calls["db"] != 2 {
+			t.Fatalf("calls = %v, want web once and blocked db twice", calls)
+		}
+	})
 }
 
 func TestCascadeResolveErrorDowngradesPrimary(t *testing.T) {
@@ -597,28 +602,30 @@ func TestRepairDoesNotCascadeAlsoApply(t *testing.T) {
 }
 
 func TestCascadeBackupBlockNotifiesInteractiveUser(t *testing.T) {
-	global := writeCascadeConfig(t)
-	app := actionApp(t, operation.Result{}, nil, nil, nil)
-	app.InteractiveUser = func() (string, bool) { return "fran", true }
-	var notified operation.Result
-	app.NotifyBlockedAction = func(_ context.Context, result operation.Result, _ string) error {
-		notified = result
-		return nil
-	}
-	app.Operate = func(_ context.Context, _ options, _ *config.Config, _ config.Resolved, service, action string) (operation.Result, error) {
-		if service == "db" {
-			return operation.Result{Service: service, Action: action, Status: operation.ResultBlocked, Message: "database backup is running", Guard: guardBlockRestartDuringBackup}, nil
+	synctest.Test(t, func(t *testing.T) {
+		global := writeCascadeConfig(t)
+		app := actionApp(t, operation.Result{}, nil, nil, nil)
+		app.InteractiveUser = func() (string, bool) { return "fran", true }
+		var notified operation.Result
+		app.NotifyBlockedAction = func(_ context.Context, result operation.Result, _ string) error {
+			notified = result
+			return nil
 		}
-		return operation.Result{Service: service, Action: action, Status: operation.ResultOK}, nil
-	}
+		app.Operate = func(_ context.Context, _ options, _ *config.Config, _ config.Resolved, service, action string) (operation.Result, error) {
+			if service == "db" {
+				return operation.Result{Service: service, Action: action, Status: operation.ResultBlocked, Message: "database backup is running", Guard: guardBlockRestartDuringBackup}, nil
+			}
+			return operation.Result{Service: service, Action: action, Status: operation.ResultOK}, nil
+		}
 
-	code := app.Run(context.Background(), []string{"--config", global, "restart", "web"})
-	if code != exitSuccess {
-		t.Fatalf("Run() exit = %d, want %d", code, exitSuccess)
-	}
-	if notified.Service != "db" || notified.Action != "restart" {
-		t.Fatalf("notified result = %+v, want cascade db restart", notified)
-	}
+		code := app.Run(context.Background(), []string{"--config", global, "restart", "web"})
+		if code != exitSuccess {
+			t.Fatalf("Run() exit = %d, want %d", code, exitSuccess)
+		}
+		if notified.Service != "db" || notified.Action != "restart" {
+			t.Fatalf("notified result = %+v, want cascade db restart", notified)
+		}
+	})
 }
 
 func TestActionJSON(t *testing.T) {
@@ -735,33 +742,35 @@ func TestActionUnknownService(t *testing.T) {
 }
 
 func TestReloadNativeCommandUsesAppRunner(t *testing.T) {
-	global := writeReloadCommandConfig(t)
-	runner := &execxtest.Runner{}
-	var actions []string
-	var stdout bytes.Buffer
-	noReload := false
-	app := hermeticApp(t, App{
-		LoadConfig: testConfigLoader(t),
-		Detector:   fakeBackendDetector{detection: servicemgr.BackendOpenRC},
-		NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
-			return fakeManager{actions: &actions, supportsReload: &noReload}, nil
-		},
-		Runner: runner,
-		Env:    func(string) string { return "" },
-		Stdout: &stdout,
-		Stderr: &bytes.Buffer{},
-	})
+	synctest.Test(t, func(t *testing.T) {
+		global := writeReloadCommandConfig(t)
+		runner := &execxtest.Runner{}
+		var actions []string
+		var stdout bytes.Buffer
+		noReload := false
+		app := hermeticApp(t, App{
+			LoadConfig: testConfigLoader(t),
+			Detector:   fakeBackendDetector{detection: servicemgr.BackendOpenRC},
+			NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
+				return fakeManager{actions: &actions, supportsReload: &noReload}, nil
+			},
+			Runner: runner,
+			Env:    func(string) string { return "" },
+			Stdout: &stdout,
+			Stderr: &bytes.Buffer{},
+		})
 
-	code := app.Run(context.Background(), []string{"--config", global, "reload", "web"})
-	if code != exitSuccess {
-		t.Fatalf("Run() exit = %d, want %d; stdout=%q", code, exitSuccess, stdout.String())
-	}
-	if !runner.Ran("reload-web") {
-		t.Fatalf("native reload command did not use App.Runner; calls=%v", runner.Lines())
-	}
-	if len(actions) != 0 {
-		t.Fatalf("reload command with when=always should not call backend manager; actions=%v", actions)
-	}
+		code := app.Run(context.Background(), []string{"--config", global, "reload", "web"})
+		if code != exitSuccess {
+			t.Fatalf("Run() exit = %d, want %d; stdout=%q", code, exitSuccess, stdout.String())
+		}
+		if !runner.Ran("reload-web") {
+			t.Fatalf("native reload command did not use App.Runner; calls=%v", runner.Lines())
+		}
+		if len(actions) != 0 {
+			t.Fatalf("reload command with when=always should not call backend manager; actions=%v", actions)
+		}
+	})
 }
 
 type slowDetector struct {
@@ -791,33 +800,35 @@ func (d countingDetector) Detect(context.Context, servicemgr.Backend) (servicemg
 }
 
 func TestReloadPreparesBackendOnce(t *testing.T) {
-	global := writeActionConfig(t)
-	detectCalls := 0
-	managerCalls := 0
-	var actions []string
-	app := hermeticApp(t, App{
-		Detector: countingDetector{calls: &detectCalls, detection: servicemgr.BackendSystemd},
-		NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
-			managerCalls++
-			return fakeManager{
-				actions: &actions,
-				status:  servicemgr.ServiceStatus{Status: servicemgr.StatusActive},
-			}, nil
-		},
-		Runner: statusUnitRunner{known: "web.service"},
-		Stdout: &bytes.Buffer{},
-		Stderr: &bytes.Buffer{},
-	})
+	synctest.Test(t, func(t *testing.T) {
+		global := writeActionConfig(t)
+		detectCalls := 0
+		managerCalls := 0
+		var actions []string
+		app := hermeticApp(t, App{
+			Detector: countingDetector{calls: &detectCalls, detection: servicemgr.BackendSystemd},
+			NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
+				managerCalls++
+				return fakeManager{
+					actions: &actions,
+					status:  servicemgr.ServiceStatus{Status: servicemgr.StatusActive},
+				}, nil
+			},
+			Runner: statusUnitRunner{known: "web.service"},
+			Stdout: &bytes.Buffer{},
+			Stderr: &bytes.Buffer{},
+		})
 
-	if code := app.Run(t.Context(), []string{"--config", global, "reload", "web"}); code != exitSuccess {
-		t.Fatalf("Run() exit = %d, want %d", code, exitSuccess)
-	}
-	if detectCalls != 1 || managerCalls != 1 {
-		t.Fatalf("Detect calls = %d, NewManager calls = %d; want one prepared backend", detectCalls, managerCalls)
-	}
-	if len(actions) != 1 || actions[0] != "reload web.service" {
-		t.Fatalf("actions = %v, want reload web.service", actions)
-	}
+		if code := app.Run(t.Context(), []string{"--config", global, "reload", "web"}); code != exitSuccess {
+			t.Fatalf("Run() exit = %d, want %d", code, exitSuccess)
+		}
+		if detectCalls != 1 || managerCalls != 1 {
+			t.Fatalf("Detect calls = %d, NewManager calls = %d; want one prepared backend", detectCalls, managerCalls)
+		}
+		if len(actions) != 1 || actions[0] != "reload web.service" {
+			t.Fatalf("actions = %v, want reload web.service", actions)
+		}
+	})
 }
 
 // A manual action must use the engine.operation_timeout the daemon and web
@@ -832,7 +843,8 @@ func TestManualOperationUsesEngineOperationTimeout(t *testing.T) {
 		{name: "explicit --timeout", args: []string{"--timeout", "45s"}, want: 45 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			global := writeServiceConfig(t, `
+			synctest.Test(t, func(t *testing.T) {
+				global := writeServiceConfig(t, `
 engine:
   runtime: @ROOT@/run
   state: @ROOT@/state
@@ -844,28 +856,29 @@ defaults:
   policy:
     cooldown: 5m
 `, map[string]string{"services/web.yml": "name: web\nservice: web\n"})
-			var got time.Duration
-			var actions []string
-			app := hermeticApp(t, App{
-				Detector: fakeBackendDetector{detection: servicemgr.BackendSystemd},
-				NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
-					return fakeManager{actions: &actions, status: servicemgr.ServiceStatus{Status: servicemgr.StatusActive}}, nil
-				},
-				buildServiceRuntime: func(ctx context.Context, cfg appcore.ServiceRuntimeConfig) appcore.ServiceRuntime {
-					got = cfg.Deps.OperationTimeout
-					return appcore.BuildServiceRuntime(ctx, cfg)
-				},
-				Runner: statusUnitRunner{known: "web.service"},
-				Stdout: &bytes.Buffer{},
-				Stderr: &bytes.Buffer{},
+				var got time.Duration
+				var actions []string
+				app := hermeticApp(t, App{
+					Detector: fakeBackendDetector{detection: servicemgr.BackendSystemd},
+					NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
+						return fakeManager{actions: &actions, status: servicemgr.ServiceStatus{Status: servicemgr.StatusActive}}, nil
+					},
+					buildServiceRuntime: func(ctx context.Context, cfg appcore.ServiceRuntimeConfig) appcore.ServiceRuntime {
+						got = cfg.Deps.OperationTimeout
+						return appcore.BuildServiceRuntime(ctx, cfg)
+					},
+					Runner: statusUnitRunner{known: "web.service"},
+					Stdout: &bytes.Buffer{},
+					Stderr: &bytes.Buffer{},
+				})
+				args := append(append([]string{"--config", global}, tc.args...), "reload", "web")
+				if code := app.Run(t.Context(), args); code != exitSuccess {
+					t.Fatalf("Run() exit = %d, want %d", code, exitSuccess)
+				}
+				if got != tc.want {
+					t.Fatalf("OperationTimeout = %s, want %s", got, tc.want)
+				}
 			})
-			args := append(append([]string{"--config", global}, tc.args...), "reload", "web")
-			if code := app.Run(t.Context(), args); code != exitSuccess {
-				t.Fatalf("Run() exit = %d, want %d", code, exitSuccess)
-			}
-			if got != tc.want {
-				t.Fatalf("OperationTimeout = %s, want %s", got, tc.want)
-			}
 		})
 	}
 }
@@ -948,71 +961,75 @@ func TestOperationSessionPostflightStatusReusesPreparedTarget(t *testing.T) {
 }
 
 func TestActionTimeoutNotConsumedByDetection(t *testing.T) {
-	global := writeActionConfig(t)
-	cfg, err := loadTestConfig(t, global)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolved, errs := cfg.Resolve("web")
-	if len(errs) > 0 {
-		t.Fatalf("resolve: %v", errs)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		global := writeActionConfig(t)
+		cfg, err := loadTestConfig(t, global)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, errs := cfg.Resolve("web")
+		if len(errs) > 0 {
+			t.Fatalf("resolve: %v", errs)
+		}
 
-	detectDelay := 80 * time.Millisecond
-	opTimeout := 200 * time.Millisecond
-	var remaining time.Duration
+		detectDelay := 80 * time.Millisecond
+		opTimeout := 200 * time.Millisecond
+		var remaining time.Duration
 
-	app := hermeticApp(t, App{
-		LoadConfig: testConfigLoader(t),
-		Detector: slowDetector{
-			delay:     detectDelay,
-			detection: servicemgr.BackendSystemd,
-		},
-		NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
-			return deadlineManager{fakeManager: fakeManager{}, remaining: &remaining}, nil
-		},
-		Stdout: &bytes.Buffer{},
-		Stderr: &bytes.Buffer{},
+		app := hermeticApp(t, App{
+			LoadConfig: testConfigLoader(t),
+			Detector: slowDetector{
+				delay:     detectDelay,
+				detection: servicemgr.BackendSystemd,
+			},
+			NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
+				return deadlineManager{fakeManager: fakeManager{}, remaining: &remaining}, nil
+			},
+			Stdout: &bytes.Buffer{},
+			Stderr: &bytes.Buffer{},
+		})
+
+		_, err = runProductionOperation(context.Background(), app, options{timeout: opTimeout, config: global}, cfg, resolved, "web", "start")
+		if err != nil {
+			t.Fatalf("production operation: %v", err)
+		}
+
+		// The engine must receive the full operation budget, not detectDelay less.
+		if remaining < 150*time.Millisecond {
+			t.Fatalf("engine context had %v remaining, want ~%v after %v detect delay", remaining, opTimeout, detectDelay)
+		}
 	})
-
-	_, err = runProductionOperation(context.Background(), app, options{timeout: opTimeout, config: global}, cfg, resolved, "web", "start")
-	if err != nil {
-		t.Fatalf("production operation: %v", err)
-	}
-
-	// The engine must receive the full operation budget, not detectDelay less.
-	if remaining < 150*time.Millisecond {
-		t.Fatalf("engine context had %v remaining, want ~%v after %v detect delay", remaining, opTimeout, detectDelay)
-	}
 }
 
 func TestExplicitActionTimeoutBoundsEngineBudget(t *testing.T) {
-	global := writeActionConfig(t)
-	var remaining time.Duration
-	app := hermeticApp(t, App{
-		Detector: fakeBackendDetector{detection: servicemgr.BackendSystemd},
-		NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
-			return deadlineManager{status: servicemgr.ServiceStatus{Status: servicemgr.StatusActive}, remaining: &remaining}, nil
-		},
-		Runner: statusUnitRunner{known: "web.service"},
-		Stdout: &bytes.Buffer{},
-		Stderr: &bytes.Buffer{},
+	synctest.Test(t, func(t *testing.T) {
+		global := writeActionConfig(t)
+		var remaining time.Duration
+		app := hermeticApp(t, App{
+			Detector: fakeBackendDetector{detection: servicemgr.BackendSystemd},
+			NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
+				return deadlineManager{status: servicemgr.ServiceStatus{Status: servicemgr.StatusActive}, remaining: &remaining}, nil
+			},
+			Runner: statusUnitRunner{known: "web.service"},
+			Stdout: &bytes.Buffer{},
+			Stderr: &bytes.Buffer{},
+		})
+		if code := app.Run(t.Context(), []string{"--config", global, "start", "web", "--timeout", "2s"}); code != exitRuntimeError {
+			t.Fatalf("exit = %d; stdout = %s; stderr = %s", code, app.Stdout, app.Stderr)
+		}
+		if remaining <= 0 || remaining > 2*time.Second {
+			t.Fatalf("engine deadline = %v, want positive and at most explicit timeout", remaining)
+		}
+		store := openTestStateStore(t, global)
+		defer func() { _ = store.Close() }()
+		events, err := store.RecentEventsBefore(0, 10)
+		if err != nil || len(events) != 1 {
+			t.Fatalf("timeout audit events = %+v, err = %v; want exactly one", events, err)
+		}
+		if !strings.Contains(events[0].Message, "timed out") {
+			t.Fatalf("event = %+v; want timeout outcome", events[0])
+		}
 	})
-	if code := app.Run(t.Context(), []string{"--config", global, "start", "web", "--timeout", "2s"}); code != exitRuntimeError {
-		t.Fatalf("exit = %d; stdout = %s; stderr = %s", code, app.Stdout, app.Stderr)
-	}
-	if remaining <= 0 || remaining > 2*time.Second {
-		t.Fatalf("engine deadline = %v, want positive and at most explicit timeout", remaining)
-	}
-	store := openTestStateStore(t, global)
-	defer func() { _ = store.Close() }()
-	events, err := store.RecentEventsBefore(0, 10)
-	if err != nil || len(events) != 1 {
-		t.Fatalf("timeout audit events = %+v, err = %v; want exactly one", events, err)
-	}
-	if !strings.Contains(events[0].Message, "timed out") {
-		t.Fatalf("event = %+v; want timeout outcome", events[0])
-	}
 }
 
 func TestWithDefaultsLeavesProductionOperationToSession(t *testing.T) {
@@ -1023,42 +1040,44 @@ func TestWithDefaultsLeavesProductionOperationToSession(t *testing.T) {
 }
 
 func TestOperationSessionFallsBackToConfiguredServiceUnit(t *testing.T) {
-	global := writeFallbackUnitConfig(t)
-	cfg, err := loadTestConfig(t, global)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolved, errs := cfg.Resolve("legacy")
-	if len(errs) > 0 {
-		t.Fatalf("resolve: %v", errs)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		global := writeFallbackUnitConfig(t)
+		cfg, err := loadTestConfig(t, global)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, errs := cfg.Resolve("legacy")
+		if len(errs) > 0 {
+			t.Fatalf("resolve: %v", errs)
+		}
 
-	var actions []string
-	var stderr bytes.Buffer
-	app := hermeticApp(t, App{
-		LoadConfig: testConfigLoader(t),
-		Detector:   fakeBackendDetector{detection: servicemgr.BackendSystemd},
-		NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
-			return fakeManager{actions: &actions, status: servicemgr.ServiceStatus{Status: servicemgr.StatusActive}}, nil
-		},
-		Runner: statusUnitRunner{},
-		Stdout: &bytes.Buffer{},
-		Stderr: &stderr,
+		var actions []string
+		var stderr bytes.Buffer
+		app := hermeticApp(t, App{
+			LoadConfig: testConfigLoader(t),
+			Detector:   fakeBackendDetector{detection: servicemgr.BackendSystemd},
+			NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
+				return fakeManager{actions: &actions, status: servicemgr.ServiceStatus{Status: servicemgr.StatusActive}}, nil
+			},
+			Runner: statusUnitRunner{},
+			Stdout: &bytes.Buffer{},
+			Stderr: &stderr,
+		})
+
+		result, err := runProductionOperation(context.Background(), app, options{config: global}, cfg, resolved, "legacy", "start")
+		if err != nil {
+			t.Fatalf("production operation: %v", err)
+		}
+		if result.Status != operation.ResultOK {
+			t.Fatalf("result = %+v, want ok", result)
+		}
+		if len(actions) != 1 || actions[0] != "start legacy-daemon" {
+			t.Fatalf("actions = %v, want start legacy-daemon", actions)
+		}
+		if got := stderr.String(); !strings.Contains(got, "using legacy-daemon") {
+			t.Fatalf("stderr = %q, want fallback warning", got)
+		}
 	})
-
-	result, err := runProductionOperation(context.Background(), app, options{config: global}, cfg, resolved, "legacy", "start")
-	if err != nil {
-		t.Fatalf("production operation: %v", err)
-	}
-	if result.Status != operation.ResultOK {
-		t.Fatalf("result = %+v, want ok", result)
-	}
-	if len(actions) != 1 || actions[0] != "start legacy-daemon" {
-		t.Fatalf("actions = %v, want start legacy-daemon", actions)
-	}
-	if got := stderr.String(); !strings.Contains(got, "using legacy-daemon") {
-		t.Fatalf("stderr = %q, want fallback warning", got)
-	}
 }
 
 func TestOperationSessionUsesCanonicalServiceCheckDependencies(t *testing.T) {
@@ -1071,7 +1090,8 @@ func TestOperationSessionUsesCanonicalServiceCheckDependencies(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			global := writeServiceConfig(t, `
+			synctest.Test(t, func(t *testing.T) {
+				global := writeServiceConfig(t, `
 engine:
   runtime: @ROOT@/run
   state: @ROOT@/state
@@ -1082,42 +1102,43 @@ defaults:
   policy:
     cooldown: 5m
 `, map[string]string{
-				"services/web.yml": `
+					"services/web.yml": `
 name: web
 service: web
 preflight:
   process-safety:
     type: ` + tc.checkType + `
 `,
-			})
-			cfg, err := loadTestConfig(t, global)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resolved, errs := cfg.Resolve("web")
-			if len(errs) > 0 {
-				t.Fatalf("resolve: %v", errs)
-			}
+				})
+				cfg, err := loadTestConfig(t, global)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resolved, errs := cfg.Resolve("web")
+				if len(errs) > 0 {
+					t.Fatalf("resolve: %v", errs)
+				}
 
-			var actions []string
-			app := hermeticApp(t, App{
-				Detector: fakeBackendDetector{detection: servicemgr.BackendSystemd},
-				NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
-					return fakeManager{actions: &actions, status: servicemgr.ServiceStatus{Status: servicemgr.StatusActive}}, nil
-				},
-				Stdout: &bytes.Buffer{},
-				Stderr: &bytes.Buffer{},
+				var actions []string
+				app := hermeticApp(t, App{
+					Detector: fakeBackendDetector{detection: servicemgr.BackendSystemd},
+					NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
+						return fakeManager{actions: &actions, status: servicemgr.ServiceStatus{Status: servicemgr.StatusActive}}, nil
+					},
+					Stdout: &bytes.Buffer{},
+					Stderr: &bytes.Buffer{},
+				})
+				result, err := runProductionOperation(t.Context(), app, options{config: global}, cfg, resolved, "web", "start")
+				if err != nil {
+					t.Fatalf("production operation: %v", err)
+				}
+				if result.Status != operation.ResultOK {
+					t.Fatalf("result = %+v, want ok with an empty %s preflight", result, tc.checkType)
+				}
+				if len(actions) != 1 || actions[0] != "start web.service" {
+					t.Fatalf("actions = %v, want start web.service", actions)
+				}
 			})
-			result, err := runProductionOperation(t.Context(), app, options{config: global}, cfg, resolved, "web", "start")
-			if err != nil {
-				t.Fatalf("production operation: %v", err)
-			}
-			if result.Status != operation.ResultOK {
-				t.Fatalf("result = %+v, want ok with an empty %s preflight", result, tc.checkType)
-			}
-			if len(actions) != 1 || actions[0] != "start web.service" {
-				t.Fatalf("actions = %v, want start web.service", actions)
-			}
 		})
 	}
 }
@@ -1169,47 +1190,49 @@ preflight:
 }
 
 func TestOperationSessionPersistsOneOperationEvent(t *testing.T) {
-	global := writeActionConfig(t)
-	cfg, err := loadTestConfig(t, global)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolved, errs := cfg.Resolve("web")
-	if len(errs) > 0 {
-		t.Fatalf("resolve: %v", errs)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		global := writeActionConfig(t)
+		cfg, err := loadTestConfig(t, global)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, errs := cfg.Resolve("web")
+		if len(errs) > 0 {
+			t.Fatalf("resolve: %v", errs)
+		}
 
-	var actions []string
-	liveStatus := servicemgr.StatusActive
-	app := hermeticApp(t, App{
-		Detector: fakeBackendDetector{detection: servicemgr.BackendSystemd},
-		NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
-			return fakeManager{actions: &actions, liveStatus: &liveStatus, status: servicemgr.ServiceStatus{Status: servicemgr.StatusActive}}, nil
-		},
-		Stdout: &bytes.Buffer{},
-		Stderr: &bytes.Buffer{},
+		var actions []string
+		liveStatus := servicemgr.StatusActive
+		app := hermeticApp(t, App{
+			Detector: fakeBackendDetector{detection: servicemgr.BackendSystemd},
+			NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
+				return fakeManager{actions: &actions, liveStatus: &liveStatus, status: servicemgr.ServiceStatus{Status: servicemgr.StatusActive}}, nil
+			},
+			Stdout: &bytes.Buffer{},
+			Stderr: &bytes.Buffer{},
+		})
+		result, err := runProductionOperation(context.Background(), app, options{config: global}, cfg, resolved, "web", "restart")
+		if err != nil {
+			t.Fatalf("production operation: %v", err)
+		}
+		if result.Status != operation.ResultOK {
+			t.Fatalf("result = %+v, want ok", result)
+		}
+
+		store := openTestStateStore(t, global)
+		defer func() { _ = store.Close() }()
+		events, err := store.RecentEventsBefore(0, 10)
+		if err != nil {
+			t.Fatalf("recent events: %v", err)
+		}
+		if len(events) != 1 {
+			t.Fatalf("events = %+v, want exactly one", events)
+		}
+		want := events[0]
+		if want.Service != "web" || want.Kind != "action" || want.Action != "restart" || want.Status != string(operation.ResultOK) {
+			t.Fatalf("event = %+v", want)
+		}
 	})
-	result, err := runProductionOperation(context.Background(), app, options{config: global}, cfg, resolved, "web", "restart")
-	if err != nil {
-		t.Fatalf("production operation: %v", err)
-	}
-	if result.Status != operation.ResultOK {
-		t.Fatalf("result = %+v, want ok", result)
-	}
-
-	store := openTestStateStore(t, global)
-	defer func() { _ = store.Close() }()
-	events, err := store.RecentEventsBefore(0, 10)
-	if err != nil {
-		t.Fatalf("recent events: %v", err)
-	}
-	if len(events) != 1 {
-		t.Fatalf("events = %+v, want exactly one", events)
-	}
-	want := events[0]
-	if want.Service != "web" || want.Kind != "action" || want.Action != "restart" || want.Status != string(operation.ResultOK) {
-		t.Fatalf("event = %+v", want)
-	}
 }
 
 func TestOperationSessionDoesNotActWithoutEventStore(t *testing.T) {
@@ -1282,14 +1305,16 @@ func (e sqliteTestError) Code() int     { return int(e) }
 // window: the manual audit write must retry instead of failing the completed
 // operation on the first SQLITE_BUSY.
 func TestRecordManualActionEventRetriesThroughContention(t *testing.T) {
-	rec := &flakyRecorder{failures: 2}
-	err := recordManualActionEvent(context.Background(), rec, state.EventRecord{Service: "acpid", Action: "stop"})
-	if err != nil {
-		t.Fatalf("recordManualActionEvent() error = %v, want nil after retries", err)
-	}
-	if rec.calls != 3 || len(rec.records) != 1 {
-		t.Fatalf("calls = %d, records = %d; want 3 calls and 1 record", rec.calls, len(rec.records))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		rec := &flakyRecorder{failures: 2}
+		err := recordManualActionEvent(context.Background(), rec, state.EventRecord{Service: "acpid", Action: "stop"})
+		if err != nil {
+			t.Fatalf("recordManualActionEvent() error = %v, want nil after retries", err)
+		}
+		if rec.calls != 3 || len(rec.records) != 1 {
+			t.Fatalf("calls = %d, records = %d; want 3 calls and 1 record", rec.calls, len(rec.records))
+		}
+	})
 }
 
 func TestRecordManualActionEventStopsOnCancelledContext(t *testing.T) {
