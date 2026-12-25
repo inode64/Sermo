@@ -5088,8 +5088,8 @@ every process an allowlisted daemon forks (a PostgreSQL backend per connection)
 read as a breach. A replaced binary whose kernel file cannot be identified, and
 any other unresolved executable, is a violation. The one exception is a process
 that was exiting when sampled: the kernel drops its executable link as it exits,
-so an unresolved process that is a zombie, or whose PID has since vanished or
-been reused, executes nothing and is skipped. When that exit cannot be verified,
+so an unresolved process that is a zombie or is releasing its memory, or whose
+PID has since vanished or been reused, executes nothing and is skipped. When that exit cannot be verified,
 the process stays a violation. The policy authorizes no signal, so this never
 widens what Sermo may kill.
 

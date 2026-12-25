@@ -76,7 +76,7 @@ func buildProcessPolicyWatch(name string, entry, checkEntry map[string]any, deps
 		user:            user,
 		allows:          allows,
 		resolve:         resolve,
-		exited:          process.GenerationExited,
+		exited:          process.GenerationEnding,
 	}
 	// Alert-only, so it reads the daemon's shared per-cycle snapshot like the
 	// process watch instead of walking /proc again.
@@ -209,10 +209,12 @@ func (w *processPolicyWatcher) launchedByEntryPoint(info ProcInfo, byPID map[int
 // resolved was exiting rather than hiding it: the kernel drops the exe link
 // when a process exits, so a short-lived child (a parallel worker, an
 // archive_command shell) sampled as it ends, or a zombie awaiting its parent,
-// reads as unresolved while executing nothing. A generation that cannot be
-// verified stays a violation.
+// reads as unresolved while executing nothing. A database backend spends long
+// enough between the two, releasing the shared buffers it had mapped, to be
+// found there by both reads. A generation that cannot be verified stays a
+// violation.
 func (w *processPolicyWatcher) exitedSinceSample(info ProcInfo) bool {
-	if info.State == process.ProcStateZombie {
+	if info.Ending() {
 		return true
 	}
 	if w.exited == nil || !info.StartTicksOK {

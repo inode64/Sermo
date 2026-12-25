@@ -278,6 +278,8 @@ func TestProcessPolicyWatcherSkipsOnlyExitedUnresolvedProcesses(t *testing.T) {
 	unresolved := ProcInfo{PID: 11, UID: 70, StartTicks: 40, StartTicksOK: true}
 	zombie := unresolved
 	zombie.State = process.ProcStateZombie
+	exiting := unresolved
+	exiting.State, exiting.Exiting = "R", true
 	unknownGeneration := unresolved
 	unknownGeneration.StartTicksOK = false
 	replaced := unresolved
@@ -290,6 +292,7 @@ func TestProcessPolicyWatcherSkipsOnlyExitedUnresolvedProcesses(t *testing.T) {
 		wantReason string
 	}{
 		{name: "zombie", info: zombie},
+		{name: "releasing its memory", info: exiting},
 		{name: "exited after the sample", info: unresolved, exited: true},
 		{name: "still running", info: unresolved, wantReason: processPolicyReasonUnresolvedExe},
 		{name: "exit unverifiable", info: unresolved, exited: true, exitErr: errUnverifiable, wantReason: processPolicyReasonUnresolvedExe},

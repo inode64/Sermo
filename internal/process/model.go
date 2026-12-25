@@ -288,6 +288,12 @@ type Identity struct {
 	Exiting bool
 }
 
+func (id Identity) exited() bool { return id.State == ProcStateZombie }
+
+// Ending reports a process that runs no code any more: a zombie, or one the
+// kernel is tearing down.
+func (id Identity) Ending() bool { return id.exited() || id.Exiting }
+
 // Raw process states read from /proc status/stat files.
 const (
 	ProcStateZombie = "Z"

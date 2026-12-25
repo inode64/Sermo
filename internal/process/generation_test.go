@@ -13,19 +13,27 @@ func TestGenerationExited(t *testing.T) {
 		known         bool
 		readErr       error
 		gone, wantErr bool
+		ending        bool // the answer of GenerationEnding, when it is not gone
 	}{
 		{name: "live", id: Identity{StartTicks: 100, StartTicksOK: true}, known: true},
 		{name: "reused", id: Identity{StartTicks: 101, StartTicksOK: true}, known: true, gone: true},
 		{name: "zombie", id: Identity{StartTicks: 100, StartTicksOK: true, State: ProcStateZombie}, known: true, gone: true},
+		{name: "releasing its memory", id: Identity{StartTicks: 100, StartTicksOK: true, State: "R", Exiting: true}, known: true, ending: true},
 		{name: "absent", readErr: os.ErrNotExist, gone: true},
 		{name: "exited between open and read", readErr: &os.PathError{Op: "read", Path: "/proc/96/stat", Err: syscall.ESRCH}, gone: true},
 		{name: "permission", readErr: os.ErrPermission, wantErr: true},
 		{name: "malformed", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gone, err := generationExited(96, 100, func(int) (Identity, bool) { return tc.id, tc.known }, func(string) ([]byte, error) { return nil, tc.readErr })
+			identity := func(int) (Identity, bool) { return tc.id, tc.known }
+			readFile := func(string) ([]byte, error) { return nil, tc.readErr }
+			gone, err := generationOver(96, 100, Identity.exited, identity, readFile)
 			if gone != tc.gone || (err != nil) != tc.wantErr {
-				t.Fatalf("gone=%v err=%v", gone, err)
+				t.Fatalf("exited: gone=%v err=%v", gone, err)
+			}
+			ending, err := generationOver(96, 100, Identity.Ending, identity, readFile)
+			if ending != (tc.gone || tc.ending) || (err != nil) != tc.wantErr {
+				t.Fatalf("ending: gone=%v err=%v", ending, err)
 			}
 		})
 	}
