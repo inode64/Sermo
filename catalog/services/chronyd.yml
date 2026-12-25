@@ -29,7 +29,10 @@ variables:
   max_stratum: 4
   max_offset: 1s
   max_root_dispersion: 200ms
-  max_reference_age_seconds: 3600
+  # At the default maxpoll (10) a source is asked every 17 minutes, and chronyd
+  # skips the replies it does not trust: a healthy clock can go more than two
+  # hours without a new reference.
+  max_reference_age_seconds: 10800
   max_skew_ppm: 10
   max_frequency_ppm: 100
   max_residual_frequency_ppm: 1
