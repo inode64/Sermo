@@ -12,6 +12,8 @@ version: "2"
 
 run:
   tests: true
+  # The gate runs several passes at once, and another checkout may be linting.
+  allow-parallel-runners: true
 
 linters:
   default: none

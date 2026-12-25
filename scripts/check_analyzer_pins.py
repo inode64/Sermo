@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_PATH = ROOT / ".github/workflows/ci.yml"
 CUSTOM_GCL_PATH = ROOT / ".custom-gcl.yml"
+REQUIREMENTS_PATH = ROOT / "scripts/requirements.txt"
 WORKFLOW_DIR = ROOT / ".github/workflows"
 
 GOLANGCI_MODULE = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
@@ -90,6 +91,16 @@ def python_pin_problems(workflow: str) -> list[str]:
     return problems
 
 
+def requirements_problems(requirements: str) -> list[str]:
+    """Reject lines of the requirements file that are not one exact pin."""
+    lines = (line.partition("#")[0].strip() for line in requirements.splitlines())
+    return [
+        f"Python analyzer {line} is not exactly pinned"
+        for line in lines
+        if line and not EXACT_PYTHON_REQUIREMENT.fullmatch(line)
+    ]
+
+
 def custom_gcl_versions(custom_gcl: str) -> tuple[str, str]:
     """Return custom golangci-lint and NilAway pins, if present."""
     golangci = TOP_LEVEL_VERSION.search(custom_gcl)
@@ -153,6 +164,7 @@ def main() -> int:
         WORKFLOW_PATH.read_text(encoding="utf-8"),
         CUSTOM_GCL_PATH.read_text(encoding="utf-8"),
     )
+    problems.extend(requirements_problems(REQUIREMENTS_PATH.read_text(encoding="utf-8")))
     for path in sorted(WORKFLOW_DIR.glob("*.yml")):
         problems.extend(action_pin_problems(path.name, path.read_text(encoding="utf-8")))
     if not problems:

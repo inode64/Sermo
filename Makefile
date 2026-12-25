@@ -63,7 +63,7 @@ done
 # this package only; sermod embeds the committed index.html and never links it.
 WEB_BUILD_DIR := internal/web/build
 
-# Developer tools: Go binaries in ~/go/bin; pip/pipx user scripts in ~/.local/bin.
+# Developer tools: Go binaries in ~/go/bin; user scripts in ~/.local/bin.
 LINT_PATH = PATH="$(HOME)/go/bin:$(HOME)/.local/bin:$(PATH)"
 # Go, npm, staticcheck and golangci-lint write caches. Keep the defaults outside
 # ~/.cache for restricted shells, but scope them to the checkout path so agent
@@ -85,7 +85,7 @@ config_subst = sed -e 's|/usr/share/sermo|$(SERMO_DATADIR)|g' -e 's|/etc/sermo|$
 # Rewrite runtime/state dirs in the tmpfiles config.
 tmpfiles_subst = sed -e 's|/run/sermo|$(SERMO_RUNDIR)|g' -e 's|/var/lib/sermo|$(SERMO_STATEDIR)|g'
 
-.PHONY: all build build-candidate-sermoctl test vet fmt fmt-check lint production-staticcheck production-deadcode unused-globals modules-check actions-lint analyzer-pins-check race fuzz deadcode capslock quality-report cover-gate custom-gcl scripts-lint scripts-test semgrep yaml-fmt yaml-fmt-check yaml-lint yaml-validate markdown-check web web-check web-lint web-e2e validate check cover tidy clean \
+.PHONY: all build build-candidate-sermoctl test unit-test vet fmt fmt-check lint go-fix-check staticcheck golangci govulncheck web-build-lint production-staticcheck production-deadcode unused-globals modules-check actions-lint analyzer-pins-check race fuzz deadcode capslock quality-report cover-gate custom-gcl scripts-lint scripts-test semgrep yaml-fmt yaml-fmt-check yaml-lint yaml-validate markdown-check web web-check web-lint web-e2e validate check check-code cover tidy clean \
         install install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc install-mcp-programs \
         uninstall
 
@@ -101,15 +101,37 @@ build:
 build-candidate-sermoctl:
 	$(GO_BUILD_ENV) go build -trimpath -buildvcs=false -ldflags '$(GO_BUILD_LDFLAGS)' -o $(BIN)/sermoctl-candidate ./cmd/sermoctl
 
-# YAML formatting and lint (yamlfmt via go install, yamllint via pip/pipx).
+# Python analyzers, at the versions CI runs. Like CUSTOM_GCL, they are built into
+# bin/ from the file that pins them, and again only when it changes.
+PYTHON_TOOLS_DIR := bin/python-tools
+PYTHON_TOOLS := $(PYTHON_TOOLS_DIR)/.installed
+
+$(PYTHON_TOOLS): scripts/requirements.txt
+	@echo "python-tools"
+	@python3 -m venv --clear $(PYTHON_TOOLS_DIR)
+	@$(PYTHON_TOOLS_DIR)/bin/pip install --quiet --disable-pip-version-check -r $<
+	@touch $@
+
+.PHONY: python-tools
+python-tools: $(PYTHON_TOOLS)
+
+# The gates run their steps side by side: most steps are one analyzer that keeps a
+# few cores busy for a few seconds, and the browser tests mostly wait. Each step
+# prints its output whole when it ends. GATE_JOBS=1 runs them one after another.
+GATE_JOBS ?= 4
+run_steps = @$(MAKE) --no-print-directory --jobs=$(GATE_JOBS) --output-sync=target
+
+# yamlfmt comes from go install; the Python tools from PYTHON_TOOLS.
 YAMLFMT ?= yamlfmt
-YAMLLINT ?= yamllint
+YAMLLINT ?= $(PYTHON_TOOLS_DIR)/bin/yamllint
 MARKDOWNLINT ?= ./node_modules/.bin/markdownlint
 PLAYWRIGHT ?= ./node_modules/.bin/playwright
 SHELLCHECK ?= shellcheck
-RUFF ?= ruff
-MYPY ?= mypy
-SEMGREP ?= semgrep
+RUFF ?= $(PYTHON_TOOLS_DIR)/bin/ruff
+MYPY ?= $(PYTHON_TOOLS_DIR)/bin/mypy
+SEMGREP ?= $(PYTHON_TOOLS_DIR)/bin/semgrep
+# For the scripts that import PyYAML, which yamllint brings along.
+PYTHON_YAML := $(PYTHON_TOOLS_DIR)/bin/python3
 SEMGREP_TARGETS = cmd internal tools
 DEADCODE_PRODUCTION_ALLOWLIST := tools/deadcode-production.allow
 CAPSLOCK_MODULE := github.com/google/capslock/cmd/capslock
@@ -129,14 +151,14 @@ PRIVATE_SCRIPT_PATHS = scripts/remote-deploy scripts/open_sermo_dashboards.py sc
 # Without it, as in CI, the scan is skipped.
 PRIVACY_CHECK ?= ../herramientas-proyectos/comprobar-privacidad.py
 
-yaml-fmt:
-	@$(LINT_PATH) YAMLFMT="$(YAMLFMT)" python3 scripts/yaml_format_check.py --write
+yaml-fmt: $(PYTHON_TOOLS)
+	@$(LINT_PATH) YAMLFMT="$(YAMLFMT)" $(PYTHON_YAML) scripts/yaml_format_check.py --write
 
-yaml-fmt-check:
-	@$(LINT_PATH) YAMLFMT="$(YAMLFMT)" python3 scripts/yaml_format_check.py
+yaml-fmt-check: $(PYTHON_TOOLS)
+	@$(LINT_PATH) YAMLFMT="$(YAMLFMT)" $(PYTHON_YAML) scripts/yaml_format_check.py
 
-yaml-lint:
-	@$(LINT_PATH) YAMLLINT="$(YAMLLINT)" python3 scripts/yaml_format_check.py --lint
+yaml-lint: $(PYTHON_TOOLS)
+	@$(LINT_PATH) YAMLLINT="$(YAMLLINT)" $(PYTHON_YAML) scripts/yaml_format_check.py --lint
 
 yaml-validate: yaml-fmt-check yaml-lint
 
@@ -172,7 +194,10 @@ web-lint:
 # Browser-level dashboard flows and WCAG 2.2 AA checks. The fixture server
 # serves the committed bundle and Playwright intercepts APIs with deterministic
 # data, so this never starts sermod or performs service operations.
-web-e2e: web-check web-lint
+# The bundle is checked here and not in a prerequisite: make starts a goal that
+# has to wait for one after all the others, and this is the longest step.
+web-e2e:
+	@$(MAKE) --no-print-directory web-check
 	@$(PLAYWRIGHT) test
 
 # Known vulnerabilities in the npm dependency tree, the JavaScript counterpart
@@ -185,7 +210,7 @@ npm-audit:
 	@npm audit --audit-level=high
 
 # Shell and Python helper scripts (git hooks, gates, YAML normalization).
-scripts-lint:
+scripts-lint: $(PYTHON_TOOLS)
 	@echo "shellcheck $(SCRIPT_SH)"
 	@$(LINT_PATH) $(SHELLCHECK) $(SCRIPT_SH)
 	@$(LINT_PATH) $(SHELLCHECK) --shell=sh $(OPENRC_SCRIPT)
@@ -194,9 +219,9 @@ scripts-lint:
 	@echo "mypy --strict $(SCRIPT_PY)"
 	@$(LINT_PATH) $(MYPY) --strict --ignore-missing-imports --cache-dir "$(LINT_CACHE_DIR)/mypy" $(SCRIPT_PY)
 
-scripts-test:
+scripts-test: $(PYTHON_TOOLS)
 	@echo "script unit tests"
-	@python3 -m unittest discover -s scripts -p 'test_*.py'
+	@$(PYTHON_YAML) -m unittest discover -s scripts -p 'test_*.py'
 
 # The custom golangci-lint binary and x/tools commands have multiple install
 # surfaces. Keep their shared versions synchronized and every CI pin immutable.
@@ -221,8 +246,22 @@ docs-sync:
 	@echo "docs-sync"
 	@$(LINT_PATH) python3 scripts/docs_sync_check.py
 
-# Formatting and static analysis gates; make test and make check run this first.
-validate: modules-check analyzer-pins-check lint actions-lint scripts-lint scripts-test privacy-check yaml-validate markdown-check docs-sync web-e2e
+LINT_STEPS := golangci staticcheck deadcode production-staticcheck unused-globals govulncheck semgrep web-build-lint fmt-check go-fix-check analyzer-config-check
+VALIDATE_STEPS := $(LINT_STEPS) yaml-fmt-check yaml-lint docs-sync modules-check markdown-check web-lint privacy-check scripts-lint scripts-test actions-lint analyzer-pins-check
+TEST_STEPS := unit-test cover-gate
+
+# Some browser tests assert on short time windows, so the other steps leave the CPU
+# to them. make runs a recipe line as SHELL .SHELLFLAGS LINE.
+$(TEST_STEPS) vet $(VALIDATE_STEPS): SHELL := nice
+$(TEST_STEPS) vet $(VALIDATE_STEPS): .SHELLFLAGS := /bin/sh -c
+
+# These run in full every time, with nothing cached, and spend a third of their CPU
+# collecting garbage. golangci-lint is left out: it would take 8 GiB.
+$(TEST_STEPS) deadcode production-deadcode unused-globals govulncheck: export GOGC ?= 400
+
+# Formatting and static analysis gates, and the browser tests.
+validate:
+	$(run_steps) web-e2e $(VALIDATE_STEPS)
 
 # GO_TEST_FLAGS defaults to -shuffle=on so order-dependent tests surface
 # locally and in CI. Override for a stable order when debugging:
@@ -235,9 +274,16 @@ GO_TEST_FLAGS ?= -shuffle=on
 # default at a path that cannot exist makes both environments identical.
 GO_TEST_LDFLAGS = -X sermo/internal/config.defaultCatalogDir=/nonexistent/sermo-test-catalog
 
-test: validate
-	go test $(GO_TEST_FLAGS) -ldflags '$(GO_TEST_LDFLAGS)' $(GO_PACKAGES)
+# Every package but the safety ones, whose only run is the one cover-gate measures.
+UNIT_TEST_PACKAGES = $(filter-out $(SAFETY_PACKAGES:./%=sermo/%),$(shell go list $(GO_PACKAGES)))
+
+unit-test:
+	@echo "go test $(GO_PACKAGES) minus the packages of cover-gate"
+	@go test $(GO_TEST_FLAGS) -ldflags '$(GO_TEST_LDFLAGS)' $(UNIT_TEST_PACKAGES)
 	go test -C $(WEB_BUILD_DIR) $(GO_TEST_FLAGS) .
+
+test:
+	$(run_steps) web-e2e $(TEST_STEPS) $(VALIDATE_STEPS)
 
 vet:
 	go vet $(GO_PACKAGES)
@@ -273,30 +319,37 @@ custom-gcl: $(CUSTOM_GCL)
 # Exercise the actual config against forbidden imports and permitted exceptions.
 # Schema validation alone cannot detect a glob that silently matches no files.
 .PHONY: analyzer-config-check
-analyzer-config-check: $(CUSTOM_GCL)
+analyzer-config-check: $(CUSTOM_GCL) $(PYTHON_TOOLS)
 	@$(LINT_CACHE_ENV) $(CUSTOM_GCL) config verify
-	@$(LINT_CACHE_ENV) python3 scripts/check_depguard.py --binary $(CUSTOM_GCL)
+	@$(LINT_CACHE_ENV) $(PYTHON_YAML) scripts/check_depguard.py --binary $(CUSTOM_GCL)
 
-# Static analysis. Finds Go-installed tools in ~/go/bin: staticcheck,
-# custom-gcl (gosec, NilAway, revive and focused bug analyzers, all configured
-# in .golangci.yml), govulncheck and deadcode; unusedglobals is repository code.
-lint: fmt-check analyzer-config-check
+# Static analysis. Finds Go-installed tools in ~/go/bin: staticcheck, govulncheck
+# and deadcode. custom-gcl carries gosec, NilAway, revive and focused bug
+# analyzers, all configured in .golangci.yml; unusedglobals is repository code.
+lint:
+	$(run_steps) $(LINT_STEPS)
+
+go-fix-check:
 	@echo "go fix -diff $(GO_PACKAGES)"
 	@go fix -diff $(GO_PACKAGES)
+
+staticcheck:
 	@echo "staticcheck -checks=all $(GO_PACKAGES)"
 	@$(LINT_CACHE_ENV) staticcheck -checks=all $(GO_PACKAGES)
+
+golangci: $(CUSTOM_GCL)
 	@echo "custom-gcl run (includes nilaway, revive)"
 	@$(LINT_CACHE_ENV) $(CUSTOM_GCL) run $(GO_PACKAGES)
+
+govulncheck:
 	@echo "govulncheck $(GO_PACKAGES)"
 	@$(LINT_CACHE_ENV) govulncheck $(GO_PACKAGES)
-	@$(MAKE) --no-print-directory deadcode
-	@$(MAKE) --no-print-directory production-staticcheck
-	@$(MAKE) --no-print-directory unused-globals
+
+web-build-lint: $(CUSTOM_GCL)
 	@echo "web-build nested module (vet, staticcheck, custom-gcl, govulncheck)"
 	@go vet -C $(WEB_BUILD_DIR) .
 	@go fix -C $(WEB_BUILD_DIR) -diff .
 	@$(LINT_CACHE_ENV) sh -c 'cd $(WEB_BUILD_DIR) && staticcheck -checks=all . && govulncheck . && "$(CURDIR)/$(CUSTOM_GCL)" run --disable=gomodguard_v2 .'
-	@$(MAKE) --no-print-directory semgrep
 
 # The ordinary Staticcheck pass includes tests, so a private production symbol
 # referenced only by a test appears live. Cover both shipped Linux build
@@ -307,7 +360,7 @@ production-staticcheck: $(CUSTOM_GCL)
 	@set -e; for cgo in 0 1; do \
 		echo "CGO_ENABLED=$$cgo staticcheck -tests=false -checks=U1000 $(PRODUCT_GO_PACKAGES)"; \
 		CGO_ENABLED=$$cgo $(LINT_CACHE_ENV) staticcheck -tests=false -checks=U1000 $(PRODUCT_GO_PACKAGES); \
-		CGO_ENABLED=$$cgo $(LINT_CACHE_ENV) $(CUSTOM_GCL) run --no-config --tests=false --enable-only=unparam $(PRODUCT_GO_PACKAGES); \
+		CGO_ENABLED=$$cgo $(LINT_CACHE_ENV) $(CUSTOM_GCL) run --no-config --allow-parallel-runners --tests=false --enable-only=unparam $(PRODUCT_GO_PACKAGES); \
 	done
 	@echo "web-build staticcheck -tests=false -checks=U1000 ."
 	@$(LINT_CACHE_ENV) sh -c 'cd $(WEB_BUILD_DIR) && staticcheck -tests=false -checks=U1000 .'
@@ -336,7 +389,7 @@ unused-globals:
 # that code with a warning --quiet hides. It also fails on a rule that runs out
 # of time, so --timeout leaves a loaded machine more than the default 5 s for
 # each rule and file.
-semgrep:
+semgrep: $(PYTHON_TOOLS)
 	@echo "semgrep --test .semgrep/rules"
 	@out="$$($(LINT_PATH) $(SEMGREP) --test --config .semgrep/rules/ --metrics=off .semgrep/tests/ 2>&1)" \
 	  || { echo "$$out"; exit 1; }
@@ -428,7 +481,12 @@ quality-report: $(CUSTOM_GCL)
 
 # Everything CI enforces: vet, formatting, static analysis, YAML gates, tests,
 # and the safety-package coverage floor.
-check: vet test cover-gate
+check:
+	$(run_steps) web-e2e $(TEST_STEPS) vet $(VALIDATE_STEPS)
+
+# `make check` without the browser tests, which CI runs in jobs of their own.
+check-code:
+	$(run_steps) $(TEST_STEPS) vet web-check $(VALIDATE_STEPS)
 
 # Coverage: print the total and write a browsable HTML report.
 cover: validate
@@ -438,7 +496,7 @@ cover: validate
 	@echo "wrote coverage.html"
 
 # No-regression statement-coverage floor on safety packages (see scripts/cover_gate.py).
-# Skips validate so it can run after `make test` without re-running the full gate.
+# The only run of these packages in `make test` and `make check`.
 cover-gate:
 	@echo "cover-gate $(SAFETY_PACKAGES)"
 	@go test $(GO_TEST_FLAGS) -ldflags '$(GO_TEST_LDFLAGS)' -coverprofile=coverage-safety.out $(SAFETY_PACKAGES)

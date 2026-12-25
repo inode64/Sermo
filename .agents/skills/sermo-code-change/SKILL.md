@@ -107,15 +107,13 @@ Go from cheap to expensive, and run the full gate once, at the end:
 
 Failures that come from the machine and not from the change:
 
-- `make check` stops at the first failure, and the tests run after the linters.
-  Check first that `semgrep` and `yamllint` are found, in the versions that
-  `.github/workflows/ci.yml` pins. An older `semgrep` exits with 3 and prints
-  no finding. Without them, install the pinned versions in a virtual
-  environment outside the repository and put its `bin` first in `PATH`.
-- The browser tests need port 4173 free, so only one checkout can run them at a
-  time.
-- `parallel golangci-lint is running` means that another checkout or session is
-  linting; nothing was analyzed. Run it again when the other one ends.
+- `make check` runs its steps side by side and prints each one whole when it
+  ends. What failed is right above its `*** [Makefile:…]` line, not always at the
+  end of the output. `GATE_JOBS=1` runs one step at a time, for a machine short of
+  memory: four of the largest analyzers together take about 12 GiB.
+- The Python analyzers run from `bin/python-tools`, which `make` builds at the
+  versions of `scripts/requirements.txt`. After a system Python upgrade they fail
+  with `No module named …`; `make -B python-tools` builds them again.
 - A full `/tmp` breaks the linters: their caches live there, one per checkout
   path. A long temporary directory path breaks the tests that create Unix sockets.
 

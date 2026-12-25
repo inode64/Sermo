@@ -75,6 +75,17 @@ class AnalyzerPinContractTest(unittest.TestCase):
             checker.validate_pins(workflow, CUSTOM_GCL),
         )
 
+    def test_requirements_file_holds_only_exact_pins(self) -> None:
+        self.assertEqual(
+            checker.requirements_problems("# analyzers\nruff==0.17.6\n\nmypy==2.4.1  # typed\n"), []
+        )
+        for line in ("ruff", "ruff>=0.17", "ruff==0.17.*", "-r other.txt"):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    checker.requirements_problems(f"mypy==2.4.1\n{line}\n"),
+                    [f"Python analyzer {line} is not exactly pinned"],
+                )
+
     def test_rejects_x_tools_version_drift(self) -> None:
         workflow = WORKFLOW.replace(
             "deadcode@v0.49.1-0.20260828025639-2e922938d07f",
