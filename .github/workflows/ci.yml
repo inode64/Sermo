@@ -11,21 +11,33 @@ on:
 permissions:
   contents: read
 
+# The caches the Makefile uses, at a path that is restored between runs. Each job
+# keeps its own: they compile the same packages with different flags. Every cache
+# in it is keyed by content, so an entry from older sources is only a head start.
+env:
+  LINT_CACHE_DIR: /home/runner/.cache/sermo-gate
+  GOCACHE: /home/runner/.cache/sermo-gate/go-build
+  GOMODCACHE: /home/runner/.cache/sermo-gate/go-mod
+
 jobs:
   check:
     name: build & check
     # Pinned so that the move of ubuntu-latest to the Ubuntu 26 image is a
     # change made here on purpose, after a run on that image passes the gate.
     runs-on: ubuntu-24.04
-    # About fifteen minutes when healthy. Without a limit a hung step holds
-    # the runner for the six-hour default.
-    timeout-minutes: 45
+    # Without a limit a hung step holds the runner for the six-hour default.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ env.LINT_CACHE_DIR }}
+          key: gate-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum', '**/*.go') }}
+          restore-keys: gate-${{ runner.os }}-${{ github.job }}-
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.14"
@@ -45,7 +57,7 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           go install github.com/google/yamlfmt/cmd/yamlfmt@v0.21.0
           npm ci
-          pip install 'yamllint==1.38.0' 'ruff==0.17.6' 'semgrep==1.189.0' 'mypy==2.4.1'
+          make python-tools
           # The runner images ship shellcheck; apt update alone costs minutes
           # when the mirror is unreachable.
           command -v shellcheck >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck; }
@@ -64,6 +76,60 @@ jobs:
           # make rule would judge it stale and rebuild on every run.
           if [ -f bin/custom-gcl ]; then touch bin/custom-gcl; fi
           make custom-gcl
+      - run: make build
+      # On failure, surface the tail of the gate's output as annotations: job
+      # logs need repository auth to read, annotations do not, so the failure
+      # is diagnosable from the run page and the public API alike.
+      - name: make check-code
+        run: |
+          set -o pipefail
+          # Workflow commands stream to the API as they print, so if the runner
+          # dies mid-gate the annotations still say which phase it died in and
+          # whether the kernel OOM killer fired. Both jobs have been dying by
+          # external SIGTERM with nothing readable.
+          sudo dmesg -wT 2>/dev/null | grep --line-buffered -iE "out of memory|oom-kill|killed process" | while IFS= read -r line; do
+            echo "::warning title=kernel::$line"
+          done &
+          echo "::notice title=phase::check started $(free -m | grep '^Mem:')"
+          phase_stream() (
+            while IFS= read -r line; do
+              echo "$line"
+              case $line in
+                "go vet"*|"go fix"*|staticcheck*|custom-gcl*|govulncheck*|unusedglobals*|semgrep*|shellcheck*|cover-gate*|"ok "*|FAIL*|"--- FAIL"*)
+                  echo "::notice title=phase::$line" ;;
+              esac
+            done
+          )
+          # Two steps at a time: the largest analyzers take 3 to 4 GiB each.
+          if ! make check-code GATE_JOBS=2 2>&1 | tee /tmp/check.log | phase_stream; then
+            grep -E "FAIL|Error [0-9]|error:|no production references|written but never read" /tmp/check.log | tail -n 5 | while IFS= read -r line; do
+              echo "::error title=make check-code::$line"
+            done
+            # Up to the first failure: the step beside it prints after that.
+            echo "::error title=make check-code (tail)::$(sed '/\*\*\* \[/q' /tmp/check.log | tail -c 700 | tr '\n' ' ')"
+            exit 1
+          fi
+      # Advisory baseline: report remaining cyclomatic complexity without
+      # failing PRs on existing debt.
+      - name: quality report (advisory)
+        run: make quality-report
+
+  browser:
+    name: browser tests (${{ matrix.shard }}/2)
+    # Pinned for the reason given in the job above.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
       # The browser comes from a CDN, its libraries and fonts from the apt
       # mirror. The mirror has been unreachable from the runners for hours at a
       # time, on the 24.04 and the 26 image alike, and the packages it failed
@@ -95,51 +161,31 @@ jobs:
               node -e "require('@playwright/test').chromium.launch().then(b => b.close())"
             echo "::warning title=browser packages::apt failed; the tests run with the libraries and fonts of the image"
           fi
-      - run: make build
-      # On failure, surface the tail of the gate's output as annotations: job
-      # logs need repository auth to read, annotations do not, so the failure
-      # is diagnosable from the run page and the public API alike.
-      - name: make check
+      # playwright.config.js keeps one worker per runner, so the suite is split
+      # between runners. They test the committed bundle; the job above is the one
+      # that compares it with its sources.
+      - name: browser tests
         run: |
           set -o pipefail
-          # Workflow commands stream to the API as they print, so if the runner
-          # dies mid-gate the annotations still say which phase it died in and
-          # whether the kernel OOM killer fired. Both jobs have been dying by
-          # external SIGTERM with nothing readable.
-          sudo dmesg -wT 2>/dev/null | grep --line-buffered -iE "out of memory|oom-kill|killed process" | while IFS= read -r line; do
-            echo "::warning title=kernel::$line"
-          done &
-          echo "::notice title=phase::check started $(free -m | grep '^Mem:')"
-          phase_stream() (
-            while IFS= read -r line; do
-              echo "$line"
-              case $line in
-                "go vet"*|"go fix"*|staticcheck*|custom-gcl*|govulncheck*|unusedglobals*|semgrep*|shellcheck*|cover-gate*|"ok "*|FAIL*|"--- FAIL"*)
-                  echo "::notice title=phase::$line" ;;
-              esac
-            done
-          )
-          if ! make check 2>&1 | tee /tmp/check.log | phase_stream; then
-            grep -E "FAIL|Error [0-9]|error:|no production references|written but never read" /tmp/check.log | tail -n 5 | while IFS= read -r line; do
-              echo "::error title=make check::$line"
-            done
-            echo "::error title=make check (tail)::$(tail -c 700 /tmp/check.log | tr '\n' ' ')"
+          if ! npx playwright test --shard=${{ matrix.shard }}/2 2>&1 | tee /tmp/browser.log; then
+            echo "::error title=browser tests (tail)::$(tail -c 700 /tmp/browser.log | tr '\n' ' ')"
             exit 1
           fi
-      # Advisory baseline: report remaining cyclomatic complexity without
-      # failing PRs on existing debt.
-      - name: quality report (advisory)
-        run: make quality-report
 
   race:
     name: race detector
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ env.LINT_CACHE_DIR }}
+          key: gate-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum', '**/*.go') }}
+          restore-keys: gate-${{ runner.os }}-${{ github.job }}-
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - name: make race
         run: |
           set -o pipefail
@@ -169,7 +215,7 @@ jobs:
   # be signalled, so a crash here is a crash on a malformed config file — worth
   # catching in the pull request that introduces it rather than up to a week
   # later. Wall-clock cost is zero: jobs run in parallel and 20s per target plus
-  # the build stays well inside the build & check job it runs beside. The cron
+  # the build stays close to the jobs it runs beside. The cron
   # and manual runs keep the deeper 60s budget.
   fuzz:
     name: configuration and safety-parser fuzzing
@@ -179,8 +225,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ env.LINT_CACHE_DIR }}
+          key: gate-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum', '**/*.go') }}
+          restore-keys: gate-${{ runner.os }}-${{ github.job }}-
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - run: make fuzz FUZZ_TIME=${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '60s' || '20s' }}
