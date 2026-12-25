@@ -182,8 +182,8 @@ watches:
       action: alert
       message: >-
         ${display_name} dropped or refused client sessions: worker threads, open files or memory ran out (raise thread_pool_max or the open-files limit)
-  # SMA.s0 is the default malloc storage (-s malloc); a host with another
-  # storage overrides the counter.
+  # The storage counter c_fail is left out: a full cache raises it once for each
+  # object it evicts to store another, which is how a cache works.
   alert-if-cache-too-small:
     check:
       type: command
@@ -193,17 +193,14 @@ watches:
         - '-1'
         - -j
         - -I
-        - SMA.s0.c_fail
-        - -I
         - MAIN.n_lru_limited
       timeout: 10s
       optional: true
       severity: warning
       max_increase:
-        'counters["SMA.s0.c_fail"].value': 0
         'counters["MAIN.n_lru_limited"].value': 0
       within: 15m
     then:
       action: alert
       message: >-
-        ${display_name} storage is too small for its objects: allocations failed or eviction hit nuke_limit (raise the -s storage size)
+        ${display_name} storage is too small for its objects: eviction hit nuke_limit before it freed enough space (raise the -s storage size)

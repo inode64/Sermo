@@ -2131,6 +2131,9 @@ func TestCatalogVarnishCounterAlertsRequestTheirCounters(t *testing.T) {
 			if len(bounded) == 0 || !slices.Equal(requested, bounded) {
 				t.Errorf("%s %s requests %q but bounds %q", profile, name, requested, bounded)
 			}
+			if slices.ContainsFunc(bounded, func(counter string) bool { return strings.HasSuffix(counter, ".c_fail") }) {
+				t.Errorf("%s %s bounds %q: a full cache raises c_fail on every normal eviction", profile, name, bounded)
+			}
 			if _, warns := checks.Build(map[string]any{name: entry}, checks.Deps{DefaultTimeout: time.Second}); len(warns) != 0 {
 				t.Errorf("%s %s does not build: %v", profile, name, warns)
 			}
