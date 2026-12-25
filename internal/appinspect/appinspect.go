@@ -20,6 +20,7 @@ import (
 	"sermo/internal/cfgval"
 	"sermo/internal/checks"
 	"sermo/internal/config"
+	"sermo/internal/ctxutil"
 	"sermo/internal/execx"
 	"sermo/internal/hostfs"
 	"sermo/internal/output"
@@ -28,6 +29,10 @@ import (
 
 // probeTimeout bounds each app probe command invocation.
 const probeTimeout = 5 * time.Second
+
+// signalledProbeDelay separates the two runs of a probe that a signal ended, so
+// one burst of signals does not end both.
+const signalledProbeDelay = time.Second
 
 const binaryExecutableModeMask = 0o111
 
@@ -600,7 +605,19 @@ func shortVersionFor(ctx context.Context, runner execx.Runner, tree map[string]a
 	return checks.ShortVersion(rawVersion)
 }
 
+// runProbeCommand runs a probe, and runs it once more when a signal ended it. A
+// probe carries the name of the program it asks about, so a signal sent to the
+// daemon by name (killall, pkill) ends the probe too: that says nothing about
+// the binary, while a second death does.
 func runProbeCommand(ctx context.Context, runner execx.Runner, cmd probeCommand) (execx.Result, error) {
+	res, err := runProbeOnce(ctx, runner, cmd)
+	if errors.Is(err, execx.ErrKilledBySignal) && ctxutil.Sleep(ctx, signalledProbeDelay) {
+		return runProbeOnce(ctx, runner, cmd)
+	}
+	return res, err
+}
+
+func runProbeOnce(ctx context.Context, runner execx.Runner, cmd probeCommand) (execx.Result, error) {
 	timeout := cmd.timeout
 	if timeout <= 0 {
 		timeout = probeTimeout

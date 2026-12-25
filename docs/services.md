@@ -3538,6 +3538,9 @@ checks, but the **reserved names** are consumed by features:
   delivery through that monitor is suppressed while the service is in dry-run
   mode. Top-level `event_notify` may still deliver its alarm events.
   When both exist, `preflight.version` takes precedence over `commands.version`.
+  A version or health probe that a signal ends runs once more a second later: it
+  has the name of its program, so a `killall` meant for the daemon ends it too.
+  The app fails only when the second run fails.
   They also declare `version` and `version_short` variables with empty defaults
   for expansion; linked apps expose them to services as `${app_version}` and
   `${app_version_short}`. Other command-derived values can be declared with
