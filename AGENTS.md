@@ -16,6 +16,7 @@ and update a skill when its implementation assumptions change.
 
 | Decision | Project skill |
 |---|---|
+| What else a code change must touch, and how to verify it quickly | [Code change](.agents/skills/sermo-code-change/SKILL.md) |
 | How YAML loads, merges, expands or validates | [Config schema](.agents/skills/sermo-config-schema/SKILL.md) |
 | Which checks, selectors, guards or preflight a catalog service should ship | [Profile author](.agents/skills/sermo-profile-author/SKILL.md) |
 | How a network probe binds, parses a reply or reports a busy peer | [Protocol probes](.agents/skills/sermo-protocol-probes/SKILL.md) |
