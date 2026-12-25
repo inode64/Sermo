@@ -884,7 +884,7 @@ test("every section with content is on the page and a tile scrolls to its own", 
       const top = element.getBoundingClientRect().top;
       return Math.abs(top - parseFloat(getComputedStyle(element).scrollMarginTop)) <= 1
         || doc.scrollTop + doc.clientHeight >= doc.scrollHeight - 1;
-    }), `${label} tile scrolls to #${id}`).toBe(true);
+    }), { message: `${label} tile scrolls to #${id}`, intervals: [50] }).toBe(true);
     const place = await section.evaluate((element) => ({
       top: element.getBoundingClientRect().top,
       bar: document.querySelector("#topbar").getBoundingClientRect().bottom,
@@ -926,10 +926,13 @@ test("inventories keep category grouping without redundant columns", async ({ pa
   for (const [section, prefix] of [["services", "svc"], ["mounts", "mount"], ["apps", "app"], ["libraries", "library"]]) {
     const panel = page.locator(`#${section}-section`);
     const category = panel.locator('th[data-col="category"]');
+    const rows = panel.locator(`tbody > tr[id^="${prefix}-row-"]`);
+    // An empty page has no category column either, nor rows to compare below.
+    await expect(rows.first()).toBeVisible();
     if (section === "apps") await expect(category).toBeVisible();
     else await expect(panel.locator('[data-col="category"]')).toHaveCount(0);
     const columns = await panel.locator("thead th").count();
-    for (const row of await panel.locator("tbody > tr.clickable").all()) {
+    for (const row of await rows.all()) {
       await expect(row.locator(":scope > td")).toHaveCount(columns);
     }
     await page.locator(`#${prefix}-group-toggle`).click();
@@ -1724,6 +1727,7 @@ test("failed services prioritize restart and keep repair as a manual fallback", 
   await page.reload();
 
   const row = page.locator("#svc-row-failed-repair");
+  await expect(row).toBeVisible();
   const actions = row.locator("[data-service-action]");
   const rendered = await actions.evaluateAll((buttons) => buttons.map((button) => button.dataset.serviceAction));
   expect(rendered[0]).toBe("restart");
@@ -4118,10 +4122,16 @@ test("a slow answer to an earlier event filter does not replace the current one"
 });
 
 test("clearing the event filters returns to the default window", async ({ page }) => {
+  const eventsRequest = () => page.waitForRequest((req) => new URL(req.url()).pathname === "/api/events");
+  const since = async (request) => new URL((await request).url()).searchParams.get("since");
+  // The request of the first choice has to leave before the next one is awaited,
+  // or it is taken for the answer to Escape.
+  const filtered = eventsRequest();
   await page.locator("#event-range").selectOption("1h");
-  const request = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/events");
+  expect(await since(filtered)).toBe("1h");
+  const cleared = eventsRequest();
   await page.locator("#event-range").press("Escape");
-  expect(new URL((await request).url()).searchParams.get("since")).toBe("24h");
+  expect(await since(cleared)).toBe("24h");
   await expect(page.locator("#event-range")).toHaveValue("24h");
 });
 
