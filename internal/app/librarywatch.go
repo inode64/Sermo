@@ -133,20 +133,6 @@ func (s *ArtifactSamples) StoreAppReport(name string, report appinspect.Report) 
 	s.mu.Unlock()
 }
 
-// AppVersion returns the latest sampled app version and its probe outcome.
-func (s *ArtifactSamples) AppVersion(name string) (string, string, bool) {
-	if s == nil {
-		return "", "", false
-	}
-	s.mu.RLock()
-	entry, tracked := s.appVersions[name]
-	s.mu.RUnlock()
-	if !tracked || !entry.sampled {
-		return "", "", false
-	}
-	return entry.report.Version, entry.report.Status, true
-}
-
 // AppReport returns the app watch's latest full inspection, so a listing can
 // show it without re-running the app's version probe.
 func (s *ArtifactSamples) AppReport(name string) (appinspect.Report, bool) {

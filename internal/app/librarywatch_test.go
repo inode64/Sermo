@@ -103,9 +103,9 @@ func TestArtifactCheckStoresSamples(t *testing.T) {
 		},
 	}
 	appCheck.Run(t.Context())
-	version, status, sampled := appSamples.AppVersion("demo")
-	if !sampled || version != "1.2.3" || status != appinspect.StatusOK {
-		t.Fatalf("app sample = version:%q status:%q sampled:%t", version, status, sampled)
+	report, sampled := appSamples.AppReport("demo")
+	if !sampled || report.Version != "1.2.3" || report.Status != appinspect.StatusOK {
+		t.Fatalf("app sample = version:%q status:%q sampled:%t", report.Version, report.Status, sampled)
 	}
 
 	path := filepath.Join(t.TempDir(), "demo.so")
@@ -406,9 +406,9 @@ func TestBuildArtifactWatchesSamplesChangedMissingApp(t *testing.T) {
 		t.Fatal("artifact app sampler must carry the active daemon panic gate")
 	}
 	sampler.RunCycle(context.Background())
-	_, status, sampled := samples.AppVersion("demo")
-	if !sampled || status != appinspect.StatusNotInstalled {
-		t.Fatalf("missing app sample = sampled:%t status:%q, want true %q", sampled, status, appinspect.StatusNotInstalled)
+	report, sampled := samples.AppReport("demo")
+	if !sampled || report.Status != appinspect.StatusNotInstalled {
+		t.Fatalf("missing app sample = sampled:%t status:%q, want true %q", sampled, report.Status, appinspect.StatusNotInstalled)
 	}
 }
 
@@ -447,9 +447,9 @@ func TestBuildAppWatchesKeepsCheckingButSuppressesNotifyInPanic(t *testing.T) {
 
 	watches[0].RunCycle(t.Context())
 
-	_, status, sampled := samples.AppVersion("demo")
-	if !sampled || status != appinspect.StatusNotInstalled {
-		t.Fatalf("app sample = sampled:%t status:%q, want true %q", sampled, status, appinspect.StatusNotInstalled)
+	report, sampled := samples.AppReport("demo")
+	if !sampled || report.Status != appinspect.StatusNotInstalled {
+		t.Fatalf("app sample = sampled:%t status:%q, want true %q", sampled, report.Status, appinspect.StatusNotInstalled)
 	}
 	if len(notifier.msgs) != 0 {
 		t.Fatalf("panic mode must suppress catalog app notifications, sent=%d", len(notifier.msgs))
@@ -701,8 +701,8 @@ func TestBuildAppWatchesProbesOnlyInTheCycle(t *testing.T) {
 	if n := runner.calls.Load(); n == 0 {
 		t.Fatal("the watch cycle must run the version probe")
 	}
-	if version, status, sampled := samples.AppVersion("demo"); !sampled || status != appinspect.StatusOK || version == "" {
-		t.Fatalf("app sample = version:%q status:%q sampled:%t, want the cycle's version", version, status, sampled)
+	if report, sampled := samples.AppReport("demo"); !sampled || report.Status != appinspect.StatusOK || report.Version == "" {
+		t.Fatalf("app sample = version:%q status:%q sampled:%t, want the cycle's version", report.Version, report.Status, sampled)
 	}
 }
 
