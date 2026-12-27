@@ -1617,8 +1617,10 @@ still reports its own timeout.
 A health check (`tcp`/`http`/`service`/`command`/`cert`/…) may also set
 `verify: true` to double as the **post-operation start verification**: after a
 successful start/restart/reload/resume/repair the engine runs every `verify: true`
-check up to five times, one second apart, within the operation timeout. It
-fails the operation (`postflight_failed`) if a required one is still not OK —
+check up to five times, one second apart, within the operation timeout. A
+reload ends as soon as they pass; the other actions keep reading the init state
+for the rest of the window, to catch a service that fails right after its start.
+The operation fails (`postflight_failed`) if a required check is still not OK —
 its `for`/`within` window and any remediation are ignored, only the direct probe
 result counts, and `optional: true` makes a failure a warning. This replaces the
 retired `postflight:` section, so the health probe is defined once and serves

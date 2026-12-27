@@ -828,8 +828,9 @@ func (e Engine) runPostflight(ctx context.Context, p plan, result *Result) bool 
 		}
 		// A service may report active immediately after systemd accepts start and
 		// fail a moment later. Keep the bounded postflight window open so the
-		// returned operation result matches the backend's settled state.
-		if postflightReady && attempt+1 == postflightMaxAttempts {
+		// returned operation result matches the backend's settled state. A reload
+		// starts nothing and reads no state in the window, so it ends here.
+		if postflightReady && (p.reload || attempt+1 == postflightMaxAttempts) {
 			result.Checks = append(result.Checks, out.Results...)
 			return true
 		}
