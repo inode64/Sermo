@@ -765,6 +765,8 @@ func writeConfigDocs(globalPath, pathKey, relDir, targetDir, noun string, docs m
 // sermo.yml that sermod refuses to load. It returns the backup path written, or
 // "" when paths.<pathKey> already covered it.
 func ensureConfigPathDir(globalPath, pathKey, relDir, targetDir string) (string, error) {
+	// Relative entries belong to the directory of the path the loader is given.
+	base := filepath.Dir(filepath.Clean(globalPath))
 	// Rewrite the file a symlinked sermo.yml points at, not the link itself.
 	if resolved, err := filepath.EvalSymlinks(globalPath); err == nil {
 		globalPath = resolved
@@ -780,7 +782,7 @@ func ensureConfigPathDir(globalPath, pathKey, relDir, targetDir string) (string,
 	if root == nil {
 		root = map[string]any{}
 	}
-	if !ensureConfigPathList(root, filepath.Dir(filepath.Clean(globalPath)), pathKey, relDir, targetDir) {
+	if !ensureConfigPathList(root, base, pathKey, relDir, targetDir) {
 		return "", nil
 	}
 	out, err := renderConfigPathAppend(orig, pathKey, relDir, root)

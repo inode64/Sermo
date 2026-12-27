@@ -202,6 +202,31 @@ func TestEnsureConfigPathDirFollowsSymlink(t *testing.T) {
 	}
 }
 
+// Relative paths.* entries are read from the directory of the sermo.yml the
+// daemon was given, not from that of the file the link points at.
+func TestEnsureConfigPathDirKeepsACoveredPathOfASymlinkedConfig(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real", "sermo.yml")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const original = "paths:\n  services: [services]\n"
+	if err := os.WriteFile(target, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "sermo.yml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	bak, err := ensureConfigPathDir(link, "services", "services", filepath.Join(dir, "services"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(target); bak != "" || string(got) != original {
+		t.Fatalf("a covered directory was listed again: backup %q, config %q", bak, got)
+	}
+}
+
 func assertNoStagingFiles(t *testing.T, dir string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
