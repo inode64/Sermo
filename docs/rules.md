@@ -4728,7 +4728,9 @@ still enabled keeps its state even when its unit cannot be resolved this time.
 
 A restored window start, clear start or action time later than the clock
 (the clock went back between two runs) is discarded. The window or cooldown
-starts again from the next cycle instead of waiting out the clock skew.
+starts again from the next cycle instead of waiting out the clock skew. A last
+notification later than the clock counts as sent at the restore, so the next
+`notify_interval` reminder comes one interval later.
 
 A pause is different: a target that is unmonitored, or stopped by hand, is not
 observed, so a pending `for` window starts over when monitoring resumes instead

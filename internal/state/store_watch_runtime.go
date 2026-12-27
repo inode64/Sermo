@@ -127,10 +127,16 @@ func (s *Store) WatchRuntimeState(watch, slot string) (WatchRuntimeRecord, bool,
 		return WatchRuntimeRecord{}, false, fmt.Errorf("load watch runtime state for %s/%s: %w", watch, slot, err)
 	}
 	now := s.now()
+	lastNotify := unixNanoTime(lastNotifyAt)
+	if lastNotify.After(now) {
+		// Unlike the marks withoutFuture drops, a zero here means that the
+		// episode was never announced, so the reminders count from now.
+		lastNotify = now
+	}
 	return WatchRuntimeRecord{
 		Firing:             firing != 0,
 		Unavailable:        unavailable != 0,
-		LastNotifyAt:       unixNanoTime(lastNotifyAt),
+		LastNotifyAt:       lastNotify,
 		Severity:           level,
 		NotifiedSeverity:   notified,
 		TransitionSeverity: transition,

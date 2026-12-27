@@ -31,7 +31,7 @@ func TestRestoreDropsMarksLaterThanNow(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SetRuleWindowStates: %v", err)
 	}
-	if err := s.SetWatchRuntimeState("disk", "result", WatchRuntimeRecord{Firing: true, Window: window, Policy: policy}); err != nil {
+	if err := s.SetWatchRuntimeState("disk", "result", WatchRuntimeRecord{Firing: true, LastNotifyAt: future, Window: window, Policy: policy}); err != nil {
 		t.Fatalf("SetWatchRuntimeState: %v", err)
 	}
 	s.now = func() time.Time { return now }
@@ -58,6 +58,9 @@ func TestRestoreDropsMarksLaterThanNow(t *testing.T) {
 	}
 	assertNoFutureWindow(t, "watch", watch.Window, past)
 	assertNoFutureRemediation(t, "watch", watch.Policy, past)
+	if !watch.LastNotifyAt.Equal(now) {
+		t.Errorf("last_notify_at = %s, want %s: a future one withholds reminders for the whole skew", watch.LastNotifyAt, now)
+	}
 }
 
 func assertNoFutureWindow(t *testing.T, owner string, got WindowRecord, past time.Time) {
