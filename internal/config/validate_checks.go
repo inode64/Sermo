@@ -830,10 +830,8 @@ func validateBandOverride(bandPath string, override map[string]any, add addFunc)
 }
 
 // validateSeverityField validates a `severity:` declaration wherever one is
-// allowed: a check entry, a watch entry, or one metric block. It is separate from
-// validateCheckReporting because the watch surface reaches it directly — a
-// watch's check block is validated per type, not through validateCheckSection —
-// and an unwired key would otherwise be accepted in silence.
+// allowed: a check entry, a watch entry, or one metric block. The last two carry
+// a severity but none of the other fields of validateCheckReporting.
 func validateSeverityField(path string, entry map[string]any, add addFunc) {
 	if v, present := entry[checks.CheckKeySeverity]; present && !validSeverity(cfgval.String(v)) {
 		add("%s.%s %q must be one of %s", path, checks.CheckKeySeverity, cfgval.String(v), severity.Summary)

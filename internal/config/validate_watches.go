@@ -50,10 +50,9 @@ func validateWatches(watches map[string]any, locksDir string, notifiers map[stri
 		}
 		validateCheckSummary(checkPath, check, add)
 		validateWatchSkipWhenIdle(checkPath, check, add)
-		// A watch's check block never reaches validateCheckSection, so its
-		// severity is validated here — before the per-type switch, so net, icmp,
-		// swap, file and process are covered too.
-		validateSeverityField(checkPath, check, add)
+		// Before the per-type switch, so net, icmp, swap, file and process are
+		// covered too.
+		validateWatchCheckCommon(checkPath, check, add)
 		typ := cfgval.String(check[checks.CheckKeyType])
 		validateCheckBands(checkPath, typ, check, add)
 		validateWatchCheckLevels(checkPath, typ, entry, check, add)
@@ -242,7 +241,7 @@ func validateServiceWatch(name string, entry map[string]any, locksDir string, no
 	}
 	validateCheckSummary(checkPath, check, add)
 	validateWatchSkipWhenIdle(checkPath, check, add)
-	validateSeverityField(checkPath, check, add)
+	validateWatchCheckCommon(checkPath, check, add)
 	typ := cfgval.String(check[checks.CheckKeyType])
 	if typ == "" {
 		add(validationRequiredFormat, watchCheckFieldPath(name, checks.CheckKeyType))
@@ -281,6 +280,14 @@ func validateServiceWatch(name string, entry map[string]any, locksDir string, no
 	}
 	storage := typ == checks.CheckTypeStorage
 	validateHookBlock(prefix, entry, watchNativeActions{expand: storage, remount: storage, makeStep: typ == checks.CheckTypeClock, drainOutput: typ == checks.CheckTypeTerminalOutput, recoverHook: true}, defaultNotify, add)
+}
+
+// validateWatchCheckCommon validates the fields every check type shares. A
+// watch's check block never reaches validateCheckSection, and the builder drops
+// a watch whose check it cannot build.
+func validateWatchCheckCommon(checkPath string, check map[string]any, add addFunc) {
+	validateCheckReporting(checkPath, check, add)
+	validatePositiveDurationField(check, checks.CheckKeyTimeout, checkPath+"."+checks.CheckKeyTimeout, add)
 }
 
 func validateWatchHeader(name string, entry map[string]any, add addFunc) {

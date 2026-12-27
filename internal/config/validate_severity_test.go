@@ -39,6 +39,28 @@ func TestValidateWatchSeveritySurfaces(t *testing.T) {
 		assertWatchIssues(t, watchConfig("hdparm-sdd", check), "severity")
 	})
 
+	// The builder refuses these fields, so a watch that passed validation with
+	// one of them was never run.
+	for key, value := range map[string]any{checks.CheckKeyTimeout: 5, checks.CheckKeyReports: "sensor"} {
+		t.Run("check "+key, func(t *testing.T) {
+			check := map[string]any{
+				"type": checks.CheckTypeHdparm, "device": "/dev/sdd",
+				"read": map[string]any{"op": "<", "value": 20}, key: value,
+			}
+			assertWatchIssues(t, watchConfig("hdparm-sdd", check), "watches.hdparm-sdd.check."+key)
+			issues := validateService(t, fmt.Sprintf(`
+kind: service
+name: svc
+unit: svc.service
+watches:
+  disk:
+    check: { type: storage, path: /, used_pct: { op: ">=", value: "80%%" }, %s: %v }
+    then: { hook: { command: [/x] } }
+`, key, value))
+			mustHave(t, issues, "watches.disk.check."+key)
+		})
+	}
+
 	// `ok` grades an analyze match, never a check: a check that has nothing to
 	// say does not fail in the first place.
 	t.Run("ok is not a check severity", func(t *testing.T) {
