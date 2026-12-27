@@ -12,4 +12,4 @@ destination: bin
 plugins:
   - module: go.uber.org/nilaway
     import: go.uber.org/nilaway/cmd/gclplugin
-    version: v0.0.0-20261207123437-be94db5d41cc
+    version: v0.0.0-20261223161700-00f5cfdb2c05
