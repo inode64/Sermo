@@ -68,9 +68,10 @@ func (cephProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 
 // probeCephAdminSocket sends one read-only admin command (cfg.Query, default
 // "status") as a NUL-terminated JSON object and reads the reply: a big-endian
-// 32-bit length, then that many bytes. A daemon answers a known command with a
-// JSON object and an unknown one with plain "ERROR: …" text, so a decoded
-// object proves the daemon is alive and serving its admin interface.
+// 32-bit length, then that many bytes. A daemon answers a known command with
+// JSON, an object or a list (`session ls`, `dump_watchers`), and an unknown one
+// with plain "ERROR: …" text, so a decoded reply proves the daemon is alive and
+// serving its admin interface.
 func probeCephAdminSocket(ctx context.Context, cfg Config) (Result, error) {
 	command := cfg.Query
 	if command == "" {
@@ -100,12 +101,13 @@ func probeCephAdminSocket(ctx context.Context, cfg Config) (Result, error) {
 	if _, err := io.ReadFull(c, body); err != nil {
 		return Result{}, probeErr(ProtocolNameCeph, cephAdminStepReply, err)
 	}
-	var reply map[string]any
+	var reply any
 	if err := json.Unmarshal(body, &reply); err != nil {
 		return Result{}, fmt.Errorf("ceph admin command %q: %s", command, firstReplyLine(body))
 	}
 	extra := map[string]string{extraSocket: cfg.Socket, extraQuery: command}
-	if state, ok := reply[ExtraKeyState].(string); ok && state != "" {
+	object, _ := reply.(map[string]any)
+	if state, ok := object[ExtraKeyState].(string); ok && state != "" {
 		extra[ExtraKeyState] = state
 	}
 	return Result{Extra: extra}, nil

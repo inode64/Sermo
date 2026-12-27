@@ -2493,8 +2493,8 @@ Protocols, in the order of the table above:
   socket** instead, natively and read-only, as `ceph --admin-daemon` does:
   `query` names the admin command (default `status`; a monitor answers
   `mon_status`), sent as a JSON command, and the check passes when the daemon
-  answers with a JSON object. An unknown command or any other reply fails with
-  the daemon's own first line. Result data: the `socket`, the `query` and the
+  answers with JSON, an object or a list (`session ls`, `dump_watchers`). An
+  unknown command or any other reply fails with the daemon's own first line. Result data: the `socket`, the `query` and the
   daemon's `state` when it reports one (`peon`, `leader`, `active`,
   `up:active`…; a manager reports none). No auth beyond the socket's
   permissions.

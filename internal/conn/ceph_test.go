@@ -108,6 +108,21 @@ func TestCephAdminSocketDefaultsToStatus(t *testing.T) {
 	}
 }
 
+// `session ls` on a metadata server, `dump_watchers` and `dump_blocklist` on an
+// OSD answer with a list, empty when there is nothing to report.
+func TestCephAdminSocketAcceptsAList(t *testing.T) {
+	for _, reply := range []string{"[]\n", `[{"id":4305,"state":"open"}]`} {
+		sock := serveCephAdmin(t, reply, 0, nil)
+		res, err := cephProtocol{}.Probe(context.Background(), Config{Socket: sock, Query: "session ls"})
+		if err != nil {
+			t.Fatalf("reply %q: %v", reply, err)
+		}
+		if _, has := res.Extra[ExtraKeyState]; has || res.Extra[extraQuery] != "session ls" {
+			t.Fatalf("reply %q: extra = %v, want the query and no state", reply, res.Extra)
+		}
+	}
+}
+
 func TestCephAdminSocketRejectsWhatIsNotAnAnswer(t *testing.T) {
 	for name, tc := range map[string]struct {
 		reply    string
