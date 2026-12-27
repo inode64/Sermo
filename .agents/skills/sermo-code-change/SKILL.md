@@ -46,8 +46,8 @@ every test and `docs-sync`: check them by hand.
 | Check key | the key's name somewhere in `docs/`, if its constant is named like the others in `internal/checks/config_keys.go` | the validator: the builder reads the key, nothing checks its type or value; the condition shown in the dashboard; `docs/sermo-all.yml` |
 | Key in `Result.Data` | tests that compare the whole map | the reading in `internal/app/checkreadings.go`, the data keys listed in `docs/rules.md` |
 | Protocol | the protocol list in `docs/rules.md` | its options and expectations in the same document |
-| CLI command | nothing | `commandUsages` and `commandGroups` in `internal/cli/usage.go`, `docs/cli.md`, the README pair if it lists commands. Once it has help, a missing group is caught |
-| CLI flag | nothing | the command's entry in `commandUsages`, `docs/cli.md`, and the MCP tool that runs the command |
+| CLI command | nothing | `commandUsages` and `commandGroups` in `internal/cli/usage.go`, `docs/cli.md`, the README pair if it lists commands. Once it has help, a missing group is caught. Shell completion reads its usage lines: a new placeholder in capitals needs its names in `placeholderValues` of `internal/cli/complete.go` |
+| CLI flag | a flag in the help that is not declared | the command's entry in `commandUsages`, `docs/cli.md`, and the MCP tool that runs the command |
 | MCP tool | its case in `internal/mcp/mcptest/cases.go` | the table in `docs/mcp.md`; the access level, which is a safety decision |
 | Web API field | nothing | `internal/web/src/app.js`, a case in `tests/web/dashboard.spec.js`, `make web` |
 | Operator control | nothing | the same action in the dashboard, `sermoctl` and MCP, recording the same event through `internal/app/manual_events.go` |

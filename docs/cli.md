@@ -19,6 +19,22 @@ or `--help` for the command index, and use `sermoctl help COMMAND` or
 Global flags may be placed before or after the command. Command-specific flags
 are shown by `sermoctl help COMMAND`.
 
+## Shell completion
+
+`make install` puts a bash completion script in
+`/usr/share/bash-completion/completions`, which the `bash-completion` package
+loads by itself. Without that package, or with a binary copied by hand, load it
+from `~/.bashrc`:
+
+```bash
+source <(sermoctl completion bash)
+```
+
+It completes commands, subcommands, flags and some of their values, and the
+names of services, watches, mounts, notifiers and operator buttons. The names
+come from the configuration, `--config` included, so an account that cannot
+read it, such as the one that types `sudo sermoctl …`, completes only the rest.
+
 Without `--timeout`, live service queries (`status` and `is-active`) and
 `metrics` use the 10-second engine check budget; service operations (and `watch pause|resume`) use
 `engine.operation_timeout` (default `90s`), the same budget as the daemon and the
@@ -79,6 +95,7 @@ instead.
 sermoctl help [COMMAND]
 sermoctl backend
 sermoctl version
+sermoctl completion bash               # see Shell completion
 sermoctl status SERVICE
 sermoctl is-active SERVICE
 sermoctl watch status WATCH

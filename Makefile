@@ -51,6 +51,7 @@ TMPFILESDIR ?= /usr/lib/tmpfiles.d
 OPENRC_INITDIR ?= $(sysconfdir)/init.d
 LOGROTATEDIR ?= $(sysconfdir)/logrotate.d
 MCP_PROGRAMSDIR ?= /usr/share/mcp-programs
+BASH_COMPLETIONDIR ?= $(datadir)/bash-completion/completions
 
 INSTALL ?= install
 install_dirs = @set -e; for d in $(1); do \
@@ -93,7 +94,7 @@ config_subst = sed -e 's|/usr/share/sermo|$(SERMO_DATADIR)|g' -e 's|/etc/sermo|$
 tmpfiles_subst = sed -e 's|/run/sermo|$(SERMO_RUNDIR)|g' -e 's|/var/lib/sermo|$(SERMO_STATEDIR)|g'
 
 .PHONY: all build build-candidate-sermoctl test unit-test vet fmt fmt-check lint go-fix-check staticcheck golangci govulncheck web-build-lint production-staticcheck production-deadcode unused-globals modules-check actions-lint analyzer-pins-check race fuzz deadcode capslock quality-report cover-gate custom-gcl scripts-lint scripts-test semgrep yaml-fmt yaml-fmt-check yaml-lint yaml-validate markdown-check web web-check web-lint web-e2e validate check check-code cover tidy clean \
-        install install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc install-mcp-programs \
+        install install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc install-mcp-programs install-completion \
         uninstall
 
 all: build
@@ -148,7 +149,7 @@ FUZZ_TIME ?= 15s
 # gocognit, gocyclo, dupl and perfsprint are blocking linters. Keep a focused
 # cyclomatic-complexity report available for direct inspection.
 QUALITY_REPORT_LINTERS = gocyclo
-SCRIPT_SH = .githooks/commit-msg .githooks/pre-push
+SCRIPT_SH = .githooks/commit-msg .githooks/pre-push internal/cli/sermoctl.bash
 # OpenRC's interpreter is unknown to shellcheck; the script body is POSIX sh.
 OPENRC_SCRIPT = packaging/openrc/sermod
 SCRIPT_PY = scripts/*.py
@@ -520,7 +521,7 @@ clean:
 # init systems, and the description other tools read. The persistent state
 # directory is intentionally not created here; tmpfiles.d creates it with the
 # same policy as the runtime directory.
-install: install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc install-mcp-programs
+install: install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc install-mcp-programs install-completion
 
 install-bin: build
 	$(INSTALL) -Dm755 $(BIN)/sermoctl $(DESTDIR)$(bindir)/sermoctl
@@ -589,11 +590,17 @@ install-mcp-programs:
 	$(mcp_program_subst) packaging/mcp-programs/sermo.yml > $(DESTDIR)$(MCP_PROGRAMSDIR)/sermo.yml
 	chmod 644 $(DESTDIR)$(MCP_PROGRAMSDIR)/sermo.yml
 
+# bash-completion loads the file that has the name of the command.
+install-completion:
+	$(call install_dirs,$(DESTDIR)$(BASH_COMPLETIONDIR))
+	$(INSTALL) -m 644 internal/cli/sermoctl.bash $(DESTDIR)$(BASH_COMPLETIONDIR)/sermoctl
+
 uninstall:
 	rm -f $(DESTDIR)$(bindir)/sermoctl $(DESTDIR)$(sbindir)/sermod
 	rm -f $(DESTDIR)$(SYSTEMD_UNITDIR)/sermod.service $(DESTDIR)$(OPENRC_INITDIR)/sermod $(DESTDIR)$(LOGROTATEDIR)/sermod
 	rm -f $(DESTDIR)$(TMPFILESDIR)/sermo.conf
 	rm -f $(DESTDIR)$(MCP_PROGRAMSDIR)/sermo.yml
+	rm -f $(DESTDIR)$(BASH_COMPLETIONDIR)/sermoctl
 	rm -rf $(DESTDIR)$(SERMO_DATADIR)/catalog
 	rm -rf $(DESTDIR)$(SERMO_EXAMPLEDIR)
 	@echo "left $(DESTDIR)$(SERMO_CONFDIR) (config) in place"

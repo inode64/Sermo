@@ -25,7 +25,7 @@ type commandGroup struct {
 var commandGroups = []commandGroup{
 	{
 		Title:    "Basics",
-		Commands: []string{commandVersion, commandBackend, commandStatus, commandIsActive, commandWatch},
+		Commands: []string{commandVersion, commandBackend, commandStatus, commandIsActive, commandWatch, commandCompletion},
 	},
 	{
 		Title:    "Safe Service Operations",
@@ -74,6 +74,21 @@ var commandUsages = []commandUsage{
 			"sermoctl version",
 			"sermoctl --version",
 			"sermoctl -V",
+		},
+	},
+	{
+		Name:    commandCompletion,
+		Summary: "Print the script that makes a shell complete sermoctl.",
+		Usage: []string{
+			"sermoctl completion bash",
+		},
+		Notes: []string{
+			"It completes commands, subcommands and flags, and the names of services,",
+			"watches, mounts, notifiers and buttons when the account can read the",
+			"configuration. `make install` installs it for every account.",
+		},
+		Examples: []string{
+			"source <(sermoctl completion bash)",
 		},
 	},
 	{

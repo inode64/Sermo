@@ -434,9 +434,15 @@ var commandHandlers = map[string]commandHandler{
 	commandMetrics:   App.runMetrics,
 	commandWizard:    App.runWizard,
 	commandWeb:       func(a App, _ context.Context, opts options) int { return a.runWeb(opts) },
+
+	commandCompletion: func(a App, _ context.Context, opts options) int { return a.runCompletion(opts) },
 }
 
 func (a App) run(ctx context.Context, args []string) int {
+	// The words of an unfinished line are not yet arguments that parse.
+	if len(args) > 0 && args[0] == commandComplete {
+		return a.runComplete(args[1:])
+	}
 	opts, code, done := a.prepareOptions(args)
 	if done {
 		return code
@@ -613,13 +619,9 @@ func defaultTimeout(command string) time.Duration {
 	}
 }
 
-func parseArgs(args []string) (options, error) {
-	opts := options{backend: ""}
-	flagArgs, commandArgs := splitCommandArgs(args)
-	opts.commandArgs = append(opts.commandArgs, commandArgs...)
-
-	var backend string
-	var notifyValues []string
+// newFlagSet declares every flag of sermoctl over opts. backend and notifyValues
+// receive the text of two flags that parseArgs still has to read.
+func newFlagSet(opts *options, backend *string, notifyValues *[]string) *pflag.FlagSet {
 	fs := pflag.NewFlagSet(cliFlagSetName, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.SetInterspersed(true)
@@ -640,7 +642,7 @@ func parseArgs(args []string) (options, error) {
 	fs.StringVar(&opts.mcpClient, cliFlagClient, "", "")
 	fs.BoolVar(&opts.series, cliFlagSeries, false, "")
 	fs.BoolVar(&opts.long, cliFlagLong, false, "")
-	fs.StringArrayVar(&notifyValues, cliFlagNotify, nil, "")
+	fs.StringArrayVar(notifyValues, cliFlagNotify, nil, "")
 	fs.DurationVar(&opts.since, cliFlagSince, 0, "")
 	fs.Func(cliFlagBefore, "", func(value string) error {
 		if value == "" || opts.before != "" {
@@ -654,7 +656,7 @@ func parseArgs(args []string) (options, error) {
 	fs.BoolVar(&opts.stdin, cliFlagStdin, false, "")
 	fs.StringVar(&opts.hash, cliFlagHash, "", "")
 	fs.IntVar(&opts.cost, cliFlagCost, 0, "")
-	fs.StringVar(&backend, cliFlagBackend, "", "")
+	fs.StringVar(backend, cliFlagBackend, "", "")
 	fs.DurationVar(&opts.timeout, cliFlagTimeout, 0, "")
 	fs.StringVar(&opts.config, cliFlagConfig, "", "")
 	fs.StringVar(&opts.name, cliFlagName, "", "")
@@ -662,7 +664,17 @@ func parseArgs(args []string) (options, error) {
 	fs.StringVar(&opts.confirm, cliFlagConfirm, "", "")
 	fs.DurationVar(&opts.ttl, cliFlagTTL, 0, "")
 	fs.DurationVar(&opts.muteFor, cliFlagFor, 0, "")
+	return fs
+}
 
+func parseArgs(args []string) (options, error) {
+	opts := options{backend: ""}
+	flagArgs, commandArgs := splitCommandArgs(args)
+	opts.commandArgs = append(opts.commandArgs, commandArgs...)
+
+	var backend string
+	var notifyValues []string
+	fs := newFlagSet(&opts, &backend, &notifyValues)
 	if err := fs.Parse(flagArgs); err != nil {
 		return opts, cliutil.NormalizePflagError(err) //nolint:wrapcheck // the normalized message is printed verbatim as the usage error; wrapping would re-add the pflag prefix noise the helper strips
 	}

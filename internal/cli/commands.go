@@ -48,6 +48,8 @@ const (
 	commandPanic     = "panic"
 	commandValidate  = "validate"
 	commandWeb       = config.SectionWeb
+	// commandCompletion prints the script that makes bash complete sermoctl.
+	commandCompletion = "completion"
 )
 
 // commandWebHashPassword prints a credential line for web.password_file.
