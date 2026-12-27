@@ -12,7 +12,6 @@ const (
 )
 
 const (
-	backendAuto    = string(servicemgr.BackendAuto)
 	backendSystemd = string(servicemgr.BackendSystemd)
 	backendOpenRC  = string(servicemgr.BackendOpenRC)
 )
