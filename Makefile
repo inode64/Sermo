@@ -68,7 +68,14 @@ LINT_PATH = PATH="$(HOME)/go/bin:$(HOME)/.local/bin:$(PATH)"
 # Go, npm, staticcheck and golangci-lint write caches. Keep the defaults outside
 # ~/.cache for restricted shells, but scope them to the checkout path so agent
 # worktrees do not reuse stale absolute paths after a worktree is removed.
-LINT_CACHE_DIR ?= /tmp/sermo-lint-cache-$(shell pwd | sed 's#[^A-Za-z0-9_.-]#_#g')
+# They take gigabytes and /tmp is often in memory, so they go to /var/tmp where
+# the shell may write there. The modules stay in /tmp: systemd-tmpfiles removes
+# from /var/tmp the files written 30 days ago, and Go never renews a module.
+ifeq ($(origin LINT_CACHE_DIR),undefined)
+LINT_CACHE_NAME := sermo-lint-cache-$(shell pwd | sed 's#[^A-Za-z0-9_.-]#_#g')
+LINT_CACHE_DIR := $(shell test -w /var/tmp && echo /var/tmp || echo /tmp)/$(LINT_CACHE_NAME)
+GOMODCACHE ?= /tmp/$(LINT_CACHE_NAME)/go-mod
+endif
 GOCACHE ?= $(LINT_CACHE_DIR)/go-build
 GOMODCACHE ?= $(LINT_CACHE_DIR)/go-mod
 npm_config_cache ?= $(LINT_CACHE_DIR)/npm
