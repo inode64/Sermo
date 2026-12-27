@@ -1370,6 +1370,19 @@ func ValidateSelectors(tree map[string]any) []SelectorDiagnostic {
 	return diagnostics
 }
 
+// nonScalarSelectorKey names the first predicate of a processes entry that holds
+// a list or a mapping. A number is a scalar: YAML reads an unquoted UID, GID or
+// port in a command line as one.
+func nonScalarSelectorKey(entry map[string]any) (string, bool) {
+	for _, key := range []string{SelectorKeyExe, SelectorKeyCmd, SelectorKeyUser, SelectorKeyGroup} {
+		switch entry[key].(type) {
+		case []any, map[string]any:
+			return key, true
+		}
+	}
+	return "", false
+}
+
 func parseCommandSelectors(tree map[string]any, build bool) ([]Selector, []SelectorDiagnostic) {
 	raw, ok := tree[SectionProcesses].(map[string]any)
 	if !ok {
@@ -1395,13 +1408,19 @@ func parseCommandSelectors(tree map[string]any, build bool) ([]Selector, []Selec
 				continue
 			}
 		}
+		// Dropping one predicate would leave a selector that matches more processes
+		// than the one written.
+		if key, ok := nonScalarSelectorKey(entry); ok {
+			diagnostics = append(diagnostics, SelectorDiagnostic{Path: path + "." + key, Problem: "must be a string"})
+			continue
+		}
 		sel := Selector{
 			Name:      name,
 			Type:      SelectorCommandMatch,
-			Exe:       cfgval.AsString(entry[SelectorKeyExe]),
-			Cmd:       cfgval.AsString(entry[SelectorKeyCmd]),
+			Exe:       cfgval.String(entry[SelectorKeyExe]),
+			Cmd:       cfgval.String(entry[SelectorKeyCmd]),
 			User:      cfgval.String(entry[SelectorKeyUser]),
-			Group:     cfgval.AsString(entry[SelectorKeyGroup]),
+			Group:     cfgval.String(entry[SelectorKeyGroup]),
 			Delegated: delegated,
 		}
 		if sel.Exe != "" {

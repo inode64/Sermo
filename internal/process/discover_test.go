@@ -1238,6 +1238,30 @@ func TestParseSelectorsKeepsANumericUser(t *testing.T) {
 	}
 }
 
+// A field dropped here leaves a selector that matches more processes than the
+// one written, so every scalar must reach it and anything else must be reported.
+func TestParseSelectorsNeverDropsAField(t *testing.T) {
+	selectors, warnings := ParseSelectors(map[string]any{
+		"processes": map[string]any{"main": map[string]any{"exe": "/usr/sbin/x", "cmd": 8080, "group": 1000}},
+	})
+	if len(warnings) != 0 || len(selectors) != 1 || selectors[0].Cmd != "8080" || selectors[0].Group != "1000" {
+		t.Fatalf("selectors = %+v warnings = %v, want cmd 8080 and group 1000", selectors, warnings)
+	}
+
+	for _, key := range []string{SelectorKeyExe, SelectorKeyCmd, SelectorKeyUser, SelectorKeyGroup} {
+		entry := map[string]any{SelectorKeyExe: "/usr/sbin/x", SelectorKeyCmd: "x"}
+		entry[key] = []any{"a", "b"}
+		tree := map[string]any{"processes": map[string]any{"main": entry}}
+		selectors, warnings := ParseSelectors(tree)
+		if len(selectors) != 0 || len(warnings) != 1 || !strings.Contains(warnings[0], "processes.main."+key+" must be a string") {
+			t.Errorf("list %s: selectors = %+v warnings = %v, want it reported", key, selectors, warnings)
+		}
+		if got := ValidateSelectors(tree); len(got) != 1 {
+			t.Errorf("list %s: ValidateSelectors = %v, want it reported", key, got)
+		}
+	}
+}
+
 func TestDescendantsPreservesBreadthFirstOrderAcrossCycles(t *testing.T) {
 	t.Parallel()
 	children := map[int][]int{1: {2, 4}, 2: {3}, 3: {1}, 4: {5}, 5: {6}}
