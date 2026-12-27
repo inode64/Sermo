@@ -326,6 +326,9 @@ func Run(ctx context.Context, built []Built, maxParallel int) []Result {
 	if len(built) == 0 {
 		return results
 	}
+	if len(built) > 1 {
+		built = shareStatSamples(built)
+	}
 	if maxParallel <= 0 {
 		runUnbounded(ctx, built, results)
 		return results

@@ -280,6 +280,11 @@ sliding window, exactly like the protocol checks' growth bound (see **Growth
 bound** under the connection-protocol checks): a bound of `0` turns a
 since-start error counter into an event.
 
+In the same batch the Varnish and Vinyl counter checks for one service share
+a single `-1 -j` sample with their combined `-I` filters. The binary, runner
+and timeout must agree. Each alert keeps its own counters and window.
+Checks that require a specific user or match raw output run separately.
+
 ```yaml
 watches:
   alert-if-child-crashed:

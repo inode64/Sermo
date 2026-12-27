@@ -233,3 +233,44 @@ func TestBuildCommandCheckJSONOptionErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestStatSamplesAreSharedOnlyWithinOneCycle(t *testing.T) {
+	for _, tool := range []string{"/usr/bin/varnishstat", "/usr/bin/vinylstat"} {
+		runner := execxtest.Queued(vinylResult(0, 0), vinylResult(1, 0))
+		config := map[string]any{}
+		for name, key := range map[string]string{"MGT.child_panic": vinylPanicPath, "MGT.child_died": vinylDiedPath} {
+			config[name] = map[string]any{"type": "command", "command": []any{tool, "-1", "-j", "-I", name}, "max_increase": map[string]any{key: 0}, "within": "10m"}
+		}
+		built, warns := Build(config, Deps{Runner: runner, DefaultTimeout: time.Second, Limiter: NewLimiter(2)})
+		if len(warns) != 0 || len(built) != 2 {
+			t.Fatal(warns)
+		}
+		first := Run(t.Context(), built, 2)
+		if len(runner.Calls()) != 1 || !first[0].OK || !first[1].OK {
+			t.Fatalf("first: %v, %v", runner.Lines(), first)
+		}
+		second := Run(t.Context(), built, 1)
+		if runner.Count(tool, "-1", "-j", "-I", "MGT.child_died", "-I", "MGT.child_panic") != 2 || !second[0].OK || second[1].OK || second[1].Unavailable {
+			t.Fatalf("growth: %v, %v", runner.Lines(), second)
+		}
+	}
+}
+
+func TestStatSamplesKeepInstancesAndCustomArgumentsSeparate(t *testing.T) {
+	runner := execxtest.Fixed(vinylResult(0, 0), nil)
+	now := time.Now()
+	first := buildVinylCheck(t, runner, &now)
+	other := buildVinylCheck(t, runner, &now)
+	other.service = "another"
+	custom := buildVinylCheck(t, runner, &now)
+	custom.argv = append(custom.argv, "-n", "instance")
+	results := Run(t.Context(), []Built{{Check: first}, {Check: other}, {Check: custom}}, 2)
+	if len(runner.Calls()) != 3 {
+		t.Fatal(runner.Lines())
+	}
+	for _, r := range results {
+		if !r.OK {
+			t.Error(r.Message)
+		}
+	}
+}
