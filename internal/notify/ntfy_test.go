@@ -3,6 +3,8 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -106,5 +108,34 @@ func TestNtfyTruncatesMessageOverTheSizeLimit(t *testing.T) {
 	}
 	if body["message"] != short.Body {
 		t.Fatal("a message at the limit must stay unchanged")
+	}
+}
+
+// A server behind Basic auth, or one that takes its credentials in ?auth=, is
+// configured in the URL: both must reach the publish request.
+func TestNtfyWebhookKeepsCredentialsInTheURL(t *testing.T) {
+	var gotAuth, gotQuery, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		gotAuth, gotQuery, gotPath = r.Header.Get(httpx.HeaderAuthorization), r.URL.RawQuery, r.URL.Path
+	}))
+	defer srv.Close()
+	webhook := strings.Replace(srv.URL, "http://", "http://bot:pw@", 1) + "/ntfy/alerts?auth=QmVhcmVy"
+
+	for _, tc := range []struct{ name, token, wantAuth string }{
+		{name: "userinfo", wantAuth: "Basic Ym90OnB3"},
+		{name: "token wins", token: "tk_secret", wantAuth: "Bearer tk_secret"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, err := buildNtfy("push", map[string]any{KeyType: TypeNtfy, KeyWebhook: webhook, KeyToken: tc.token})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := n.Send(t.Context(), Message{Subject: "recovered"}); err != nil {
+				t.Fatal(err)
+			}
+			if gotAuth != tc.wantAuth || gotQuery != "auth=QmVhcmVy" || gotPath != "/ntfy" {
+				t.Fatalf("authorization = %q, query = %q, path = %q", gotAuth, gotQuery, gotPath)
+			}
+		})
 	}
 }

@@ -38,11 +38,13 @@ func parseNtfyWebhook(webhook string) (base, topic string, err error) {
 	if topic == "" {
 		return "", "", errors.New("ntfy webhook must name a topic (https://server/topic)")
 	}
-	base = u.Scheme + "://" + u.Host
+	// The rest of the URL stays: its userinfo or ?auth= may be what the server
+	// authenticates the publisher by.
+	u.Path, u.RawPath, u.Fragment = "", "", ""
 	if prefix := segments[:len(segments)-1]; len(prefix) > 0 {
-		base += "/" + strings.Join(prefix, "/")
+		u.Path = "/" + strings.Join(prefix, "/")
 	}
-	return base, topic, nil
+	return u.String(), topic, nil
 }
 
 // buildNtfy constructs an ntfy notifier from a config entry: `webhook` is the

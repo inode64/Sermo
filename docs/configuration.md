@@ -2158,7 +2158,9 @@ notifiers:
   dependency.
   - **`webhook`** — the full topic URL (`https://ntfy.example.net/sermo-alerts`).
     A reverse-proxy subpath is kept (`https://host/ntfy/alerts` publishes to
-    `https://host/ntfy` with topic `alerts`). The subject travels as the
+    `https://host/ntfy` with topic `alerts`), and so are a `user:password@` and
+    a query such as `?auth=…`; a `token` takes precedence over the user and
+    password. The subject travels as the
     notification title and the detail (the
     `SERMO_*` fields) as the message. A message over ntfy's default 4096-byte
     limit is cut and ends with `… (truncated)`, so ntfy never turns the alert
