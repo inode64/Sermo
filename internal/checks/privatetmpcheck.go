@@ -18,8 +18,8 @@ type PrivateTmpFunc func() ([]process.LostPrivateTmp, error)
 const PrivateTmpRestartHint = "systemd cannot run the unit's reload or stop commands until it restarts"
 
 // privateTmpCheck reports the service's processes whose PrivateTmp directory
-// was deleted on the host. It is a condition check like stale_binary: OK means
-// nothing was lost, so a rule fires on it with `failed:`.
+// was deleted on the host. Like stale_binary it reports state by default: OK
+// means nothing was lost, so a rule fires on it with `failed:`.
 type privateTmpCheck struct {
 	base
 	lost PrivateTmpFunc

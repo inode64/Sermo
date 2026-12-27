@@ -682,7 +682,7 @@ func expandReloadOnChange(tree map[string]any) []string {
 // The generated check embeds the watch's `check:` block verbatim and carries
 // verify/requires/optional/interval when present. The rule's condition polarity
 // follows the check type: a health check fires on failure (`failed`), a condition
-// check on its threshold (`active`), matching checks.IsHealthType. The check and
+// check on its threshold (`active`), as checks.FiresOnFailure says. The check and
 // rule take the watch's name; a collision with an existing check/rule is an
 // error. Reusing an existing check is expressed with an explicit rules: entry.
 func expandServiceWatches(tree map[string]any) []string {
@@ -862,11 +862,7 @@ func promoteServiceWatchCheck(checksMap map[string]any, name string, entry, chec
 	}
 	checksMap[name] = genCheck
 	target := serviceWatchRuleTarget{checkName: name, checkType: checkType}
-	reports := cfgval.String(genCheck[checks.CheckKeyReports])
-	if info, ok := checks.TypeInfoFor(checkType); ok && reports == "" {
-		reports = info.DefaultReports
-	}
-	if checks.VerdictlessMode(reports) {
+	if checks.VerdictlessMode(checks.EntryReports(genCheck)) {
 		target.severity = checks.DeclaredSeverity(genCheck).String()
 	}
 	return target, true

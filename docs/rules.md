@@ -100,12 +100,12 @@ Connection-protocol checks (MySQL, PostgreSQL, Redis, Docker, libvirt, etc.) are
 | `ssacli`      | health | HPE Smart Array controller, logical/physical drive, cache, battery/capacitor, SMART/media-error and temperature health from SSA CLI (see Hardware sensors)|
 | `raid`        | condition | a Linux md software-RAID array is degraded/recovering (`degraded`/`recovering`/`arrays`) (see Hardware sensors)|
 | `lvm`         | health | every LVM volume group and logical volume reports healthy (see Hardware sensors) |
-| `stale_binary` | condition | no attributed process runs a binary replaced on disk since it started (service-injected; also available explicitly) |
-| `private_tmp` | condition | no attributed process lost its systemd `PrivateTmp` directory on the host (service-injected, with `restart-if-private-tmp-lost`) |
+| `stale_binary` | state | no attributed process runs a binary replaced on disk since it started (service-injected; also available explicitly) |
+| `private_tmp` | state | no attributed process lost its systemd `PrivateTmp` directory on the host (service-injected, with `restart-if-private-tmp-lost`) |
 | `process_identity` | health | the service's processes match one of its strict `main` selectors, the rule a start or restart applies before acting (service-injected; see [services](services.md#processes-by-executable-or-cmdline)) |
 | `stale_libraries` | state | no executable shared-library mapping differs from the installed inode; `failed:` alerts, explicit service rules can restart after stable, complete main-process evidence; host inventories are advisory |
 | `terminal_output` | health | no verified parent/child PTY output wait cycle persists; exact process selectors and unchanged evidence gate optional native output recovery (see [configuration](configuration.md#terminal_output--blocked-terminal-output)) |
-| `strays`      | condition | the init unit's control group holds no process outside the configured selectors (service-injected; also available explicitly) |
+| `strays`      | state | the init unit's control group holds no process outside the configured selectors (service-injected; also available explicitly) |
 | `edac`        | condition | ECC memory errors from EDAC (`ce` correctable / `ue` uncorrectable) (see Hardware sensors)|
 | `memory`      | condition | system RAM vs the kernel's MemAvailable (used_pct/available_pct/available_bytes) |
 | `pressure`    | condition | kernel PSI stall time for cpu/memory/io (`some_*`/`full_*` avg10/60/300) |
@@ -692,9 +692,10 @@ check's raw outcome.
 
 Omitted, the check **type** supplies the default: health-style types
 (`tcp`, `http`, `service`, the connection protocols, …) default to `health`, the
-threshold and metric types to `condition`. The type is only a default — the same
-type can be a health assertion in one service and a sensor in another, so the
-check has the last word.
+threshold and metric types to `condition`, and the inventories whose OK means
+"nothing found" (`stale_binary`, `stale_libraries`, `private_tmp`, `strays`) to
+`state`. The type is only a default — the same type can be a health assertion in
+one service and a sensor in another, so the check has the last word.
 
 The `state` and `value` modes record no availability, so their SLA column reads
 `n/a` rather than an empty series: there is no uptime to accumulate, and any

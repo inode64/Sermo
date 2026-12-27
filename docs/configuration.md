@@ -3495,7 +3495,9 @@ second probe, write the classic `checks:` + `rules:` form explicitly.
 The condition polarity follows the check: a **health** check (tcp/http/service/
 command/cert/…) fires on **failure**; a **condition** check (metric/storage/load/…)
 fires when its **threshold** is met (mark an embedded condition check
-`optional: true` so it does not affect the service's availability/SLA).
+`optional: true` so it does not affect the service's availability/SLA). An
+inventory (`stale_binary`, `stale_libraries`, `private_tmp`, `strays`) fires on
+**failure** too, when it found something.
 
 The generated rule takes the entry's `dry_run` and `emission`, so a watch can
 rehearse its action on a service that otherwise acts for real. `dry_run` is

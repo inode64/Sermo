@@ -38,7 +38,7 @@ const (
 
 // staleBinaryCheck reports processes of this service still running a binary
 // that was replaced or removed on disk — a package upgrade without a restart.
-// It is a condition check: OK means nothing is stale, so a rule fires on it
+// It reports state by default: OK means nothing is stale, so a rule fires on it
 // with `failed:` -- `active:` evaluates to the check's OK, which is the
 // opposite of the condition worth acting on.
 //

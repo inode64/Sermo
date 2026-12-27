@@ -232,9 +232,9 @@ func TestBuildStaleLibraries(t *testing.T) {
 	if _, issue := buildStaleLibrariesCheck(base{}, nil, Deps{Service: "sshd"}); issue == "" {
 		t.Fatal("service silently became host inventory")
 	}
-	c, issue := buildStaleLibrariesCheck(base{}, nil, Deps{})
-	if issue != "" {
-		t.Fatal(issue)
+	c, err := BuildInline("libraries", map[string]any{CheckKeyType: CheckTypeStaleLibraries}, Deps{})
+	if err != nil {
+		t.Fatal(err)
 	}
 	if metadata := checkResultMetadata(c); metadata.Reports != ReportsState {
 		t.Fatalf("default must not count stale libraries as outage: %+v", metadata)

@@ -51,9 +51,6 @@ func (c *staleLibrariesCheck) resultMetadata() Result {
 }
 
 func buildStaleLibrariesCheck(b base, entry map[string]any, deps Deps) (Check, string) {
-	if b.reports == "" {
-		b.reports = ReportsState
-	}
 	stableFor := staleLibrariesStableFor
 	if raw, present := entry[CheckKeyStableFor]; present {
 		stableFor = cfgval.Duration(raw)

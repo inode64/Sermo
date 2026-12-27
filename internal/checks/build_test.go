@@ -13,6 +13,7 @@ import (
 
 	"sermo/internal/execx/execxtest"
 	"sermo/internal/metrics"
+	"sermo/internal/process"
 	"sermo/internal/servicemgr"
 )
 
@@ -254,6 +255,38 @@ func TestIsHealthType(t *testing.T) {
 		if got := IsHealthType(tt.typ); got != tt.want {
 			t.Fatalf("IsHealthType(%q) = %v, want %v", tt.typ, got, tt.want)
 		}
+	}
+}
+
+// These inventories count findings, and OK means they found none. Declared
+// without `reports:` they must not turn a clean service into a failing one.
+func TestServiceInventoriesDefaultToState(t *testing.T) {
+	strays := []process.Process{{PID: 7, Exe: "/usr/bin/helper", ExeOK: true, Stray: true}}
+	deps := Deps{
+		Strays:        func() []process.Process { return strays },
+		StaleBinaries: func() []process.StaleBinary { return nil },
+		PrivateTmp:    func() ([]process.LostPrivateTmp, error) { return nil, nil },
+	}
+	for name, tt := range map[string]struct {
+		entry map[string]any
+		ok    bool
+		want  ObservationState
+	}{
+		"clean strays":       {entry: map[string]any{"type": "strays", "max": 1}, ok: true, want: ObservationNeutral},
+		"strays above max":   {entry: map[string]any{"type": "strays"}, want: ObservationNeutral},
+		"clean stale_binary": {entry: map[string]any{"type": "stale_binary"}, ok: true, want: ObservationNeutral},
+		"clean private_tmp":  {entry: map[string]any{"type": "private_tmp"}, ok: true, want: ObservationNeutral},
+		"declared health":    {entry: map[string]any{"type": "strays", "reports": "health"}, want: ObservationFailing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			check, err := BuildInline(name, tt.entry, deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res := check.Run(t.Context()); res.OK != tt.ok || res.Observation() != tt.want {
+				t.Fatalf("OK = %v, observation = %s, want %v, %s", res.OK, res.Observation(), tt.ok, tt.want)
+			}
+		})
 	}
 }
 

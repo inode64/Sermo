@@ -62,6 +62,19 @@ func conditionByDefault(typ string) bool {
 	return !IsHealthType(typ)
 }
 
+// EntryReports returns the reporting mode a check entry declares, or else the
+// default of a type that passes no verdict. It is empty for an undeclared health
+// or condition check, whose polarity ResolveCondition takes from the type.
+func EntryReports(entry map[string]any) string {
+	if raw, present := entry[CheckKeyReports]; present {
+		return cfgval.AsString(raw)
+	}
+	if info, ok := TypeInfoFor(cfgval.AsString(entry[CheckKeyType])); ok && VerdictlessMode(info.DefaultReports) {
+		return info.DefaultReports
+	}
+	return ""
+}
+
 // ResolveCondition decides whether a check is alert-style: an explicit
 // `reports:` wins, otherwise the check type's default applies.
 func ResolveCondition(typ, reports string) bool {
@@ -304,10 +317,11 @@ func IsHealthType(typ string) bool {
 }
 
 // FiresOnFailure reports whether a watch on typ fires when its check fails
-// rather than while it is active: every health type, and stale_libraries, a
-// verdictless inventory whose OK means nothing is stale.
+// rather than while it is active: every health type, and every type that
+// defaults to a verdictless inventory, whose OK means it found nothing.
 func FiresOnFailure(typ string) bool {
-	return IsHealthType(typ) || typ == CheckTypeStaleLibraries
+	info, _ := TypeInfoFor(typ)
+	return IsHealthType(typ) || info.DefaultReports == ReportsState
 }
 
 // Built pairs a check with whether its failure is optional (a warning) or

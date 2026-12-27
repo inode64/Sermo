@@ -41,6 +41,12 @@ func serviceConditionTypeInfo(name string) TypeInfo {
 	return TypeInfo{Name: name, DefaultReports: ReportsCondition, ServiceScoped: true}
 }
 
+// serviceStateTypeInfo describes an inventory of one service: OK means it found
+// nothing, and a finding is evidence for a rule, never an outage.
+func serviceStateTypeInfo(name string) TypeInfo {
+	return TypeInfo{Name: name, DefaultReports: ReportsState, ServiceScoped: true}
+}
+
 func multiMetricTypeInfo(info TypeInfo) TypeInfo {
 	info.MultiMetric = true
 	return info

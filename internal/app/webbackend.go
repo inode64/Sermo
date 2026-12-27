@@ -81,7 +81,7 @@ type webEntry struct {
 	checkNames        []string          // sorted
 	checkTypes        map[string]string // check name -> type
 	configID          string
-	checkReports      map[string]string               // check name -> `reports:` mode, when declared
+	checkReports      map[string]string               // check name -> checks.EntryReports
 	checkBands        map[string][]checks.BandMetric  // check name -> resolved state bands
 	checkGraphs       map[string][]checks.GraphMetric // check name -> resolved line metrics
 	checkSeverities   map[string]string               // check name -> `severity:`, when declared
@@ -491,12 +491,14 @@ func attachServiceRuntime(ctx context.Context, entry *webEntry, name string, tre
 	entry.checkTypes = catalog.types
 	entry.configID = serviceSnapshotConfigID(tree)
 	// Reporting modes are static, including before the first daemon sample.
-	entry.checkReports = checkStringField(tree, checks.CheckKeyReports)
+	entry.checkReports = checkFields(tree, checks.EntryReports)
 	entry.checkBands = bandCheckMetrics(tree)
 	entry.checkGraphs = graphableCheckMetrics(tree)
 	// The published grade wins; this declaration is the fallback for restored
 	// snapshots without severity, including before the first new cycle.
-	entry.checkSeverities = checkStringField(tree, checks.CheckKeySeverity)
+	entry.checkSeverities = checkFields(tree, func(check map[string]any) string {
+		return cfgval.AsString(check[checks.CheckKeySeverity])
+	})
 	entry.checkIntervals = catalog.intervals
 	entry.discoverer = discoverer
 	entry.selectors = selectors
@@ -683,10 +685,10 @@ func resolveWatchGraphs(ctype string, check, metricBlocks map[string]any) []chec
 	return out
 }
 
-// checkStringField collects one string field per configured check. Both callers
+// checkFields collects what field reads from each configured check. Both callers
 // read configuration because these are static declarations: sourcing them here
 // keeps them correct on the first cycle and across a daemon restart.
-func checkStringField(tree map[string]any, key string) map[string]string {
+func checkFields(tree map[string]any, field func(map[string]any) string) map[string]string {
 	section, ok := tree[config.SectionChecks].(map[string]any)
 	if !ok {
 		return nil
@@ -697,7 +699,7 @@ func checkStringField(tree map[string]any, key string) map[string]string {
 		if !ok {
 			continue
 		}
-		if v := cfgval.AsString(m[key]); v != "" {
+		if v := field(m); v != "" {
 			out[name] = v
 		}
 	}

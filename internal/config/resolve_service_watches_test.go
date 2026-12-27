@@ -118,20 +118,24 @@ watches:
 		t.Fatalf("if.active.check = %q, want restart-if-cpu-hot", got)
 	}
 
-	// stale_libraries reports state and its OK means nothing is stale: its
-	// alert fires on failure, as the host watch for the same check does.
-	tree, errs = resolveWatchService(t, `
+	// These inventories report state and their OK means nothing was found: the
+	// rule fires on failure, never on a clean service.
+	for _, typ := range []string{"stale_libraries", "stale_binary", "private_tmp", "strays"} {
+		t.Run(typ, func(t *testing.T) {
+			tree, errs := resolveWatchService(t, `
 watches:
-  alert-if-libraries-replaced:
-    check: { type: stale_libraries, interval: 5m, severity: warning }
-    then: { action: alert, message: "old libraries" }
+  restart-if-found:
+    check: { type: `+typ+`, severity: warning }
+    then: { action: restart }
 `)
-	if len(errs) != 0 {
-		t.Fatalf("resolve errors = %v", errs)
-	}
-	failed := nested(t, tree, "rules", "alert-if-libraries-replaced", "if", "failed")
-	if got := cfgval.String(failed["check"]); got != "alert-if-libraries-replaced" {
-		t.Fatalf("stale_libraries alert if = %v, want failed polarity", nested(t, tree, "rules", "alert-if-libraries-replaced", "if"))
+			if len(errs) != 0 {
+				t.Fatalf("resolve errors = %v", errs)
+			}
+			condition := nested(t, tree, "rules", "restart-if-found", "if")
+			if failed, _ := condition["failed"].(map[string]any); cfgval.String(failed["check"]) != "restart-if-found" {
+				t.Fatalf("if = %v, want failed polarity", condition)
+			}
+		})
 	}
 }
 

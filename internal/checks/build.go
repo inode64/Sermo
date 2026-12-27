@@ -312,16 +312,12 @@ var builtinCheckSpecs = []checkSpec{
 	{info: resourcePathTypeInfo(healthTypeInfo(CheckTypePidfile)), readsPaths: true, build: func(in checkBuildInput) (Check, string) { return buildPidfileCheck(in.base, in.entry, in.deps) }},
 	{info: resourcePathTypeInfo(healthTypeInfo(CheckTypeSocket)), readsPaths: true, build: func(in checkBuildInput) (Check, string) { return buildSocketCheck(in.base, in.entry) }},
 	{info: healthTypeInfo(CheckTypeProcess), build: func(in checkBuildInput) (Check, string) { return buildProcessCheck(in.base, in.entry, in.deps) }},
-	// Condition, not health: OK means "nothing is stale", so a rule fires it
-	// with `active:` the same way it would an alert-style predicate.
-	{info: serviceConditionTypeInfo(CheckTypeStaleBinary), build: func(in checkBuildInput) (Check, string) { return buildStaleBinaryCheck(in.base, in.deps) }},
-	{info: serviceConditionTypeInfo(CheckTypePrivateTmp), build: func(in checkBuildInput) (Check, string) { return buildPrivateTmpCheck(in.base, in.deps) }},
+	{info: serviceStateTypeInfo(CheckTypeStaleBinary), build: func(in checkBuildInput) (Check, string) { return buildStaleBinaryCheck(in.base, in.deps) }},
+	{info: serviceStateTypeInfo(CheckTypePrivateTmp), build: func(in checkBuildInput) (Check, string) { return buildPrivateTmpCheck(in.base, in.deps) }},
 	// Health: failing means an operation on this service would be refused.
 	{info: TypeInfo{Name: CheckTypeProcessIdentity, DefaultReports: ReportsHealth, ServiceScoped: true}, build: func(in checkBuildInput) (Check, string) { return buildProcessIdentityCheck(in.base, in.deps) }},
 	{info: TypeInfo{Name: CheckTypeStaleLibraries, DefaultReports: ReportsState}, minTimeout: staleLibrariesTimeout, build: func(in checkBuildInput) (Check, string) { return buildStaleLibrariesCheck(in.base, in.entry, in.deps) }},
-	// Condition too, and for the same reason: OK means the service's control group
-	// holds nothing Sermo cannot account for.
-	{info: serviceConditionTypeInfo(CheckTypeStrays), build: func(in checkBuildInput) (Check, string) { return buildStraysCheck(in.base, in.entry, in.deps) }},
+	{info: serviceStateTypeInfo(CheckTypeStrays), build: func(in checkBuildInput) (Check, string) { return buildStraysCheck(in.base, in.entry, in.deps) }},
 	{info: healthTypeInfo(CheckTypeTerminalOutput), minTimeout: terminalOutputTimeout, build: func(in checkBuildInput) (Check, string) { return buildTerminalOutputCheck(in.base, in.entry, in.deps) }},
 	{info: serviceConditionTypeInfo(CheckTypeMetric), build: func(in checkBuildInput) (Check, string) { return buildMetricCheck(in.base, in.entry, in.deps) }},
 	{info: healthTypeInfo(CheckTypeLibraries), readsPaths: true, build: func(in checkBuildInput) (Check, string) { return buildLibrariesCheck(in.base, in.entry) }},
@@ -518,7 +514,7 @@ func buildCheckBase(name string, entry map[string]any, deps Deps) (string, base,
 			}
 		}
 	}
-	reports := cfgval.AsString(entry[CheckKeyReports])
+	reports := EntryReports(entry)
 	if _, present := entry[CheckKeyReports]; present && !IsReportingMode(reports) {
 		return typ, base{}, &buildFailure{
 			detail: fmt.Sprintf("%s %q must be one of %s", CheckKeyReports, reports,

@@ -24,8 +24,8 @@ const strayHint = "a stop or restart terminates them unless the service sets " +
 	process.SectionStopPolicy + "." + process.StopPolicyKeyKeepChildren
 
 // straysCheck reports processes the init backend attributes to this service that
-// nothing in its configuration accounts for. It is a condition check whose OK
-// always means "healthy": a rule acts on it with `failed:`.
+// nothing in its configuration accounts for. It reports state by default, and its
+// OK always means "healthy": a rule acts on it with `failed:`.
 //
 // Both thresholds are bounds above which the check fails, so that polarity holds
 // in every form — the shape `clock.max_offset` and `firewall_rules.min_rules`
