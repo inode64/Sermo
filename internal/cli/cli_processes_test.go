@@ -161,6 +161,8 @@ func (r processSystemdRunner) Run(_ context.Context, name string, args ...string
 	switch {
 	case strings.HasPrefix(joined, "cat "):
 		return execx.Result{Stdout: "[Service]\nExecStart=/bin/sleep infinity\n"}, nil
+	case strings.Contains(joined, "-p MainPID,ControlGroup"):
+		return execx.Result{Stdout: "MainPID=" + strconv.Itoa(r.pid) + "\nControlGroup=\n"}, nil
 	case strings.Contains(joined, "-p ControlGroup"):
 		return execx.Result{Stdout: "\n"}, nil
 	case strings.Contains(joined, "-p MainPID"):

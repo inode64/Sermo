@@ -1204,6 +1204,7 @@ func TestOperationSessionPersistsOneOperationEvent(t *testing.T) {
 		var actions []string
 		liveStatus := servicemgr.StatusActive
 		app := hermeticApp(t, App{
+			Runner:   processSystemdRunner{},
 			Detector: fakeBackendDetector{detection: servicemgr.BackendSystemd},
 			NewManager: func(servicemgr.Backend) (servicemgr.Manager, error) {
 				return fakeManager{actions: &actions, liveStatus: &liveStatus, status: servicemgr.ServiceStatus{Status: servicemgr.StatusActive}}, nil

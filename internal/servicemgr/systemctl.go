@@ -46,3 +46,30 @@ func parseSystemdTimespan(s string) (time.Duration, bool) {
 	}
 	return total, total > 0
 }
+
+func showProperties(text string) map[string]string {
+	props := map[string]string{}
+	for line := range strings.Lines(text) {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			props[key] = value
+		}
+	}
+
+	return props
+}
+
+func unitProcesses(ctx context.Context, runner execx.Runner, unit string) (int, string, error) {
+	const keys = systemctlPropertyMainPID + "," + systemctlPropertyCGroup
+	// --all keeps an empty ControlGroup distinguishable from a partial response.
+	result, err := execx.Run(ctx, runner, defaultDetectTimeout, cmdSystemctl, systemctlCmdShow, systemctlFlagProperty, keys, "--all", commandArgTerminator, unit)
+	if err != nil {
+		return 0, "", fmt.Errorf("systemctl show %s for %s: %w", keys, unit, err)
+	}
+	props := showProperties(result.Stdout)
+	pid, parseErr := strconv.Atoi(props[systemctlPropertyMainPID])
+	group, present := props[systemctlPropertyCGroup]
+	if parseErr != nil || pid < 0 || !present || result.ExitCode != 0 {
+		return max(0, pid), group, fmt.Errorf("systemctl show %s for %s: incomplete response", keys, unit)
+	}
+	return pid, group, nil
+}

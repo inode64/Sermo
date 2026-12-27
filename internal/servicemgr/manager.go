@@ -174,24 +174,11 @@ func MainPIDContext(ctx context.Context, runner execx.Runner, backend Backend, u
 	return 0, nil
 }
 
-// CgroupPIDsContext returns every PID in a unit's control group, none for a unit
-// without one (stopped, OpenRC). systemd exposes the cgroup path via `systemctl
-// show -p ControlGroup`, and all processes in it belong to the service — more
-// complete than MainPID alone. The error reports a query or cgroup.procs read
-// that failed. readFile defaults to hostfs.ReadFile.
-func CgroupPIDsContext(ctx context.Context, runner execx.Runner, readFile func(string) ([]byte, error), backend Backend, unit string) ([]int, error) {
-	if backend != BackendSystemd {
-		return nil, nil
-	}
-	runner = execx.RunnerOrDefault(runner)
+func readCgroup(unit, group string, readFile func(string) ([]byte, error)) ([]int, error) {
 	if readFile == nil {
 		readFile = hostfs.ReadFile
 	}
-	res, err := runSystemctlShow(ctx, runner, defaultDetectTimeout, systemctlPropertyCGroup, unit)
-	if err != nil {
-		return nil, err
-	}
-	path, ok := cgroupProcsPath(strings.TrimSpace(res.Stdout))
+	path, ok := cgroupProcsPath(group)
 	if !ok {
 		return nil, nil
 	}
@@ -240,18 +227,16 @@ func BackendPIDsFuncWithRunner(ctx context.Context, backend Backend, unit string
 				pids = append(pids, pid)
 			}
 		}
-		mainPID, mainErr := MainPIDContext(ctx, runner, backend, unit)
+		if backend != BackendSystemd {
+			return nil, nil
+		}
+		mainPID, group, queryErr := unitProcesses(ctx, execx.RunnerOrDefault(runner), unit)
 		add(mainPID)
-		cgroup, cgroupErr := CgroupPIDsContext(ctx, runner, readFile, backend, unit)
+		cgroup, cgroupErr := readCgroup(unit, group, readFile)
 		for _, pid := range cgroup {
 			add(pid)
 		}
-		// One error is enough to explain an incomplete answer; both queries
-		// usually fail the same way.
-		if mainErr != nil {
-			return pids, mainErr
-		}
-		return pids, cgroupErr
+		return pids, errors.Join(queryErr, cgroupErr)
 	}
 }
 
@@ -376,12 +361,7 @@ func (m systemdManager) FailureCause(ctx context.Context, service string) string
 	if err != nil || result.ExitCode != 0 {
 		return ""
 	}
-	props := map[string]string{}
-	for line := range strings.Lines(result.Stdout) {
-		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
-			props[key] = value
-		}
-	}
+	props := showProperties(result.Stdout)
 	status := props[systemctlPropertyExecMainStatus]
 	var cause string
 	switch props[systemctlPropertyExecMainCode] {

@@ -650,6 +650,8 @@ func (r procInfoRunner) Run(_ context.Context, name string, args ...string) (exe
 		return execx.Result{Stdout: r.pidfile + "\n"}, nil
 	case strings.Contains(joined, "-p Type"):
 		return execx.Result{Stdout: r.unitType + "\n"}, nil
+	case strings.Contains(joined, "-p MainPID,ControlGroup"):
+		return execx.Result{Stdout: "MainPID=0\nControlGroup=\n"}, nil
 	case strings.Contains(joined, "-p MainPID"):
 		return execx.Result{Stdout: "0\n"}, nil
 	default:
@@ -669,6 +671,8 @@ func (r systemdPIDRunner) Run(_ context.Context, name string, args ...string) (e
 	switch {
 	case strings.Contains(joined, "-p PIDFile"):
 		return execx.Result{Stdout: "\n"}, nil
+	case strings.Contains(joined, "-p MainPID,ControlGroup"):
+		return execx.Result{Stdout: "MainPID=" + strconv.Itoa(r.pid) + "\nControlGroup=\n"}, nil
 	case strings.Contains(joined, "-p ControlGroup"):
 		return execx.Result{Stdout: "\n"}, nil
 	case strings.Contains(joined, "-p MainPID"):

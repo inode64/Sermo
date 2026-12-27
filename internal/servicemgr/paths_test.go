@@ -21,8 +21,8 @@ func TestCgroupReadersRejectUnsafePathsBeforeRead(t *testing.T) {
 				t.Errorf("unsafe cgroup %q read %s", group, path)
 				return []byte("42\n"), nil
 			}
-			runner := execxtest.Fixed(execx.Result{Stdout: group}, nil)
-			if pids, err := CgroupPIDsContext(context.Background(), runner, read, BackendSystemd, "x.service"); err != nil || len(pids) != 0 {
+			runner := execxtest.Fixed(execx.Result{Stdout: "MainPID=0\nControlGroup=" + group}, nil)
+			if pids, err := BackendPIDsFuncWithRunner(t.Context(), BackendSystemd, "x.service", runner, read)(); err != nil || len(pids) != 0 {
 				t.Fatalf("unsafe cgroup returned PIDs: %v, %v", pids, err)
 			}
 			selfRead := func(path string) ([]byte, error) {

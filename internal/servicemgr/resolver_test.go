@@ -132,7 +132,7 @@ func TestMainPID(t *testing.T) {
 }
 
 func TestCgroupPIDs(t *testing.T) {
-	runner := execxtest.Fixed(execx.Result{Stdout: "/system.slice/nginx.service\n"}, nil)
+	runner := execxtest.Fixed(execx.Result{Stdout: "MainPID=0\nControlGroup=/system.slice/nginx.service\n"}, nil)
 	files := map[string]string{
 		"/sys/fs/cgroup/system.slice/nginx.service/cgroup.procs": "1508\n1600\n1602\n",
 	}
@@ -143,7 +143,7 @@ func TestCgroupPIDs(t *testing.T) {
 		return nil, os.ErrNotExist
 	}
 
-	pids, err := CgroupPIDsContext(context.Background(), runner, readFile, BackendSystemd, "nginx.service")
+	pids, err := BackendPIDsFuncWithRunner(t.Context(), BackendSystemd, "nginx.service", runner, readFile)()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,11 +158,11 @@ func TestCgroupPIDs(t *testing.T) {
 	}
 
 	// Empty control group -> not found.
-	if pids, err := CgroupPIDsContext(context.Background(), execxtest.Fixed(execx.Result{Stdout: "/\n"}, nil), readFile, BackendSystemd, "x"); err != nil || len(pids) != 0 {
+	if pids, err := BackendPIDsFuncWithRunner(t.Context(), BackendSystemd, "x", execxtest.Fixed(execx.Result{Stdout: "MainPID=0\nControlGroup=/\n"}, nil), readFile)(); err != nil || len(pids) != 0 {
 		t.Errorf("root/empty control group = %v/%v, want no cgroup PIDs", pids, err)
 	}
 	// OpenRC has no cgroup query.
-	if pids, err := CgroupPIDsContext(context.Background(), runner, readFile, BackendOpenRC, "nginx"); err != nil || len(pids) != 0 {
+	if pids, err := BackendPIDsFuncWithRunner(t.Context(), BackendOpenRC, "nginx", runner, readFile)(); err != nil || len(pids) != 0 {
 		t.Errorf("OpenRC = %v/%v, want no cgroup PIDs", pids, err)
 	}
 }
@@ -172,12 +172,27 @@ type propertyRunner struct{}
 func (propertyRunner) Run(_ context.Context, _ string, args ...string) (execx.Result, error) {
 	joined := strings.Join(args, " ")
 	switch {
+	case strings.Contains(joined, "MainPID,ControlGroup"):
+		return execx.Result{Stdout: "ControlGroup=/system.slice/nginx.service\nMainPID=1600\n"}, nil
 	case strings.Contains(joined, systemctlPropertyMainPID):
 		return execx.Result{Stdout: "1600\n"}, nil
 	case strings.Contains(joined, systemctlPropertyCGroup):
 		return execx.Result{Stdout: "/system.slice/nginx.service\n"}, nil
 	default:
 		return execx.Result{}, nil
+	}
+}
+
+func TestBackendPIDsPartialAnswer(t *testing.T) {
+	for _, text := range []string{"MainPID=42\n", "MainPID=42\nControlGroup=/system.slice/test.service\n"} {
+		runner := execxtest.Fixed(execx.Result{Stdout: text}, nil)
+		pids, err := BackendPIDsFuncWithRunner(t.Context(), BackendSystemd, "test.service", runner, func(string) ([]byte, error) { return nil, os.ErrPermission })()
+		if err == nil || len(pids) != 1 || pids[0] != 42 {
+			t.Fatalf("partial answer %q: %v, %v", text, pids, err)
+		}
+		if strings.Contains(text, "ControlGroup") && !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("lost read error: %v", err)
+		}
 	}
 }
 
@@ -216,13 +231,13 @@ func TestBackendPIDsReportsAFailedQuery(t *testing.T) {
 		t.Fatalf("err = %v, want it to unwrap to the query's timeout", err)
 	}
 
-	runner := execxtest.Fixed(execx.Result{Stdout: "/system.slice/acpid.service\n"}, nil)
+	runner := execxtest.Fixed(execx.Result{Stdout: "MainPID=0\nControlGroup=/system.slice/acpid.service\n"}, nil)
 	gone := func(string) ([]byte, error) { return nil, os.ErrNotExist }
-	if pids, err := CgroupPIDsContext(context.Background(), runner, gone, BackendSystemd, "acpid.service"); err != nil || len(pids) != 0 {
+	if pids, err := BackendPIDsFuncWithRunner(t.Context(), BackendSystemd, "acpid.service", runner, gone)(); err != nil || len(pids) != 0 {
 		t.Fatalf("removed cgroup = %v/%v, want no PIDs: the unit stopped", pids, err)
 	}
 	denied := func(string) ([]byte, error) { return nil, os.ErrPermission }
-	if _, err := CgroupPIDsContext(context.Background(), runner, denied, BackendSystemd, "acpid.service"); !errors.Is(err, os.ErrPermission) {
+	if _, err := BackendPIDsFuncWithRunner(t.Context(), BackendSystemd, "acpid.service", runner, denied)(); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("unreadable cgroup err = %v, want the read error", err)
 	}
 }
@@ -268,7 +283,7 @@ func (m *countingResolverManager) Status(ctx context.Context, service string) (S
 }
 
 func TestCgroupPIDsFiltersZeroAndEmpty(t *testing.T) {
-	runner := execxtest.Fixed(execx.Result{Stdout: "/system.slice/x.service\n"}, nil)
+	runner := execxtest.Fixed(execx.Result{Stdout: "MainPID=0\nControlGroup=/system.slice/x.service\n"}, nil)
 	base := "/sys/fs/cgroup/system.slice/x.service/cgroup.procs"
 	rf := func(content string) func(string) ([]byte, error) {
 		return func(p string) ([]byte, error) {
@@ -279,12 +294,12 @@ func TestCgroupPIDsFiltersZeroAndEmpty(t *testing.T) {
 		}
 	}
 	// PID 0 is not a real process and must be excluded.
-	pids, err := CgroupPIDsContext(context.Background(), runner, rf("0\n42\n"), BackendSystemd, "x.service")
+	pids, err := BackendPIDsFuncWithRunner(t.Context(), BackendSystemd, "x.service", runner, rf("0\n42\n"))()
 	if err != nil || len(pids) != 1 || pids[0] != 42 {
 		t.Fatalf("pids = %v err=%v, want [42]", pids, err)
 	}
 	// A cgroup with no valid PIDs reports none.
-	if pids, err := CgroupPIDsContext(context.Background(), runner, rf("0\n\n"), BackendSystemd, "x.service"); err != nil || len(pids) != 0 {
+	if pids, err := BackendPIDsFuncWithRunner(t.Context(), BackendSystemd, "x.service", runner, rf("0\n\n"))(); err != nil || len(pids) != 0 {
 		t.Fatalf("a cgroup with only invalid PIDs = %v/%v, want none", pids, err)
 	}
 }

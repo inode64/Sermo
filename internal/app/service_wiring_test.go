@@ -272,6 +272,9 @@ func (r *countingMainPIDRunner) Run(_ context.Context, _ string, args ...string)
 		r.mu.Lock()
 		r.mainPIDCalls++
 		r.mu.Unlock()
+		if strings.Contains(strings.Join(args, " "), "MainPID,ControlGroup") {
+			return execx.Result{Stdout: "MainPID=700\nControlGroup=\n"}, nil
+		}
 		return execx.Result{Stdout: "700\n"}, nil
 	}
 	return execx.Result{}, nil
