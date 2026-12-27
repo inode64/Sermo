@@ -240,8 +240,8 @@ func (s *Store) ServiceMetricSeries(service, metric string, from, to time.Time) 
 	return s.series(serviceRuntimeSeries(service, metric), from, to)
 }
 
-// summaryFromRow scans the COALESCE(SUM(n),0), SUM, MIN, MAX aggregate row into a
-// MeasurementStat (avg = sum/count, guarded against an empty bucket set).
+// summaryFromRow scans the COALESCE(SUM(n),0), SUM, MIN, MAX aggregate row; an
+// empty bucket set reads as the zero aggregate.
 func summaryFromRow(row *sql.Row) (metricAggregate, error) {
 	var count int64
 	var sum, minV, maxV sql.NullFloat64

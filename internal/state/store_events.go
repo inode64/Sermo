@@ -92,8 +92,8 @@ func (s *Store) RecentEventsSince(beforeID int64, limit int, cutoff time.Time) (
 }
 
 // RecentEventsForColumn returns the newest persisted events for one target,
-// filtered on the event_log column naming that dimension ("service", "watch" or
-// "app"). It exists because the daemon's in-memory ring is not authoritative:
+// filtered on the event_log column naming that dimension: EventColumnService or
+// EventColumnApp. It exists because the daemon's in-memory ring is not authoritative:
 // sermoctl runs a service operation in its own process and records the event
 // straight to this store, so a ring-only per-target view silently omits every
 // operator action until the daemon restarts and rehydrates. Callers pass a
