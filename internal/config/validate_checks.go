@@ -498,7 +498,14 @@ var connTargetFields = map[string][]string{
 // text would lose a leading zero. The value is left out of the message: it may
 // be a secret.
 func validateConnStrings(prefix string, fields map[string]any, add addFunc, extra ...string) {
-	for _, key := range append([]string{checks.CheckKeyUser, checks.CheckKeyPassword, checks.CheckKeyDatabase}, extra...) {
+	validateStringFields(prefix, fields, add, checks.CheckKeyUser, checks.CheckKeyPassword, checks.CheckKeyDatabase)
+	validateStringFields(prefix, fields, add, extra...)
+}
+
+// validateStringFields reports each named field that is set to anything but a
+// string: the check reads it as absent, which drops the scope it declares.
+func validateStringFields(prefix string, fields map[string]any, add addFunc, keys ...string) {
+	for _, key := range keys {
 		if _, ok := fields[key].(string); !ok && fields[key] != nil {
 			add("%s.%s must be a string; quote a value YAML reads as a number or boolean", prefix, key)
 		}
@@ -1425,6 +1432,7 @@ func validateAbsoluteCheckPaths(prefix string, fields map[string]any, add addFun
 }
 
 func validateSensorsCheck(path string, entry map[string]any, _ string, add addFunc) {
+	validateStringFields(path, entry, add, checks.CheckKeyChip, checks.CheckKeyLabel)
 	if validatePresentThresholds(path, entry, checks.SensorPredFields, add) == 0 {
 		add("%s requires at least one of %s {op, value}", path, strings.Join(checks.SensorPredFields, "/"))
 	}
@@ -1718,7 +1726,7 @@ func validateInfluxFields(prefix string, fields map[string]any, add addFunc) {
 	requireCheckField(prefix, checks.CheckKeyQuery, "an influxdb-query check", fields, add)
 	validateAssertionFields(prefix, fields, add)
 	validateConnTLS(prefix, conn.ProtocolNameInfluxDB, fields, add)
-	validateConnStrings(prefix, fields, add, checks.CheckKeyOrg, checks.CheckKeyToken)
+	validateConnStrings(prefix, fields, add, checks.CheckKeyOrg, checks.CheckKeyToken, checks.CheckKeyColumn)
 	language := cfgval.String(fields[checks.CheckKeyLanguage])
 	if language == "" {
 		language = checks.InfluxLanguageInfluxQL
@@ -1803,6 +1811,7 @@ func validateReplicationFields(prefix string, fields map[string]any, add addFunc
 		add("%s.engine must be mysql or mariadb for a replication check", prefix)
 	}
 	validateMySQLAccount(prefix, "a replication check", fields, add)
+	validateStringFields(prefix, fields, add, checks.CheckKeyConnection)
 	validateConnTLS(prefix, conn.ProtocolNameMySQL, fields, add)
 	validatePresentThresholds(prefix, fields, checks.ReplicationPredFields, add)
 	validateAbsoluteCheckPaths(prefix, fields, add, checks.CheckKeySourceDefaultsFile)

@@ -532,8 +532,8 @@ watches:
 	}
 }
 
-// The probes read these fields as strings: an unquoted number would reach the
-// server as an empty password or name.
+// The checks read these fields as strings: an unquoted number would reach the
+// server as an empty password or name, or leave the check without its scope.
 func TestConnStringsRejectUnquotedScalars(t *testing.T) {
 	const quote = " must be a string; quote a value YAML reads as a number or boolean"
 	for _, tc := range []struct {
@@ -546,9 +546,10 @@ func TestConnStringsRejectUnquotedScalars(t *testing.T) {
 		{"libvirt", "{ type: libvirt, domain: 100, network: 200 }", []string{"domain", "network"}},
 		{"nut", "{ type: nut, ups: 1500 }", []string{"ups"}},
 		{"sql", `{ type: sql, engine: mysql, user: 1001, password: 12345678, query: "select 1", op: "==", value: 1 }`, []string{"user", "password"}},
-		{"replication", "{ type: replication, engine: mysql, user: m, password: 12345678 }", []string{"password"}},
+		{"replication", "{ type: replication, engine: mysql, user: m, password: 12345678, connection: 2 }", []string{"password", "connection"}},
 		{"mongodb query", "{ type: mongodb-query, password: 12345678, database: 2024, collection: 7, op: '>', value: 1 }", []string{"password", "database", "collection"}},
-		{"influxdb query", "{ type: influxdb-query, token: 12345678, org: 42, query: 'x', op: '>', value: 1 }", []string{"token", "org"}},
+		{"influxdb query", "{ type: influxdb-query, token: 12345678, org: 42, column: 7, query: 'x', op: '>', value: 1 }", []string{"token", "org", "column"}},
+		{"sensors", "{ type: sensors, chip: 7, label: 1, temp: { op: '>', value: 80 } }", []string{"chip", "label"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			issues := validateService(t, "\nname: db\nservice: x\nchecks:\n  c: "+tc.check+"\n")
