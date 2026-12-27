@@ -154,7 +154,7 @@ func newManager(backend Backend, runner execx.Runner, opts Options) (Manager, er
 }
 
 // MainPIDContext returns the backend's main process ID for a unit, 0 when it
-// names none. systemd exposes it via `systemctl show -p MainPID`; OpenRC has no
+// names none. systemd exposes the MainPID property. OpenRC has no
 // uniform equivalent (pidfile or process selectors cover OpenRC). The error
 // reports a query that did not answer, which says nothing about the unit's
 // processes.
@@ -240,7 +240,7 @@ func BackendPIDsFuncWithRunner(ctx context.Context, backend Backend, unit string
 	}
 }
 
-// systemdManager queries services through systemctl.
+// systemdManager reads systemd properties and runs operations through systemctl.
 type systemdManager struct {
 	runner execx.Runner
 	opts   Options
@@ -250,10 +250,14 @@ func (m systemdManager) Status(ctx context.Context, service string) (ServiceStat
 	unit := systemdUnit(service)
 	// `systemctl is-active` exits non-zero when the unit is not active but still
 	// prints the state, so a non-zero exit is not a failure to query.
-	result, err := m.runner.Run(ctx, cmdSystemctl, systemctlCmdIsActive, commandArgTerminator, unit)
-	state := strings.TrimSpace(result.Stdout)
-	if state == "" && result.ExitCode < 0 {
-		return ServiceStatus{}, fmt.Errorf("query systemd status for %s: %s", unit, execx.OperatorFailure(err, result, execx.NoTimeout))
+	props, ok := nativeProperties(ctx, m.runner, unit, systemctlPropertyActiveState)
+	state := props[systemctlPropertyActiveState]
+	if !ok {
+		result, err := m.runner.Run(ctx, cmdSystemctl, systemctlCmdIsActive, commandArgTerminator, unit)
+		state = strings.TrimSpace(result.Stdout)
+		if state == "" && result.ExitCode < 0 {
+			return ServiceStatus{}, fmt.Errorf("query systemd status for %s: %s", unit, execx.OperatorFailure(err, result, execx.NoTimeout))
+		}
 	}
 	status := systemdStatus(state)
 	// `is-active` answers "inactive" for a unit systemd has never heard of,

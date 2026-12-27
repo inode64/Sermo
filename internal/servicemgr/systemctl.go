@@ -11,6 +11,12 @@ import (
 )
 
 func runSystemctlShow(ctx context.Context, runner execx.Runner, timeout time.Duration, property, unit string) (execx.Result, error) {
+	switch property {
+	case systemctlPropertyActiveState, systemctlPropertyLoadState, systemctlPropertyMainPID:
+		if values, ok := nativeProperties(ctx, runner, unit, property); ok {
+			return execx.Result{Stdout: values[property]}, nil
+		}
+	}
 	res, err := execx.Run(ctx, runner, timeout, cmdSystemctl, systemctlCmdShow, systemctlFlagProperty, property, systemctlFlagValue, commandArgTerminator, unit)
 	if err != nil {
 		return res, fmt.Errorf("systemctl show %s for %s: %w", property, unit, err)
@@ -60,6 +66,11 @@ func showProperties(text string) map[string]string {
 
 func unitProcesses(ctx context.Context, runner execx.Runner, unit string) (int, string, error) {
 	const keys = systemctlPropertyMainPID + "," + systemctlPropertyCGroup
+	if props, ok := nativeProperties(ctx, runner, unit, systemctlPropertyMainPID, systemctlPropertyCGroup); ok {
+		if pid, err := strconv.Atoi(props[systemctlPropertyMainPID]); err == nil {
+			return pid, props[systemctlPropertyCGroup], nil
+		}
+	}
 	// --all keeps an empty ControlGroup distinguishable from a partial response.
 	result, err := execx.Run(ctx, runner, defaultDetectTimeout, cmdSystemctl, systemctlCmdShow, systemctlFlagProperty, keys, "--all", commandArgTerminator, unit)
 	if err != nil {
