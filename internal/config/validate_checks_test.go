@@ -53,6 +53,7 @@ checks:
 	}
 	mustHave(t, check(`999nope`), "expect_status")
 	mustHave(t, check(`[200, bogus]`), "expect_status")
+	mustHave(t, check(`[]`), "expect_status")
 
 	// A host watch takes the same field and has no resolved tree of its own.
 	watch := func(expect any) map[string]any {

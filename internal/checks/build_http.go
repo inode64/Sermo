@@ -3,6 +3,7 @@ package checks
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -356,6 +357,9 @@ func parseStatusMatcher(v any) (statusMatcher, error) {
 	var m statusMatcher
 	var items []any
 	if list, ok := v.([]any); ok {
+		if len(list) == 0 {
+			return statusMatcher{}, errors.New("invalid expect_status: an empty list matches no response")
+		}
 		items = list
 	} else {
 		items = []any{v}

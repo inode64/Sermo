@@ -1410,7 +1410,7 @@ example a local HTTP listener that intentionally redirects every request to
 HTTPS.
 
 **Response comparisons.** `expect_body` and `expect_latency` use an `{op, value}`
-mapping. `expect_status` accepts either a code/class/list form or the same
+mapping. `expect_status` accepts either a code/class/non-empty list form or the same
 `{op, value}` mapping. Operators are `== != > >= < <=` (numeric, or string for
 `==`/`!=`), `contains` (substring) and `=~` (Go/RE2 regular expression) — the
 same operators as the [`sql`](#sql-query-sql) check:
