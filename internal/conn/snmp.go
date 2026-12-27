@@ -113,9 +113,11 @@ func buildSNMPParams(ctx context.Context, cfg Config, timeout time.Duration) (*g
 		Port:      udpPort,
 		Transport: networkUDP,
 		Context:   ctx,
-		Timeout:   timeout,
-		Retries:   defaultSNMPRetries,
-		MaxOids:   g.MaxOids,
+		// gosnmp applies Timeout to each attempt, so the attempts share the time
+		// the check has; an answer to an earlier attempt is still accepted.
+		Timeout: timeout / (defaultSNMPRetries + 1),
+		Retries: defaultSNMPRetries,
+		MaxOids: g.MaxOids,
 	}
 	if cfg.Interface != "" {
 		p.Control = target.dialer().Control

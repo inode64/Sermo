@@ -2,6 +2,7 @@ package conn
 
 import (
 	"context"
+	"net"
 	"testing"
 	"time"
 
@@ -77,5 +78,57 @@ func TestSNMPByOIDAndString(t *testing.T) {
 	// A TimeTicks value is not text, so snmpString returns "".
 	if got := snmpString(by[oidSysUpTime]); got != "" {
 		t.Fatalf("uptime via snmpString = %q, want empty", got)
+	}
+}
+
+// TestSNMPProbeRetriesALostRequest pins that the configured retry fits inside
+// the check timeout. Each attempt used to wait for the whole of it, so one lost
+// datagram failed the probe and the second request was never sent.
+func TestSNMPProbeRetriesALostRequest(t *testing.T) {
+	var lc net.ListenConfig
+	pc, err := lc.ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+	go answerSecondSNMPRequest(pc)
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	addr, ok := pc.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		t.Fatalf("listener address type = %T", pc.LocalAddr())
+	}
+	res, err := snmpProtocol{}.Probe(ctx, Config{Host: "127.0.0.1", Port: addr.Port})
+	if err != nil {
+		t.Fatalf("probe after one lost request: %v", err)
+	}
+	if res.Version != "Linux dev 6.0" {
+		t.Fatalf("version = %q", res.Version)
+	}
+}
+
+func answerSecondSNMPRequest(pc net.PacketConn) {
+	buf := make([]byte, 1500)
+	for requests := 1; ; requests++ {
+		n, from, err := pc.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		if requests == 1 {
+			continue
+		}
+		codec := g.GoSNMP{Version: g.Version2c, Community: defaultSNMPCommunity}
+		request, err := codec.SnmpDecodePacket(buf[:n])
+		if err != nil {
+			return
+		}
+		request.PDUType = g.GetResponse
+		request.Variables = []g.SnmpPDU{{Name: oidSysDescr, Type: g.OctetString, Value: []byte("Linux dev 6.0")}}
+		reply, err := request.MarshalMsg()
+		if err != nil {
+			return
+		}
+		_, _ = pc.WriteTo(reply, from)
 	}
 }
