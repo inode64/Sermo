@@ -73,7 +73,7 @@ func TestSwapIODeltaPrimes(t *testing.T) {
 	c := &swapCheck{name: "s", metric: "io", op: ">", value: 100,
 		sampler: func() (SwapSample, error) { s := samples[i]; i++; return s, nil }}
 
-	if res := c.Run(context.Background()); res.Observation() != ObservationUnavailable {
+	if res := c.Run(context.Background()); res.Observation() != ObservationSkipped {
 		t.Fatalf("a single counter cannot measure paging: %+v", res)
 	}
 	if res := c.Run(context.Background()); !res.OK {

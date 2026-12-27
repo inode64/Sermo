@@ -56,7 +56,7 @@ func TestDiskIOCheckRates(t *testing.T) {
 		},
 	})
 
-	if res := c.Run(context.Background()); res.Observation() != ObservationUnavailable || !strings.Contains(res.Message, "baseline") {
+	if res := c.Run(context.Background()); res.Observation() != ObservationSkipped || !strings.Contains(res.Message, "baseline") {
 		t.Fatalf("first cycle must baseline: %+v", res)
 	}
 

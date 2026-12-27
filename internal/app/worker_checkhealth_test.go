@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"sermo/internal/cfgval"
 	"sermo/internal/checks"
 	"sermo/internal/operation"
 	"sermo/internal/rules"
@@ -59,6 +61,37 @@ func TestRequiredCheckFailureIsReportedOnceAndRecovers(t *testing.T) {
 	}
 	if events[0].Message != "check service: status failed (want active)" {
 		t.Fatalf("firing message = %q, want the check name and its own diagnostic", events[0].Message)
+	}
+}
+
+// A reload builds the checks again while the service is already observed, so the
+// first sample of a counter check reaches the health events and the SLA. It
+// measures nothing, and used to raise an "unavailable" alarm that the next
+// cycle recovered.
+func TestCounterBaselineIsNotAFailedServiceCheck(t *testing.T) {
+	var total uint64
+	deps, counters := counterChecks(&total)
+	for _, tt := range counters {
+		checkType := cfgval.AsString(tt.entry["type"])
+		t.Run(checkType, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				check, err := checks.BuildInline(checkType, tt.entry, deps)
+				if err != nil {
+					t.Fatal(err)
+				}
+				events := runCycles(t, func(cycle int) map[string]checks.Result {
+					time.Sleep(time.Second)
+					cache := map[string]checks.Result{checkType: check.Run(t.Context())}
+					if !requiredChecksOK(cache) {
+						t.Errorf("cycle %d took the service down: %+v", cycle, cache)
+					}
+					return cache
+				}, 2)
+				if len(events) != 0 {
+					t.Fatalf("an idle counter raised events: %+v", events)
+				}
+			})
+		})
 	}
 }
 

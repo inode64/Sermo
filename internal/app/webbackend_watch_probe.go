@@ -64,9 +64,8 @@ func probeDiskIORates(ctx context.Context, check checks.Check, timeout time.Dura
 		defer cancel()
 		return check.Run(sampleCtx)
 	}
-	// A baseline is unavailable too, but only a failed sample names its device.
-	if first := sample(); first.Unavailable && len(first.Data) > 0 {
-		return first, nil
+	if baseline := sample(); baseline.Unavailable {
+		return baseline, nil
 	}
 	select {
 	case <-ctx.Done():

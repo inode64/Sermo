@@ -777,27 +777,37 @@ func TestWatchDoesNotRepeatUnavailableErrorAfterRestart(t *testing.T) {
 	}
 }
 
-// The first counter of a new process measures nothing, so it can neither close
-// nor repeat an episode that was open before a restart or a reload.
-func TestRestartedCounterWatchHoldsEpisodeUntilMeasuredDelta(t *testing.T) {
-	var total uint64
+// counterCheck is a check that measures the growth of a kernel counter between
+// two of its own samples.
+type counterCheck struct {
+	slot  string
+	entry map[string]any
+}
+
+// counterChecks returns every such check, all reading *total.
+func counterChecks(total *uint64) (checks.Deps, []counterCheck) {
 	deps := checks.Deps{
-		SwapSampler: func() (checks.SwapSample, error) { return checks.SwapSample{PagesIn: total}, nil },
+		SwapSampler: func() (checks.SwapSample, error) { return checks.SwapSample{PagesIn: *total}, nil },
 		NetSampler: func(string) (checks.NetSample, error) {
-			return checks.NetSample{Counters: map[string]uint64{checks.NetCounterRXErrors: total}}, nil
+			return checks.NetSample{Counters: map[string]uint64{checks.NetCounterRXErrors: *total}}, nil
 		},
-		DiskIOSampler:    func(string) (checks.DiskIOSample, error) { return checks.DiskIOSample{SectorsRead: total}, nil },
+		DiskIOSampler:    func(string) (checks.DiskIOSample, error) { return checks.DiskIOSample{SectorsRead: *total}, nil },
 		BlockDeviceSizer: func(string) (uint64, error) { return 1, nil },
 	}
-	for _, tt := range []struct {
-		slot  string
-		entry map[string]any
-	}{
+	return deps, []counterCheck{
 		{slot: checks.SwapMetricIO, entry: map[string]any{"type": "swap", "metric": "io", "delta": map[string]any{"op": ">", "value": 100}}},
 		{slot: checks.NetMetricErrors, entry: map[string]any{"type": "net", "metric": "errors", "interface": "eth0", "counters": []any{"rx_errors"},
 			"delta": map[string]any{"op": ">", "value": 100}}},
 		{slot: watchStateDefaultSlot, entry: map[string]any{"type": "diskio", "device": "sda", "read_bytes": map[string]any{"op": ">", "value": "1K"}}},
-	} {
+	}
+}
+
+// The first counter of a new process measures nothing, so it can neither close
+// nor repeat an episode that was open before a restart or a reload.
+func TestRestartedCounterWatchHoldsEpisodeUntilMeasuredDelta(t *testing.T) {
+	var total uint64
+	deps, counters := counterChecks(&total)
+	for _, tt := range counters {
 		checkType := cfgval.AsString(tt.entry["type"])
 		t.Run(checkType, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

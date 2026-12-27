@@ -125,7 +125,7 @@ func TestNetErrorsMissingCounterIsUnavailable(t *testing.T) {
 	if res := c.Run(t.Context()); res.OK || !res.Unavailable || !strings.Contains(res.Message, NetCounterTXErrors) {
 		t.Fatalf("missing counter before the baseline must be unavailable: %+v", res)
 	}
-	if res := c.Run(t.Context()); res.Observation() != ObservationUnavailable || !strings.Contains(res.Message, "baseline 15") {
+	if res := c.Run(t.Context()); res.Observation() != ObservationSkipped || !strings.Contains(res.Message, "baseline 15") {
 		t.Fatalf("first complete sample is the baseline: %+v", res)
 	}
 	if res := c.Run(t.Context()); res.OK || !res.Unavailable {

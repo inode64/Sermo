@@ -120,7 +120,7 @@ type Result struct {
 	// holding under a PASSED verdict is an advisory); a declaration always wins.
 	Severity severity.Level `json:"-"`
 	Optional bool           `json:"optional,omitempty"`
-	Skipped  bool           `json:"skipped,omitempty"` // gated off this cycle (requires/skip_when_changed/skip_when_idle)
+	Skipped  bool           `json:"skipped,omitempty"` // no verdict this cycle: gated off (requires/skip_when_changed/skip_when_idle) or a first counter sample
 	// Unavailable marks a failed observation that a guard must treat as unsafe
 	// rather than as a false condition.
 	Unavailable bool `json:"-"`
@@ -159,7 +159,8 @@ const (
 	ObservationFailing ObservationState = "failing"
 	// ObservationUnavailable means the check could not produce a trustworthy sample.
 	ObservationUnavailable ObservationState = "unavailable"
-	// ObservationSkipped means a gate deliberately suppressed this cycle's check.
+	// ObservationSkipped means that this cycle gives no verdict: a gate suppressed
+	// the check, or it only took the sample that the next one is measured against.
 	ObservationSkipped ObservationState = "skipped"
 	// ObservationNeutral is a verdictless state/value sample.
 	ObservationNeutral ObservationState = "neutral"
@@ -483,6 +484,16 @@ func (b base) result(ok bool, message string, start time.Time) Result {
 func (b base) unavailableResult(message string, start time.Time) Result {
 	res := b.result(false, message, start)
 	res.Unavailable = true
+	return res
+}
+
+// baselineResult builds the first sample of a check that compares two of its
+// own. It measured nothing, so it is no verdict: it neither closes an episode
+// restored after a restart nor reads as a failure of the target. OK stays false
+// because a verification has nothing to accept yet.
+func (b base) baselineResult(message string, start time.Time) Result {
+	res := b.result(false, message, start)
+	res.Skipped = true
 	return res
 }
 

@@ -60,7 +60,7 @@ func TestProbeTimeoutPrefersTheChecksOwnBudget(t *testing.T) {
 func TestProbeDiskIOSamplesTwiceForARateWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		check := &countingProbeCheck{results: []checks.Result{
-			{Check: "diskio-sdd", Unavailable: true, Message: "diskio sdd baseline"},
+			{Check: "diskio-sdd", Skipped: true, Message: "diskio sdd baseline"},
 			{Check: "diskio-sdd", OK: true, Message: "diskio sdd util 0.0% read 0 B/s write 0 B/s await 0.0ms",
 				Data: map[string]any{checks.DataKeyDevice: "sdd"}},
 		}}
@@ -94,7 +94,7 @@ func TestProbeDiskIOSamplesTwiceForARateWindow(t *testing.T) {
 func TestProbeDiskIOWindowOutlivesCheckTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		check := &countingProbeCheck{results: []checks.Result{
-			{Check: "diskio-sdd", Unavailable: true, Message: "diskio sdd baseline"},
+			{Check: "diskio-sdd", Skipped: true, Message: "diskio sdd baseline"},
 			{Check: "diskio-sdd", OK: true, Message: "diskio sdd util 0.0%", Data: map[string]any{checks.DataKeyDevice: "sdd"}},
 		}}
 		res, err := probeDiskIORates(context.Background(), check, 10*time.Millisecond)

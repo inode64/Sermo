@@ -585,7 +585,7 @@ type Check struct {
 	// below error (debug, info, warning) reads amber like an optional check,
 	// error (the default) reads red and critical is marked apart.
 	Severity string `json:"severity,omitempty"`
-	Skipped  bool   `json:"skipped,omitempty"` // gated off (requires/skip_when_changed)
+	Skipped  bool   `json:"skipped,omitempty"` // no verdict this cycle: gated off, or a first counter sample
 	Message  string `json:"message,omitempty"`
 	// Summary is an optional compact success message. Message remains the full
 	// diagnostic, and configured check summaries never receive this hint.
