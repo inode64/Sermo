@@ -1,6 +1,7 @@
 package servicemgr
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -119,6 +120,27 @@ func TestActiveUnitSnapshotRefreshesOncePerTTL(t *testing.T) {
 	}
 	if s.Active(t.Context(), "sshd") || runner.Count("rc-status", "--all") != 2 {
 		t.Fatalf("listings after a failure = %d, want 2 (no retry before the TTL)", runner.Count("rc-status", "--all"))
+	}
+}
+
+// rc-status checks the daemon of every service, so a loaded host can run out of
+// time halfway: the crashed service may be in the part that was never printed.
+// A plain non-zero exit still finished its listing.
+func TestListFailedUnitsRejectsACutListing(t *testing.T) {
+	listing := execx.Result{Stdout: "Runlevel: default\n sshd [  started  ]\n", ExitCode: execx.ExitCodeRunFailure}
+	runner := &execxtest.Runner{
+		ByLine: map[string]execx.Result{"rc-status --all": listing},
+		Errs:   map[string]error{"rc-status": context.DeadlineExceeded},
+	}
+	if units, err := ListFailedUnits(t.Context(), BackendOpenRC, runner, time.Second); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("cut listing = %v, %v; want the deadline error", units, err)
+	}
+
+	listing.Stdout, listing.ExitCode = listing.Stdout+" backup [  crashed  ]\n", 1
+	runner.ByLine["rc-status --all"] = listing
+	runner.Errs["rc-status"] = errors.New("rc-status exited with code 1")
+	if units, err := ListFailedUnits(t.Context(), BackendOpenRC, runner, time.Second); err != nil || !slices.Equal(units, []string{"backup"}) {
+		t.Fatalf("finished listing = %v, %v; want [backup]", units, err)
 	}
 }
 

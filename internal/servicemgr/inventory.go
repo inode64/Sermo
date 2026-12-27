@@ -161,7 +161,10 @@ func listUnits(ctx context.Context, backend Backend, runner execx.Runner, timeou
 		return nil, fmt.Errorf("no %s-unit listing for backend %q", listing.state, backend)
 	}
 	res, err := execx.Run(ctx, runner, timeout, command, args...)
-	if err != nil && strings.TrimSpace(res.Stdout) == "" {
+	// Only the active listing may be cut short: the daemon asks again about a unit
+	// it does not name, while a missing failed unit would read as recovered.
+	cut := listing.state == StatusFailed && res.ExitCode == execx.ExitCodeRunFailure
+	if err != nil && (cut || strings.TrimSpace(res.Stdout) == "") {
 		return nil, fmt.Errorf("list %s %s units: %w", listing.state, backend, err)
 	}
 	return parse(res.Stdout), nil
