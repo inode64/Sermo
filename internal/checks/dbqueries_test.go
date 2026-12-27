@@ -104,6 +104,7 @@ func TestRedactSQL(t *testing.T) {
 		{"SELECT dblink_connect('host=db sslpassword=hunter2", "hunter2"}, // truncated mid-literal
 		{"SELECT dblink_connect('postgresql://rep:hunter2@db.example/app')", "hunter2"},
 		{"CREATE TABLE t (a INT) ENGINE=FEDERATED CONNECTION='mysql://fed:hunter2@db.example:3306/app/t'", "hunter2"},
+		{"CREATE SUBSCRIPTION s CONNECTION 'postgresql://rep:hunt", "hunt"}, // truncated mid-password
 	} {
 		got := redactSQL(tt.in)
 		if strings.Contains(got, tt.secret) || !strings.Contains(got, sqlRedacted) {

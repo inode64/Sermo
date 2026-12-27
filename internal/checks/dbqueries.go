@@ -677,7 +677,9 @@ var sqlSecretPatterns = []*regexp.Regexp{
 // spaces, and the literal around it doubles those quotes.
 var sqlConninfoSecrets = []*regexp.Regexp{
 	regexp.MustCompile(`(?is)(\b\w*password\s*=\s*)(?:''.*?(?:''|$)|[^\s'"]+)`),
-	regexp.MustCompile(`(://[^\s:/@'"]*:)[^\s/@'"]*(@)`),
+	// Only a statement the server cut inside the password lacks the @: a
+	// complete literal still holds its closing quote.
+	regexp.MustCompile(`(://[^\s:/@'"]*:)[^\s/@'"]*(@|$)`),
 }
 
 var sqlStringLiteral = regexp.MustCompile(`(?s)` + sqlSecretLiteral)
