@@ -445,6 +445,12 @@ stop_policy:
 	mustHave(t, bad, "must not be a glob")
 	mustHave(t, bad, "recursive must be a boolean")
 
+	// On a 64-bit host /usr/lib64 holds the libraries and /lib64 links to it.
+	for _, dir := range []string{"/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/libexec", "/usr/share"} {
+		mustHave(t, validateService(t, "\nname: s\nservice: x\nstop_policy:\n  clean_on_stop:\n    - { path: "+dir+", recursive: true }\n"),
+			"refuses to recursively delete \""+dir+"\"")
+	}
+
 	ok := validateService(t, `
 name: s
 service: x
