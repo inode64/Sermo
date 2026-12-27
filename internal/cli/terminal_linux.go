@@ -7,20 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
 
 	"golang.org/x/sys/unix"
-
-	"sermo/internal/hostfs"
-	"sermo/internal/process"
-)
-
-const (
-	consoleDevicePath = "/dev/console"
-	devPtsPrefix      = "/dev/pts/"
-	devTTYPrefix      = "/dev/tty"
 )
 
 func stdinIsTerminal(r io.Reader) bool {
@@ -28,18 +16,8 @@ func stdinIsTerminal(r io.Reader) bool {
 	if !ok {
 		return false
 	}
-	info, err := f.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-	target, err := hostfs.Readlink(filepath.Join(process.SelfPath(process.ProcFileFD), strconv.Itoa(int(f.Fd()))))
-	if err != nil {
-		return false
-	}
-	target = filepath.Clean(target)
-	return strings.HasPrefix(target, devPtsPrefix) ||
-		strings.HasPrefix(target, devTTYPrefix) ||
-		target == consoleDevicePath
+	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
+	return err == nil
 }
 
 // disableEcho turns off terminal echo so a typed password is not shown, and
