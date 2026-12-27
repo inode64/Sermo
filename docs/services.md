@@ -1624,9 +1624,11 @@ mount failing while `nfsd` and `mountd` keep running. The `nfs` profile's
 `restart-if-nfsd-unregistered` watch asks rpcbind for `nfsd` v3 (program
 100003) and restarts the server after three failed cycles, which registers
 `nfsd`, `mountd` and, usually, the lock manager again. It runs only while
-`nfsd` answers on its port, its `nfsd-serves-v3` sensor finds `+3` in
-`/proc/fs/nfsd/versions` and its `portmapper` sensor gets an answer from
-rpcbind: an NFSv4-only server never registers v3, and a stopped or masked
+`nfsd` answers on its port, its `nfsd-serves-v3` sensor finds the exact `+3`
+token in `/proc/fs/nfsd/versions` and its `portmapper` sensor gets an answer
+from rpcbind. The native `nfsd_v3` check reads up to 4 KiB plus one byte to
+detect overflow. An unreadable, empty or oversized list leaves the check
+unavailable and prevents this restart. An NFSv4-only server never registers v3, and a stopped or masked
 portmapper proves nothing. `restart-if-mountd-unregistered` restarts what runs
 `mountd` (`nfs` under OpenRC, the `rpc-mountd` unit under systemd) after three
 cycles in which rpcbind has no `mountd` v3 (program 100005) beside a registered

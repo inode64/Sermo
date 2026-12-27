@@ -77,11 +77,7 @@ watches:
   # disabled v3 from one whose v3 registration was lost.
   nfsd-serves-v3:
     check:
-      type: command
-      command:
-        - /bin/cat
-        - /proc/fs/nfsd/versions
-      expect_stdout: "+3"
+      type: nfsd_v3
       timeout: 5s
       reports: state
   restart-if-nfsd-unregistered:

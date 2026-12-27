@@ -82,6 +82,7 @@ const (
 	CheckTypeCommand            = "command"
 	CheckTypeClock              = "clock"
 	CheckTypeService            = "service"
+	CheckTypeNFSdV3             = "nfsd_v3"
 	CheckTypeFileExists         = "file_exists"
 	CheckTypeFile               = "file"
 	CheckTypeLockfile           = "lockfile"

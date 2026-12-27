@@ -304,6 +304,7 @@ var builtinCheckSpecs = []checkSpec{
 	{info: healthTypeInfo(CheckTypeCommand), build: func(in checkBuildInput) (Check, string) { return buildCommandCheck(in.base, in.entry, in.runner) }},
 	{info: healthTypeInfo(CheckTypeClock), build: func(in checkBuildInput) (Check, string) { return buildClockCheck(in.base, in.entry) }},
 	{info: latencyTypeInfo(healthTypeInfo(CheckTypeService)), build: func(in checkBuildInput) (Check, string) { return buildServiceCheck(in.base, in.entry, in.deps) }},
+	{info: healthTypeInfo(CheckTypeNFSdV3), readsPaths: true, build: func(in checkBuildInput) (Check, string) { return newNFSdCheck(in.base), "" }},
 	{info: healthTypeInfo(CheckTypeFileExists), readsPaths: true, build: func(in checkBuildInput) (Check, string) { return buildFileExistsCheck(in.base, in.entry) }},
 	{info: resourcePathTypeInfo(healthTypeInfo(CheckTypeFile)), readsPaths: true, build: func(in checkBuildInput) (Check, string) { return buildFileCheck(in.base, in.entry) }},
 	{info: resourcePathTypeInfo(healthTypeInfo(CheckTypeLockfile)), readsPaths: true, build: func(in checkBuildInput) (Check, string) { return buildLockfileCheck(in.base, in.entry) }},

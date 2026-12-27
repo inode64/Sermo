@@ -434,6 +434,7 @@ var checkReadingsByType = map[string]func(map[string]any) []web.WatchReading{
 	checks.CheckTypeFailedUnits:        failedUnitsCheckReadings,
 	checks.CheckTypeInotify:            inotifyCheckReadings,
 	checks.CheckTypeFile:               fileCheckReadings,
+	checks.CheckTypeNFSdV3:             fileCheckReadings,
 	checks.CheckTypeFileExists:         fileCheckReadings,
 	checks.CheckTypeProcess:            processCheckReadings,
 	checks.CheckTypeProcessPolicy:      processPolicyCheckReadings,

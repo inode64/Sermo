@@ -884,7 +884,12 @@ var singleShotCheckValidators = map[string]singleShotCheckValidator{
 			add("%s: %v", path, err)
 		}
 	}),
-	checks.CheckTypeStrays:     singleShotNoLock(validateStraysCheck),
+	checks.CheckTypeStrays: singleShotNoLock(validateStraysCheck),
+	checks.CheckTypeNFSdV3: singleShotNoLock(func(path string, entry map[string]any, add addFunc) {
+		if _, ok := entry[checks.CheckKeyPath]; ok {
+			add("%s.path cannot override the kernel version list", path)
+		}
+	}),
 	checks.CheckTypeFileExists: validateFileExistsCheck,
 	checks.CheckTypeFile:       validateSingleShotFileCheck,
 	checks.CheckTypeLockfile:   validateLockfileCheck,

@@ -1014,6 +1014,9 @@ watches:
       max_increase:
         'counters["MAIN.backend_fail"].value': 0
       within: 10m
+  # For an NFS server, gate the v3 registration check on this observation.
+  nfsd-serves-v3:
+    check: { type: nfsd_v3, reports: state }
   file-present:
     check: { type: file_exists, path: /etc/demo/demo.conf }
   binary:

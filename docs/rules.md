@@ -74,6 +74,7 @@ Connection-protocol checks (MySQL, PostgreSQL, Redis, Docker, libvirt, etc.) are
 | `config`      | health | a native XML/JAR validator or config-test command (`apachectl configtest`, `nginx -t`, …) passes, and (with `on_change`) the config `path` is unchanged (see Service health conditions)|
 | `supervised_process` | health | exactly one verified supervisor and worker in a unified cgroup, with a bounded respawn grace |
 | `service`     | health | the backend status equals `expect` (active/inactive/paused/failed/unknown)|
+| `nfsd_v3` | health | the kernel lists the exact `+3` token in `/proc/fs/nfsd/versions` |
 | `file_exists` | health | a foreign flag/lock file exists (never under `<runtime>/locks`)     |
 | `file`        | health | a path exists and is a regular file                                |
 | `lockfile`    | health | one service-created regular lockfile candidate exists — gate with `requires: [service]`; it does not block operations |

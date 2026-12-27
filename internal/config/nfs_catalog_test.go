@@ -85,9 +85,9 @@ func TestCatalogNFSRepairsLostRPCRegistrations(t *testing.T) {
 			map[string]string{"type": "rpcbind", "program": "100000", "version": "2", "reports": "state"})
 		served := nested(t, tree, sectionChecks, "nfsd-serves-v3")
 		expectCheck(t, backend+" nfsd-serves-v3", served,
-			map[string]string{"type": "command", "expect_stdout": "+3", "reports": "state"})
-		if got := cfgval.StringList(served["command"]); !slices.Equal(got, []string{"/bin/cat", "/proc/fs/nfsd/versions"}) {
-			t.Fatalf("%s: nfsd-serves-v3 command = %v, want the kernel's version list", backend, got)
+			map[string]string{"type": "nfsd_v3", "reports": "state"})
+		if _, found := served["command"]; found {
+			t.Fatalf("%s: unexpected external version query", backend)
 		}
 		check := nested(t, tree, sectionChecks, nfsd)
 		expectCheck(t, backend+" "+nfsd, check,
