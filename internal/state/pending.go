@@ -2,6 +2,8 @@ package state
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math"
 	"sync"
 )
@@ -194,4 +196,41 @@ func writePending(ctx context.Context, exec statementExecutor, metrics map[pendi
 		}
 	}
 	return nil
+}
+
+// errSeriesRemoved reports a series deleted between its creation and the bucket
+// that needed it, which only a write outside a batch can meet.
+var errSeriesRemoved = errors.New("history series removed while recording it")
+
+// writeBucket runs a record statement. The statement takes the series' id from
+// history_series, so it stores nothing while the series has no row there; the row
+// is then created and the statement repeated. Looking the id up on every write
+// instead of remembering it leaves nothing to undo when a batch rolls back, and
+// nothing stale when another process prunes the series.
+func writeBucket(ctx context.Context, exec statementExecutor, series metricSeries, stmt string, args ...any) error {
+	stored, err := execRows(ctx, exec, stmt, args...)
+	if err != nil || stored > 0 {
+		return err
+	}
+	if _, err := exec(ctx, seriesInsertStmt, series.scope, series.service, series.check, series.metric); err != nil {
+		return fmt.Errorf("create history series: %w", err)
+	}
+	stored, err = execRows(ctx, exec, stmt, args...)
+	if err == nil && stored == 0 {
+		return errSeriesRemoved
+	}
+	return err
+}
+
+// execRows runs a statement and returns the rows it wrote.
+func execRows(ctx context.Context, exec statementExecutor, stmt string, args ...any) (int64, error) {
+	res, err := exec(ctx, stmt, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("read written row count: %w", err)
+	}
+	return n, nil
 }

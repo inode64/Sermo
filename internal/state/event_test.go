@@ -109,13 +109,22 @@ func TestStoreActiveEventNotifyIncidentsAndDelete(t *testing.T) {
 	}
 }
 
-// A target's newest events come straight off the service index, without
-// sorting every event the service ever recorded.
-func TestRecentEventsForServiceUsesTheServiceIDIndex(t *testing.T) {
+// A target's newest events come straight off its index, without sorting every
+// event the target ever recorded, and the prune finds the old ones by time.
+func TestEventQueriesUseTheirIndexes(t *testing.T) {
 	s := openTemp(t)
-	plan := queryPlan(t, s, eventSelectPrefix+` WHERE service = ? ORDER BY id DESC LIMIT ?;`, "web", 1)
-	if !strings.Contains(plan, "event_log_service_id_idx") || strings.Contains(plan, "TEMP B-TREE") {
-		t.Fatalf("query plan = %q, want event_log_service_id_idx without a sort", plan)
+	for _, tc := range []struct {
+		query, index string
+		args         []any
+	}{
+		{recentEventsQueries[EventColumnService], "event_log_service_idx", []any{"web", 1}},
+		{recentEventsQueries[EventColumnApp], "event_log_app_idx", []any{"wordpress", 1}},
+		{`DELETE FROM event_log WHERE at < ?;`, "event_log_time_idx", []any{1}},
+	} {
+		plan := queryPlan(t, s, tc.query, tc.args...)
+		if !strings.Contains(plan, tc.index) || strings.Contains(plan, "TEMP B-TREE") {
+			t.Fatalf("query plan = %q, want %s without a sort", plan, tc.index)
+		}
 	}
 }
 
@@ -174,7 +183,7 @@ func TestLatestOperationOutcomesUsesTheOutcomeIndex(t *testing.T) {
 		{oneService: true, args: []any{"web", "restart", "stop"}},
 	} {
 		plan := queryPlan(t, s, latestOperationOutcomesQuery(tc.oneService, 2), tc.args...)
-		if !strings.Contains(plan, "event_log_service_outcome_idx") || containsAny(plan, "SCAN event_log;", "TEMP B-TREE") {
+		if !strings.Contains(plan, "event_log_outcome_idx") || containsAny(plan, "SCAN event_log;", "TEMP B-TREE") {
 			t.Fatalf("one service=%v: query plan = %q, want the partial outcome index", tc.oneService, plan)
 		}
 	}

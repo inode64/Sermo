@@ -27,7 +27,7 @@ const slaTestService = "web"
 func archiveRow(t *testing.T, s *Store, res, bucket int64) (up, total, down int64, found bool) {
 	t.Helper()
 	rows, err := s.reader.QueryContext(context.Background(),
-		`SELECT up_count, total_count, down_buckets FROM sla_archive
+		`SELECT up_count, total_count, down_buckets FROM sla_history JOIN history_series ON id = series
 		  WHERE res = ? AND service = ? AND check_name = ? AND bucket = ?;`,
 		res, slaTestService, "", bucket)
 	if err != nil {

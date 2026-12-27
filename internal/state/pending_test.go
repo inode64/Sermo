@@ -13,12 +13,14 @@ import (
 func storedMinute(t *testing.T, s *Store, bucket int64) (n, total int64) {
 	t.Helper()
 	if err := s.reader.QueryRowContext(context.Background(),
-		`SELECT COALESCE(SUM(n), 0) FROM metric_archive WHERE res = ? AND scope = ? AND service = ? AND check_name = ? AND bucket = ?`,
+		`SELECT COALESCE(SUM(n), 0) FROM metric_history JOIN history_series ON id = series
+		  WHERE res = ? AND scope = ? AND service = ? AND check_name = ? AND bucket = ?`,
 		resMinute, metricScopeLatency, slaTestService, "http", bucket).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.reader.QueryRowContext(context.Background(),
-		`SELECT COALESCE(SUM(total_count), 0) FROM sla_archive WHERE res = ? AND service = ? AND check_name = '' AND bucket = ?`,
+		`SELECT COALESCE(SUM(total_count), 0) FROM sla_history JOIN history_series ON id = series
+		  WHERE res = ? AND service = ? AND check_name = '' AND bucket = ?`,
 		resMinute, slaTestService, bucket).Scan(&total); err != nil {
 		t.Fatal(err)
 	}

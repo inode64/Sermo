@@ -33,6 +33,11 @@ const (
 	rollupChunkBuckets = 512
 )
 
+// everySeries makes the maintenance statements seek to each series' own bucket
+// range. Without it they would read the whole resolution: the primary key puts
+// the series before the bucket.
+const everySeries = `series IN (SELECT id FROM history_series)`
+
 // Consolidation statements. `bucket / ? * ?` re-keys a source bucket to the start
 // of the target bucket containing it; the GROUP BY divides by the same span. The
 // WHERE clause is also what disambiguates ON CONFLICT in an INSERT…SELECT for
@@ -40,40 +45,40 @@ const (
 // stored count: a bucket only ever gains samples, so a smaller sum means its fine
 // rows were pruned and what is left would replace the complete total.
 const (
-	slaRollupStmt = `INSERT INTO sla_archive
-			(res, service, check_name, bucket, up_count, total_count, down_buckets)
-		SELECT ?, service, check_name, bucket / ? * ?,
+	slaRollupStmt = `INSERT INTO sla_history
+			(res, series, bucket, up_count, total_count, down_buckets)
+		SELECT ?, series, bucket / ? * ?,
 		       SUM(up_count), SUM(total_count), SUM(down_buckets)
-		  FROM sla_archive
-		 WHERE res = ? AND bucket >= ? AND bucket < ?
-		 GROUP BY service, check_name, bucket / ?
-		ON CONFLICT(res, service, check_name, bucket) DO UPDATE SET
+		  FROM sla_history
+		 WHERE res = ? AND ` + everySeries + ` AND bucket >= ? AND bucket < ?
+		 GROUP BY series, bucket / ?
+		ON CONFLICT(res, series, bucket) DO UPDATE SET
 		  up_count     = excluded.up_count,
 		  total_count  = excluded.total_count,
 		  down_buckets = excluded.down_buckets
-		WHERE excluded.total_count >= sla_archive.total_count;`
+		WHERE excluded.total_count >= sla_history.total_count;`
 
-	metricRollupStmt = `INSERT INTO metric_archive
-			(res, scope, service, check_name, metric, bucket, n, sum_v, min_v, max_v)
-		SELECT ?, scope, service, check_name, metric, bucket / ? * ?,
+	metricRollupStmt = `INSERT INTO metric_history
+			(res, series, bucket, n, sum_v, min_v, max_v)
+		SELECT ?, series, bucket / ? * ?,
 		       SUM(n), SUM(sum_v), MIN(min_v), MAX(max_v)
-		  FROM metric_archive
-		 WHERE res = ? AND bucket >= ? AND bucket < ?
-		 GROUP BY scope, service, check_name, metric, bucket / ?
-		ON CONFLICT(res, scope, service, check_name, metric, bucket) DO UPDATE SET
+		  FROM metric_history
+		 WHERE res = ? AND ` + everySeries + ` AND bucket >= ? AND bucket < ?
+		 GROUP BY series, bucket / ?
+		ON CONFLICT(res, series, bucket) DO UPDATE SET
 		  n     = excluded.n,
 		  sum_v = excluded.sum_v,
 		  min_v = excluded.min_v,
 		  max_v = excluded.max_v
-		WHERE excluded.n >= metric_archive.n;`
+		WHERE excluded.n >= metric_history.n;`
 )
 
-// Per-archive prune and oldest-bucket statements.
+// Per-table prune and oldest-bucket statements.
 const (
-	slaPruneStmt     = `DELETE FROM ` + stateTableSLAArchive + ` WHERE res = ? AND bucket < ?;`
-	metricPruneStmt  = `DELETE FROM ` + stateTableMetricArchive + ` WHERE res = ? AND bucket < ?;`
-	slaOldestStmt    = `SELECT MIN(bucket) FROM ` + stateTableSLAArchive + ` WHERE res = ?;`
-	metricOldestStmt = `SELECT MIN(bucket) FROM ` + stateTableMetricArchive + ` WHERE res = ?;`
+	slaPruneStmt     = `DELETE FROM ` + stateTableSLAHistory + ` WHERE res = ? AND ` + everySeries + ` AND bucket < ?;`
+	metricPruneStmt  = `DELETE FROM ` + stateTableMetricHistory + ` WHERE res = ? AND ` + everySeries + ` AND bucket < ?;`
+	slaOldestStmt    = `SELECT MIN(bucket) FROM ` + stateTableSLAHistory + ` WHERE res = ?;`
+	metricOldestStmt = `SELECT MIN(bucket) FROM ` + stateTableMetricHistory + ` WHERE res = ?;`
 )
 
 // Watermark statements. The watermark is the start of the newest target bucket a
@@ -117,8 +122,8 @@ type archiveTable struct {
 
 // archiveTables is every table carrying the resolution ladder.
 var archiveTables = [2]archiveTable{
-	{name: stateTableSLAArchive, rollup: slaRollupStmt, prune: slaPruneStmt, oldest: slaOldestStmt},
-	{name: stateTableMetricArchive, rollup: metricRollupStmt, prune: metricPruneStmt, oldest: metricOldestStmt},
+	{name: stateTableSLAHistory, rollup: slaRollupStmt, prune: slaPruneStmt, oldest: slaOldestStmt},
+	{name: stateTableMetricHistory, rollup: metricRollupStmt, prune: metricPruneStmt, oldest: metricOldestStmt},
 }
 
 // MaintainResult summarizes one maintenance pass over the archives.
@@ -278,9 +283,9 @@ func (s *Store) rollupTable(ctx context.Context, table archiveTable, sourceRes, 
 	if watermark == 0 {
 		// Never consolidated: without a watermark to start from, the chunk loop
 		// would walk from the epoch. The oldest stored bucket bounds it to the data
-		// that exists. This probe scans the whole source partition (bucket is the
-		// last primary-key column, so SQLite cannot seek to the minimum), which is
-		// why it is confined to the first pass instead of running on every one.
+		// that exists. This probe scans the whole source partition (every series has
+		// its own minimum), which is why it is confined to the first pass instead of
+		// running on every one.
 		oldest, ok, err := s.oldestBucket(ctx, table, sourceRes)
 		if err != nil {
 			return 0, err
@@ -356,7 +361,19 @@ func (s *Store) pruneArchives(ctx context.Context, now time.Time) (int64, error)
 		}
 		consumerRes = stored.Res
 	}
-	return pruned, nil
+	return pruned, s.pruneSeries(ctx, pruned)
+}
+
+// pruneSeries forgets the series that lost their last bucket among the pruned
+// ones just deleted, so a removed service's names do not stay forever.
+func (s *Store) pruneSeries(ctx context.Context, pruned int64) error {
+	if pruned == 0 {
+		return nil
+	}
+	if _, err := s.exec(ctx, seriesPruneStmt, resMinute, res5Minutes, resHour, res6Hours, resDay); err != nil {
+		return fmt.Errorf("prune history series without buckets: %w", err)
+	}
+	return nil
 }
 
 // pruneBefore deletes every archive bucket and event that starts before the
@@ -376,6 +393,9 @@ func (s *Store) pruneBefore(ctx context.Context, before time.Time) (MaintainResu
 			}
 		}
 	}
+	if err := s.pruneSeries(ctx, out.Archives); err != nil {
+		return out, err
+	}
 	events, err := s.PruneEvents(ctx, before)
 	out.Events = events
 	if err != nil {
@@ -390,8 +410,8 @@ func (s *Store) pruneBefore(ctx context.Context, before time.Time) (MaintainResu
 // deletes data more recent than itself, at the cost of over-keeping at most one
 // bucket per series.
 //
-// A DELETE that matches nothing still scans the whole resolution partition, on the
-// same single connection the daemon's per-cycle upserts use. The cutoff only
+// A DELETE that matches nothing still seeks every series, on the same single
+// connection the daemon's per-cycle upserts use. The cutoff only
 // crosses a bucket boundary once per res, so most passes have nothing to do for the
 // coarse resolutions — the daily archive can only lose a bucket once a day. The
 // boundary memo skips those, and clears on restart at the cost of one extra pass.

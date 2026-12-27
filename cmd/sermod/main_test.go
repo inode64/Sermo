@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -730,6 +731,44 @@ func TestReclaimStateSpaceLogsOnlyAnActualCompaction(t *testing.T) {
 			}
 			if !strings.Contains(out.String(), tc.want) {
 				t.Fatalf("log = %q, want %q", out.String(), tc.want)
+			}
+		})
+	}
+}
+
+type fakeConverter struct {
+	legacy  bool
+	rows    int64
+	lookErr error
+	err     error
+}
+
+func (f fakeConverter) HasLegacyHistory(context.Context) (bool, error) { return f.legacy, f.lookErr }
+
+func (f fakeConverter) ConvertHistory(context.Context) (int64, error) { return f.rows, f.err }
+
+func TestConvertStateHistoryAnnouncesItsWork(t *testing.T) {
+	const announced = "level=INFO msg=\"converting stored history to the current layout\""
+	for _, tc := range []struct {
+		name  string
+		store fakeConverter
+		want  []string
+	}{
+		{name: "converted", store: fakeConverter{legacy: true, rows: 12}, want: []string{announced, "level=INFO msg=\"converted stored history\" rows=12"}},
+		{name: "nothing to convert"},
+		{name: "lookup failure", store: fakeConverter{lookErr: errors.New("disk I/O error")}, want: []string{"level=WARN msg=\"convert stored history\" error=\"disk I/O error\""}},
+		{name: "failure", store: fakeConverter{legacy: true, err: errors.New("disk full")}, want: []string{announced, "level=WARN msg=\"convert stored history\" error=\"disk full\""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			convertStateHistory(t.Context(), slog.New(slog.NewTextHandler(&out, nil)), tc.store)
+			if got := strings.Count(out.String(), "\n"); got != len(tc.want) {
+				t.Fatalf("log = %q, want %d lines", out.String(), len(tc.want))
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(out.String(), want) {
+					t.Fatalf("log = %q, want %q", out.String(), want)
+				}
 			}
 		})
 	}

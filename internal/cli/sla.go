@@ -52,7 +52,7 @@ func (a App) runWindowsReport(ctx context.Context, opts options, cfg *config.Con
 		return code
 	}
 
-	return withStateStore(ctx, cfg, func(err error) int {
+	return withHistoryStore(ctx, cfg, func(err error) int {
 		return a.fail(opts, fmt.Sprintf("sla failed: %v", err))
 	}, func(store *state.Store) int {
 		now := time.Now()
@@ -129,7 +129,7 @@ func (a App) runSLASeries(ctx context.Context, opts options, cfg *config.Config)
 		window = defaultSLASeriesWindow
 	}
 
-	return withStateStore(ctx, cfg, func(err error) int {
+	return withHistoryStore(ctx, cfg, func(err error) int {
 		return a.fail(opts, fmt.Sprintf("sla failed: %v", err))
 	}, func(store *state.Store) int {
 		now := time.Now()

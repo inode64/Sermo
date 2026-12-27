@@ -35,16 +35,20 @@ var storageSchema = []string{
 			output  TEXT NOT NULL DEFAULT '',
 			severity TEXT NOT NULL DEFAULT ''
 		);`,
-	`CREATE INDEX IF NOT EXISTS event_log_at_idx ON event_log (at DESC, id DESC);`,
-	`CREATE INDEX IF NOT EXISTS event_log_service_at_idx ON event_log (service, at DESC, id DESC);`,
+	// id is the rowid, which SQLite already appends to every index entry: these
+	// indexes read in id order without naming it, and naming it would store it
+	// twice. Only the prune looks events up by time.
+	`CREATE INDEX IF NOT EXISTS event_log_time_idx ON event_log (at);`,
 	// A target's newest events (RecentEventsForColumn, the dashboard's last event
-	// per service) read in id order; this index serves them without sorting
-	// every event of the service.
-	`CREATE INDEX IF NOT EXISTS event_log_service_id_idx ON event_log (service, id DESC);`,
+	// per service) read in id order; these indexes serve them without sorting
+	// every event of the target. Few events name an app, so that index leaves the
+	// others out.
+	`CREATE INDEX IF NOT EXISTS event_log_service_idx ON event_log (service);`,
+	`CREATE INDEX IF NOT EXISTS event_log_app_idx ON event_log (app) WHERE app <> '';`,
 	// Only operation outcomes and a few other audited actions carry a status,
 	// so the newest outcome per service (LatestOperationOutcomes, the dashboard's
 	// button marks) reads this small partial index instead of every event.
-	`CREATE INDEX IF NOT EXISTS event_log_service_outcome_idx ON event_log (service, action, id DESC) WHERE status <> '';`,
+	`CREATE INDEX IF NOT EXISTS event_log_outcome_idx ON event_log (service, action) WHERE status <> '';`,
 	// event_notify_state tracks externally delivered incident edges and reminders.
 	// It is separate from the event log: detailed events remain auditable even
 	// when repeated notifications are suppressed.
@@ -96,7 +100,6 @@ var storageSchema = []string{
 		source     TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	);`,
-	`CREATE INDEX IF NOT EXISTS event_log_app_at_idx ON event_log (app, at DESC, id DESC);`,
 	// notification_mute holds an operator's time-bound mute of one service's or
 	// watch's notifications, keyed like monitor_state, or of one notifier, under
 	// its own key prefix. A row past its until no longer mutes; it stays until
@@ -192,43 +195,50 @@ var storageSchema = []string{
 		offenders          TEXT NOT NULL DEFAULT '',
 		PRIMARY KEY (watch, slot)
 	);`,
-	// sla_archive holds availability at every stored resolution: res is the
+	// history_series names each stored series once; the history tables carry its
+	// id. A name is several times longer than the rest of a row's key, and every
+	// series has over a thousand rows. scope separates availability from the
+	// check, service and daemon metrics (see the series scopes).
+	`CREATE TABLE IF NOT EXISTS history_series (
+		id         INTEGER PRIMARY KEY,
+		scope      TEXT NOT NULL,
+		service    TEXT NOT NULL,
+		check_name TEXT NOT NULL,
+		metric     TEXT NOT NULL,
+		UNIQUE (scope, service, check_name, metric)
+	);`,
+	// sla_history holds availability at every stored resolution: res is the
 	// bucket span in seconds, so the same table carries per-minute samples and
-	// the coarser archives consolidated from them. check_name '' is the
-	// service-level series. down_buckets counts the one-minute buckets that had
-	// at least one failed cycle, so a short outage stays visible (and countable)
-	// after consolidation instead of being diluted by the window's ratio.
-	// res leads the primary key: every read knows it, and pruning one
-	// resolution stays inside that key prefix. WITHOUT ROWID stores the key once
-	// instead of duplicating it in a rowid table plus its automatic index.
-	`CREATE TABLE IF NOT EXISTS sla_archive (
+	// the coarser archives consolidated from them. down_buckets counts the
+	// one-minute buckets that had at least one failed cycle, so a short outage
+	// stays visible (and countable) after consolidation instead of being diluted
+	// by the window's ratio.
+	// res leads the primary key: every read knows it, and one resolution's rows
+	// stay together, so consolidating a coarse one writes few pages. WITHOUT
+	// ROWID stores the key once instead of duplicating it in a rowid table plus
+	// its automatic index.
+	`CREATE TABLE IF NOT EXISTS sla_history (
 		res          INTEGER NOT NULL,
-		service      TEXT    NOT NULL,
-		check_name   TEXT    NOT NULL,
+		series       INTEGER NOT NULL,
 		bucket       INTEGER NOT NULL,
 		up_count     INTEGER NOT NULL,
 		total_count  INTEGER NOT NULL,
 		down_buckets INTEGER NOT NULL,
-		PRIMARY KEY (res, service, check_name, bucket)
+		PRIMARY KEY (res, series, bucket)
 	) WITHOUT ROWID;`,
-	// metric_archive is the numeric counterpart, holding every measured series at
-	// every stored resolution. scope separates the check, service and daemon
-	// dimensions; metric names the series within the scope (check latency,
-	// cpu/memory/io, or a check's declared metric).
-	// n/sum_v keep the average weight-correct across resolutions, and min_v/max_v
-	// carry the extremes through consolidation so a spike survives.
-	`CREATE TABLE IF NOT EXISTS metric_archive (
-		res        INTEGER NOT NULL,
-		scope      TEXT    NOT NULL,
-		service    TEXT    NOT NULL,
-		check_name TEXT    NOT NULL,
-		metric     TEXT    NOT NULL,
-		bucket     INTEGER NOT NULL,
-		n          INTEGER NOT NULL,
-		sum_v      REAL    NOT NULL,
-		min_v      REAL    NOT NULL,
-		max_v      REAL    NOT NULL,
-		PRIMARY KEY (res, scope, service, check_name, metric, bucket)
+	// metric_history is the numeric counterpart, holding every measured series at
+	// every stored resolution. n/sum_v keep the average weight-correct across
+	// resolutions, and min_v/max_v carry the extremes through consolidation so a
+	// spike survives.
+	`CREATE TABLE IF NOT EXISTS metric_history (
+		res    INTEGER NOT NULL,
+		series INTEGER NOT NULL,
+		bucket INTEGER NOT NULL,
+		n      INTEGER NOT NULL,
+		sum_v  REAL    NOT NULL,
+		min_v  REAL    NOT NULL,
+		max_v  REAL    NOT NULL,
+		PRIMARY KEY (res, series, bucket)
 	) WITHOUT ROWID;`,
 	// rollup_state records how far each coarser archive has consolidated its
 	// source. It is the prune safety floor: a resolution is never deleted ahead
@@ -244,8 +254,14 @@ var storageSchema = []string{
 // anything, so a database created before their retirement kept them: the old
 // sample tables held most of some hosts' files, and the two archive indexes
 // were still rewritten on every insert. Dropping a table drops its indexes.
-// Removing an object from storageSchema means adding it here.
+// Removing an object from storageSchema means adding it here, except the archive
+// tables whose rows ConvertHistory has to copy first.
 var retiredSchemaObjects = []struct{ kind, name string }{
+	{schemaObjectIndex, "event_log_app_at_idx"},
+	{schemaObjectIndex, "event_log_at_idx"},
+	{schemaObjectIndex, "event_log_service_at_idx"},
+	{schemaObjectIndex, "event_log_service_id_idx"},
+	{schemaObjectIndex, "event_log_service_outcome_idx"},
 	{schemaObjectIndex, "metric_archive_res_bucket_idx"},
 	{schemaObjectIndex, "sla_archive_res_bucket_idx"},
 	{schemaObjectTable, "check_sla_sample"},

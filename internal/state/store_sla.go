@@ -98,8 +98,10 @@ func (r recorder) recordSLABucket(service, check string, up bool, at time.Time) 
 // bucket is the unit it counts, so it is 1 as soon as any cycle in the minute
 // failed.
 func writeSLABucket(ctx context.Context, exec statementExecutor, service, check string, bucket int64, agg slaAggregate) error {
-	if _, err := exec(ctx, slaRecordStmt,
-		resMinute, service, check, bucket, agg.up, agg.total, agg.down(),
+	series := metricSeries{scope: seriesScopeSLA, service: service, check: check}
+	if err := writeBucket(ctx, exec, series, slaRecordStmt,
+		resMinute, bucket, agg.up, agg.total, agg.down(),
+		service, check,
 	); err != nil {
 		return fmt.Errorf("record %s for %s: %w", slaKind(check), slaTarget(service, check), err)
 	}

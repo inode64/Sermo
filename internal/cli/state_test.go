@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,5 +84,37 @@ defaults: { policy: { cooldown: 5m } }
 	wantBucket := recent.Truncate(24 * time.Hour)
 	if len(points) != 1 || !points[0].Start.Equal(wantBucket) {
 		t.Fatalf("service metric points = %+v, want only the day bucket at %s", points, wantBucket)
+	}
+}
+
+// The history commands refuse a database whose history sermod has not converted
+// yet, instead of reporting it as missing.
+func TestHistoryCommandsRefuseTheEarlierLayout(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "services", "web.yml"), "name: web\n")
+	global := filepath.Join(root, "sermo.yml")
+	mustWrite(t, global, `
+engine: { backend: auto, interval: 30s, state: `+root+`/state }
+paths:
+  services: [ `+root+`/services ]
+
+defaults: { policy: { cooldown: 5m } }
+`)
+	seedSLA(t, filepath.Join(root, "state"), "web", slaSample{up: true, ago: time.Minute})
+	db, err := sql.Open("sqlite", filepath.Join(root, "state", state.Filename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE sla_archive (res INTEGER); INSERT INTO sla_archive VALUES (60)`)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"sla"}, {"sla", "web", "--series"}, {"state", "compact"}} {
+		var stdout, stderr bytes.Buffer
+		app := hermeticApp(t, App{Env: func(string) string { return "" }, Stdout: &stdout, Stderr: &stderr})
+		code := app.Run(t.Context(), append([]string{"--config", global}, args...))
+		if code == exitSuccess || !strings.Contains(stderr.String(), errLegacyHistory.Error()) {
+			t.Fatalf("%v: exit=%d stdout=%q stderr=%q, want it refused", args, code, stdout.String(), stderr.String())
+		}
 	}
 }

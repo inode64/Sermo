@@ -75,6 +75,10 @@ const (
 	shutdownPruneDrainTimeout = 5 * time.Second
 	// shutdownSampleFlushTimeout bounds writing the open minute's samples at stop.
 	shutdownSampleFlushTimeout = 5 * time.Second
+	// historyConversionTimeout bounds the one conversion of an earlier release's
+	// history. It is far above what the largest databases need, because giving up
+	// sooner on a slow disk would only repeat the same work at every start.
+	historyConversionTimeout = 10 * time.Minute
 	// webListenRetryInterval paces the retries of a web listener that could
 	// not bind at startup.
 	webListenRetryInterval = 30 * time.Second
@@ -305,6 +309,7 @@ func run(args []string) int {
 		return exitFailure
 	}
 	defer func() { _ = store.Close() }()
+	convertStateHistory(ctx, logger, store)
 	reclaimStateSpace(logger, store)
 	phases.mark("open state store")
 
@@ -856,6 +861,38 @@ func flushPendingSamples(ctx context.Context, logger *slog.Logger, store pending
 	defer cancel()
 	if err := store.FlushPending(flushCtx); err != nil {
 		logger.Warn("write open minute samples", logFieldError, err)
+	}
+}
+
+type historyConverter interface {
+	HasLegacyHistory(ctx context.Context) (bool, error)
+	ConvertHistory(ctx context.Context) (int64, error)
+}
+
+// convertStateHistory moves the history an earlier release stored into the
+// current tables, once and before the daemon records anything. It announces the
+// work first, because a large database on a slow disk can keep the daemon from
+// answering for a while. A failure leaves the earlier tables as they were for the
+// next start and is only logged: the daemon works the same, without that history
+// in its graphs. ctx is the daemon's, so a stop request interrupts it.
+func convertStateHistory(ctx context.Context, logger *slog.Logger, store historyConverter) {
+	ctx, cancel := context.WithTimeout(ctx, historyConversionTimeout)
+	defer cancel()
+	started := time.Now()
+	legacy, err := store.HasLegacyHistory(ctx)
+	if err == nil && legacy {
+		logger.Info("converting stored history to the current layout")
+	}
+	var rows int64
+	if err == nil {
+		rows, err = store.ConvertHistory(ctx)
+	}
+	if err != nil {
+		logger.Warn("convert stored history", logFieldError, err)
+		return
+	}
+	if legacy {
+		logger.Info("converted stored history", logFieldRows, rows, logFieldTook, time.Since(started).Round(time.Millisecond))
 	}
 }
 

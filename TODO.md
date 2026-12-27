@@ -138,7 +138,7 @@ per cycle from `/proc/<pid>/io`, CPU per cycle, seconds to `/readyz`).
       t=0.
 - [ ] Dashboard request cost: memoize the per-watch `checkreadings` rendering
       by snapshot time so repeat polls do not rebuild every reading. The last
-      event per service now reads `event_log_service_id_idx` per service
+      event per service now reads `event_log_service_idx` per service
       instead of scanning 500 rows (the store, not the ring, is authoritative:
       sermoctl records events from its own process).
 - [ ] Allocation trim on the hot path: store the joined cmdline on

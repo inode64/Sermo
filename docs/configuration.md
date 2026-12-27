@@ -784,16 +784,30 @@ Raising a retention costs proportionally more disk at that resolution; lowering 
 takes effect on the next maintenance pass. Reclaiming the freed pages needs a
 `VACUUM`, which `sermoctl state compact` performs.
 
-Archive maintenance scans the selected resolution partition instead of carrying
-secondary `(res, bucket)` indexes. With the default three-hour finest retention that
-scan is bounded, while removing the two index copies reduces write amplification and
-disk use. Budget the archive rows plus normal SQLite/WAL headroom; do not double the
-archive estimate for those removed indexes.
+Each series' name (its service, check and metric) is stored once and its buckets
+refer to it by number, so a long service or check name costs the same as a short one.
+Archive maintenance seeks to each series' buckets instead of carrying secondary
+`(res, bucket)` indexes. A complete ladder with the default retentions holds about
+1270 buckets per series: budget some 65 KiB for each metric and 30 KiB for each
+availability series, plus normal SQLite/WAL headroom.
+
+A database written by a release that repeated the name in every bucket is converted
+once, when `sermod` starts and before it begins monitoring. `sermod` logs `converting
+stored history to the current layout`, then `converted stored history` with the rows
+moved and the time taken. Allow it, and the `VACUUM` described below that follows it,
+free disk space of about one and a quarter times the database. The conversion is one
+transaction: if it is interrupted or fails, `sermod` logs why, keeps monitoring
+without the earlier history in its graphs and tries again at its next start.
+`sermoctl` never converts, because the `sermod` still running may be the release that
+writes the earlier layout; until `sermod` has restarted, `sermoctl sla` and
+`sermoctl state compact` say so and stop. Going back to
+the earlier release works, but it starts its graphs and SLA figures empty; the
+history is not lost, and updating again joins both stretches.
 
 Opening the database drops the tables and indexes earlier releases created and
-the current layout no longer uses (the per-sample history tables and those two
-`(res, bucket)` indexes), which some long-lived hosts still carried as most of
-their file. At startup `sermod` then rewrites the database once with `VACUUM` when
+the current layout no longer uses (such as the per-sample history tables), which some
+long-lived hosts still carried as most of their file. At startup `sermod` then
+rewrites the database once with `VACUUM` when
 at least a quarter of its pages are free and they add up to at least 16 MiB,
 logging `compacted state database` with the size before and after. Below that,
 SQLite reuses the free pages as history grows.

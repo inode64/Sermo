@@ -32,7 +32,7 @@ func (a App) runStateCompact(ctx context.Context, opts options) int {
 		return a.fail(opts, err.Error())
 	}
 
-	return withStateStore(ctx, cfg, func(err error) int {
+	return withHistoryStore(ctx, cfg, func(err error) int {
 		return a.fail(opts, fmt.Sprintf("open state database: %v", err))
 	}, func(store *state.Store) int {
 		// The store owns the sequence: consolidate and prune to the configured

@@ -119,7 +119,7 @@ func (s *Store) RecentEventsForColumn(column, name string, limit int) ([]EventRe
 // the outcome of one of actions: a row naming the service, one of those
 // actions and a result status. Later events of other kinds never hide it. An
 // empty service reads every service in one query; a named one reads only its
-// own. Both go through event_log_service_outcome_idx.
+// own. Both go through event_log_outcome_idx.
 func (s *Store) LatestOperationOutcomes(service string, actions []string) ([]EventRecord, error) {
 	if len(actions) == 0 {
 		return nil, nil
@@ -161,9 +161,9 @@ func (r EventRecord) IsOutcomeOf(actions []string) bool {
 
 // EventColumnService and EventColumnApp name the event_log dimension a
 // per-target query filters on. `watch` is deliberately absent: nothing reads
-// watch events per target today, and unlike these two it has no covering index,
+// watch events per target today, and unlike these two it has no index,
 // so allowing it would ship a full table scan waiting for its first caller. Add
-// `event_log_watch_at_idx` alongside the entry before opening that door.
+// an `event_log (watch)` index alongside the entry before opening that door.
 const (
 	EventColumnService = "service"
 	EventColumnApp     = "app"
@@ -171,10 +171,11 @@ const (
 
 // recentEventsQueries is the allow-list RecentEventsForColumn reads from: one
 // query per target column, each a constant, so no caller can reach the SQL with
-// an arbitrary identifier.
+// an arbitrary identifier. The app one repeats the condition of its partial index,
+// which SQLite cannot infer from a bound name.
 var recentEventsQueries = map[string]string{
 	EventColumnService: eventSelectPrefix + ` WHERE ` + EventColumnService + ` = ? ORDER BY id DESC LIMIT ?;`,
-	EventColumnApp:     eventSelectPrefix + ` WHERE ` + EventColumnApp + ` = ? ORDER BY id DESC LIMIT ?;`,
+	EventColumnApp:     eventSelectPrefix + ` WHERE ` + EventColumnApp + ` = ? AND ` + EventColumnApp + ` <> '' ORDER BY id DESC LIMIT ?;`,
 }
 
 func scanEventRows(rows *sql.Rows) ([]EventRecord, error) {

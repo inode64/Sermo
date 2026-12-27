@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -223,6 +224,25 @@ func withStateStore(ctx context.Context, cfg *config.Config, onOpenErr func(erro
 	}
 	defer func() { _ = store.Close() }()
 	return fn(store)
+}
+
+// errLegacyHistory refuses a history command while the stored history is still in
+// the tables of an earlier release, where it would read as missing.
+var errLegacyHistory = errors.New("stored history still has the layout of an earlier release; sermod converts it when it starts")
+
+// withHistoryStore is withStateStore for a command that reads or prunes stored
+// history.
+func withHistoryStore(ctx context.Context, cfg *config.Config, onOpenErr func(error) int, fn func(*state.Store) int) int {
+	return withStateStore(ctx, cfg, onOpenErr, func(store *state.Store) int {
+		legacy, err := store.HasLegacyHistory(ctx)
+		if err == nil && legacy {
+			err = errLegacyHistory
+		}
+		if err != nil {
+			return onOpenErr(err)
+		}
+		return fn(store)
+	})
 }
 
 func (a App) beginManualOperationSettling(cfg *config.Config, store *state.Store, service, action string) string {

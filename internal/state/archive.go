@@ -4,10 +4,11 @@ package state
 // them. Sermo keeps one archive per web UI window instead of per-minute history
 // for a year: the charts draw a fixed number of columns — 120 for the metric
 // charts, 90 for the SLA strip — so a bucket finer than window/columns would be
-// stored but never displayed. Both archive tables carry `res` (the bucket span
+// stored but never displayed. Both history tables carry `res` (the bucket span
 // in seconds) as the first primary-key column, so one table holds every
 // resolution: reads always know the resolution they want, and pruning one
-// resolution stays inside that key prefix.
+// resolution stays inside that key prefix. The series' id follows it; its name is
+// stored once, in history_series.
 
 import (
 	"sermo/internal/units"
@@ -175,13 +176,14 @@ func alignBucket(t time.Time, res int64) int64 {
 	return unixSec / res * res
 }
 
-// Archive table names. They are compile-time literals, never operator input.
+// History table names. They are compile-time literals, never operator input.
 const (
-	stateTableSLAArchive    = "sla_archive"
-	stateTableMetricArchive = "metric_archive"
+	stateTableSLAHistory    = "sla_history"
+	stateTableMetricHistory = "metric_history"
 )
 
-// Metric scopes name the four series families within metric_archive. They are
+// Series scopes name the families within history_series: availability, kept in
+// sla_history, and the four numeric ones of metric_history. The numeric ones are
 // deliberately disjoint rather than sharing a "check" scope split by
 // metric name: a check may declare a metric literally called "latency"
 // (checks.IcmpMetricLatency), which would otherwise collide with the measured
@@ -192,19 +194,38 @@ const (
 // selector): renaming that must not touch these, or stored rows would be
 // orphaned.
 const (
+	seriesScopeSLA         = "sla"     // a service's or check's availability; metric is ''
 	metricScopeLatency     = "latency" // a check's measured latency; metric is ''
 	metricScopeCheckMetric = "metric"  // a check's declared numeric metric
 	metricScopeService     = "service" // a service process tree's runtime metric
 	metricScopeDaemon      = "daemon"  // sermod's own process metric
 )
 
-// SLA archive statements. Every series is keyed by (service, check_name); the
-// service-level series uses an empty check_name, so one statement serves both.
+// Series statements. slaSeriesSource and metricSeriesSource select one series'
+// dictionary row by name; the service-level availability series uses an empty
+// check_name, so one statement serves both levels.
 const (
-	slaRecordStmt = `INSERT INTO sla_archive
-			(res, service, check_name, bucket, up_count, total_count, down_buckets)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(res, service, check_name, bucket) DO UPDATE SET
+	slaSeriesSource = `FROM history_series
+		 WHERE scope = '` + seriesScopeSLA + `' AND service = ? AND check_name = ? AND metric = ''`
+	metricSeriesSource = `FROM history_series
+		 WHERE scope = ? AND service = ? AND check_name = ? AND metric = ?`
+
+	seriesInsertStmt = `INSERT INTO history_series (scope, service, check_name, metric)
+		 VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING;`
+
+	// seriesPruneStmt forgets the series whose last bucket was pruned. It names
+	// every resolution so each probe seeks on the primary key.
+	seriesPruneStmt = `DELETE FROM history_series
+		 WHERE NOT EXISTS (SELECT 1 FROM ` + stateTableSLAHistory + ` WHERE res IN (?1, ?2, ?3, ?4, ?5) AND series = id)
+		   AND NOT EXISTS (SELECT 1 FROM ` + stateTableMetricHistory + ` WHERE res IN (?1, ?2, ?3, ?4, ?5) AND series = id);`
+)
+
+// SLA history statements.
+const (
+	slaRecordStmt = `INSERT INTO sla_history
+			(res, series, bucket, up_count, total_count, down_buckets)
+		 SELECT ?, id, ?, ?, ?, ? ` + slaSeriesSource + `
+		 ON CONFLICT(res, series, bucket) DO UPDATE SET
 		   up_count     = up_count + excluded.up_count,
 		   total_count  = total_count + excluded.total_count,
 		   down_buckets = CASE
@@ -215,37 +236,37 @@ const (
 
 	slaSumStmt = `SELECT COALESCE(SUM(up_count), 0), COALESCE(SUM(total_count), 0),
 			     COALESCE(SUM(down_buckets), 0)
-		  FROM sla_archive
-		 WHERE res = ? AND service = ? AND check_name = ?
+		  FROM sla_history
+		 WHERE res = ? AND series = (SELECT id ` + slaSeriesSource + `)
 		   AND bucket >= ? AND bucket < ?;`
 
 	slaSeriesStmt = `SELECT bucket, up_count, total_count, down_buckets
-		   FROM sla_archive
-		  WHERE res = ? AND service = ? AND check_name = ?
+		   FROM sla_history
+		  WHERE res = ? AND series = (SELECT id ` + slaSeriesSource + `)
 		    AND bucket >= ? AND bucket < ?
 		  ORDER BY bucket;`
 )
 
-// Metric archive statements. One statement per shape covers check latency, a
+// Metric history statements. One statement per shape covers check latency, a
 // check's declared metrics, service runtime metrics and the daemon's own.
 const (
-	metricRecordStmt = `INSERT INTO metric_archive
-			(res, scope, service, check_name, metric, bucket, n, sum_v, min_v, max_v)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(res, scope, service, check_name, metric, bucket) DO UPDATE SET
+	metricRecordStmt = `INSERT INTO metric_history
+			(res, series, bucket, n, sum_v, min_v, max_v)
+		 SELECT ?, id, ?, ?, ?, ?, ? ` + metricSeriesSource + `
+		 ON CONFLICT(res, series, bucket) DO UPDATE SET
 		   n     = n + excluded.n,
 		   sum_v = sum_v + excluded.sum_v,
 		   min_v = min(min_v, excluded.min_v),
 		   max_v = max(max_v, excluded.max_v);`
 
 	metricSummaryStmt = `SELECT COALESCE(SUM(n), 0), SUM(sum_v), MIN(min_v), MAX(max_v)
-		  FROM metric_archive
-		 WHERE res = ? AND scope = ? AND service = ? AND check_name = ? AND metric = ?
+		  FROM metric_history
+		 WHERE res = ? AND series = (SELECT id ` + metricSeriesSource + `)
 		   AND bucket >= ? AND bucket < ?;`
 
 	metricSeriesStmt = `SELECT bucket, n, sum_v, min_v, max_v
-		   FROM metric_archive
-		  WHERE res = ? AND scope = ? AND service = ? AND check_name = ? AND metric = ?
+		   FROM metric_history
+		  WHERE res = ? AND series = (SELECT id ` + metricSeriesSource + `)
 		    AND bucket >= ? AND bucket < ?
 		  ORDER BY bucket;`
 )

@@ -382,14 +382,15 @@ func TestRetiredSchemaObjectsAreDroppedAndReclaimed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	createLegacyArchives(t, db)
 	for _, obj := range retiredSchemaObjects {
 		stmt := "CREATE TABLE " + obj.name + " (k INTEGER PRIMARY KEY, v BLOB)"
 		if obj.kind == schemaObjectIndex {
-			table := "metric_archive"
-			if obj.name == "sla_archive_res_bucket_idx" {
-				table = "sla_archive"
+			on := "event_log (at)"
+			if table, ok := strings.CutSuffix(obj.name, "_res_bucket_idx"); ok {
+				on = table + " (res, bucket)"
 			}
-			stmt = "CREATE INDEX " + obj.name + " ON " + table + " (res, bucket)"
+			stmt = "CREATE INDEX " + obj.name + " ON " + on
 		}
 		if _, err := db.Exec(stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
@@ -409,6 +410,9 @@ func TestRetiredSchemaObjectsAreDroppedAndReclaimed(t *testing.T) {
 		t.Fatalf("open database with retired objects: %v", err)
 	}
 	t.Cleanup(func() { s.Close() })
+	if _, err := s.ConvertHistory(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if got := schemaObjects(t, old); !reflect.DeepEqual(got, want) {
 		t.Fatalf("objects after open = %v, want a fresh database's %v", got, want)
 	}

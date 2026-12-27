@@ -11,8 +11,9 @@ import (
 	"time"
 )
 
-// TestArchiveMaintenancePlansWithoutSecondaryIndexes pins the resolution-partition
-// scans chosen for maintenance after the costly (res, bucket) indexes are removed.
+// TestArchiveMaintenancePlansWithoutSecondaryIndexes pins that maintenance seeks to
+// each series' buckets on the primary key, without the costly (res, bucket) indexes
+// and without reading a whole resolution.
 // The fleet-shaped sizes are logged for inspection with `go test -v`.
 func TestArchiveMaintenancePlansWithoutSecondaryIndexes(t *testing.T) {
 	dir := t.TempDir()
@@ -53,42 +54,34 @@ func TestArchiveMaintenancePlansWithoutSecondaryIndexes(t *testing.T) {
 
 	logArchiveSizes(t, s, filepath.Join(dir, Filename))
 
-	// Maintenance filters on (res, bucket) with no series key, so this is a scan
-	// of the selected resolution partition. The three-hour finest retention keeps
-	// it bounded and cheaper than two secondary index copies on every write.
+	rollupArgs := []any{res5Minutes, res5Minutes, res5Minutes, resMinute, alignBucket(start, resMinute), alignBucket(now, resMinute), res5Minutes}
+	pruneArgs := []any{resMinute, alignBucket(start, resMinute)}
 	for _, tc := range []struct {
 		name string
 		stmt string
 		args []any
 	}{
-		{"sla consolidation range", `SELECT SUM(up_count) FROM sla_archive
-			WHERE res = ? AND bucket >= ? AND bucket < ? GROUP BY service, check_name`,
-			[]any{resMinute, alignBucket(start, resMinute), alignBucket(now, resMinute)}},
-		{"metric consolidation range", `SELECT SUM(n) FROM metric_archive
-			WHERE res = ? AND bucket >= ? AND bucket < ? GROUP BY scope, service, check_name, metric`,
-			[]any{resMinute, alignBucket(start, resMinute), alignBucket(now, resMinute)}},
-		{"sla prune", `DELETE FROM sla_archive WHERE res = ? AND bucket < ?`,
-			[]any{resMinute, alignBucket(start, resMinute)}},
-		{"metric oldest bucket", `SELECT MIN(bucket) FROM metric_archive WHERE res = ?`,
-			[]any{res5Minutes}},
+		{"sla consolidation", slaRollupStmt, rollupArgs},
+		{"metric consolidation", metricRollupStmt, rollupArgs},
+		{"sla prune", slaPruneStmt, pruneArgs},
+		{"metric prune", metricPruneStmt, pruneArgs},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := queryPlan(t, s, tc.stmt, tc.args...)
 			t.Logf("plan: %s", plan)
-			if strings.Contains(plan, "_res_bucket_idx") || !containsAny(plan, "USING PRIMARY KEY") {
-				t.Fatalf("maintenance statement must scan the selected primary-key resolution partition; plan: %s", plan)
+			if !strings.Contains(plan, "USING PRIMARY KEY (res=? AND series=? AND bucket") {
+				t.Fatalf("maintenance statement must seek each series on the primary key; plan: %s", plan)
 			}
 		})
 	}
 
-	// The read paths must still seek on the primary key: it leads with the series
-	// columns, so the new indexes are irrelevant to them and must not be chosen.
+	// The read paths name one series and must seek straight to its buckets.
 	t.Run("series read still seeks the primary key", func(t *testing.T) {
 		plan := queryPlan(t, s, metricSeriesStmt,
 			resMinute, metricScopeLatency, "svc-00", "check-0", "",
 			alignBucket(start, resMinute), alignBucket(now, resMinute))
 		t.Logf("plan: %s", plan)
-		if !containsAny(plan, "USING PRIMARY KEY") {
+		if !strings.Contains(plan, "USING PRIMARY KEY (res=? AND series=? AND bucket") || strings.Contains(plan, "SCAN") {
 			t.Fatalf("series read no longer seeks the primary key; plan: %s", plan)
 		}
 	})

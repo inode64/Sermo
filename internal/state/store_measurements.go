@@ -29,10 +29,10 @@ type MeasurementStat struct {
 	Max   float64 `json:"max"`
 }
 
-// metricSeries identifies one stored numeric series in metric_archive. The four
+// metricSeries identifies one stored numeric series in history_series. The four
 // families that used to have a table each — check latency, a check's declared
 // metrics, service runtime metrics and the daemon's own — differ only in these
-// key columns, so one statement per shape serves all of them.
+// name columns, so one statement per shape serves all of them.
 type metricSeries struct {
 	scope   string
 	service string
@@ -109,9 +109,9 @@ func (r recorder) recordMetric(m metricSeries, value float64, at time.Time) erro
 
 // writeMetricBucket adds an aggregate to the series' stored per-minute bucket.
 func writeMetricBucket(ctx context.Context, exec statementExecutor, m metricSeries, bucket int64, agg metricAggregate) error {
-	if _, err := exec(ctx, metricRecordStmt,
-		resMinute, m.scope, m.service, m.check, m.metric, bucket,
-		agg.n, agg.sum, agg.min, agg.max,
+	if err := writeBucket(ctx, exec, m, metricRecordStmt,
+		resMinute, bucket, agg.n, agg.sum, agg.min, agg.max,
+		m.scope, m.service, m.check, m.metric,
 	); err != nil {
 		return fmt.Errorf("record %s for %s: %w", m.kind(), m.target(), err)
 	}

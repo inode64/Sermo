@@ -249,9 +249,10 @@ to `/proc` to detect dead owners and PID reuse.
 
 ## 5. Signals and lifecycle
 
-Startup loads config, detects the init manager, opens the state store, builds
-the fleet, writes the pidfile, brings up the web server and enters the
-`Scheduler` loop. **SIGHUP** (sent by `sermoctl daemon reload` or the `POST /api/reload`
+Startup loads config, detects the init manager, opens the state store (converting
+once the history an earlier release stored), builds the fleet, writes the pidfile,
+brings up the web server and enters the `Scheduler` loop. **SIGHUP** (sent by
+`sermoctl daemon reload` or the `POST /api/reload`
 endpoint) triggers a reload without stopping the daemon: it reopens the
 `engine.access|events|diagnostics` export logs (following a logrotate rename),
 then validates the new config, captures the in-flight state, rebuilds the fleet

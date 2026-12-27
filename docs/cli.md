@@ -160,6 +160,7 @@ sermoctl activity clear [--before TIME] # clears the same log shown in Events
 
 sermoctl state compact [--before TIME]  # consolidates and prunes stored history, then vacuums the state database
                                         # omit TIME for the configured retention; TIME additionally drops older history (non-future RFC3339 or positive duration)
+                                        # like `sla`, refused until sermod has converted the history of an earlier release (it does when it starts)
 
 sermoctl lock SERVICE [--name NAME] --reason REASON --ttl DURATION -- COMMAND...
 sermoctl lock acquire SERVICE [--name NAME] --reason REASON --ttl DURATION
