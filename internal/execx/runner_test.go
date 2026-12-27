@@ -143,8 +143,14 @@ func TestHelperProcessJoinsGroup(t *testing.T) {
 	if err := syscall.Setpgid(0, pgid); err != nil {
 		os.Exit(2)
 	}
-	if err := os.WriteFile(os.Getenv(envHelperReady), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+	// The parent cancels as soon as the file exists: it must never be there
+	// without the pid in it.
+	ready := os.Getenv(envHelperReady)
+	if err := os.WriteFile(ready+".tmp", []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		os.Exit(3)
+	}
+	if err := os.Rename(ready+".tmp", ready); err != nil {
+		os.Exit(4)
 	}
 	time.Sleep(30 * time.Second)
 	os.Exit(0)
