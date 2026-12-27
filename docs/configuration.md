@@ -4161,7 +4161,8 @@ measurement that failed (a probe timing out on a loaded host, a dropped packet),
 not news: the watch announces the loss only once observation has stayed
 unavailable for two consecutive cycles, and for its whole `for:` window when
 that is longer (`for: { cycles: 3 }` waits three cycles, `for: { duration: 5m }`
-five minutes). A pause starts that count again. It then emits one `error` event, and one `recovered` event when a
+five minutes). A pause starts that count again; a configuration reload does not.
+It then emits one `error` event, and one `recovered` event when a
 valid sample returns; a cycle that answers before that leaves no event at all.
 This edge state survives daemon restarts and configuration reloads. Within a
 cycle, a watch that had observed before probes once more, two seconds later,

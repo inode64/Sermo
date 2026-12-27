@@ -440,6 +440,44 @@ func TestWatchAnnouncesUnavailabilityAfterItsForWindow(t *testing.T) {
 	}
 }
 
+// A reload is not a pause: the outage it falls in keeps its count and its start,
+// or reloads closer together than the window would hide it for good.
+func TestReloadKeepsAnUnannouncedUnavailability(t *testing.T) {
+	gone := checks.Result{Check: "nfs", Unavailable: true, Message: "dial tcp 192.168.0.243:2049: i/o timeout"}
+	for _, tc := range []struct {
+		name   string
+		window rules.Rule
+		cycles int
+	}{
+		{name: "no window", cycles: minUnavailableCycles},
+		{name: "five minutes", window: rules.Rule{For: &rules.ForWindow{Duration: 5 * time.Minute}}, cycles: 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(1_794_000_000, 0)
+			var events []Event
+			generation := func() *Watch {
+				return &Watch{
+					Name: "nfs-nas", CheckType: checks.CheckTypeTCP, FireOnFail: true, Window: tc.window,
+					Check: &scriptedCheck{results: []checks.Result{gone}},
+					Now:   func() time.Time { return now },
+					Emit:  func(e Event) { events = append(events, e) },
+				}
+			}
+			w := generation()
+			for cycle := 1; cycle <= tc.cycles; cycle++ {
+				w.RunCycle(t.Context())
+				if announced := countEvents(events, eventKindError) != 0; announced != (cycle == tc.cycles) {
+					t.Fatalf("cycle %d announced = %t, want it at cycle %d", cycle, announced, tc.cycles)
+				}
+				now = now.Add(time.Minute)
+				next := generation()
+				applyWatchState([]*Watch{next}, captureWatchState([]*Watch{w}))
+				w = next
+			}
+		})
+	}
+}
+
 // Cycles on either side of a pause are not consecutive, and the paused time is
 // not time the check was seen failing: the outage is counted from the resume.
 func TestWatchPauseInterruptsAnUnannouncedUnavailability(t *testing.T) {

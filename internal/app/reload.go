@@ -35,6 +35,11 @@ type watchSnapshot struct {
 	persistedState  state.WatchRuntimeRecord
 	edges           any
 	edgesConfigID   string
+
+	// The outage not yet announced goes on through a reload. everAvailable does
+	// not: a rebuilt rate check has no baseline again.
+	unavailableStreak int
+	unavailableSince  time.Time
 }
 
 type watchStateKey struct {
@@ -56,6 +61,9 @@ func captureWatchState(watches []*Watch) map[watchStateKey]watchSnapshot {
 			stateRestored:   w.stateRestored,
 			persistedState:  w.persistedState,
 			policyState:     *cloneRemediationState(&w.policyState),
+
+			unavailableStreak: w.unavailableStreak,
+			unavailableSince:  w.unavailableSince,
 		}
 		if cloned := w.state.Clone(); cloned != nil {
 			snap.state = *cloned
@@ -78,6 +86,8 @@ func applyWatchState(watches []*Watch, saved map[watchStateKey]watchSnapshot) {
 		w.state = snap.state
 		w.firing = snap.firing
 		w.unavailable = snap.unavailable
+		w.unavailableStreak = snap.unavailableStreak
+		w.unavailableSince = snap.unavailableSince
 		w.lastNotifyAt = snap.lastNotifyAt
 		w.legacyNotified = snap.legacyNotified
 		w.transitionHeard = snap.transitionHeard
