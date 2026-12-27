@@ -1966,3 +1966,19 @@ func TestValidateRejectsUnknownKillActionKeys(t *testing.T) {
 		},
 	}, "then.kill.signl")
 }
+
+// A process watch compares name and user as text: a list matched no process, and
+// a name YAML did not read as a string left the watch without that filter.
+func TestValidateProcessWatchSelectorsAreScalar(t *testing.T) {
+	check := func(name, user any) map[string]any {
+		return watchConfig("workers", map[string]any{
+			"type": checks.CheckTypeProcess, "name": name, "user": user, "cmd": "worker", "gone": true,
+		})
+	}
+	assertNoWatchIssues(t, check("/usr/bin/worker", "app"))
+	assertNoWatchIssues(t, check("/usr/bin/worker", 1000))
+	assertWatchIssues(t, check("/usr/bin/worker", []any{"app", "batch"}), "watches.workers.check.user must be a user name or a numeric UID")
+	assertWatchIssues(t, check("/usr/bin/worker", map[string]any{"name": "app"}), "watches.workers.check.user must be a user name or a numeric UID")
+	assertWatchIssues(t, check([]any{"a", "b"}, "app"), "watches.workers.check.name must be a string")
+	assertWatchIssues(t, check(7000, "app"), "watches.workers.check.name must be a string")
+}

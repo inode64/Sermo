@@ -1070,6 +1070,13 @@ func validateProcessWatch(name string, check, entry map[string]any, defaultNotif
 	if cfgval.String(check[checks.CheckKeyName]) == "" && !hasCmd {
 		add("%s requires name or cmd for a process check", watchCheckPath(name))
 	}
+	validateStringFields(watchCheckPath(name), check, add, checks.CheckKeyName)
+	// An unquoted UID is a number; a list would be compared as text and match no
+	// process.
+	switch check[checks.CheckKeyUser].(type) {
+	case []any, map[string]any:
+		add("%s must be a user name or a numeric UID", watchCheckFieldPath(name, checks.CheckKeyUser))
+	}
 	conds := 0
 	if v, present := check[checks.CheckKeyFor]; present {
 		conds++

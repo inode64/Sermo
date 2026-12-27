@@ -5010,7 +5010,8 @@ are part of that application's contract.
 
 A `process` watch without `state` tracks processes whose **name** matches (the resolved exe
 basename or its full path) and/or whose `cmd` matches a Go RE2 regex over argv
-joined with spaces, optionally filtered by owning `user`, and fires the
+joined with spaces, optionally filtered by owning `user` (one name or numeric
+UID), and fires the
 hook **once per matching PID** when that process has been alive at least `for`
 and/or its CPU/memory/IO crosses a threshold. It is distinct from the
 per-service `process` check, which reports running/zombie/absent state.
