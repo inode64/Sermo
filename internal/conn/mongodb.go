@@ -53,29 +53,36 @@ func (mongodbProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	// Best effort: a successful ping already proves connect + auth.
 	_ = client.Database(mongoAdminDatabase).RunCommand(ctx, bson.D{{Key: mongoBuildInfoCmd, Value: 1}}).Decode(&info)
 
-	// Topology is best effort; ping already proved liveness.
-	role, setName, readOnly := mongoTopology(ctx, client)
-	extra := map[string]string{ExtraKeyRole: role, ExtraKeyMongoReadOnly: strconv.FormatBool(readOnly)}
-	putIfSet(extra, ExtraKeyMongoSetName, setName)
+	extra := map[string]string{}
+	addMongoTopology(extra, func(command string, hello *mongoHello) bool {
+		return client.Database(mongoAdminDatabase).RunCommand(ctx, bson.D{{Key: command, Value: 1}}).Decode(hello) == nil
+	})
 	return Result{Version: info.Version, Extra: extra}, nil
 }
 
-// mongoTopology runs hello (MongoDB 5.0+) — falling back to the legacy isMaster
-// on older servers — and derives the node's replica-set role plus its set name
-// and read-only flag.
-func mongoTopology(ctx context.Context, client *mongo.Client) (role, setName string, readOnly bool) {
-	var h struct {
-		IsWritablePrimary bool   `bson:"isWritablePrimary"`
-		IsMaster          bool   `bson:"ismaster"`
-		Secondary         bool   `bson:"secondary"`
-		ArbiterOnly       bool   `bson:"arbiterOnly"`
-		SetName           string `bson:"setName"`
-		ReadOnly          bool   `bson:"readOnly"`
+// mongoHello is what the probe reads from a hello or isMaster reply.
+type mongoHello struct {
+	IsWritablePrimary bool   `bson:"isWritablePrimary"`
+	IsMaster          bool   `bson:"ismaster"`
+	Secondary         bool   `bson:"secondary"`
+	ArbiterOnly       bool   `bson:"arbiterOnly"`
+	SetName           string `bson:"setName"`
+	ReadOnly          bool   `bson:"readOnly"`
+}
+
+// addMongoTopology runs hello (MongoDB 5.0+) — falling back to the legacy
+// isMaster on older servers — and reports the node's replica-set role plus its
+// set name and read-only flag. Topology is best effort because the ping already
+// proved liveness, but a node that answered neither command has no known role:
+// the fields stay out, since the zero reply would read as a standalone.
+func addMongoTopology(extra map[string]string, answers func(command string, hello *mongoHello) bool) {
+	var hello mongoHello
+	if !answers(mongoHelloCmd, &hello) && !answers(mongoIsMasterCmd, &hello) {
+		return
 	}
-	if client.Database(mongoAdminDatabase).RunCommand(ctx, bson.D{{Key: mongoHelloCmd, Value: 1}}).Decode(&h) != nil {
-		_ = client.Database(mongoAdminDatabase).RunCommand(ctx, bson.D{{Key: mongoIsMasterCmd, Value: 1}}).Decode(&h)
-	}
-	return mongoRole(h.IsWritablePrimary || h.IsMaster, h.Secondary, h.ArbiterOnly, h.SetName), h.SetName, h.ReadOnly
+	extra[ExtraKeyRole] = mongoRole(hello.IsWritablePrimary || hello.IsMaster, hello.Secondary, hello.ArbiterOnly, hello.SetName)
+	extra[ExtraKeyMongoReadOnly] = strconv.FormatBool(hello.ReadOnly)
+	putIfSet(extra, ExtraKeyMongoSetName, hello.SetName)
 }
 
 // mongoRole classifies a node from its hello/isMaster flags: a member with no

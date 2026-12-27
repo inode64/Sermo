@@ -1792,8 +1792,10 @@ Protocols, in the order of the table above:
   reads the version via `buildInfo`. A `hello` (with the legacy
   `isMaster` as fallback) reports the replica-set `role`
   (`primary`/`secondary`/`arbiter`/`standalone`), `set_name` and `read_only`, so
-  an `expect:` rule can assert e.g. `role == primary`. To run a query and compare
-  a result, see the **MongoDB query** check. Uses `go.mongodb.org/mongo-driver/v2`.
+  an `expect:` rule can assert e.g. `role == primary`. When the node answers
+  neither, the three fields are absent and that rule is unavailable, not failed.
+  To run a query and compare a result, see the **MongoDB query** check. Uses
+  `go.mongodb.org/mongo-driver/v2`.
 - `postgres` (alias `postgresql`) — default port 5432; `tls` supported, plus the
   PostgreSQL sslmodes (`disable`/`require`/`prefer`/`verify-ca`/`verify-full`).
   `tls: true` is `sslmode=verify-full` (certificate chain and host name checked

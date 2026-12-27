@@ -2,6 +2,7 @@ package conn
 
 import (
 	"context"
+	"maps"
 	"testing"
 )
 
@@ -21,6 +22,34 @@ func TestMongoRole(t *testing.T) {
 		if got := mongoRole(c.primary, c.secondary, c.arbiter, c.setName); got != c.want {
 			t.Errorf("mongoRole(%v,%v,%v,%q) = %q, want %q", c.primary, c.secondary, c.arbiter, c.setName, got, c.want)
 		}
+	}
+}
+
+// TestMongoTopologyNeedsAnAnswer pins that a node whose hello and isMaster both
+// failed after the ping reports no role. The zero reply used to read as a
+// standalone, so `expect: {role: {op: "==", value: standalone}}` passed and any
+// other expected role failed with a role the server never reported.
+func TestMongoTopologyNeedsAnAnswer(t *testing.T) {
+	secondary := mongoHello{Secondary: true, SetName: "rs0"}
+	for name, tc := range map[string]struct {
+		replies map[string]mongoHello
+		want    map[string]string
+	}{
+		"hello":           {map[string]mongoHello{"hello": secondary}, map[string]string{"role": "secondary", "set_name": "rs0", "read_only": "false"}},
+		"legacy isMaster": {map[string]mongoHello{"isMaster": secondary}, map[string]string{"role": "secondary", "set_name": "rs0", "read_only": "false"}},
+		"no answer":       {nil, map[string]string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			extra := map[string]string{}
+			addMongoTopology(extra, func(command string, hello *mongoHello) bool {
+				reply, ok := tc.replies[command]
+				*hello = reply
+				return ok
+			})
+			if !maps.Equal(extra, tc.want) {
+				t.Fatalf("topology = %v, want %v", extra, tc.want)
+			}
+		})
 	}
 }
 
