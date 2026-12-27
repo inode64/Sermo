@@ -175,6 +175,10 @@ func (n *EventNotifier) summaryKeys(b *eventNotifyBurst, target notify.Notifier)
 			delete(b.pending, key)
 			continue
 		}
+		// Queued before the operator muted its target: it waits like a reminder.
+		if n.recordMuted(pending.record) {
+			continue
+		}
 		// A recovery belongs to the channels that heard the incident, even if a
 		// reload raised their severity filter in the meantime.
 		if pending.record.Phase != eventNotifyPhaseRecovered && !notify.Accepts(target, pending.message.Severity) {

@@ -241,8 +241,9 @@ muting again replaces the end, shorter or longer. The mute is persisted in
 daemon reads it on every notification. What opens or recovers during the mute
 is never sent later, as in panic mode: a recovery of an alert nobody received
 would announce an incident nobody opened. A reminder of an incident announced
-before the mute waits until it ends. A service watch muted through its service
-cannot be unmuted on its own; unmute the service.
+before the mute waits until it ends, and so does an event that was already in
+the summary queue. A service watch muted through its service cannot be unmuted
+on its own; unmute the service.
 
 A muted notifier still delivers what an operator sends on purpose:
 `sermoctl notifier test`, the web UI test button and

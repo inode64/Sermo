@@ -10,6 +10,7 @@ import (
 	"sermo/internal/config"
 	"sermo/internal/notify"
 	"sermo/internal/severity"
+	"sermo/internal/state"
 )
 
 func TestEventNotifierBurstSummariesAndPriority(t *testing.T) {
@@ -82,6 +83,31 @@ func TestEventNotifierFailedSummaryKeepsPendingWithoutReceipts(t *testing.T) {
 	router.remind(t.Context())
 	if target.calls != 2 || len(router.memory) != 1 || len(burst.pending) != 0 {
 		t.Fatal("summary retry failed")
+	}
+}
+
+// A delivery the channel could not take still waits for a summary when the
+// operator mutes its service: the summary must not name a muted target.
+func TestEventNotifierSummaryHoldsMutedTargets(t *testing.T) {
+	router, _, now := outageRouter(t, nil, 0)
+	ops := &flakyNotifier{errs: []error{errors.New("down"), errors.New("down")}}
+	router.Update(config.EventNotification{Targets: []string{"ops"}}, map[string]notify.Notifier{"ops": ops})
+	mutes := fakeMuteStore{rows: map[string]state.NotificationMuteRecord{"apache": {Until: now.Add(time.Hour)}}}
+	router.deliver(t.Context(), eventNotification{Service: "apache", Check: "http", Kind: eventKindFiring})
+	router.deliver(t.Context(), eventNotification{Watch: "disk-root", Kind: eventKindFiring})
+	router.NotifyMutes = mutes
+	apache, _, _ := eventNotifyIdentity(Event{Service: "apache", Check: "http", Kind: eventKindFiring})
+
+	*now = now.Add(time.Minute)
+	router.remind(t.Context())
+	if _, held := router.bursts["ops"].pending[apache]; !held || len(router.bursts["ops"].pending) != 1 {
+		t.Fatalf("pending = %v, want only the muted service held", router.bursts["ops"].pending)
+	}
+
+	*now = now.Add(time.Hour)
+	router.remind(t.Context())
+	if len(router.bursts["ops"].pending) != 0 {
+		t.Fatal("the delivery held by the mute was not sent once it ended")
 	}
 }
 
