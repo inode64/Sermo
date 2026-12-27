@@ -51,8 +51,11 @@ type pidIncidents struct {
 	emit           func(Event)
 
 	activeLoaded bool
-	active       bool
-	activeDirty  bool
+	// loadFailed records a failed read, so the read that succeeds later clears
+	// the reported persistence failure.
+	loadFailed  bool
+	active      bool
+	activeDirty bool
 	// announced records that the open incident notified someone live, so the
 	// aggregate recovery goes out only for an incident its notifiers heard.
 	announced bool
@@ -89,22 +92,30 @@ func (t *pidIncidents) boot() string {
 // adopt takes over what the tracker of the previous generation knows, keeping
 // this one's own configuration.
 func (t *pidIncidents) adopt(previous *pidIncidents) {
-	t.activeLoaded, t.active, t.activeDirty = previous.activeLoaded, previous.active, previous.activeDirty
+	t.activeLoaded, t.loadFailed = previous.activeLoaded, previous.loadFailed
+	t.active, t.activeDirty = previous.active, previous.activeDirty
 	t.announced, t.state = previous.announced, previous.state
 }
 
-// loadActive hydrates the aggregate incident from the persisted record once.
+// loadActive hydrates the aggregate incident from the persisted record once. A
+// failed read is tried again on the next cycle, and the record is not written
+// meanwhile, which would erase it.
 func (t *pidIncidents) loadActive() {
 	if t.activeLoaded || t.stateStore == nil {
 		return
 	}
-	t.activeLoaded = true
 	rec, found, err := t.stateStore.WatchRuntimeState(t.watch, t.slot)
+	if err != nil || t.loadFailed {
+		reportPersistenceResult(t.emit, Event{Watch: t.watch}, t.slot, "load "+t.slot+" state", err)
+	}
+	t.loadFailed = err != nil
 	if err != nil {
-		emitSafe(t.emit, Event{Watch: t.watch, Kind: eventKindError, Message: "load " + t.slot + " state: " + err.Error()})
 		return
 	}
-	if found {
+	t.activeLoaded = true
+	// An incident that opened or closed while the record could not be read is
+	// newer than the stored one.
+	if found && !t.activeDirty {
 		t.active = rec.Firing
 		t.announced = rec.Firing && rec.NotifiedSeverity != ""
 		t.restoreOffenders(rec.Offenders)
@@ -161,6 +172,10 @@ func (t *pidIncidents) offenders() persistedstate.ProcessOffenders {
 
 func (t *pidIncidents) persistActive() {
 	if t.stateStore == nil {
+		return
+	}
+	if !t.activeLoaded {
+		t.activeDirty = true
 		return
 	}
 	rec := persistedstate.WatchRuntimeRecord{Firing: t.active, Offenders: t.offenders()}
@@ -230,7 +245,7 @@ func (t *pidIncidents) cycle(now time.Time, keys []pidIncidentKey, fire func(i i
 	}
 	changed := !maps.Equal(t.state, next)
 	t.state = next
-	if changed && t.activeLoaded {
+	if changed {
 		t.persistActive()
 	}
 }

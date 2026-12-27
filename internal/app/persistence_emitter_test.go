@@ -74,6 +74,65 @@ func TestPersistenceEventsPIDStateRetriesWithoutAnotherTransition(t *testing.T) 
 	}
 }
 
+// One failed read at start must not lose the incident the previous daemon left
+// open: the next cycle reads it again, and nothing overwrites it meanwhile.
+func TestPIDIncidentsReadTheStoredIncidentAgainAfterAFailedRead(t *testing.T) {
+	store := &failingWatchStateStore{Store: openRuleStateStore(t)}
+	open := state.WatchRuntimeRecord{Firing: true, NotifiedSeverity: severity.Warning.String()}
+	if err := store.SetWatchRuntimeState("processes", processPolicyStateSlot, open); err != nil {
+		t.Fatal(err)
+	}
+	store.readErr = errors.New("disk I/O error")
+	var events []Event
+	p := NewPersistenceEvents(func(e Event) { events = append(events, e) }, nil)
+	tracker := newPIDIncidents("processes", processPolicyStateSlot, 0, severity.Warning, store, p.Emit)
+	cycle := func() (recovered, announced bool) {
+		recovered, announced = tracker.settle(0)
+		tracker.cycle(t0, nil, nil, nil)
+		return recovered, announced
+	}
+	if recovered, _ := cycle(); recovered {
+		t.Fatal("recovered without having read the incident")
+	}
+	store.readErr = nil
+	if recovered, announced := cycle(); !recovered || !announced {
+		t.Fatalf("recovered=%t announced=%t; want the stored incident closed and notified", recovered, announced)
+	}
+	if recovered, _ := cycle(); recovered {
+		t.Fatal("recovered twice")
+	}
+	if len(events) != 2 || events[0].Check != persistenceCheck || events[1].Kind != eventKindRecovered {
+		t.Fatalf("events=%+v; want one persistence failure and its recovery", events)
+	}
+}
+
+// An incident that opened and closed while the record could not be read is the
+// current one: the stored state is older and must not close it a second time.
+func TestPIDIncidentsKeepWhatHappenedBeforeTheRecordWasRead(t *testing.T) {
+	store := &failingWatchStateStore{Store: openRuleStateStore(t)}
+	if err := store.SetWatchRuntimeState("processes", processPolicyStateSlot, state.WatchRuntimeRecord{Firing: true}); err != nil {
+		t.Fatal(err)
+	}
+	store.writes, store.readErr = 0, errors.New("disk I/O error")
+	tracker := newPIDIncidents("processes", processPolicyStateSlot, 0, severity.Warning, store, nil)
+	tracker.settle(1)
+	tracker.announce()
+	if recovered, announced := tracker.settle(0); !recovered || !announced {
+		t.Fatalf("recovered=%t announced=%t; want the incident of this daemon closed", recovered, announced)
+	}
+	if store.writes != 0 {
+		t.Fatalf("%d writes over a record that was never read", store.writes)
+	}
+	store.readErr = nil
+	if recovered, _ := tracker.settle(0); recovered {
+		t.Fatal("the stored incident closed a second time")
+	}
+	rec, found, err := store.WatchRuntimeState("processes", processPolicyStateSlot)
+	if err != nil || rec.Firing {
+		t.Fatalf("record=%+v found=%t err=%v; want the closed incident stored", rec, found, err)
+	}
+}
+
 func TestPersistenceEventsQueryPolicyRetriesWithoutAnotherAction(t *testing.T) {
 	f := newDBQueryFixture(t)
 	store := &failingWatchStateStore{Store: openRuleStateStore(t), writeErr: errors.New("disk full")}
