@@ -248,7 +248,10 @@ func (c *netCheck) runErrors(sample NetSample, data map[string]any, start time.T
 	}
 	if !c.primed {
 		c.primed, c.lastErrTotal = true, total
-		return c.netResult(false, fmt.Sprintf("%s errors baseline %d", c.iface, total), data, start)
+		// The first total alone cannot close an episode restored after a restart.
+		res := c.unavailableResult(fmt.Sprintf("%s errors baseline %d; waiting for a second sample", c.iface, total), start)
+		res.Data = data
+		return res
 	}
 	delta := deltaOrZero(total, c.lastErrTotal)
 	c.lastErrTotal = total

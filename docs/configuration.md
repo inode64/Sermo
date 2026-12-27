@@ -3725,7 +3725,9 @@ The four metrics and their conditions:
   fires when the per-cycle **delta** satisfies `delta: {op, value}`. A named
   counter that is missing or unreadable makes the result unavailable and keeps
   the previous total as the baseline, so the next complete sample's delta
-  covers only what changed since that total.
+  covers only what changed since that total. After startup or a configuration
+  reload, the first sample sets the baseline; an open alarm stays open until a
+  measured delta clears it.
 - **`address`** — the interface's assigned addresses (IPv4 + global IPv6;
   link-local is excluded). Use `on: change` to fire when the set changes — a
   provider-forced renumbering or reconnect, the natural trigger for a dynamic-DNS
@@ -4026,8 +4028,9 @@ A `diskio` watch monitors one block device's I/O, computed from per-cycle
 `/proc/diskstats` deltas: **utilization** (share of wall time the device was
 busy), **throughput** and **average request latency**. Use it for saturated or
 degraded disks that storage-space checks cannot see. It is **stateful**: the
-first cycle only baselines (never fires), and a counter reset clamps the delta to
-zero.
+first cycle after startup or a configuration reload only baselines (it never
+fires, and an open alarm stays open until a measured window clears it), and a
+counter reset clamps the delta to zero.
 
 ```yaml
 watches:

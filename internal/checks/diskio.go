@@ -93,7 +93,8 @@ func (c *diskIOCheck) Run(_ context.Context) Result {
 	elapsed := now.Sub(st.t)
 	if !st.primed || elapsed <= 0 {
 		st.primed, st.t, st.last = true, now, s
-		return c.result(false, fmt.Sprintf("diskio %s baseline", c.device), start)
+		// The first counters alone cannot close an episode restored after a restart.
+		return c.unavailableResult(prefix+" baseline; waiting for a second sample", start)
 	}
 
 	rates := calculateDiskIORates(st.last, s, elapsed)
