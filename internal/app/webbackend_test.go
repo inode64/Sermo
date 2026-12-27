@@ -420,6 +420,25 @@ func TestWebBackendMarksOnlyEmptyTmuxSocketsClosable(t *testing.T) {
 	}
 }
 
+// A disabled check publishes no sample, so its source would stay collecting.
+func TestWebBackendOmitsDisabledTerminalSource(t *testing.T) {
+	terminal := func(enabled bool) map[string]any {
+		return map[string]any{
+			checks.CheckKeyType: checks.CheckTypeTerminalSessions, checks.CheckKeyMultiplexer: checks.TerminalMultiplexerTmux,
+			checks.CheckKeyUser: "deploy", config.EntryKeyEnabled: enabled,
+		}
+	}
+	b := webBackendWithEntry(NewSnapshots(), []string{"active"}, map[string]string{"active": checks.CheckTypeTerminalSessions})
+	b.entries["web"].terminalSessions = terminalSessionSources(map[string]any{
+		config.SectionChecks: map[string]any{"active": terminal(true), "retired": terminal(false)},
+	})
+
+	sources := b.Sessions(t.Context()).Sources
+	if len(sources) != 1 || sources[0].Check != "active" {
+		t.Fatalf("sources = %+v, want only the active check", sources)
+	}
+}
+
 func TestWebBackendHidesClosedTerminalSourceUntilNextSample(t *testing.T) {
 	closedAt := time.Unix(200, 0)
 	sampleAt := time.Unix(100, 0)

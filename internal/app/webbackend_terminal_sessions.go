@@ -76,7 +76,7 @@ func terminalSessionSources(tree map[string]any) []terminalSessionSource {
 	result := make([]terminalSessionSource, 0)
 	for _, name := range slices.Sorted(maps.Keys(entries)) {
 		entry, _ := entries[name].(map[string]any)
-		if cfgval.String(entry[checks.CheckKeyType]) != checks.CheckTypeTerminalSessions {
+		if cfgval.Disabled(entry) || cfgval.String(entry[checks.CheckKeyType]) != checks.CheckTypeTerminalSessions {
 			continue
 		}
 		result = append(result, terminalSessionSource{
