@@ -656,8 +656,10 @@ func dbQueryText(raw string, maxLength int) (string, bool) {
 const sqlSecretLiteral = `(?:'(?:[^'\\]|\\.|'')*(?:'|$)|"(?:[^"\\]|\\.|"")*(?:"|$))`
 
 var sqlSecretPatterns = []*regexp.Regexp{
-	// CREATE/ALTER USER … IDENTIFIED [WITH plugin] BY|AS '…'
-	regexp.MustCompile(`(?is)(\bIDENTIFIED\s+(?:WITH\s+\S+\s+)?(?:BY|AS)\s+(?:PASSWORD\s+)?)` + sqlSecretLiteral),
+	// CREATE/ALTER USER … IDENTIFIED [WITH|VIA plugin] BY|AS|USING '…'
+	regexp.MustCompile(`(?is)(\bIDENTIFIED\s+(?:(?:WITH|VIA)\s+\S+\s+)?(?:BY|AS|USING)\s+(?:PASSWORD\s+)?)` + sqlSecretLiteral),
+	// MariaDB: IDENTIFIED VIA plugin … OR plugin USING|AS '…'
+	regexp.MustCompile(`(?is)(\bOR\s+\S+\s+(?:USING|AS)\s+)` + sqlSecretLiteral),
 	// PASSWORD('…'), OLD_PASSWORD('…')
 	regexp.MustCompile(`(?is)(\b(?:OLD_)?PASSWORD\s*\(\s*)` + sqlSecretLiteral),
 	// SET PASSWORD [FOR u] = '…'

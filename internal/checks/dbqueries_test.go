@@ -88,6 +88,9 @@ func TestRedactSQL(t *testing.T) {
 	for _, tt := range []struct{ in, secret string }{
 		{"CREATE USER 'a'@'%' IDENTIFIED BY 'hunter2'", "hunter2"},
 		{"ALTER USER a IDENTIFIED WITH mysql_native_password BY \"hunter2\"", "hunter2"},
+		{"ALTER USER a IDENTIFIED VIA ed25519 USING 'hunter2'", "hunter2"},
+		{"ALTER USER a IDENTIFIED VIA unix_socket OR mysql_native_password USING 'hunter2'", "hunter2"},
+		{"ALTER USER a IDENTIFIED VIA ed25519 USING 'n3w' OR mysql_native_password AS 'hunter2'", "hunter2"},
 		{"SELECT PASSWORD('hunter2')", "hunter2"},
 		{"SET PASSWORD FOR 'a'@'%' = 'hunter2'", "hunter2"},
 		{"CHANGE MASTER TO MASTER_HOST='h', MASTER_PASSWORD='hunter2'", "hunter2"},
