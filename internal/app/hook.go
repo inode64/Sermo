@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"sermo/internal/checks"
@@ -84,7 +85,9 @@ type OSHookRunner struct {
 func (r OSHookRunner) RunHook(ctx context.Context, argv []string, env map[string]string, timeout time.Duration) (execx.Result, error) {
 	fullEnv := os.Environ()
 	for k, v := range env {
-		fullEnv = append(fullEnv, k+"="+v)
+		// Values quote what the host printed, and one NUL among them would keep
+		// the hook from starting.
+		fullEnv = append(fullEnv, k+"="+strings.ReplaceAll(v, "\x00", " "))
 	}
 
 	runner := execx.RunnerOrDefault(r.Runner)

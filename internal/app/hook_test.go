@@ -122,6 +122,19 @@ func TestOSHookRunnerExecutesViaExecx(t *testing.T) {
 	}
 }
 
+// The output of a failing command reaches its hook in SERMO_OUTPUT. The kernel
+// refuses to start a program with a NUL in its environment, so one in that output
+// must not keep the hook from running.
+func TestOSHookRunnerDropsNULFromValues(t *testing.T) {
+	fake := &execxtest.Runner{}
+	if _, err := (OSHookRunner{Runner: fake}).RunHook(t.Context(), []string{"/usr/local/bin/ok"}, map[string]string{"SERMO_OUTPUT": "a.log\x00b.log"}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if calls := fake.Calls(); len(calls) != 1 || !slices.Contains(calls[0].Env, "SERMO_OUTPUT=a.log b.log") {
+		t.Fatalf("calls = %+v, want SERMO_OUTPUT without the NUL", calls)
+	}
+}
+
 // hangingRunner blocks every command until its context ends, as a hung hook
 // would, and reports the cancellation the way the real runner does.
 type hangingRunner struct{}
