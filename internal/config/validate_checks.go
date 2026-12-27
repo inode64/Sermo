@@ -1443,6 +1443,11 @@ func validateRAIDCheck(path string, entry map[string]any, _ string, add addFunc)
 	if array, present := entry[checks.CheckKeyArray]; present && cfgval.String(array) == "" {
 		add("%s.%s must be a non-empty string", path, checks.CheckKeyArray)
 	}
+	if v, present := entry[checks.CheckKeySysfsChanges]; present {
+		if _, ok := v.(bool); !ok {
+			add(validationBooleanFormat, path+"."+checks.CheckKeySysfsChanges)
+		}
+	}
 }
 
 func validateHardwareRAIDCheck(path string, entry map[string]any, _ string, add addFunc) {
@@ -1468,16 +1473,6 @@ func validateLVMCheck(path string, entry map[string]any, _ string, add addFunc) 
 	}
 	if logicalVolume != "" && volumeGroup == "" {
 		add("%s.%s requires %s", path, checks.CheckKeyLogicalVolume, checks.CheckKeyVolumeGroup)
-	}
-	if _, hasArray := entry[checks.CheckKeyArray]; hasArray {
-		if _, hasArrays := entry[checks.DataKeyArrays]; hasArrays {
-			add("%s.%s cannot be combined with %s", path, checks.CheckKeyArray, checks.DataKeyArrays)
-		}
-	}
-	if v, present := entry[checks.CheckKeySysfsChanges]; present {
-		if _, ok := v.(bool); !ok {
-			add(validationBooleanFormat, path+"."+checks.CheckKeySysfsChanges)
-		}
 	}
 }
 

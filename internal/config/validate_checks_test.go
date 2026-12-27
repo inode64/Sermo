@@ -21,6 +21,20 @@ checks:
 	}
 }
 
+func TestValidateRAIDSysfsChangesMustBeBoolean(t *testing.T) {
+	check := func(value string) []Issue {
+		return validateService(t, `
+name: svc
+service: svc
+policy: { cooldown: 5m }
+checks:
+  md: { type: raid, array: md0, sysfs_changes: `+value+` }
+`)
+	}
+	mustHave(t, check(`"yes"`), "checks.md.sysfs_changes must be a boolean")
+	mustNotHave(t, check("true"), "sysfs_changes")
+}
+
 // TestValidateExpectStatusShapes documents that scalar and list expect_status
 // values are validated (element-by-element) by the resolved-tree scalar walk,
 // while the {op,value} mapping form is validated in validateHTTPFields — the two
