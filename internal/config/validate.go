@@ -1010,12 +1010,13 @@ func validateStorageMount(mount map[string]any, add addFunc) {
 
 // effectiveBackend returns the init backend validation should assume:
 // SERMO_BACKEND, then explicit engine.backend, otherwise host-detected init.
+// Both go through the parser that validation and the daemon use, which ignores
+// case and surrounding space.
 func effectiveBackend(cfg *Config) string {
-	if backend := strings.ToLower(envOverride(EnvBackendOverride)); backend == backendSystemd || backend == backendOpenRC {
-		return backend
-	}
-	if backend := cfgval.String(EngineSection(cfg)[EngineKeyBackend]); backend != "" && backend != backendAuto {
-		return backend
+	for _, value := range []string{envOverride(EnvBackendOverride), cfgval.String(EngineSection(cfg)[EngineKeyBackend])} {
+		if backend, err := servicemgr.ParseBackend(value); err == nil && backend != servicemgr.BackendAuto {
+			return string(backend)
+		}
 	}
 	return detectedInit
 }

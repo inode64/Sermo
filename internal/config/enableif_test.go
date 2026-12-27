@@ -378,6 +378,8 @@ processes:
 		{name: "configured openrc overrides detection", detectedInit: "systemd", backend: "openrc", wantSupervisor: true},
 		{name: "configured systemd overrides detection", detectedInit: "openrc", backend: "systemd", wantSupervisor: false},
 		{name: "environment overrides config", detectedInit: "systemd", backend: "systemd", envBackend: "openrc", wantSupervisor: true},
+		{name: "configured backend in another case", detectedInit: "systemd", backend: "OpenRC", wantSupervisor: true},
+		{name: "configured auto in another case", detectedInit: "openrc", backend: "AUTO", wantSupervisor: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			oldInit := detectedInit
