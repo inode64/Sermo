@@ -497,6 +497,22 @@ func (b base) baselineResult(message string, start time.Time) Result {
 	return res
 }
 
+// NeedsTwoSamples reports whether entry declares a check whose first run gives a
+// baselineResult: it measures a counter's growth since its previous sample.
+func NeedsTwoSamples(entry map[string]any) bool {
+	metric := cfgval.AsString(entry[CheckKeyMetric])
+	switch cfgval.AsString(entry[CheckKeyType]) {
+	case CheckTypeDiskIO:
+		return true
+	case CheckTypeNet:
+		return metric == NetMetricErrors
+	case CheckTypeSwap:
+		return metric == SwapMetricIO
+	default:
+		return false
+	}
+}
+
 // busyResult builds the result of a server that answered it cannot serve now.
 // A health check reads it as failing — the service is not serving — while a
 // condition or verdictless check reads it as unavailable: it never got the

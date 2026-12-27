@@ -3045,7 +3045,7 @@ These conventions keep the per-type sections below short:
   against a baseline carried across cycles: the **first cycle primes the baseline
   and never fires**, and a counter reset clamps the per-cycle delta to zero. For
   net `errors`, swap `io` and `diskio` that first cycle reads `skipped`: it gives
-  no verdict, and a guard that reads it denies.
+  no verdict, so [a guard cannot read them](rules.md#guards).
 
 ### Silencing a watch alarm
 

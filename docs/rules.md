@@ -4749,7 +4749,10 @@ block-during-backup:
 
 Guard rules evaluate their condition at the moment an action is requested, so
 they do not support `for:` or `within:` windows; declaring either on a guard is
-a validation error.
+a validation error. So is a guard that reads a `diskio`, net `errors` or swap
+`io` check: they measure the change since their previous sample, and an
+operation takes only one, so the guard would deny every action. Block on a level
+instead, such as swap `usage`, or use an alert rule.
 
 A blocked action's event, `sermoctl` and the Web UI give the guard's `message`
 followed by the readings that made its condition hold:

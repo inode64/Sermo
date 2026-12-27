@@ -150,6 +150,7 @@ func validateRules(tree map[string]any, notifiers map[string]struct{}, add addFu
 	ruleMap := validateMappingSection(tree, rules.SectionRules, add)
 	checkNames := collectCheckNames(tree)
 	systemMetricChecks := collectSystemMetricChecks(tree)
+	refChecks := rules.ReferencedChecks(tree)
 
 	for _, name := range slices.Sorted(maps.Keys(ruleMap)) {
 		path := rules.SectionRules + "." + name
@@ -159,7 +160,36 @@ func validateRules(tree map[string]any, notifiers map[string]struct{}, add addFu
 			continue
 		}
 		validateRule(path, entry, notifiers, checkNames, systemMetricChecks, add)
+		validateGuardSamples(path, entry, refChecks, add)
 	}
+}
+
+// validateGuardSamples refuses a guard on a check that needs two samples of its
+// own. Every operation builds its checks anew, so the guard would only see the
+// first one, which gives no verdict, and deny every action it blocks.
+func validateGuardSamples(path string, entry, refChecks map[string]any, add addFunc) {
+	if cfgval.String(entry[rules.RuleFieldType]) != string(rules.RuleGuard) || cfgval.Disabled(entry) {
+		return
+	}
+	const reason = "%s reads %s, which measures the change since its previous sample: an operation takes only the first one, so this guard would deny every action"
+	rules.WalkConditionLeaves(entry[rules.RuleFieldIf], func(operator string, operand any) bool {
+		probe, ok := operand.(map[string]any)
+		if !ok || (operator != rules.ConditionActive && operator != rules.ConditionFailed) {
+			return false
+		}
+		if ref := cfgval.String(probe[rules.FieldCheck]); ref != "" {
+			if check, _ := refChecks[ref].(map[string]any); checks.NeedsTwoSamples(check) {
+				add(reason, path, fmt.Sprintf("check %q", ref))
+			}
+			return false
+		}
+		for typ, raw := range probe {
+			if fields, _ := raw.(map[string]any); checks.NeedsTwoSamples(inlineCheckEntry(fields, typ)) {
+				add(reason, path, "an inline "+typ+" probe")
+			}
+		}
+		return false
+	})
 }
 
 func validateRule(path string, entry map[string]any, notifiers, checkNames, systemMetricChecks map[string]struct{}, add addFunc) {

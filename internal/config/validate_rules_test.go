@@ -275,3 +275,49 @@ rules:
 		})
 	}
 }
+
+// An operation builds its checks anew, so a guard only ever sees the sample
+// that sets a counter's baseline and would deny every action.
+func TestValidateGuardRejectsACounterCheck(t *testing.T) {
+	issues := validateService(t, `
+name: svc
+service: x
+checks:
+  disk: { type: diskio, device: sda, util_pct: { op: ">", value: 90 } }
+  nic: { type: net, interface: eth0, metric: errors, delta: { op: ">", value: 0 } }
+  link: { type: net, interface: eth0, metric: state, expect: up }
+  paging: { type: swap, metric: io, delta: { op: ">", value: 100 } }
+  swapped: { type: swap, metric: usage, used_pct: { op: ">", value: 80 } }
+rules:
+  guard-disk: { type: guard, blocks: [restart], if: { active: { check: disk } }, then: { action: block, message: m } }
+  guard-nic:
+    type: guard
+    blocks: [restart]
+    if: { or: [{ active: { check: swapped } }, { not: { failed: { check: nic } } }] }
+    then: { action: block, message: m }
+  guard-inline:
+    type: guard
+    blocks: [restart]
+    if: { active: { swap: { metric: io, delta: { op: ">", value: 100 } } } }
+    then: { action: block, message: m }
+  guard-level:
+    type: guard
+    blocks: [restart]
+    if: { and: [{ failed: { check: link } }, { active: { check: swapped } }] }
+    then: { action: block, message: m }
+  guard-disabled: { type: guard, enabled: false, blocks: [restart], if: { active: { check: disk } }, then: { action: block, message: m } }
+  alert-paging: { type: alert, if: { active: { check: paging } }, then: { action: alert, message: m } }
+watches:
+  watch-disk:
+    check: { type: diskio, device: sda, util_pct: { op: ">", value: 90 } }
+    then: { action: block, blocks: [restart], message: m }
+`)
+	const reason = ", which measures the change since its previous sample: an operation takes only the first one, so this guard would deny every action"
+	mustHave(t, issues, `rules.guard-disk reads check "disk"`+reason)
+	mustHave(t, issues, `rules.guard-nic reads check "nic"`+reason)
+	mustHave(t, issues, "rules.guard-inline reads an inline swap probe"+reason)
+	mustHave(t, issues, `rules.watch-disk reads check "watch-disk"`+reason)
+	mustNotHave(t, issues, "guard-level")
+	mustNotHave(t, issues, "guard-disabled")
+	mustNotHave(t, issues, "alert-paging")
+}
