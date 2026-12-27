@@ -14,6 +14,7 @@ import (
 	"sermo/internal/config"
 	"sermo/internal/notify"
 	"sermo/internal/rules"
+	"sermo/internal/severity"
 	"sermo/internal/state"
 	"sermo/internal/web"
 )
@@ -161,6 +162,33 @@ func TestWatchNotifyMuteWithholdsFiringAndItsRecovery(t *testing.T) {
 	}
 	if len(n.msgs) != 0 {
 		t.Fatalf("the recovery of a muted firing was sent: %+v", n.msgs)
+	}
+}
+
+// A RAID failure that a mute withheld reached no one, so once the mute ends the
+// healthy array is routine news, not the recovery of a critical incident.
+func TestRaidFailureWithheldByAMuteIsNotRecoveredAtItsLevel(t *testing.T) {
+	transition := func(event string) map[string]any {
+		return map[string]any{checks.DataKeyRaidTransitions: []checks.RaidTransition{{Event: event, Array: "md0"}}}
+	}
+	oncall := &floorNotifier{name: "oncall", floor: severity.Critical}
+	mutes := fakeMuteStore{rows: map[string]state.NotificationMuteRecord{"watch:raid-md0": {Until: time.Now().Add(time.Hour)}}}
+	w := &Watch{
+		Name: "raid-md0", CheckType: checks.CheckTypeRAID, FireOnFail: true,
+		Check: &scriptedCheck{results: []checks.Result{
+			{Check: "raid", Severity: severity.Critical, Data: transition(checks.RaidNotifyOnDegraded)},
+			{Check: "raid", OK: true, Data: transition(checks.RaidNotifyOnGood)},
+		}},
+		Notifiers:        []notify.Notifier{oncall},
+		RaidNotifyEvents: map[string]bool{checks.RaidNotifyOnDegraded: true, checks.RaidNotifyOnGood: true},
+		Emit:             func(Event) {},
+		notifyMuted:      notifyMuteGate(mutes, nil, watchMonitorKeys("raid-md0")...),
+	}
+	w.RunCycle(t.Context())
+	delete(mutes.rows, "watch:raid-md0")
+	w.RunCycle(t.Context())
+	if len(oncall.msgs) != 0 {
+		t.Fatalf("oncall heard %q of a failure the mute withheld", subjects(oncall.msgs))
 	}
 }
 

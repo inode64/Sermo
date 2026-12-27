@@ -638,7 +638,7 @@ func (w *Watch) dispatchLVMTransition(ctx context.Context, res checks.Result) {
 		w.emit(Event{Watch: w.Name, Kind: eventKindPanicSuppressed, Message: "panic mode: LVM notification suppressed: " + changed.Message})
 		return
 	}
-	w.noteTransition(changed, level)
+	w.noteTransition(ctx, changed, level)
 	dispatchNotify(ctx, w.Notifiers, msg, w.Name, w.emit)
 }
 
@@ -674,7 +674,7 @@ func (w *Watch) dispatchRaidTransition(ctx context.Context, res checks.Result, t
 		w.emit(Event{Watch: w.Name, Kind: eventKindPanicSuppressed, Message: "panic mode: RAID notification suppressed: " + transitionResult.Message})
 		return
 	}
-	w.noteTransition(transitionResult, level)
+	w.noteTransition(ctx, transitionResult, level)
 	dispatchNotify(ctx, w.Notifiers, watchMessage(w.Name, transitionResult.Message, env), w.Name, w.emit)
 }
 
@@ -702,11 +702,14 @@ func transitionEnv(name, checkType string, res checks.Result, level severity.Lev
 }
 
 // noteTransition records a live RAID/LVM notification about to be delivered:
-// a failing one raises the level the next healthy transition reports at, and a
-// healthy one closes the incident.
-func (w *Watch) noteTransition(res checks.Result, level severity.Level) {
+// a failing one raises the level the next healthy transition reports at, unless
+// a mute or a silenced alarm keeps it from everyone, and a healthy one closes the
+// incident.
+func (w *Watch) noteTransition(ctx context.Context, res checks.Result, level severity.Level) {
 	if res.Observation() == checks.ObservationFailing {
-		w.transitionHeard = severity.Max(w.transitionHeard, level)
+		if muted, _ := notifyMutedFrom(ctx); !muted && watchAlarmDeliveryAllowed(ctx) {
+			w.transitionHeard = severity.Max(w.transitionHeard, level)
+		}
 		return
 	}
 	w.transitionHeard = ""
