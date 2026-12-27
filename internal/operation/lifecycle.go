@@ -474,6 +474,9 @@ func (e Engine) stopPrimary(ctx context.Context) (time.Duration, error) {
 	grace := e.KillPolicy.GracefulTimeout
 	stopCtx := ctx
 	docker := e.Backend == string(servicemgr.BackendDocker)
+	// Read before the deadline is armed, so a request that ran into it has spent
+	// the whole grace.
+	started := time.Now()
 	if docker {
 		if grace <= 0 {
 			grace = defaultDockerStopTimeout
@@ -482,7 +485,6 @@ func (e Engine) stopPrimary(ctx context.Context) (time.Duration, error) {
 		stopCtx, cancel = context.WithTimeout(ctx, grace)
 		defer cancel()
 	}
-	started := time.Now()
 	err := e.Manager.Stop(stopCtx, e.Unit)
 	if docker || e.Backend == string(servicemgr.BackendOpenRC) {
 		grace = max(0, grace-time.Since(started))
