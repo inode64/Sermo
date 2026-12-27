@@ -560,7 +560,12 @@ func (w *procWatcher) matchingProcess(pid int) (ProcInfo, bool) {
 	if sampler == nil {
 		sampler = w.sampler
 	}
-	samples, ok := sampler.Sample(w.match)
+	return samplePID(sampler, w.match, pid)
+}
+
+// samplePID returns pid's sample while it is among the processes match selects.
+func samplePID(sampler ProcSampler, match ProcMatch, pid int) (ProcInfo, bool) {
+	samples, ok := sampler.Sample(match)
 	if !ok {
 		return ProcInfo{}, false
 	}

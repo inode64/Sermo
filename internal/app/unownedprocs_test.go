@@ -792,6 +792,34 @@ func (s *matchRecordingSampler) Sample(m ProcMatch) ([]ProcInfo, bool) {
 	return out, true
 }
 
+// A kill re-verifies one PID, so it must leave alone what the scan leaves alone:
+// a shell inside a detached screen is told only by what runs it.
+func TestUnownedClassifierCurrentLeavesDetachedTerminalSessionsAlone(t *testing.T) {
+	const closedScope = "0::/user.slice/user-0.slice/session-9.scope"
+	child := func(pid, ppid int, exe string) ProcInfo {
+		p := unownedProc(pid, exe, closedScope)
+		p.PPID = ppid
+		return p
+	}
+	fixture := systemdFixture()
+	fixture.packages.notOwned["/tmp/tmux"] = true
+	rt := fixture.runtime()
+	rt.sampler = &matchRecordingSampler{infos: []ProcInfo{
+		child(60, 1, "/usr/bin/screen-4.9.1"), child(61, 60, "/bin/bash"), child(62, 61, "/usr/bin/mc"),
+		child(80, 1, "/tmp/tmux"), child(81, 80, "/bin/bash"),
+		child(90, 1, "/opt/sermo-test/sleep"),
+	}}
+	classifier, err := newUnownedClassifier(map[string]any{}, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for pid, want := range map[int]bool{60: false, 61: false, 62: false, 80: true, 81: true, 90: true} {
+		if _, listed := classifier.current(t.Context(), testUnownedClock, pid); listed != want {
+			t.Errorf("current(%d) = %v, want %v as the scan lists it", pid, listed, want)
+		}
+	}
+}
+
 // Without logind's session directory a missing record proves nothing, so no
 // session is called closed and the scan says why.
 func TestUnownedWatcherUnreadableSessionDirectoryClosesNothing(t *testing.T) {

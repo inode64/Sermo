@@ -206,24 +206,32 @@ func (c *unownedClassifier) scan(ctx context.Context, now time.Time) (unownedSca
 
 // current re-samples one PID and returns its sample only while it is still
 // classified unowned: the population check a kill requires before trusting a
-// PID number, fresh or after a grace period. Classification is per process, so
-// the one PID is sampled and judged alone rather than the whole host re-read.
+// PID number, fresh or after a grace period. The PID is judged with its
+// ancestors, which tell a detached terminal session, and not with the whole
+// host re-read.
 func (c *unownedClassifier) current(ctx context.Context, now time.Time, pid int) (ProcInfo, bool) {
-	samples, ok := c.rt.sampler.Sample(ProcMatch{PID: pid})
-	if !ok {
-		return ProcInfo{}, false
-	}
-	for i := range samples {
-		if samples[i].PID != pid {
-			continue // a sampler that ignores the selector still answers for this PID only
+	findings := c.classify(ctx, c.lineage(pid), now).findings
+	for i := range findings {
+		if findings[i].info.PID == pid {
+			return findings[i].info, true
 		}
-		scan := c.classify(ctx, samples[i:i+1], now)
-		if len(scan.findings) == 1 {
-			return scan.findings[0].info, true
-		}
-		return ProcInfo{}, false
 	}
 	return ProcInfo{}, false
+}
+
+// lineage samples pid and the ancestors of it that can still be read, up to
+// init, one PID at a time.
+func (c *unownedClassifier) lineage(pid int) []ProcInfo {
+	var lineage []ProcInfo
+	for len(lineage) < processMaxAncestors && pid > initPID {
+		info, ok := samplePID(c.rt.sampler, ProcMatch{PID: pid}, pid)
+		if !ok {
+			break
+		}
+		lineage = append(lineage, info)
+		pid = info.PPID
+	}
+	return lineage
 }
 
 // classify applies the exclusions, then the unit criterion and the package
