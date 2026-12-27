@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -163,24 +164,27 @@ func TestBuildPortsCheck(t *testing.T) {
 
 // interface_match: any exists for failover, and the link that fails that way
 // drops the SYN: a silent first interface must leave the next one time to dial.
+// The fake clock keeps a loaded host from using up that time.
 func TestPortsSilentInterfaceLeavesTimeForTheNext(t *testing.T) {
-	c := portsCheckFor([]int{443}, PortStateOpen, PortMatchAll)
-	c.host, c.ifaces, c.connectTimeout = "192.0.2.1", []string{"wan1", "wan2"}, 100*time.Millisecond
-	c.dialFunc = func(ctx context.Context, iface, _ string) (net.Conn, error) {
-		if iface == "wan1" {
-			<-ctx.Done()
-			return nil, ctx.Err()
+	synctest.Test(t, func(t *testing.T) {
+		c := portsCheckFor([]int{443}, PortStateOpen, PortMatchAll)
+		c.host, c.ifaces, c.connectTimeout = "192.0.2.1", []string{"wan1", "wan2"}, 100*time.Millisecond
+		c.dialFunc = func(ctx context.Context, iface, _ string) (net.Conn, error) {
+			if iface == "wan1" {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			client, server := net.Pipe()
+			_ = server.Close()
+			return client, nil
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		if res := c.Run(t.Context()); !res.OK {
+			t.Fatalf("result = %+v, want the port open through wan2", res)
 		}
-		client, server := net.Pipe()
-		_ = server.Close()
-		return client, nil
-	}
-	if res := c.Run(context.Background()); !res.OK {
-		t.Fatalf("result = %+v, want the port open through wan2", res)
-	}
+	})
 }
 
 // A dial that never reached the target says nothing about the port: read as
