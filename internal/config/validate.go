@@ -1055,20 +1055,16 @@ func validateResolved(name string, tree map[string]any, runtime string, notifier
 	}
 
 	walkScalars(tree, func(path, key, value string) {
-		switch key {
-		case checks.CheckKeyPort:
-			// A check entry's port is validated by its typed validator; this pass
-			// covers a resolved port anywhere else in the tree.
-			if section, _, _ := strings.Cut(path, "."); section == sectionChecks || section == sectionPreflight || section == rules.SectionRules {
-				return
-			}
-			if n, ok := cfgval.Int(value); !ok || !cfgval.ValidTCPPort(n) {
-				add("%s = %q must resolve to a port in %s", path, value, cfgval.TCPPortRange())
-			}
-		case checks.CheckKeyExpectStatus:
-			if !checks.ValidHTTPStatus(value) {
-				add("%s = %q must resolve to a valid HTTP status, class (2xx) or list", path, value)
-			}
+		if key != checks.CheckKeyPort {
+			return
+		}
+		// A check entry's port is validated by its typed validator; this pass
+		// covers a resolved port anywhere else in the tree.
+		if section, _, _ := strings.Cut(path, "."); section == sectionChecks || section == sectionPreflight || section == rules.SectionRules {
+			return
+		}
+		if n, ok := cfgval.Int(value); !ok || !cfgval.ValidTCPPort(n) {
+			add("%s = %q must resolve to a port in %s", path, value, cfgval.TCPPortRange())
 		}
 	})
 

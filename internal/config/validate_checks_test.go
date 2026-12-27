@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"testing"
+
+	"sermo/internal/checks"
 )
 
 func TestValidateSocketOnlyConnectionRejectsHostAndPort(t *testing.T) {
@@ -35,10 +37,6 @@ checks:
 	mustNotHave(t, check("true"), "sysfs_changes")
 }
 
-// TestValidateExpectStatusShapes documents that scalar and list expect_status
-// values are validated (element-by-element) by the resolved-tree scalar walk,
-// while the {op,value} mapping form is validated in validateHTTPFields — the two
-// paths together cover every shape parseStatusMatcher accepts.
 func TestValidateExpectStatusShapes(t *testing.T) {
 	check := func(expect string) []Issue {
 		return validateService(t, `
@@ -53,9 +51,34 @@ checks:
 	for _, ok := range []string{`200`, `"2xx"`, `[200, "3xx"]`, `{op: "<", value: 500}`} {
 		mustNotHave(t, check(ok), "expect_status")
 	}
-	// Invalid scalar and invalid list element are caught via the scalar walk.
 	mustHave(t, check(`999nope`), "expect_status")
 	mustHave(t, check(`[200, bogus]`), "expect_status")
+
+	// A host watch takes the same field and has no resolved tree of its own.
+	watch := func(expect any) map[string]any {
+		return watchConfig("web", map[string]any{"type": checks.CheckTypeHTTP, "url": "http://x", "expect_status": expect})
+	}
+	assertNoWatchIssues(t, watch([]any{200, "3xx"}))
+	assertWatchIssues(t, watch("2xx,3xx"), "expect_status")
+	assertWatchIssues(t, watch([]any{200, 99}), "expect_status")
+}
+
+// The builder refuses the certificate options of a plain http URL, so the check
+// was accepted here and never ran.
+func TestValidateHTTPCertOptionsRequireHTTPS(t *testing.T) {
+	check := func(url, option string) []Issue {
+		return validateService(t, `
+name: svc
+service: svc
+checks:
+  h: { type: http, url: "`+url+`", `+option+` }
+`)
+	}
+	for _, option := range []string{"cert_expires_in_days: 14", "cert_on_change: true", "cert_verify: false"} {
+		mustHave(t, check("http://x/health", option), "checks.h cert_* options require an https url")
+		mustNotHave(t, check("https://x/health", option), "https url")
+	}
+	mustNotHave(t, check("http://x/health", "expect_status: 200"), "https url")
 }
 
 func TestValidateCountCheck(t *testing.T) {

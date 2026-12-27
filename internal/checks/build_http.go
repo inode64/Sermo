@@ -65,7 +65,7 @@ func buildHTTPCheck(b base, entry map[string]any, client *http.Client) (Check, s
 	if warn := configureHTTPLatency(hc, entry); warn != "" {
 		return nil, warn
 	}
-	if !hasHTTPCertOptions(entry) {
+	if !HasHTTPCertOptions(entry) {
 		hc.client = httpClientWithRedirectPolicy(clientOpts.requestClient(client), boolDefaultTrue(entry[CheckKeyFollowRedirects]))
 		return hc, ""
 	}
@@ -303,7 +303,9 @@ var httpCertKeys = []string{
 	CheckKeyCertOnAlgorithmChange,
 }
 
-func hasHTTPCertOptions(entry map[string]any) bool {
+// HasHTTPCertOptions reports whether an http check also inspects the server
+// certificate.
+func HasHTTPCertOptions(entry map[string]any) bool {
 	for _, k := range httpCertKeys {
 		if _, ok := entry[k]; ok {
 			return true
@@ -362,7 +364,7 @@ func parseStatusMatcher(v any) (statusMatcher, error) {
 		s := strings.TrimSpace(cfgval.String(item))
 		code, class, ok := parseHTTPStatus(s)
 		if !ok {
-			return statusMatcher{}, fmt.Errorf("invalid expect_status %q", s)
+			return statusMatcher{}, fmt.Errorf("invalid expect_status %q: use a code, a class (2xx), a list or { op, value }", s)
 		}
 		if class != 0 {
 			m.classes = append(m.classes, class)
@@ -373,12 +375,10 @@ func parseStatusMatcher(v any) (statusMatcher, error) {
 	return m, nil
 }
 
-// ValidHTTPStatus reports whether value is a status code or class accepted by
-// the HTTP check's expect_status matcher. Lists are validated element by
-// element by configuration traversal and by parseStatusMatcher at runtime.
-func ValidHTTPStatus(value string) bool {
-	_, _, ok := parseHTTPStatus(strings.TrimSpace(value))
-	return ok
+// ValidateHTTPStatus reports why the HTTP check would refuse an expect_status.
+func ValidateHTTPStatus(v any) error {
+	_, err := parseStatusMatcher(v)
+	return err
 }
 
 func parseHTTPStatus(value string) (int, int, bool) {

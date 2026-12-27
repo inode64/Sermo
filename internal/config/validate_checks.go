@@ -203,6 +203,9 @@ func validateHTTPFields(prefix string, fields map[string]any, add addFunc) {
 	validateHTTPTransport(prefix, fields, add)
 	validateHTTPRequest(prefix, fields, add)
 	validateHTTPExpectations(prefix, fields, add)
+	if checks.HasHTTPCertOptions(fields) && declaresPlainURL(fields) {
+		add("%s cert_* options require an https url", prefix)
+	}
 	validateCertOptions(prefix, fields, checks.CheckKeyCertExpiresInDays,
 		[]string{checks.CheckKeyCertOnAlgorithmChange, checks.CheckKeyCertOnIssuerChange, checks.CheckKeyCertOnChange, checks.CheckKeyCertVerify}, add)
 }
@@ -213,10 +216,8 @@ func validateHTTPTransport(prefix string, fields map[string]any, add addFunc) {
 			add(validationBooleanFormat, prefix+"."+checks.CheckKeyHTTP3)
 		} else if h3 {
 			// HTTP/3 runs over QUIC (TLS-only) and cannot use an HTTP proxy.
-			if u := cfgval.String(fields[checks.CheckKeyURL]); u != "" {
-				if parsed, err := url.Parse(u); err != nil || parsed.Scheme != checks.URLSchemeHTTPS {
-					add("%s.http3 requires an https url", prefix)
-				}
+			if declaresPlainURL(fields) {
+				add("%s.http3 requires an https url", prefix)
 			}
 			if cfgval.String(fields[checks.CheckKeyProxy]) != "" {
 				add("%s.http3 and proxy are mutually exclusive", prefix)
@@ -236,6 +237,19 @@ func validateHTTPTransport(prefix string, fields map[string]any, add addFunc) {
 			add("%s.proxy scheme must be %s", prefix, checks.HTTPProxySchemeList)
 		}
 	}
+}
+
+// declaresPlainURL reports a url that is present and not https; a missing url is
+// reported on its own.
+func declaresPlainURL(fields map[string]any) bool {
+	raw := cfgval.String(fields[checks.CheckKeyURL])
+	if raw == "" {
+		return false
+	}
+	if parsed, err := url.Parse(raw); err == nil {
+		return parsed.Scheme != checks.URLSchemeHTTPS
+	}
+	return true
 }
 
 func validateHTTPRequest(prefix string, fields map[string]any, add addFunc) {
@@ -266,6 +280,8 @@ func validateHTTPExpectations(prefix string, fields map[string]any, add addFunc)
 	}
 	if m, ok := fields[checks.CheckKeyExpectStatus].(map[string]any); ok {
 		validateOpValue(prefix, checks.CheckKeyExpectStatus, m, add)
+	} else if err := checks.ValidateHTTPStatus(fields[checks.CheckKeyExpectStatus]); err != nil {
+		add("%s: %v", prefix, err)
 	}
 	validateExpectLatency(prefix, fields, add)
 	validateJSONExpectations(prefix, fields, add)
