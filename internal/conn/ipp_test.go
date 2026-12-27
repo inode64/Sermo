@@ -44,7 +44,7 @@ func TestParseIPPResponse(t *testing.T) {
 		name        string
 		response    []byte
 		wantVersion string
-		wantStatus  uint16
+		wantStatus  goipp.Status
 		wantErr     bool
 	}{
 		{
@@ -56,7 +56,7 @@ func TestParseIPPResponse(t *testing.T) {
 			name:        "valid error response",
 			response:    []byte{0x01, 0x01, 0x04, 0x01, 0, 0, 0, 1, 0x03},
 			wantVersion: "1.1",
-			wantStatus:  ippStatusClientUnauthorized,
+			wantStatus:  goipp.StatusErrorForbidden,
 		},
 		{name: "short header", response: []byte{0x02, 0x00}, wantErr: true},
 		{name: "missing end delimiter", response: []byte{0x02, 0x00, 0x00, 0x00, 0, 0, 0, 1}, wantErr: true},

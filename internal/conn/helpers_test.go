@@ -15,16 +15,6 @@ func TestRcodeName(t *testing.T) {
 	})
 }
 
-func TestIPPStatusName(t *testing.T) {
-	runMapCases(t, "ippStatusName", ippStatusName, map[uint16]string{
-		0x0000: "successful-ok",
-		0x0401: "client-error-not-authorized",
-		0x0406: "client-error-not-found",
-		0x0500: "server-error-internal-error",
-		0x0599: "0x0599",
-	})
-}
-
 func TestMQTTConnackName(t *testing.T) {
 	runMapCases(t, "mqttConnackName", mqttConnackName, map[byte]string{
 		0: "accepted",

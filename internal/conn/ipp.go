@@ -26,17 +26,6 @@ const (
 	ippLanguageEN          = "en"
 )
 
-const (
-	ippStatusOK                  = 0x0000
-	ippStatusClientUnauthorized  = 0x0401
-	ippStatusClientNotFound      = 0x0406
-	ippStatusServerInternalError = 0x0500
-	ippStatusNameOK              = "successful-ok"
-	ippStatusNameUnauthorized    = "client-error-not-authorized"
-	ippStatusNameNotFound        = "client-error-not-found"
-	ippStatusNameInternalError   = "server-error-internal-error"
-)
-
 // ippProtocol probes an IPP server (CUPS/cupsd) natively: it POSTs an IPP
 // request (CUPS-Get-Default) to the server over HTTP and verifies a valid IPP
 // response. Any parseable IPP reply proves the daemon is up and speaking IPP.
@@ -74,7 +63,7 @@ func (ippProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 		Version: ippVersionPrefix + version,
 		Extra: map[string]string{
 			ippExtraVersion: version,
-			ippExtraStatus:  ippStatusName(status),
+			ippExtraStatus:  status.String(),
 		},
 	}, nil
 }
@@ -98,22 +87,10 @@ func buildIPPDefaultRequest() ([]byte, error) {
 
 // parseIPPResponse validates the complete IPP message and returns the response
 // header fields exposed by the probe.
-func parseIPPResponse(b []byte) (version string, status uint16, err error) {
+func parseIPPResponse(b []byte) (version string, status goipp.Status, err error) {
 	var message goipp.Message
 	if err := message.DecodeBytes(b); err != nil {
 		return "", 0, fmt.Errorf("decode IPP response: %w", err)
 	}
-	return message.Version.String(), uint16(message.Code), nil
-}
-
-// ippStatusNames maps a few common IPP status codes; others render as hex.
-var ippStatusNames = map[uint16]string{
-	ippStatusOK:                  ippStatusNameOK,
-	ippStatusClientUnauthorized:  ippStatusNameUnauthorized,
-	ippStatusClientNotFound:      ippStatusNameNotFound,
-	ippStatusServerInternalError: ippStatusNameInternalError,
-}
-
-func ippStatusName(code uint16) string {
-	return codeName(code, ippStatusNames, "0x%04x")
+	return message.Version.String(), goipp.Status(message.Code), nil
 }
