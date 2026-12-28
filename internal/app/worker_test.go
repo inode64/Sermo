@@ -2584,7 +2584,7 @@ func TestWorkerDryRunSendsOnlyWallAlerts(t *testing.T) {
 }
 
 func TestWorkerSettlesInactiveBackendOnObserveOnly(t *testing.T) {
-	ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+	ready := NewReadiness(string(servicemgr.BackendSystemd))
 	settling := NewSettling(ready)
 	settling.Reset([]string{SettlingServiceKey("web")})
 	ready.ExpectFirstCycles(1)
@@ -2618,7 +2618,7 @@ func TestWorkerSettlesInactiveBackendOnObserveOnly(t *testing.T) {
 }
 
 func TestSettlingDuplicateServiceAndAppNamesAdvanceReadiness(t *testing.T) {
-	ready := NewReadiness(string(servicemgr.BackendSystemd), 2, 0)
+	ready := NewReadiness(string(servicemgr.BackendSystemd))
 	settling := NewSettling(ready)
 	settling.Reset([]string{SettlingServiceKey("redis"), SettlingAppKey("redis")})
 	ready.ExpectFirstCycles(2)

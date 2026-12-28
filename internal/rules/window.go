@@ -23,7 +23,7 @@ type WindowState struct {
 	entryWindow
 	// firing is the current episode: it rises when the entry window matures and
 	// falls when the entry window stops firing (immediately, or after the clear
-	// window when one is configured). Reading it before FiresAt is the only
+	// window when one is configured). Reading it before FiresGradedAt is the only
 	// race-free way to observe the rising/falling edge: recomputing the status
 	// with the same timestamp reads a duration window as already elapsed.
 	firing           bool
@@ -114,24 +114,6 @@ func (r Rule) clearWindow() (cycles int, duration time.Duration) {
 	return windowSpec(r.Clear, 0)
 }
 
-// FiresAt updates the window with this cycle's condition value and reports
-// whether the rule is in a firing episode. The entry window (for/within;
-// neither defaults to `for 1 cycle`) opens the episode; without a clear window
-// the episode tracks the entry window exactly, and with one the episode is held
-// open until the condition stays false for the whole clear window (a clear
-// window only extends an episode, it never cuts the entry window short).
-// Workers and watches pass an explicit observation time so duration-based
-// windows share the same injected clock as policy/cooldown logic and tests can
-// avoid wall-clock sleeps.
-func (s *WindowState) FiresAt(r Rule, conditionTrue bool, at time.Time) bool {
-	raw := s.advance(r, conditionTrue, at)
-	firing := s.settle(r, raw, conditionTrue, at)
-	if !firing {
-		s.endGrading()
-	}
-	return firing
-}
-
 // settle folds this cycle's entry-window verdict into the firing episode,
 // holding it open through the clear window when one is configured.
 func (s *WindowState) settle(r Rule, raw, conditionTrue bool, at time.Time) bool {
@@ -204,7 +186,7 @@ func (s *WindowState) resetClear() {
 }
 
 // InterruptClear marks a cycle whose condition could not be observed, which the
-// caller holds out of FiresAt. A clear window counting cycles simply does not
+// caller holds out of FiresGradedAt. A clear window counting cycles simply does not
 // advance. One counting duration would: its clock kept running through the gap,
 // so it starts again at the next observed false.
 func (s *WindowState) InterruptClear() {
@@ -237,8 +219,8 @@ func (s *entryWindow) interrupt() {
 }
 
 // Firing reports whether the rule is currently in a firing episode, as of the
-// last FiresAt call (read-only, nil-safe). Callers observing the rising or
-// falling edge must read it before calling FiresAt for the cycle.
+// last FiresGradedAt call (read-only, nil-safe). Callers observing the rising or
+// falling edge must read it before calling FiresGradedAt for the cycle.
 func (s *WindowState) Firing() bool {
 	return s != nil && s.firing
 }

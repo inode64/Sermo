@@ -60,7 +60,6 @@ type Config struct {
 	// before a manual close. It is nil unless the resolved service is SSH.
 	SessionVerifier  func(context.Context, SessionTarget) (SessionBoundary, error)
 	SessionSignaler  process.Signaler
-	LockTTL          time.Duration
 	Sleep            func(time.Duration)
 	OperationTimeout time.Duration
 	Emit             func(Result)
@@ -162,16 +161,13 @@ func New(c Config) Engine {
 	}
 
 	operationTimeout := resolveTimeout(c.OperationTimeout, killPolicy)
-	ttl := c.LockTTL
-	if ttl <= 0 {
-		// The operation lock must outlive the operation it guards. A long
-		// graceful stop can run past a fixed default and expire the lock
-		// mid-flight, letting a second operation run concurrently on the same
-		// service (whose SIGKILL could then hit the freshly restarted PID).
-		// Derive the TTL from the effective operation timeout — which already
-		// accounts for stop_policy escalation — plus a margin.
-		ttl = max(operationTimeout+lockTTLMargin, defaultLockTTL)
-	}
+	// The operation lock must outlive the operation it guards. A long
+	// graceful stop can run past a fixed default and expire the lock
+	// mid-flight, letting a second operation run concurrently on the same
+	// service (whose SIGKILL could then hit the freshly restarted PID).
+	// Derive the TTL from the effective operation timeout — which already
+	// accounts for stop_policy escalation — plus a margin.
+	ttl := max(operationTimeout+lockTTLMargin, defaultLockTTL)
 
 	guard := guardClosure(tree, deps, c.MetricSample, c.Changed)
 	return Engine{

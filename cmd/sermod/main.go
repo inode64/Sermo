@@ -362,7 +362,7 @@ func run(args []string) int {
 	eventNotifier.Update(config.EventNotifyConfig(cfg.Global.Raw), notifiers)
 	persistenceEvents := app.NewPersistenceEvents(app.MultiEmit(app.SlogEmitter(logger), eventLog.Add, func(app.Event) { webChanges.Notify() }, eventNotifier.Emit), eventNotifier)
 	eventNotifyDone := goTracked(func() { eventNotifier.Run(ctx) })
-	readiness := app.NewReadiness(string(backend), 0, 0)
+	readiness := app.NewReadiness(string(backend))
 	readiness.WatchPanic(panicGate.Active)
 	settling := app.NewSettling(readiness)
 	deps := app.Deps{

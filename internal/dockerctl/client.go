@@ -331,15 +331,11 @@ func (c *Client) Inspect(ctx context.Context, container string) (Container, erro
 	return out, nil
 }
 
-// ListContainers lists Docker containers. With all=true it includes stopped
-// containers so the wizard can create a service that may be started later.
-func (c *Client) ListContainers(ctx context.Context, all bool) ([]ContainerSummary, error) {
-	path := dockerEndpointContainers
-	if all {
-		path += dockerQueryAll
-	}
+// ListContainers lists every Docker container, stopped ones included: the wizard
+// can create a service that may be started later.
+func (c *Client) ListContainers(ctx context.Context) ([]ContainerSummary, error) {
 	var out []ContainerSummary
-	if err := c.get(ctx, path, dockerListBodyLimit, &out); err != nil {
+	if err := c.get(ctx, dockerEndpointContainers+dockerQueryAll, dockerListBodyLimit, &out); err != nil {
 		return nil, err
 	}
 	return out, nil

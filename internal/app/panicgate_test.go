@@ -47,7 +47,7 @@ func TestPanicGateReadsAndCaches(t *testing.T) {
 // while the gate is active, and back to "ok" when it clears.
 func TestReadinessReportsPanic(t *testing.T) {
 	panicking := false
-	r := NewReadiness(string(servicemgr.BackendSystemd), 3, 1)
+	r := NewReadiness(string(servicemgr.BackendSystemd))
 	r.ExpectFirstCycles(0)
 	r.WatchPanic(func() bool { return panicking })
 
@@ -71,7 +71,7 @@ func TestReadinessReportsPanic(t *testing.T) {
 // TestReadinessPanicDoesNotOverrideLifecycle ensures starting/shutting_down keep
 // precedence over panic mode.
 func TestReadinessPanicDoesNotOverrideLifecycle(t *testing.T) {
-	r := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+	r := NewReadiness(string(servicemgr.BackendSystemd))
 	r.WatchPanic(func() bool { return true })
 
 	if rep := r.Report(context.Background()); rep.Status != "starting" || rep.Panic {

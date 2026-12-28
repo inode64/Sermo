@@ -33,7 +33,7 @@ func TestStaggerOffsetSpreadsAcrossInterval(t *testing.T) {
 // stays "starting" until every target (here two watches) has run its first cycle.
 func TestSchedulerGateWaitsForFirstCycles(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ready := NewReadiness(string(servicemgr.BackendSystemd), 0, 0)
+		ready := NewReadiness(string(servicemgr.BackendSystemd))
 		settling := NewSettling(ready)
 		settling.Reset([]string{SettlingWatchKey("a"), SettlingWatchKey("b")})
 		var ran atomic.Int32
@@ -275,7 +275,7 @@ func TestSchedulerRunsWatchWithCustomInjectedRunnerVerifiesEnv(t *testing.T) {
 
 func TestSchedulerGateCompletesWithInactiveWorker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+		ready := NewReadiness(string(servicemgr.BackendSystemd))
 		settling := NewSettling(ready)
 		settling.Reset([]string{SettlingServiceKey("web")})
 

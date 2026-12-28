@@ -103,7 +103,7 @@ func TestNoBackendAnswersUnknown(t *testing.T) {
 	if got := fresh.Backend(); got != BackendNone {
 		t.Fatalf("Backend before Refresh = %q, want %q", got, BackendNone)
 	}
-	if got := fresh.Owned(t.Context(), "/bin/bash"); got != Unknown {
+	if got := owned(t.Context(), fresh, "/bin/bash"); got != Unknown {
 		t.Fatalf("Owned before Refresh = %v, want Unknown", got)
 	}
 }
@@ -174,7 +174,7 @@ func TestRefreshSkipsUnchangedMarker(t *testing.T) {
 	if err := x.Refresh(t.Context()); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
-	if got := x.Owned(t.Context(), "/usr/bin/perl"); got != NotOwned {
+	if got := owned(t.Context(), x, "/usr/bin/perl"); got != NotOwned {
 		t.Fatalf("Owned after unchanged marker = %v, want NotOwned (no rebuild)", got)
 	}
 
@@ -183,7 +183,7 @@ func TestRefreshSkipsUnchangedMarker(t *testing.T) {
 	if err := x.Refresh(t.Context()); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
-	if got := x.Owned(t.Context(), "/usr/bin/perl"); got != Owned {
+	if got := owned(t.Context(), x, "/usr/bin/perl"); got != Owned {
 		t.Fatalf("Owned after marker change = %v, want Owned", got)
 	}
 }
@@ -197,7 +197,7 @@ func TestRefreshNoticesNewCategory(t *testing.T) {
 	if err := x.Refresh(t.Context()); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
-	if got := x.Owned(t.Context(), "/usr/bin/zsh"); got != Owned {
+	if got := owned(t.Context(), x, "/usr/bin/zsh"); got != Owned {
 		t.Fatalf("Owned(/usr/bin/zsh) = %v, want Owned", got)
 	}
 }
@@ -248,7 +248,7 @@ func TestRefreshKeepsPreviousIndexOnUnreadableDatabase(t *testing.T) {
 		if got := x.Backend(); got != BackendNone {
 			t.Fatalf("Backend = %q, want %q", got, BackendNone)
 		}
-		if got := x.Owned(t.Context(), "/bin/zsh"); got != Unknown {
+		if got := owned(t.Context(), x, "/bin/zsh"); got != Unknown {
 			t.Fatalf("Owned = %v, want Unknown", got)
 		}
 	})
@@ -308,7 +308,7 @@ func TestSymlinkOutsideRootIsNotFound(t *testing.T) {
 	}
 	symlink(t, root, "usr/bin/escaped", target)
 	x := refreshed(t, root)
-	if got := x.Owned(t.Context(), "/usr/bin/escaped"); got != NotOwned {
+	if got := owned(t.Context(), x, "/usr/bin/escaped"); got != NotOwned {
 		t.Fatalf("Owned(escaping symlink) = %v, want NotOwned", got)
 	}
 }
@@ -321,7 +321,7 @@ func TestOwnedConcurrently(t *testing.T) {
 	for i := range 16 {
 		wg.Go(func() {
 			for range 50 {
-				if got := x.Owned(t.Context(), "/usr/bin/vi"); got != Owned {
+				if got := owned(t.Context(), x, "/usr/bin/vi"); got != Owned {
 					t.Errorf("goroutine %d: Owned = %v, want Owned", i, got)
 					return
 				}
@@ -336,15 +336,6 @@ func TestOwnedConcurrently(t *testing.T) {
 		})
 	}
 	wg.Wait()
-}
-
-func TestOwnershipString(t *testing.T) {
-	tests := map[Ownership]string{Unknown: "unknown", Owned: "owned", NotOwned: "not_owned", Ownership(42): "unknown"}
-	for own, want := range tests {
-		if got := own.String(); got != want {
-			t.Errorf("Ownership(%d).String() = %q, want %q", int(own), got, want)
-		}
-	}
 }
 
 func TestGentooEntryPath(t *testing.T) {

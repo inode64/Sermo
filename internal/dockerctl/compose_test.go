@@ -67,7 +67,7 @@ func (c *recoveryClient) Inspect(_ context.Context, _ string) (Container, error)
 	return Container{}, servicemgr.ErrNotFound
 }
 
-func (c *recoveryClient) ListContainers(context.Context, bool) ([]ContainerSummary, error) {
+func (c *recoveryClient) ListContainers(context.Context) ([]ContainerSummary, error) {
 	c.listCalls++
 	return c.containers, c.listErr
 }

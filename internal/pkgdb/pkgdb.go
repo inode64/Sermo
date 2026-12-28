@@ -49,15 +49,6 @@ const (
 	NotOwned
 )
 
-// String returns the operator-facing name of the answer.
-func (o Ownership) String() string {
-	names := map[Ownership]string{Unknown: "unknown", Owned: "owned", NotOwned: "not_owned"}
-	if name, ok := names[o]; ok {
-		return name
-	}
-	return names[Unknown]
-}
-
 // Options configures an Index.
 type Options struct {
 	// Root is the filesystem root the databases live under; "" means "/".
@@ -183,15 +174,11 @@ func (x *Index) Refresh(ctx context.Context) error {
 	return nil
 }
 
-// Owned reports whether exe, a clean absolute path as /proc/<pid>/exe resolves
-// it, belongs to an installed package. Safe for concurrent use.
-func (x *Index) Owned(ctx context.Context, exe string) Ownership {
-	return x.OwnedAll(ctx, []string{exe})[exe]
-}
-
-// OwnedAll answers for several paths at once. The map has one entry per input
+// OwnedAll reports whether each path, a clean absolute one as /proc/<pid>/exe
+// resolves it, belongs to an installed package. The map has one entry per input
 // path. For the rpm backend it runs one `rpm -qf` for every path that is not
-// already cached; the native backends never run a command.
+// already cached; the native backends never run a command. Safe for concurrent
+// use.
 func (x *Index) OwnedAll(ctx context.Context, exes []string) map[string]Ownership {
 	out := make(map[string]Ownership, len(exes))
 	for _, exe := range exes {

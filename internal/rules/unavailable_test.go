@@ -12,6 +12,7 @@ import (
 	"sermo/internal/checks"
 	"sermo/internal/metrics"
 	"sermo/internal/process"
+	"sermo/internal/severity"
 )
 
 // stoppedFDs is the fds reading of a service with no processes: ready, with a
@@ -183,14 +184,14 @@ func TestBusyResetsOperationWindow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if state.FiresAt(rule, cond, at.Add(time.Duration(i)*time.Minute)) {
+		if state.FiresGradedAt(rule, cond, severity.Error, at.Add(time.Duration(i)*time.Minute)).Firing {
 			t.Fatalf("cycle %d: busy between failures must reset for: 2", i)
 		}
 	}
 	for i, res := range []checks.Result{dead, dead} {
 		ev := &Evaluator{Cache: map[string]checks.Result{"ping": res}}
 		cond, _ := ev.EvalRule(t.Context(), rule)
-		if fires := state.FiresAt(rule, cond, at.Add(time.Hour+time.Duration(i)*time.Minute)); fires != (i == 1) {
+		if fires := state.FiresGradedAt(rule, cond, severity.Error, at.Add(time.Hour+time.Duration(i)*time.Minute)).Firing; fires != (i == 1) {
 			t.Fatalf("dead cycle %d fires=%v; a dead server must still restart", i, fires)
 		}
 	}

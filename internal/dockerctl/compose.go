@@ -30,7 +30,7 @@ const (
 // composeClient adds the read-only resource queries required before creation.
 type composeClient interface {
 	DockerClient
-	ListContainers(ctx context.Context, all bool) ([]ContainerSummary, error)
+	ListContainers(ctx context.Context) ([]ContainerSummary, error)
 	Image(ctx context.Context, id string) (Image, error)
 	Resource(ctx context.Context, kind, name string) error
 }

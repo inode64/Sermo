@@ -25,8 +25,8 @@ func TestCaptureAndApplyWorkerState(t *testing.T) {
 		windows: func() map[string]*rules.WindowState {
 			r := rules.Rule{For: &rules.ForWindow{Cycles: 3}}
 			ws := &rules.WindowState{}
-			ws.FiresAt(r, true, time.Now())
-			ws.FiresAt(r, true, time.Now())
+			ws.FiresGradedAt(r, true, severity.Error, time.Now())
+			ws.FiresGradedAt(r, true, severity.Error, time.Now())
 			return map[string]*rules.WindowState{"restart-if-down": ws}
 		}(),
 		libBaseline:   testArtifactBaseline(map[string]string{"/etc/app.conf": "1:2"}),
@@ -108,8 +108,8 @@ func TestCaptureAndApplyWatchState(t *testing.T) {
 		Name:   "load-high",
 		Window: r,
 	}
-	old.state.FiresAt(r, true, time.Now())
-	old.state.FiresAt(r, true, time.Now())
+	old.state.FiresGradedAt(r, true, severity.Error, time.Now())
+	old.state.FiresGradedAt(r, true, severity.Error, time.Now())
 	old.firing = true
 	old.unavailable = true
 
@@ -132,9 +132,9 @@ func TestCaptureAndApplyWatchStateKeepsMetricSlotsSeparate(t *testing.T) {
 	r := rules.Rule{For: &rules.ForWindow{Cycles: 4}}
 	rx := &Watch{Name: "uplink", StateSlot: "metric:rx", Window: r}
 	tx := &Watch{Name: "uplink", StateSlot: "metric:tx", Window: r}
-	rx.state.FiresAt(r, true, time.Now())
-	tx.state.FiresAt(r, true, time.Now())
-	tx.state.FiresAt(r, true, time.Now())
+	rx.state.FiresGradedAt(r, true, severity.Error, time.Now())
+	tx.state.FiresGradedAt(r, true, severity.Error, time.Now())
+	tx.state.FiresGradedAt(r, true, severity.Error, time.Now())
 
 	saved := captureWatchState([]*Watch{rx, tx})
 	freshTX := &Watch{Name: "uplink", StateSlot: "metric:tx", Window: r}

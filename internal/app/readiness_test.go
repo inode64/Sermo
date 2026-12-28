@@ -11,7 +11,8 @@ import (
 )
 
 func TestReadinessLifecycle(t *testing.T) {
-	r := NewReadiness(string(servicemgr.BackendSystemd), 3, 1)
+	r := NewReadiness(string(servicemgr.BackendSystemd))
+	r.UpdateCounts(3, 1)
 
 	if rep := r.Report(context.Background()); rep.Ready || rep.Status != readinessStarting {
 		t.Fatalf("initial = %+v", rep)
@@ -29,7 +30,7 @@ func TestReadinessLifecycle(t *testing.T) {
 }
 
 func TestReadinessFirstCycleGate(t *testing.T) {
-	r := NewReadiness(string(servicemgr.BackendSystemd), 2, 0)
+	r := NewReadiness(string(servicemgr.BackendSystemd))
 	r.ExpectFirstCycles(2)
 
 	rep := r.Report(context.Background())
@@ -52,7 +53,7 @@ func TestReadinessFirstCycleGate(t *testing.T) {
 }
 
 func TestReadinessGateZeroTargetsReadyImmediately(t *testing.T) {
-	r := NewReadiness(string(servicemgr.BackendSystemd), 0, 0)
+	r := NewReadiness(string(servicemgr.BackendSystemd))
 	r.ExpectFirstCycles(0)
 	if rep := r.Report(context.Background()); !rep.Ready {
 		t.Fatalf("zero targets must be ready immediately: %+v", rep)
@@ -60,7 +61,7 @@ func TestReadinessGateZeroTargetsReadyImmediately(t *testing.T) {
 }
 
 func TestReadinessGateIgnoredOnceReady(t *testing.T) {
-	r := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+	r := NewReadiness(string(servicemgr.BackendSystemd))
 	r.ExpectFirstCycles(0)
 	// A config reload re-arms the gate with the new generation's pending targets;
 	// a daemon that is already ready must stay ready.
@@ -71,7 +72,7 @@ func TestReadinessGateIgnoredOnceReady(t *testing.T) {
 }
 
 func TestReadinessGateDoesNotUndoShutdown(t *testing.T) {
-	r := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+	r := NewReadiness(string(servicemgr.BackendSystemd))
 	r.ExpectFirstCycles(1)
 	r.MarkShuttingDown()
 	// A late first-cycle signal (or a reload re-arming the gate) must not revive
@@ -85,7 +86,7 @@ func TestReadinessGateDoesNotUndoShutdown(t *testing.T) {
 
 func TestSchedulerMarksReadiness(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+		ready := NewReadiness(string(servicemgr.BackendSystemd))
 		settling := NewSettling(ready)
 		settling.Reset([]string{SettlingServiceKey("a")})
 		workers := []*Worker{

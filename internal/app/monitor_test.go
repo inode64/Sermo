@@ -57,7 +57,7 @@ checks:
 	}
 
 	cfg := loadTestConfig(t, global)
-	ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+	ready := NewReadiness(string(servicemgr.BackendSystemd))
 	deps := Deps{Interval: 100 * time.Millisecond, Now: time.Now, Emit: func(Event) {}, ExecxRunner: &execxtest.Runner{}, Settling: NewSettling(ready)}
 	collector := metrics.New(fakeSwapReader{})
 	workers, _, _ := BuildWorkers(t.Context(), cfg, deps, collector)
@@ -151,7 +151,7 @@ checks:
 	}
 
 	cfg := loadTestConfig(t, global)
-	ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+	ready := NewReadiness(string(servicemgr.BackendSystemd))
 	deps := Deps{Interval: 100 * time.Millisecond, Now: time.Now, Emit: func(Event) {}, ExecxRunner: &execxtest.Runner{}, Settling: NewSettling(ready)}
 	collector := metrics.New(fakeSwapReader{})
 	workers, _, _ := BuildWorkers(t.Context(), cfg, deps, collector)
@@ -323,7 +323,7 @@ checks:
 		t.Fatal(err)
 	}
 	cfg := loadTestConfig(t, global)
-	ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+	ready := NewReadiness(string(servicemgr.BackendSystemd))
 	deps := Deps{Interval: 100 * time.Millisecond, SystemFreshness: 50 * time.Millisecond, Now: time.Now, Emit: func(Event) {}, ExecxRunner: &execxtest.Runner{}, Settling: NewSettling(ready)}
 	collector := metrics.New(fakeSwapReader{})
 	collector.SystemFreshness = deps.SystemFreshness
@@ -447,7 +447,7 @@ func startTestGeneration(t *testing.T, mon *Monitor, firstBoot bool) {
 // per generation: a service paused when Settling is armed and resumed before
 // the gate opens must not count as a first cycle that can never report.
 func TestMonitorFirstCycleGateCountsSettlingSnapshot(t *testing.T) {
-	ready := NewReadiness(string(servicemgr.BackendSystemd), 2, 0)
+	ready := NewReadiness(string(servicemgr.BackendSystemd))
 	settling := NewSettling(ready)
 	var pauseReads atomic.Int32
 	// Paused on the first read only: the operator resumes it right after the
@@ -466,7 +466,7 @@ func TestMonitorFirstCycleGateCountsSettlingSnapshot(t *testing.T) {
 // of the delay and then gate on its first cycles.
 func TestMonitorReloadDuringStartupDelay(t *testing.T) {
 	const delay = 300 * time.Millisecond
-	ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+	ready := NewReadiness(string(servicemgr.BackendSystemd))
 	settling := NewSettling(ready)
 	mon := NewMonitor(&config.Config{}, Deps{Settling: settling, Interval: 10 * time.Millisecond},
 		Scheduler{Interval: 10 * time.Millisecond, StartupDelay: delay}, ready, nil, nil,
@@ -507,7 +507,7 @@ func TestMonitorReloadRepeatsOnlyAnIncompleteObservation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+				ready := NewReadiness(string(servicemgr.BackendSystemd))
 				if tc.ready {
 					ready.ExpectFirstCycles(0)
 				}
@@ -564,7 +564,7 @@ func TestMonitorReloadRepeatsOnlyAnIncompleteObservation(t *testing.T) {
 // the reload added.
 func TestMonitorReloadObservesAMetricAddedToAWatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ready := NewReadiness(string(servicemgr.BackendSystemd), 0, 1)
+		ready := NewReadiness(string(servicemgr.BackendSystemd))
 		settling := NewSettling(ready)
 		var kept, added []bool // observe-only mode of each cycle
 		metric := func(slot string, observing *[]bool) *Watch {

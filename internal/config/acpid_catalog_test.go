@@ -10,6 +10,7 @@ import (
 	"sermo/internal/conn"
 	"sermo/internal/rules"
 	"sermo/internal/servicemgr"
+	"sermo/internal/severity"
 )
 
 func TestCatalogACPIDLifecycle(t *testing.T) {
@@ -66,7 +67,7 @@ func TestCatalogACPIDRecoversBrokenSocketWhileIdle(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						if window.FiresAt(rule, match, time.Unix(int64(cycle), 0)) {
+						if window.FiresGradedAt(rule, match, severity.Error, time.Unix(int64(cycle), 0)).Firing {
 							fired = append(fired, cycle)
 						}
 					}

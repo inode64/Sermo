@@ -175,12 +175,12 @@ func TestClientListContainers(t *testing.T) {
 		_, _ = w.Write([]byte(`[{"Id":"abc","Names":["/web"],"State":"running","Status":"Up 2 minutes"}]`))
 	})
 	client := testClient(t, mux)
-	containers, err := client.ListContainers(context.Background(), true)
+	containers, err := client.ListContainers(context.Background())
 	if err != nil {
 		t.Fatalf("ListContainers() error = %v", err)
 	}
 	if !sawAll {
-		t.Fatal("ListContainers(true) did not request all containers")
+		t.Fatal("ListContainers() did not request all containers")
 	}
 	if len(containers) != 1 || containers[0].ID != "abc" || containers[0].Names[0] != "/web" || containers[0].State != "running" {
 		t.Fatalf("ListContainers() = %+v", containers)

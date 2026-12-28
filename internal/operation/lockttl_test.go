@@ -27,11 +27,3 @@ func TestLockTTLCoversLongGracefulStop(t *testing.T) {
 		t.Fatalf("LockTTL %v must outlive the operation timeout %v", engine.LockTTL, engine.OperationTimeout)
 	}
 }
-
-// An explicit LockTTL is honored as-is.
-func TestLockTTLHonorsExplicitValue(t *testing.T) {
-	engine := New(Config{Service: "db", Unit: "db.service", LockTTL: 42 * time.Second})
-	if engine.LockTTL != 42*time.Second {
-		t.Fatalf("LockTTL = %v, want the explicit 42s", engine.LockTTL)
-	}
-}

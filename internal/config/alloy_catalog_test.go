@@ -8,6 +8,7 @@ import (
 	"sermo/internal/cfgval"
 	"sermo/internal/checks"
 	"sermo/internal/rules"
+	"sermo/internal/severity"
 )
 
 func TestAlloyCatalogOTLPRequiresOptIn(t *testing.T) {
@@ -90,10 +91,10 @@ func assertAlloyOTLPAlerts(t *testing.T, tree map[string]any) {
 				}
 				var window rules.WindowState
 				at := time.Unix(1_700_000_000, 0)
-				if window.FiresAt(rule, active, at) {
+				if window.FiresGradedAt(rule, active, severity.Error, at).Firing {
 					t.Fatal("OTLP alert fired before its two-minute window")
 				}
-				if got := window.FiresAt(rule, active, at.Add(2*time.Minute)); got != tc.want {
+				if got := window.FiresGradedAt(rule, active, severity.Error, at.Add(2*time.Minute)).Firing; got != tc.want {
 					t.Fatalf("OTLP alert firing=%v, want %v", got, tc.want)
 				}
 			})

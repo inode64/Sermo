@@ -77,7 +77,7 @@ func assertMonitorSurvives(t *testing.T, hung *hungRead, stuck *Watch) {
 	}
 
 	cfg := loadTestConfig(t, global)
-	ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+	ready := NewReadiness(string(servicemgr.BackendSystemd))
 	deps := Deps{Interval: 100 * time.Millisecond, Now: time.Now, Emit: func(Event) {}, ExecxRunner: &execxtest.Runner{}, Settling: NewSettling(ready)}
 	collector := metrics.New(fakeSwapReader{})
 	workers, _, _ := BuildWorkers(t.Context(), cfg, deps, collector)
@@ -145,7 +145,7 @@ func TestMonitorShutdownDoesNotOutwaitWhatIsStuck(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hung := newHungRead(t)
-			ready := NewReadiness(string(servicemgr.BackendSystemd), 0, 1)
+			ready := NewReadiness(string(servicemgr.BackendSystemd))
 			mon := NewMonitor(nil, Deps{}, Scheduler{Interval: time.Millisecond}, ready, nil, nil, nil, nil)
 			mon.watches = tc.wedge(mon, hung)
 			mon.Logger = slog.New(slog.DiscardHandler)

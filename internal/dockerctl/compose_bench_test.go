@@ -29,7 +29,7 @@ func BenchmarkComposeDiscoveryOwnership(b *testing.B) {
 	b.Cleanup(client.CloseIdleConnections)
 	b.ResetTimer()
 	for b.Loop() {
-		inventory, err := client.ListContainers(b.Context(), true)
+		inventory, err := client.ListContainers(b.Context())
 		if err != nil {
 			b.Fatal(err)
 		}

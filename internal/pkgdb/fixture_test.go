@@ -1,6 +1,7 @@
 package pkgdb
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"maps"
@@ -11,6 +12,11 @@ import (
 	"testing"
 	"time"
 )
+
+// owned looks one path up.
+func owned(ctx context.Context, x *Index, exe string) Ownership {
+	return x.OwnedAll(ctx, []string{exe})[exe]
+}
 
 // writeFile creates rel (relative to root) with content, making parents.
 func writeFile(t *testing.T, root, rel, content string) string {
@@ -174,7 +180,7 @@ func refreshed(t *testing.T, root string) *Index {
 func expectOwnership(t *testing.T, x *Index, want map[string]Ownership) {
 	t.Helper()
 	for exe, own := range want {
-		if got := x.Owned(t.Context(), exe); got != own {
+		if got := owned(t.Context(), x, exe); got != own {
 			t.Errorf("Owned(%q) = %v, want %v", exe, got, own)
 		}
 	}

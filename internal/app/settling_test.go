@@ -9,7 +9,7 @@ import (
 )
 
 func TestSettlingMarkObservedAdvancesReadiness(t *testing.T) {
-	ready := NewReadiness(string(servicemgr.BackendSystemd), 2, 0)
+	ready := NewReadiness(string(servicemgr.BackendSystemd))
 	ready.ExpectFirstCycles(2)
 	s := NewSettling(ready)
 	s.Reset([]string{"a", "b"})
@@ -39,7 +39,7 @@ func TestSettlingPendingDedupesMetricWatchKeys(t *testing.T) {
 		{Name: "uplink-ppp0"},      // net metric 2 (state) — same settling key
 		{Name: "uplink-ppp0-ping"}, // icmp, single metric
 	}
-	ready := NewReadiness(string(servicemgr.BackendOpenRC), 0, len(watches))
+	ready := NewReadiness(string(servicemgr.BackendOpenRC))
 	s := NewSettling(ready)
 	s.Reset(monitorTargetNames(nil, watches))
 	if got := s.Pending(); got != 2 {
@@ -62,7 +62,7 @@ func TestSettlingPendingDedupesMetricWatchKeys(t *testing.T) {
 // second cannot fire a hook or notification, or skip reconciling its restored
 // episode, just because a sibling metric settled the shared key first.
 func TestSettlingSharedKeyObservesEveryMetricWatch(t *testing.T) {
-	ready := NewReadiness(string(servicemgr.BackendOpenRC), 0, 2)
+	ready := NewReadiness(string(servicemgr.BackendOpenRC))
 	settling := NewSettling(ready)
 	var observeOnly []bool
 	metric := func() *Watch {

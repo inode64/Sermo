@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"sermo/internal/severity"
 )
 
 func TestFormatCondition(t *testing.T) {
@@ -71,8 +73,8 @@ func TestBuildRuleWindowReports(t *testing.T) {
 	windows := map[string]*WindowState{
 		"restart-if-down": func() *WindowState {
 			s := &WindowState{}
-			s.FiresAt(restartRule, true, time.Now())
-			s.FiresAt(restartRule, true, time.Now())
+			s.FiresGradedAt(restartRule, true, severity.Error, time.Now())
+			s.FiresGradedAt(restartRule, true, severity.Error, time.Now())
 			return s
 		}(),
 	}

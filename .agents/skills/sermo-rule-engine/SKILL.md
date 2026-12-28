@@ -83,7 +83,7 @@ policy state in `internal/rules/state.go`.
   window per severity rung, fed with "true and graded at least this level",
   reusing the owner's `for:`/`within:`. The episode severity only rises and
   resets when the episode ends; do not add a parallel ladder elsewhere.
-- `FiresGradedAt` must fire exactly when `FiresAt` would (a property test pins
+- The grade must never change when `FiresGradedAt` fires (a property test pins
   it). The rung state, the high-water mark and the gravest level notified
   persist with the window; a recovery notification goes out at the level
   notified, not at the high-water mark.

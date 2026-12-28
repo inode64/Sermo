@@ -26,7 +26,7 @@ func feed(r Rule, values []bool) []int {
 	s := &WindowState{}
 	var fired []int
 	for i, v := range values {
-		if s.FiresAt(r, v, time.Now()) {
+		if s.FiresGradedAt(r, v, severity.Error, time.Now()).Firing {
 			fired = append(fired, i+1)
 		}
 	}
@@ -55,22 +55,22 @@ func TestForDuration(t *testing.T) {
 	at := time.Date(2026, 6, 22, 10, 0, 0, 0, time.UTC)
 	r := Rule{For: &ForWindow{Duration: 6 * time.Minute}}
 	s := &WindowState{}
-	if s.FiresAt(r, true, at) {
+	if s.FiresGradedAt(r, true, severity.Error, at).Firing {
 		t.Fatal("first true sample must not satisfy a duration window")
 	}
 	if got := s.statusAt(r, at.Add(3*time.Minute)).progress; got != "3m/6m" {
 		t.Fatalf("progress after 3m = %q, want 3m/6m", got)
 	}
-	if s.FiresAt(r, true, at.Add(5*time.Minute)) {
+	if s.FiresGradedAt(r, true, severity.Error, at.Add(5*time.Minute)).Firing {
 		t.Fatal("duration window fired before 6m")
 	}
-	if !s.FiresAt(r, true, at.Add(6*time.Minute)) {
+	if !s.FiresGradedAt(r, true, severity.Error, at.Add(6*time.Minute)).Firing {
 		t.Fatal("duration window did not fire at 6m")
 	}
 	if got := s.statusAt(r, at.Add(7*time.Minute)).progress; got != "6m/6m" {
 		t.Fatalf("progress after firing = %q, want capped 6m/6m", got)
 	}
-	s.FiresAt(r, false, at.Add(8*time.Minute))
+	s.FiresGradedAt(r, false, severity.Error, at.Add(8*time.Minute))
 	if got := s.statusAt(r, at.Add(9*time.Minute)).progress; got != "0s/6m" {
 		t.Fatalf("progress after reset = %q, want 0s/6m", got)
 	}
@@ -97,13 +97,13 @@ func TestWithinDurationWindow(t *testing.T) {
 	at := time.Date(2026, 6, 22, 10, 0, 0, 0, time.UTC)
 	r := Rule{Within: &WithinWindow{Duration: 10 * time.Minute, MinMatches: 2}}
 	s := &WindowState{}
-	if s.FiresAt(r, true, at) {
+	if s.FiresGradedAt(r, true, severity.Error, at).Firing {
 		t.Fatal("one match is not enough")
 	}
-	if !s.FiresAt(r, true, at.Add(9*time.Minute)) {
+	if !s.FiresGradedAt(r, true, severity.Error, at.Add(9*time.Minute)).Firing {
 		t.Fatal("two matches inside the duration window should fire")
 	}
-	if s.FiresAt(r, false, at.Add(21*time.Minute)) {
+	if s.FiresGradedAt(r, false, severity.Error, at.Add(21*time.Minute)).Firing {
 		t.Fatal("old matches outside the duration window must expire")
 	}
 	if got := s.statusAt(r, at.Add(21*time.Minute)).progress; got != "0/2 in 10m" {
@@ -118,13 +118,13 @@ func TestWindowProgressAndIsFiring(t *testing.T) {
 	if status.firing || status.progress != "0/3" {
 		t.Fatalf("empty state: %+v", status)
 	}
-	s.FiresAt(forRule, true, time.Now())
-	s.FiresAt(forRule, true, time.Now())
+	s.FiresGradedAt(forRule, true, severity.Error, time.Now())
+	s.FiresGradedAt(forRule, true, severity.Error, time.Now())
 	status = s.statusAt(forRule, time.Now())
 	if status.firing || status.progress != "2/3" {
 		t.Fatalf("after 2 trues: %+v", status)
 	}
-	s.FiresAt(forRule, true, time.Now())
+	s.FiresGradedAt(forRule, true, severity.Error, time.Now())
 	status = s.statusAt(forRule, time.Now())
 	if !status.firing || status.progress != "3/3" {
 		t.Fatalf("after 3 trues: %+v", status)
@@ -132,13 +132,13 @@ func TestWindowProgressAndIsFiring(t *testing.T) {
 
 	withinRule := Rule{Within: &WithinWindow{Cycles: 4, MinMatches: 2}}
 	s2 := &WindowState{}
-	s2.FiresAt(withinRule, true, time.Now())
-	s2.FiresAt(withinRule, false, time.Now())
+	s2.FiresGradedAt(withinRule, true, severity.Error, time.Now())
+	s2.FiresGradedAt(withinRule, false, severity.Error, time.Now())
 	status = s2.statusAt(withinRule, time.Now())
 	if status.firing || status.progress != "1/2 in 4 cycles" {
 		t.Fatalf("within partial: %+v", status)
 	}
-	s2.FiresAt(withinRule, true, time.Now())
+	s2.FiresGradedAt(withinRule, true, severity.Error, time.Now())
 	status = s2.statusAt(withinRule, time.Now())
 	if !status.firing || status.progress != "2/2 in 4 cycles" {
 		t.Fatalf("within fire: %+v", status)
@@ -152,18 +152,18 @@ func TestForDurationEpisodeRisingEdge(t *testing.T) {
 	if s.Firing() {
 		t.Fatal("a fresh window must not report a firing episode")
 	}
-	s.FiresAt(r, true, at)
+	s.FiresGradedAt(r, true, severity.Error, at)
 	if s.Firing() {
 		t.Fatal("must not be in a firing episode before the duration elapses")
 	}
 	wasFiring := s.Firing()
-	if !s.FiresAt(r, true, at.Add(6*time.Minute)) || wasFiring {
-		t.Fatal("the rising edge of a duration window must be observable: Firing() false before FiresAt matures")
+	if !s.FiresGradedAt(r, true, severity.Error, at.Add(6*time.Minute)).Firing || wasFiring {
+		t.Fatal("the rising edge of a duration window must be observable: Firing() false before the window matures")
 	}
 	if !s.Firing() {
 		t.Fatal("Firing() must report the episode after the duration window matures")
 	}
-	s.FiresAt(r, false, at.Add(7*time.Minute))
+	s.FiresGradedAt(r, false, severity.Error, at.Add(7*time.Minute))
 	if s.Firing() {
 		t.Fatal("without a clear window the episode must end on the first false cycle")
 	}
@@ -183,16 +183,16 @@ func TestClearWindowDuration(t *testing.T) {
 	at := time.Date(2026, 6, 22, 10, 0, 0, 0, time.UTC)
 	r := Rule{Clear: &ForWindow{Duration: 4 * time.Minute}}
 	s := &WindowState{}
-	if !s.FiresAt(r, true, at) {
+	if !s.FiresGradedAt(r, true, severity.Error, at).Firing {
 		t.Fatal("immediate rule must fire on the first true cycle")
 	}
-	if !s.FiresAt(r, false, at.Add(1*time.Minute)) {
+	if !s.FiresGradedAt(r, false, severity.Error, at.Add(1*time.Minute)).Firing {
 		t.Fatal("clear duration must hold the episode on the first false cycle")
 	}
-	if !s.FiresAt(r, false, at.Add(3*time.Minute)) {
+	if !s.FiresGradedAt(r, false, severity.Error, at.Add(3*time.Minute)).Firing {
 		t.Fatal("clear duration must hold the episode before it elapses")
 	}
-	if s.FiresAt(r, false, at.Add(5*time.Minute)) {
+	if s.FiresGradedAt(r, false, severity.Error, at.Add(5*time.Minute)).Firing {
 		t.Fatal("episode must end once the condition stayed false for the clear duration")
 	}
 	if s.Firing() {
@@ -208,26 +208,26 @@ func TestInterruptClear(t *testing.T) {
 	t.Run("duration", func(t *testing.T) {
 		r := Rule{Clear: &ForWindow{Duration: 5 * time.Minute}}
 		s := &WindowState{}
-		s.FiresAt(r, true, at)
-		s.FiresAt(r, false, at.Add(time.Minute))
+		s.FiresGradedAt(r, true, severity.Error, at)
+		s.FiresGradedAt(r, false, severity.Error, at.Add(time.Minute))
 		s.InterruptClear()
-		if !s.FiresAt(r, false, at.Add(20*time.Minute)) {
+		if !s.FiresGradedAt(r, false, severity.Error, at.Add(20*time.Minute)).Firing {
 			t.Fatal("the unobserved gap must not count toward the clear window")
 		}
-		if !s.FiresAt(r, false, at.Add(24*time.Minute)) {
+		if !s.FiresGradedAt(r, false, severity.Error, at.Add(24*time.Minute)).Firing {
 			t.Fatal("the window must measure from the first false after the gap")
 		}
-		if s.FiresAt(r, false, at.Add(25*time.Minute)) {
+		if s.FiresGradedAt(r, false, severity.Error, at.Add(25*time.Minute)).Firing {
 			t.Fatal("the episode must end after a whole observed window")
 		}
 	})
 	t.Run("cycles", func(t *testing.T) {
 		r := Rule{Clear: &ForWindow{Cycles: 2}}
 		s := &WindowState{}
-		s.FiresAt(r, true, at)
-		s.FiresAt(r, false, at.Add(time.Minute))
+		s.FiresGradedAt(r, true, severity.Error, at)
+		s.FiresGradedAt(r, false, severity.Error, at.Add(time.Minute))
 		s.InterruptClear()
-		if s.FiresAt(r, false, at.Add(20*time.Minute)) {
+		if s.FiresGradedAt(r, false, severity.Error, at.Add(20*time.Minute)).Firing {
 			t.Fatal("a held cycle keeps the observed false cycles: 2/2 must end the episode")
 		}
 	})
@@ -321,16 +321,16 @@ func TestWindowStateSnapshotKeepsEpisode(t *testing.T) {
 	at := time.Date(2026, 6, 22, 10, 0, 0, 0, time.UTC)
 	r := Rule{Clear: &ForWindow{Cycles: 3}}
 	s := &WindowState{}
-	s.FiresAt(r, true, at)
-	s.FiresAt(r, false, at.Add(time.Minute)) // held 1/3
+	s.FiresGradedAt(r, true, severity.Error, at)
+	s.FiresGradedAt(r, false, severity.Error, at.Add(time.Minute)) // held 1/3
 	restored := WindowStateFromSnapshot(s.Snapshot())
 	if !restored.Firing() {
 		t.Fatal("snapshot restore must keep the firing episode")
 	}
-	if !restored.FiresAt(r, false, at.Add(2*time.Minute)) {
+	if !restored.FiresGradedAt(r, false, severity.Error, at.Add(2*time.Minute)).Firing {
 		t.Fatal("restored clear progress must keep holding the episode (2/3)")
 	}
-	if restored.FiresAt(r, false, at.Add(3*time.Minute)) {
+	if restored.FiresGradedAt(r, false, severity.Error, at.Add(3*time.Minute)).Firing {
 		t.Fatal("restored episode must clear after the remaining false cycles (3/3)")
 	}
 }
@@ -338,13 +338,13 @@ func TestWindowStateSnapshotKeepsEpisode(t *testing.T) {
 func TestWindowStateClone(t *testing.T) {
 	r := Rule{Within: &WithinWindow{Cycles: 4, MinMatches: 2}}
 	s := &WindowState{}
-	s.FiresAt(r, true, time.Now())
-	s.FiresAt(r, false, time.Now())
+	s.FiresGradedAt(r, true, severity.Error, time.Now())
+	s.FiresGradedAt(r, false, severity.Error, time.Now())
 	cp := s.Clone()
 	if cp == s || cp.statusAt(r, time.Now()).progress != s.statusAt(r, time.Now()).progress {
 		t.Fatalf("clone status = %+v, want %+v", cp.statusAt(r, time.Now()), s.statusAt(r, time.Now()))
 	}
-	s.FiresAt(r, true, time.Now())
+	s.FiresGradedAt(r, true, severity.Error, time.Now())
 	if cp.statusAt(r, time.Now()).progress == s.statusAt(r, time.Now()).progress {
 		t.Fatal("clone should not alias live state")
 	}
@@ -355,8 +355,8 @@ func TestWindowStateClone(t *testing.T) {
 func TestWindowStateSnapshotRoundTrip(t *testing.T) {
 	forRule := Rule{For: &ForWindow{Cycles: 3}}
 	s := &WindowState{}
-	s.FiresAt(forRule, true, time.Now())
-	s.FiresAt(forRule, true, time.Now())
+	s.FiresGradedAt(forRule, true, severity.Error, time.Now())
+	s.FiresGradedAt(forRule, true, severity.Error, time.Now())
 	restored := WindowStateFromSnapshot(s.Snapshot())
 	if got := restored.statusAt(forRule, time.Now()).progress; got != "2/3" {
 		t.Fatalf("restored for progress = %q, want 2/3", got)
@@ -364,11 +364,11 @@ func TestWindowStateSnapshotRoundTrip(t *testing.T) {
 
 	withinRule := Rule{Within: &WithinWindow{Cycles: 4, MinMatches: 2}}
 	w := &WindowState{}
-	w.FiresAt(withinRule, true, time.Now())
-	w.FiresAt(withinRule, false, time.Now())
+	w.FiresGradedAt(withinRule, true, severity.Error, time.Now())
+	w.FiresGradedAt(withinRule, false, severity.Error, time.Now())
 	snapshot := w.Snapshot()
 	restored = WindowStateFromSnapshot(snapshot)
-	w.FiresAt(withinRule, true, time.Now())
+	w.FiresGradedAt(withinRule, true, severity.Error, time.Now())
 	if got := restored.statusAt(withinRule, time.Now()).progress; got != "1/2 in 4 cycles" {
 		t.Fatalf("restored within progress = %q, want 1/2 in 4 cycles", got)
 	}
@@ -379,7 +379,7 @@ func TestWindowStateSnapshotRoundTrip(t *testing.T) {
 	at := time.Date(2026, 6, 22, 10, 0, 0, 0, time.UTC)
 	forDuration := Rule{For: &ForWindow{Duration: 6 * time.Minute}}
 	d := &WindowState{}
-	d.FiresAt(forDuration, true, at)
+	d.FiresGradedAt(forDuration, true, severity.Error, at)
 	restored = WindowStateFromSnapshot(d.Snapshot())
 	if got := restored.statusAt(forDuration, at.Add(3*time.Minute)).progress; got != "3m/6m" {
 		t.Fatalf("restored for-duration progress = %q, want 3m/6m", got)
@@ -387,10 +387,10 @@ func TestWindowStateSnapshotRoundTrip(t *testing.T) {
 
 	withinDuration := Rule{Within: &WithinWindow{Duration: 10 * time.Minute, MinMatches: 2}}
 	td := &WindowState{}
-	td.FiresAt(withinDuration, true, at)
-	td.FiresAt(withinDuration, false, at.Add(time.Minute))
+	td.FiresGradedAt(withinDuration, true, severity.Error, at)
+	td.FiresGradedAt(withinDuration, false, severity.Error, at.Add(time.Minute))
 	restored = WindowStateFromSnapshot(td.Snapshot())
-	td.FiresAt(withinDuration, true, at.Add(2*time.Minute))
+	td.FiresGradedAt(withinDuration, true, severity.Error, at.Add(2*time.Minute))
 	if got := restored.statusAt(withinDuration, at.Add(2*time.Minute)).progress; got != "1/2 in 10m" {
 		t.Fatalf("restored within-duration progress = %q, want 1/2 in 10m", got)
 	}
@@ -669,7 +669,7 @@ func TestWindowStatusDurationBoundary(t *testing.T) {
 	at := time.Unix(1000, 0)
 	r := Rule{For: &ForWindow{Duration: 6 * time.Minute}}
 	s := &WindowState{}
-	s.FiresAt(r, true, at) // prime trueSince
+	s.FiresGradedAt(r, true, severity.Error, at) // prime trueSince
 	// The read-only status fires at exactly the elapsed duration (>=).
 	if !s.statusAt(r, at.Add(6*time.Minute)).firing {
 		t.Fatal("status must fire at exactly the duration")
@@ -693,7 +693,7 @@ func TestEdgeConditionFiresOnceAndIsHeldByClearWindow(t *testing.T) {
 	r := Rule{Clear: &ForWindow{Duration: time.Hour}}
 	s := &WindowState{}
 
-	if !s.FiresAt(r, true, at) {
+	if !s.FiresGradedAt(r, true, severity.Error, at).Firing {
 		t.Fatal("an edge condition must fire on its very first true cycle")
 	}
 	// The counter delta is back to zero from here on, as it is between events. The
@@ -702,15 +702,15 @@ func TestEdgeConditionFiresOnceAndIsHeldByClearWindow(t *testing.T) {
 	// kill by one interval plus the window.
 	firstQuiet := at.Add(30 * time.Second)
 	for _, elapsed := range []time.Duration{0, 5 * time.Minute, 30 * time.Minute, 59 * time.Minute} {
-		if !s.FiresAt(r, false, firstQuiet.Add(elapsed)) {
+		if !s.FiresGradedAt(r, false, severity.Error, firstQuiet.Add(elapsed)).Firing {
 			t.Fatalf("episode ended %v into the quiet period, before the clear window elapsed: the alert must stay visible", elapsed)
 		}
 	}
-	if s.FiresAt(r, false, firstQuiet.Add(time.Hour)) {
+	if s.FiresGradedAt(r, false, severity.Error, firstQuiet.Add(time.Hour)).Firing {
 		t.Fatal("episode must end once the clear window has elapsed, returning the sensor to ok")
 	}
 	// A later kill opens a fresh episode rather than being swallowed by the last one.
-	if !s.FiresAt(r, true, at.Add(2*time.Hour)) {
+	if !s.FiresGradedAt(r, true, severity.Error, at.Add(2*time.Hour)).Firing {
 		t.Fatal("a new increment after recovery must fire again")
 	}
 }
@@ -723,10 +723,10 @@ func TestEdgeConditionWithoutClearWindowFlashesForOneCycle(t *testing.T) {
 	r := Rule{}
 	s := &WindowState{}
 
-	if !s.FiresAt(r, true, at) {
+	if !s.FiresGradedAt(r, true, severity.Error, at).Firing {
 		t.Fatal("must fire on the first true cycle")
 	}
-	if s.FiresAt(r, false, at.Add(30*time.Second)) {
+	if s.FiresGradedAt(r, false, severity.Error, at.Add(30*time.Second)).Firing {
 		t.Fatal("without a clear window the episode ends immediately")
 	}
 }
@@ -734,10 +734,10 @@ func TestEdgeConditionWithoutClearWindowFlashesForOneCycle(t *testing.T) {
 func TestUnobservedRestartsPendingProgress(t *testing.T) {
 	forCycles := Rule{For: &ForWindow{Cycles: 3}}
 	s := &WindowState{}
-	s.FiresAt(forCycles, true, t0)
-	s.FiresAt(forCycles, true, t0.Add(time.Minute))
+	s.FiresGradedAt(forCycles, true, severity.Error, t0)
+	s.FiresGradedAt(forCycles, true, severity.Error, t0.Add(time.Minute))
 	s.Unobserved()
-	if s.FiresAt(forCycles, true, t0.Add(2*time.Minute)) {
+	if s.FiresGradedAt(forCycles, true, severity.Error, t0.Add(2*time.Minute)).Firing {
 		t.Fatal("three matches across a gap are not three consecutive matches")
 	}
 
@@ -756,20 +756,20 @@ func TestUnobservedRestartsPendingProgress(t *testing.T) {
 func TestUnobservedLeavesARollingWindowAndAnOpenEpisode(t *testing.T) {
 	within := Rule{Within: &WithinWindow{Cycles: 5, MinMatches: 2}}
 	s := &WindowState{}
-	s.FiresAt(within, true, t0)
+	s.FiresGradedAt(within, true, severity.Error, t0)
 	s.Unobserved()
-	if !s.FiresAt(within, true, t0.Add(time.Minute)) {
+	if !s.FiresGradedAt(within, true, severity.Error, t0.Add(time.Minute)).Firing {
 		t.Fatal("a rolling window counts observed cycles, so a gap costs it nothing")
 	}
 
 	open := Rule{For: &ForWindow{Duration: 10 * time.Minute}}
 	s = &WindowState{}
-	s.FiresAt(open, true, t0)
-	if !s.FiresAt(open, true, t0.Add(10*time.Minute)) {
+	s.FiresGradedAt(open, true, severity.Error, t0)
+	if !s.FiresGradedAt(open, true, severity.Error, t0.Add(10*time.Minute)).Firing {
 		t.Fatal("the episode must open")
 	}
 	s.Unobserved()
-	if !s.FiresAt(open, true, t0.Add(time.Hour)) {
+	if !s.FiresGradedAt(open, true, severity.Error, t0.Add(time.Hour)).Firing {
 		t.Fatal("a gap must not close an open episode")
 	}
 }
@@ -777,10 +777,10 @@ func TestUnobservedLeavesARollingWindowAndAnOpenEpisode(t *testing.T) {
 func TestUnobservedStopsAClearDuration(t *testing.T) {
 	r := Rule{Clear: &ForWindow{Duration: 5 * time.Minute}}
 	s := &WindowState{}
-	s.FiresAt(r, true, t0)
-	s.FiresAt(r, false, t0.Add(time.Minute))
+	s.FiresGradedAt(r, true, severity.Error, t0)
+	s.FiresGradedAt(r, false, severity.Error, t0.Add(time.Minute))
 	s.Unobserved()
-	if !s.FiresAt(r, false, t0.Add(time.Hour)) {
+	if !s.FiresGradedAt(r, false, severity.Error, t0.Add(time.Hour)).Firing {
 		t.Fatal("an unobserved hour counted toward the clear window")
 	}
 }

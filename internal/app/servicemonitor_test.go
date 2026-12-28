@@ -25,7 +25,7 @@ func monitorTestDeps() Deps {
 }
 
 func TestVersionMonitorAdvancesSettling(t *testing.T) {
-	ready := NewReadiness(string(servicemgr.BackendSystemd), 1, 0)
+	ready := NewReadiness(string(servicemgr.BackendSystemd))
 	settling := NewSettling(ready)
 	settling.Reset([]string{SettlingWatchKey("apache:version")})
 	ready.ExpectFirstCycles(1)

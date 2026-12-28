@@ -173,9 +173,9 @@ func TestGradedSnapshotRoundTrip(t *testing.T) {
 	}
 }
 
-// Grading never changes the episode itself: FiresGradedAt fires exactly when
-// FiresAt would for the same condition sequence.
-func TestFiresGradedAtMatchesFiresAt(t *testing.T) {
+// Grading never changes the episode itself: a debug grade advances no rung, so
+// it fires on the entry window alone, and every grade must fire exactly with it.
+func TestGradeNeverChangesFiring(t *testing.T) {
 	rules := []Rule{
 		{},
 		{For: &ForWindow{Cycles: 3}},
@@ -191,9 +191,9 @@ func TestFiresGradedAtMatchesFiresAt(t *testing.T) {
 		for i := range 500 {
 			cond := rng.IntN(3) > 0
 			level := levels[rng.IntN(len(levels))]
-			want := plain.FiresAt(r, cond, at)
+			want := plain.FiresGradedAt(r, cond, severity.Debug, at).Firing
 			if got := graded.FiresGradedAt(r, cond, level, at); got.Firing != want {
-				t.Fatalf("rule %+v cycle %d: graded firing %v, FiresAt %v", r, i, got.Firing, want)
+				t.Fatalf("rule %+v cycle %d: firing %v graded %s, %v at debug", r, i, got.Firing, level, want)
 			}
 			at = at.Add(time.Minute)
 		}

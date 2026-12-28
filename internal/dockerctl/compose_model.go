@@ -130,7 +130,7 @@ func (m Manager) checkComposeService(service map[string]any) error {
 func (m Manager) checkComposeReplicas(ctx context.Context, client composeClient, containers []ContainerSummary) error {
 	if containers == nil {
 		var err error
-		containers, err = client.ListContainers(ctx, true)
+		containers, err = client.ListContainers(ctx)
 		if err != nil {
 			return fmt.Errorf("check Compose service ownership: %w", err)
 		}

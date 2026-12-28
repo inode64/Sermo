@@ -13,6 +13,7 @@ import (
 	"sermo/internal/execx/execxtest"
 	"sermo/internal/rules"
 	"sermo/internal/servicemgr"
+	"sermo/internal/severity"
 )
 
 // The logind profile's guard sensors: sessions attached to a local seat, and
@@ -165,7 +166,7 @@ func TestCatalogLogindRestartsWhenLogin1Unowned(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				fired = window.FiresAt(rule, active, at.Add(time.Duration(cycle)*time.Minute))
+				fired = window.FiresGradedAt(rule, active, severity.Error, at.Add(time.Duration(cycle)*time.Minute)).Firing
 				if fired && cycle < 2 {
 					t.Fatalf("login1 restart fired on cycle %d, before its three-cycle window", cycle+1)
 				}

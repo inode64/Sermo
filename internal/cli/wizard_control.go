@@ -52,7 +52,7 @@ func listWizardDockerContainers(ctx context.Context, timeout time.Duration, runn
 	defer client.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	containers, err := client.ListContainers(ctx, true)
+	containers, err := client.ListContainers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list docker containers: %w", err)
 	}

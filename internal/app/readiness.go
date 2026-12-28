@@ -36,11 +36,8 @@ type Readiness struct {
 }
 
 // NewReadiness returns a checker in the starting state (not ready until its first-cycle gate opens).
-func NewReadiness(backend string, services, watches int) *Readiness {
-	return &Readiness{
-		backend: backend, services: services, watches: watches,
-		state: readinessStarting,
-	}
+func NewReadiness(backend string) *Readiness {
+	return &Readiness{backend: backend, state: readinessStarting}
 }
 
 // WatchPanic wires the daemon-wide panic-mode source so the readiness report
@@ -91,7 +88,7 @@ func (r *Readiness) markFirstCycle() {
 	r.mu.Unlock()
 }
 
-// UpdateCounts refreshes the service and watch totals after a config reload.
+// UpdateCounts sets the service and watch totals of the running configuration.
 // watches includes app monitors as well as host watches (same set that gates
 // first-cycle readiness).
 func (r *Readiness) UpdateCounts(services, watches int) {

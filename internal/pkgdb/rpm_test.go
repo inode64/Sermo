@@ -61,7 +61,7 @@ func TestRPMOwnedAllRunsOneCommandAndCaches(t *testing.T) {
 	// Every answer is cached: no further command for the same paths, in any
 	// order, through Owned or OwnedAll.
 	expectOwnership(t, x, want)
-	if got := x.Owned(t.Context(), "/usr/bin/../bin/bash"); got != Owned {
+	if got := owned(t.Context(), x, "/usr/bin/../bin/bash"); got != Owned {
 		t.Fatalf("Owned(unclean) = %v, want Owned", got)
 	}
 	if n := len(runner.Calls()); n != 1 {
@@ -111,7 +111,7 @@ func TestRPMNonZeroExitStillAnswers(t *testing.T) {
 func TestRPMRunsInTheCLocale(t *testing.T) {
 	runner := execxtest.Outputs("bash-5.2.26-3.fc40.x86_64\n")
 	x := rpmIndex(t, runner, nil)
-	x.Owned(t.Context(), "/usr/bin/bash")
+	owned(t.Context(), x, "/usr/bin/bash")
 	calls := runner.Calls()
 	if len(calls) != 1 || !slices.Contains(calls[0].Env, rpmLocaleEnv) {
 		t.Fatalf("calls = %+v, want one rpm with %s", calls, rpmLocaleEnv)
@@ -121,7 +121,7 @@ func TestRPMRunsInTheCLocale(t *testing.T) {
 func TestRPMRunnerWithoutEnvironmentIsUnknown(t *testing.T) {
 	inner := execxtest.Outputs("bash-5.2.26-3.fc40.x86_64\n")
 	x := rpmIndex(t, execxtest.RunOnly{Runner: inner}, nil)
-	if got := x.Owned(t.Context(), "/usr/bin/bash"); got != Unknown {
+	if got := owned(t.Context(), x, "/usr/bin/bash"); got != Unknown {
 		t.Fatalf("Owned = %v, want Unknown from a runner that cannot pin the locale", got)
 	}
 }
@@ -132,11 +132,11 @@ func TestRPMContextTimeoutIsUnknown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Nanosecond)
 	defer cancel()
 	<-ctx.Done()
-	if got := x.Owned(ctx, "/usr/bin/bash"); got != Unknown {
+	if got := owned(ctx, x, "/usr/bin/bash"); got != Unknown {
 		t.Fatalf("Owned with expired context = %v, want Unknown", got)
 	}
 	// Nothing was cached: a live context runs the command and gets the answer.
-	if got := x.Owned(t.Context(), "/usr/bin/bash"); got != Owned {
+	if got := owned(t.Context(), x, "/usr/bin/bash"); got != Owned {
 		t.Fatalf("Owned with live context = %v, want Owned", got)
 	}
 	if n := len(runner.Calls()); n != 2 {
@@ -156,7 +156,7 @@ func TestRPMDatabaseErrorIsUnknown(t *testing.T) {
 	}, errRPMExitOne)
 	x := rpmIndex(t, runner, nil)
 	for range 2 {
-		if got := x.Owned(t.Context(), "/usr/bin/bash"); got != Unknown {
+		if got := owned(t.Context(), x, "/usr/bin/bash"); got != Unknown {
 			t.Fatalf("Owned with broken database = %v, want Unknown", got)
 		}
 	}
@@ -189,7 +189,7 @@ func TestRPMMissingFileStaysUnknownOthersAnswered(t *testing.T) {
 func TestRPMRelativePathIsUnknownWithoutCommand(t *testing.T) {
 	runner := execxtest.Outputs("bash-5.2.26-3.fc40.x86_64\n")
 	x := rpmIndex(t, runner, nil)
-	if got := x.Owned(t.Context(), "usr/bin/bash"); got != Unknown {
+	if got := owned(t.Context(), x, "usr/bin/bash"); got != Unknown {
 		t.Fatalf("Owned(relative) = %v, want Unknown", got)
 	}
 	if runner.Ran(rpmCommand) {
@@ -203,7 +203,7 @@ func TestRPMCacheClearsOnRefreshChangeAndTTL(t *testing.T) {
 	runner := execxtest.Outputs("bash-5.2.26-3.fc40.x86_64\n")
 	x := rpmIndex(t, runner, now)
 	for range 2 {
-		if got := x.Owned(t.Context(), "/usr/bin/bash"); got != Owned {
+		if got := owned(t.Context(), x, "/usr/bin/bash"); got != Owned {
 			t.Fatalf("Owned = %v, want Owned", got)
 		}
 	}
@@ -214,7 +214,7 @@ func TestRPMCacheClearsOnRefreshChangeAndTTL(t *testing.T) {
 	if err := x.Refresh(t.Context()); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
-	x.Owned(t.Context(), "/usr/bin/bash")
+	owned(t.Context(), x, "/usr/bin/bash")
 	if n := len(runner.Calls()); n != 1 {
 		t.Fatalf("rpm ran %d times after unchanged Refresh, want 1", n)
 	}
@@ -223,13 +223,13 @@ func TestRPMCacheClearsOnRefreshChangeAndTTL(t *testing.T) {
 	if err := x.Refresh(t.Context()); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
-	x.Owned(t.Context(), "/usr/bin/bash")
+	owned(t.Context(), x, "/usr/bin/bash")
 	if n := len(runner.Calls()); n != 2 {
 		t.Fatalf("rpm ran %d times after database change, want 2", n)
 	}
 	// So does the cache lifetime.
 	clock = clock.Add(rpmCacheTTL + time.Second)
-	x.Owned(t.Context(), "/usr/bin/bash")
+	owned(t.Context(), x, "/usr/bin/bash")
 	if n := len(runner.Calls()); n != 3 {
 		t.Fatalf("rpm ran %d times after TTL, want 3", n)
 	}

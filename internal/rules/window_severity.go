@@ -44,9 +44,16 @@ type EpisodeStep struct {
 	Raised bool
 }
 
-// FiresGradedAt is FiresAt for an owner whose true condition carries a grade.
-// graded is ignored while the condition is false. It returns the same firing
-// verdict FiresAt would, plus the episode's sustained severity.
+// FiresGradedAt updates the window with this cycle's condition value and its
+// grade, and reports whether the rule is in a firing episode and at which
+// sustained severity. The entry window (for/within; neither defaults to `for 1
+// cycle`) opens the episode; without a clear window the episode tracks the entry
+// window exactly, and with one the episode is held open until the condition
+// stays false for the whole clear window (a clear window only extends an
+// episode, it never cuts the entry window short). The grade never changes that
+// verdict, and it is ignored while the condition is false. Workers and watches
+// pass an explicit observation time so duration-based windows share the same
+// injected clock as policy/cooldown logic and tests can avoid wall-clock sleeps.
 func (s *WindowState) FiresGradedAt(r Rule, conditionTrue bool, graded severity.Level, at time.Time) EpisodeStep {
 	graded = graded.Resolved()
 	wasFiring := s.firing
