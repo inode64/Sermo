@@ -14,8 +14,8 @@ import (
 // each of those pages twice a minute. Accumulated here, a bucket is written once
 // when its minute has ended: by the first batch after the boundary, or by the
 // consolidation pass; FlushPending writes the open one at a clean stop. Until
-// then the per-minute reads
-// of this process add it back, and a crash loses at most that open minute.
+// then the per-minute reads of this process add it back, and a crash loses at
+// most that open minute.
 type pendingMinutes struct {
 	mu      sync.Mutex
 	metrics map[pendingMetricKey]metricAggregate

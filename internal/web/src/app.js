@@ -320,7 +320,6 @@ const sessionKindDatabase = "database";
 const sessionTypeFilterStates = [sessionKindSSH, ...terminalSessionKinds, sessionKindSMB, sessionKindDatabase];
 const dbQueryKillModeQuery = "query";
 const dbQueryKillModeConnection = "connection";
-// A statement longer than this shows a preview that expands to the full text.
 const sessionSourceAvailable = "available";
 const sessionSourceUnavailable = "unavailable";
 const sessionSourcePartial = "partial";
@@ -829,8 +828,6 @@ async function logout() {
   window.location.assign(loginPath);
 }
 
-// jsonOrThrow parses a POST response as JSON (tolerating an empty body) and throws
-// with the server message (or HTTP status) when the request or its result failed.
 // actionResult is the one parser of action responses: the login redirect is
 // handled first, the body parses leniently (an empty or non-JSON reply is an
 // empty object, never a second error hiding the first), and failure is derived
@@ -3123,9 +3120,9 @@ async function pressServiceButton(name, button) {
 
 // serviceActionButton renders one service action button. opts.displayAction
 // changes its presentation while keeping the engine action for dispatch.
-// A toggle passes
-// opts.glyphAction to keep one glyph across the actions it alternates,
-// opts.pressed for its latched state and opts.extraClass for its styling.
+// A toggle passes opts.glyphAction to keep one glyph across the actions it
+// alternates, opts.pressed for its latched state and opts.extraClass for its
+// styling.
 // opts.mark (serviceOperationMarks) outlines the button amber (blocked) or red
 // (failed) with a badge, pulsing while its window is open, and describes it.
 // lifecycleActionClass colors a service button by the action it shows, not
@@ -3312,8 +3309,6 @@ function scheduleHashExpansion(key) {
   });
 }
 
-// toggleExpand / loadExpansionFor drive inline expansion for services, host
-// watches, applications and libraries.
 // setFragment writes the address bar's fragment for a navigation the dashboard
 // has just carried out itself — an expansion opened or closed, a panel shown —
 // so that applyHash, which runs after every render, does not carry it out a
@@ -7214,10 +7209,9 @@ function renderOverview(ctx) {
   litRender(tiles.map(overviewTile), band);
 }
 
-// responseGeneration returns the daemon configuration generation attached to
-// a read response. Older/test backends omit it, which keeps their existing
-// behaviour while reloadable sermod instances get the stronger consistency
-// check below.
+// responseGeneration returns the daemon configuration generation attached to a
+// read response, or 0 for one that names none, as a refusal does: without a
+// generation there is nothing to compare, and the caller handles the status.
 function responseGeneration(res) {
   const generation = Number(res.headers.get(apiHeaderGeneration));
   return Number.isSafeInteger(generation) && generation > 0 ? generation : 0;
