@@ -138,8 +138,8 @@ func TestCheckReadingsForAllTypes(t *testing.T) {
 			name: "inotify",
 			typ:  "inotify",
 			data: map[string]any{
-				"instances": uint64(1000), "instances_max": uint64(1024), "instances_uid": 0,
-				"watches": uint64(8000), "watches_max": uint64(8192), "watches_uid": 1000,
+				"instances": uint64(1000), "instances_max": uint64(1024), "instances_uid": uint64(0),
+				"watches": uint64(8000), "watches_max": uint64(8192), "watches_uid": uint64(1000),
 			},
 			want: map[string]string{"instances_uid": "0", "watches_uid": "1000"},
 		},
