@@ -1579,11 +1579,15 @@ A network/TLS error fetching the cert is **not** a certificate verdict: a
 `failed:` rule on the check does not fire, so a certificate alert never doubles
 as a reachability alert (use a `tcp`/`http` check for that). The cycle is still an
 **unavailable** observation, like any probe that could not look: it counts
-against the service's health and SLA, a watch reports it through its `error`
-("check unavailable") event, a guard reading it denies the action, and a required
-`preflight:` or `verify: true` check fails. Grade the check `severity: warning`
-(see [Severity](#severity-severity)) to keep an unreachable endpoint amber instead
-of red.
+against the service's health and SLA, a host watch or a service watch with a
+`hook` reports it through its `error` ("check unavailable") event, a guard reading
+it denies the action, and a required `preflight:` or `verify: true` check fails. In
+a service, a check that a rule reads leaves its events to that rule, and so does a
+service watch whose `then` sets an `action`: while the endpoint does not answer,
+the service shows `failed` and no event says why, so pair it with the `tcp` or
+`http` check. Grade the check `severity: warning` (see
+[Severity](#severity-severity)) to keep an unreachable endpoint amber instead of
+red.
 
 **File source (`path`).** Reads and parses a local file, recognising natively (no
 external tools): PEM **certificate**, **certificate request** (CSR), PKCS#1 / EC /
@@ -1658,7 +1662,9 @@ keep the per-protocol entries short:
   `sql` check with a postgres engine); validation rejects them elsewhere, so
   `tls: disable` can never switch TLS on for another protocol. It also rejects a
   value that turns TLS on for a protocol whose probe never uses it, such as
-  `guacd`, `libvirt`, `smb` or `ssh`.
+  `guacd`, `libvirt`, `smb` or `ssh`. `amqp` (AMQPS, port 5671) and `spamd` accept
+  `tls` too, and so do `clamd`, `fpm` and `varnish`, for a daemon behind a TLS
+  wrapper such as stunnel.
 - **Auth** is noted per entry; many protocols are anonymous. Quote an all-digit
   user, password or name (`password: "12345678"`): validation rejects an
   unquoted number.
@@ -2020,7 +2026,8 @@ Protocols, in the order of the table above:
   (the file is served) or an `ERROR` reply (e.g. file not found) both pass. Only
   datagrams from the server's address count, and a transfer the probe opened is
   ended at once with a TFTP `ERROR`, so the server does not retransmit. Result
-  data: the reply kind and, for an error, the TFTP error code/message. RFC 1350.
+  data: the `reply` kind and, for an error, `tftp_error_code` and `tftp_error`
+  (its message). RFC 1350.
 - `ldap` — default port 389; `tls` supported (implicit TLS / LDAPS — use port
   636). `user` is **optional**: with no credentials it does an **anonymous bind** (a
   successful bind, or an LDAP-level rejection, both prove the directory is up —
@@ -2049,10 +2056,11 @@ Protocols, in the order of the table above:
   `host` (a known server or relay). The client hardware address is a random,
   anonymous locally-administered MAC by default; set `mac` to a fixed 6-byte
   Ethernet address (e.g. for a server that only answers reserved clients);
-  configuration validation rejects any other form. Result data: the offered IP,
-  server id, subnet mask and lease time. **Requires elevated privileges** to bind
-  the DHCP client port 68, like the `icmp` check; the host should not run a
-  competing DHCP client on that interface. RFC 2131.
+  configuration validation rejects any other form. Result data: `offered_ip` and,
+  when the offer carries them, `server_id`, `subnet_mask` and `lease_seconds`.
+  **Requires elevated privileges** to bind the DHCP client port 68, like the
+  `icmp` check; the host should not run a competing DHCP client on that
+  interface. RFC 2131.
 
   Unlike the other probes, the per-interface mode pins the link with `IP_PKTINFO`
   per datagram instead of binding the socket to the device, and filters replies by
@@ -2119,7 +2127,8 @@ Protocols, in the order of the table above:
   An unknown network or unreadable state fails the check. For example,
   `expect: { network.active: { op: "==", value: true } }` checks that it is active
   without starting it. Network state also participates in `on_change`.
-  Result data also carries the libvirt version, connect URI, transport and hostname.
+  Result data also carries the libvirt version, also as `lib_version`, the connect
+  `uri`, the `transport` and the `hostname`.
 
   ```yaml
   checks:
@@ -2173,8 +2182,8 @@ Protocols, in the order of the table above:
   (`unix:path=/run/dbus/system_bus_socket`); set `socket` for a different
   socket path, or `query` for a full D-Bus address (`unix:abstract=…`,
   `tcp:host=…,port=…`). Socket-based, so there is no TCP port. No auth — access is
-  governed by the socket's permissions. Result data: the bus id, address and the
-  connection's unique name; a named-service probe also reports `bus_name`,
+  governed by the socket's permissions. Result data: `bus_id`, the bus `address`
+  and the connection's `unique_name`; a named-service probe also reports `bus_name`,
   `object_path`, `probe`, its unique `owner` (the `on_change` fingerprint), and
   any configured `dbus_interface`, `property` and `property_value`. A name that
   passed because it is activatable reports `activatable` instead of an `owner`.
@@ -2276,7 +2285,7 @@ Protocols, in the order of the table above:
   contains `cloudflared_` metric names. This confirms the cloudflared daemon's own
   endpoint is responding instead of only checking that TCP accepts connections.
 - `clamd` (alias `clamav`) — default port 3310 (TCP), or a Unix socket via `socket`
-  (e.g. `/run/clamav/clamd.ctl`). No auth, no TLS. Sends the clamd `VERSION` command
+  (e.g. `/run/clamav/clamd.ctl`). No auth. Sends the clamd `VERSION` command
   and verifies a `ClamAV <version>/…` reply. Result data: the engine `version` (the
   daily signature-database part is dropped, so `on_version_change` stays quiet
   across routine DB updates) and the full `version_string`.
@@ -2511,10 +2520,11 @@ Protocols, in the order of the table above:
   (with the version) and **107** is an authentication challenge (a CLI secret is
   set) — either proves the management CLI is up. Any other status, or a body
   shorter than its declared length, fails the check. Result data: the
-  `cli_status` and, for a banner, the `version` (`varnish-7.4.1` or
-  `vinyl-cache-9.1.0` → the number). The CLI secret authentication is not
-  performed (liveness only). Without `-T` the daemon binds the CLI to a random
-  localhost port, so pin it (`-T 127.0.0.1:6082`) before probing it.
+  `cli_status`, `auth_required: true` for a challenge and, for a banner, the
+  `version` (`varnish-7.4.1` or `vinyl-cache-9.1.0` → the number). The CLI secret
+  authentication is not performed (liveness only). Without `-T` the daemon binds
+  the CLI to a random localhost port, so pin it (`-T 127.0.0.1:6082`) before
+  probing it.
 - `ceph` (alias `ceph-mon`) — default port 3300 (TCP, the Ceph monitor's messenger
   v2; use port 6789 for the legacy v1). No auth. On connect a Ceph daemon sends a
   messenger banner (`ceph v2\n` for v2, `ceph v027` for v1); reading a `ceph v`

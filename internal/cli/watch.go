@@ -218,9 +218,9 @@ func configuredHostWatch(cfg *config.Config, name string) (map[string]any, bool)
 
 // runWatchMonitor pauses (`unmonitor`) or resumes (`monitor`) a single watch by
 // its name — a host watch or a service-embedded watch ("<service>:<watch>"). The
-// state persists under engine.state keyed independently of any service, so
-// unmonitoring a service never touches its watches and vice versa. The daemon
-// reads this key live each cycle.
+// state persists under engine.state in the watch's own key: unmonitoring a
+// service suspends its watches without changing it, so a watch paused here stays
+// paused when the service resumes. The daemon reads this key live each cycle.
 func (a App) runWatchMonitor(ctx context.Context, opts options, pause bool) int {
 	verb := monitorVerb(pause)
 	if len(opts.args) != watchCommandTargetArgCount {

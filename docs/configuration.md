@@ -485,14 +485,13 @@ engine:
 inline rule probes, and operation preflight/postflight checks in one daemon.
 A check's timeout starts when it gets a slot, so a check queued behind a burst
 (the daemon's first cycles, several `hdparm` benchmarks, an init system that
-stalls after a reload) runs late instead of reporting unavailable. Cancellation
-while queued (shutdown, reload, an operation's deadline) returns an unavailable
-observation without starting the probe. When a host stall holds every slot
-until a queued check's cycle deadline passes, the budget, not the target, kept
-it from running: a service check keeps its previous result for that cycle and a
-watch skips it, and only a second starved cycle in a row reports the check
-unavailable. The daemon records one `alert` notice (`warning`) when such an
-episode begins, not one per check. Reload preserves running
+stalls after a reload) runs late instead of reporting unavailable. A monitoring
+cycle sets no deadline of its own, so its checks wait for as long as the slots
+stay taken. Cancellation while queued (shutdown, reload, the deadline of an
+operation or of a manual probe) returns an unavailable observation without
+starting the probe. When such a deadline passes because a host stall holds every
+slot, the daemon records one `alert` notice (`warning`) as the episode begins,
+not one per check. Reload preserves running
 checks in the same budget. A standalone `sermoctl` command has its own budget;
 separate processes do not share this in-memory limit.
 
@@ -3563,8 +3562,9 @@ but only ever alerts — it must never drive a service operation action.
 The watch name must not be `version` or `config` (reserved for the service's
 version/config monitors). An entry that keeps its own watch runtime (a `then`
 without `action`) appears in the web UI Watches panel and responds to
-`sermoctl watch monitor|unmonitor <service>:<watch>`; its monitor state is
-independent of the service's. A check-only or `then.action` entry becomes a check
+`sermoctl watch monitor|unmonitor <service>:<watch>`. Pausing the service also
+suspends it, and resuming the service does not resume a watch paused on its own.
+A check-only or `then.action` entry becomes a check
 of the service and follows `sermoctl monitor|unmonitor <service>`.
 
 #### Unified `then.action` (operation / guard / alert)
@@ -5911,8 +5911,9 @@ hooks and `expand`.
 The exceptions are a notifier's entry, the entries of `checks`, `preflight` and
 `commands`, a watch's `check:` (other than `db_queries`), and an inline
 `failed`/`active` probe other than `command`, `metric` and `process`: a field they
-do not read is not reported, `interval` or `for` inside a host watch's `check:`
-among them. Everywhere else a misspelling is an error: `dryrun: true`, ignored,
+do not read is not reported, except a watch setting written inside its `check:`,
+which gives a [warning](#per-check-interval).
+Everywhere else a misspelling is an error: `dryrun: true`, ignored,
 would leave the service
 performing real remediation, and a misspelt `for:` would let a restart act on
 the first failing cycle.

@@ -40,6 +40,8 @@ watches:
       expect: active
   ajp:
     check:
+      # AJP13 CPing/CPong — proves the AJP connector answers, not only HTTP.
+      # optional: many installs disable AJP and terminate TLS at a reverse proxy.
       type: ajp
       host: 127.0.0.1
       port: ${ajp_port}
@@ -54,9 +56,6 @@ watches:
         op: <
         value: 500
       timeout: 5s
-
-      # AJP13 CPing/CPong — proves the AJP connector answers, not only HTTP.
-      # optional: many installs disable AJP and terminate TLS at a reverse proxy.
       verify: true
     for:
       cycles: 3

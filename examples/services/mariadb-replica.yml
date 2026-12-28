@@ -27,8 +27,8 @@ watches:
       op: "!="
       value: "1"
 
-    # Replication lag in seconds (from a monitoring view the DBA exposes to the
-    # read-only user). Alert when it falls behind.
+  # Replication lag in seconds (from a monitoring view the DBA exposes to the
+  # read-only user). Alert when it falls behind.
   replication-lag:
     check:
       type: sql

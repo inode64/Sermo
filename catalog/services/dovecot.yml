@@ -104,7 +104,7 @@ watches:
       timeout: 3s
       optional: true
 
-    # ManageSieve (RFC 5804 greeting). optional when the sieve service is disabled.
+  # ManageSieve (RFC 5804 greeting). optional when the sieve service is disabled.
   sieve:
     check:
       type: sieve

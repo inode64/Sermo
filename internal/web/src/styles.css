@@ -315,7 +315,9 @@
   .status-starting { color: var(--text-2); font-weight: 600; }
   .panic-dialog-body { display: flex; gap: .9rem; align-items: flex-start; }
   .panic-dialog-body svg { flex: none; color: var(--crit); }
-  .pin-btn { width: 1.3rem; height: 1.3rem; font-size: .8rem; opacity: .45; flex-shrink: 0; border-color: transparent; background: transparent; }
+  /* Idle at half strength, the least that keeps the glyph at 3:1 (WCAG 1.4.11):
+     a touch screen has no hover to raise it. */
+  .pin-btn { width: 1.3rem; height: 1.3rem; font-size: .8rem; opacity: .5; flex-shrink: 0; border-color: transparent; background: transparent; }
   tr:hover .pin-btn, .pin-btn.pinned, .pin-btn:focus-visible { opacity: 1; }
   .pin-btn.pinned { color: var(--accent); }
   /* The pause toggle keeps its glyph; pressed (paused) it latches in the
@@ -398,7 +400,7 @@
   tr.row-paused > td { background: color-mix(in srgb, var(--paused) 7%, transparent); }
   /* The hover tints stop where the row's own coloured text (a failed count, an
      activity time) would fall under AA on them. */
-  tr.row-warning:hover > td { background: color-mix(in srgb, var(--warn) 10%, transparent); }
+  tr.row-warning:hover > td { background: color-mix(in srgb, var(--warn) 9%, transparent); }
   tr.row-failing:hover > td { background: color-mix(in srgb, var(--crit) 10%, transparent); }
   tr.row-paused:hover > td { background: color-mix(in srgb, var(--paused) 9%, transparent); }
   tr.row-warning > td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
@@ -881,9 +883,10 @@
     .event-kind-mobile { display: inline; }
     /* runtime locks -> Service · Name · State · Reason · Actions. */
     #locks-section th:nth-child(n+4):nth-child(-n+7), #locks-section td:nth-child(n+4):nth-child(-n+7) { display: none; }
-    /* notifiers -> Name · Type · State. */
+    /* notifiers -> Name · Type · State · Actions. */
     #notifiers-section th:nth-child(3), #notifiers-section td:nth-child(3),
-    #notifiers-section th:nth-child(4), #notifiers-section td:nth-child(4) { display: none; }
+    #notifiers-section th:nth-child(4), #notifiers-section td:nth-child(4),
+    #notifiers-section th:nth-child(5), #notifiers-section td:nth-child(5) { display: none; }
     /* Service-detail "General data": a compact two-column mosaic instead of one
        tall vertical stack (the default auto-fit drops to a single column once the
        12rem cell minimum no longer fits the phone viewport). */

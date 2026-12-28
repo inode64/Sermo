@@ -352,7 +352,7 @@ it, which must be able to read `sermo.yml` and every file it loads.
 | A tool is missing | The level does not reach it; restart the MCP session after raising it. |
 | `still running` | One call runs at a time per session; wait for its result. |
 | `truncated: true` | Narrow the request: one service, fewer events. |
-| `exit_code: 75` | Sermo refused the action; the reason is in the result. Resolve the cause instead of retrying. |
+| `exit_code: 75` | Sermo refused the action, or a control such as a button failed; the reason is in the result. Resolve the cause instead of retrying. |
 
 The MCP server returns a generic message when the helper gives no reply. The
 direct check shows the helper's own error on stderr, except a configuration that

@@ -398,9 +398,10 @@ compare that instead of parsing `1.2 GiB`.
 
 `sermoctl watch monitor|unmonitor WATCH` pauses or resumes a single watch,
 persisted under `engine.state` and read live by the daemon. `WATCH` is a host
-watch name or a service-embedded watch `"<service>:<watch>"`; a watch's monitor
-state is independent of its service's, so `unmonitor` on a service never pauses
-its watches. A service watch keeps that name only when it is a `process_policy`,
+watch name or a service-embedded watch `"<service>:<watch>"`. A service watch
+keeps its own pause: `unmonitor` on the service also suspends its watches, and
+`monitor` on the service does not resume one paused on its own.
+A service watch keeps that name only when it is a `process_policy`,
 `unowned_processes` or `db_queries` watch, or its `then` runs no rule action (a
 hook, say). Resolution turns every other one (its `port` probe, its `service`
 state) into a check of the service, which follows the service's own
@@ -721,9 +722,11 @@ sermoctl button exim flush-queue
 `--by` takes a size with a `K`/`M`/`G`/`T` suffix and needs `expand_control` on
 the watch (see [`then.expand`](configuration.md#thenexpand--volume-growth-storage-watch)).
 The daemon caps the growth to the free space of the volume group or thin pool.
-Exit codes: `0` done, `75` refused by the daemon, `2` when the target is unknown
-(for `button`, also when the service has no button of that name) or the daemon
-cannot be reached.
+Exit codes: `0` done, `75` when the daemon refused the control or ran it and it
+failed, such as a button whose command exits non-zero, `2` when the target is
+unknown (for `button`, also when the service has no button of that name) or the
+daemon cannot be reached. The message says which `75` it was: do not retry on the
+code alone. `watch pause|resume`, which needs no daemon, also exits `75` for both.
 
 ## Exit codes
 
@@ -732,7 +735,8 @@ cannot be reached.
 1   expected false condition, such as inactive or a failed check
 2   internal or runtime error / backend not detected
 64  usage error (bad flags or arguments)
-75  temporarily blocked action, such as an active backup lock or guard
+75  temporarily blocked action, such as an active backup lock or guard,
+    or a manual control that was refused or failed (see Dashboard controls)
 78  configuration invalid (syntax, schema or `config validate` failure)
 ```
 
@@ -760,6 +764,9 @@ action), `guard_evidence` (the readings that made it hold), `backend`, `warnings
 [safety](safety.md#the-operation-engine) for what it may remove.
 An operation that has begun finishes, cascade included, even when the reader of
 its output leaves first, as in `sermoctl stop web | head -1`.
+
+A service with `enabled: false` is still operated when you name it: only the
+daemon, the Web UI and a cascade leave it alone.
 
 Use `--if-running` with `stop`, `restart` or `reload` to leave stopped services
 alone, for example `sermoctl restart nginx-main --if-running`. The operation

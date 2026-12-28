@@ -250,7 +250,7 @@ func readDefinitions() []Definition {
 		},
 		{
 			Name: toolLocks, Level: mcpaccess.Read,
-			Description: "List a service's operation and named locks.",
+			Description: "List a service's named runtime locks. The lock of a running operation is not among them.",
 			Params:      []Param{serviceParam()},
 			build:       func(a map[string]string) ([]string, error) { return []string{"locks", a[paramService]}, nil },
 		},

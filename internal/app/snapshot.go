@@ -123,7 +123,7 @@ func (s *Snapshots) Flush() {
 
 // retain drops the readings of services the configuration no longer runs, so one
 // configured again opens its check episodes from scratch. One whose stored rows
-// cannot be deleted is dropped again at the next reload or start.
+// cannot be deleted is dropped again at the next start.
 func (s *Snapshots) retain(keep func(service string) bool) {
 	if s == nil {
 		return

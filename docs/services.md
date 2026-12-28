@@ -634,6 +634,10 @@ These fields are optional and behave differently when missing:
 `display_name`, `description` and `category` must be strings if present;
 validation rejects non-string values.
 
+A catalog service may also list its configuration files in `config_files`. Only
+`sermoctl wizard service` reads it: it offers a watch on the listed files that
+exist on the host.
+
 ### Built-in variables
 
 The variables in the table below are always available during resolution

@@ -887,7 +887,7 @@ reload_on_change:  # desugars to remediation reload rules
 version:
   on_change: { notify: [ops-email] }  # reuses commands.version
 config:
-  on_change: { notify: [ops-email] }  # reuses preflight.config/config_files
+  on_change: { notify: [ops-email] }  # reuses preflight.config
 
 # Per-service watches: no `then` means a normal service check (desugared to
 # checks.<name> for health/SLA/verify); a compact then.action desugars to

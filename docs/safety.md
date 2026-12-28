@@ -1113,11 +1113,8 @@ then at most one operation.
   actions or apply backoff. Check execution shares a global pool
   (`engine.max_parallel_checks`). A check that cannot get a slot waits — it is
   not skipped — and its timeout starts only once it gets the slot.
-  Cancellation while it waits (shutdown, reload, an operation's deadline)
-  reports it unavailable without starting the probe. A check whose cycle
-  deadline passes while a host stall holds every slot keeps its previous
-  result for that one cycle; a second starved cycle in a row reports it
-  unavailable, so a lasting stall stays visible.
+  Cancellation while it waits (shutdown, reload, the deadline of an operation
+  or of a manual probe) reports it unavailable without starting the probe.
 - **Manual refresh**: the Web UI's refresh buttons and `sermoctl apps|libs|watch
   refresh` run an extra cycle of a watch now. The cycle runs on the watch's own
   goroutine, so it never overlaps a scheduled one, and the schedule stays where

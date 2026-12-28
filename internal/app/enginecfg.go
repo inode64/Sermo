@@ -167,7 +167,7 @@ func checkStarvationNotice(emit func(Event), limit int, now func() time.Time) fu
 				Severity: severity.Warning,
 				Notice:   true,
 				Message: fmt.Sprintf("check budget exhausted: checks waited past their deadline for one of %d slots "+
-					"(engine.%s); each keeps its last result for one cycle", limit, config.EngineKeyMaxParallelChecks),
+					"(engine.%s) and did not run", limit, config.EngineKeyMaxParallelChecks),
 			})
 		}
 	}

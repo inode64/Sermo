@@ -9,7 +9,8 @@ import (
 // protocol. It sends the `VERSION` command (newline-prefixed form) and verifies
 // a `ClamAV <version>/…` reply — proof the daemon is up and speaking the clamd
 // protocol — extracting the engine version. clamd listens on a Unix socket (set
-// `socket`) or TCP (default port 3310). No auth, no TLS.
+// `socket`) or TCP (default port 3310). No auth. clamd itself offers no TLS; `tls`
+// is for one behind a TLS wrapper.
 type clamdProtocol struct{}
 
 func (clamdProtocol) Name() string       { return ProtocolNameClamd }
