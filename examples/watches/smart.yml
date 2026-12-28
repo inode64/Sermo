@@ -1,6 +1,6 @@
 name: smart
 category: storage
-# Daily drive SMART health via `smartctl -H -A -j` (needs smartmontools + root).
+# Daily drive SMART health via `smartctl` (needs smartmontools + root).
 # Per-device: set `device:` and copy once per disk. With no predicates it alerts
 # on the overall SMART FAILED verdict; uncomment the predicates for early warning.
 # smart ORs them: each is an independent signal, and a drive still PASSED that

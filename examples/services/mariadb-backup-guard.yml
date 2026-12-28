@@ -1,7 +1,7 @@
 name: mariadb-backup-guard
 uses: mariadb
 
-# EXAMPLE - app-linked override for mariadb-backup/mariadbbackup.
+# EXAMPLE - app-linked override for mariadb-backup/mariabackup.
 #
 # The base mysql and mariadb catalog services already include a conservative
 # `backup` process check for common backup tools. Use this shape when you also

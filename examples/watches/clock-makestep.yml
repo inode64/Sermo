@@ -25,4 +25,4 @@ policy:
 then:
   makestep:
     socket: /run/chrony/chronyd.sock  # optional; this is the default
-  notify: [ops-email]  # report every step
+  notify: [ops-email]  # once per confirmed breach; each step is a `makestep` event

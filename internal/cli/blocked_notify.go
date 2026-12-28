@@ -12,8 +12,8 @@ import (
 
 const blockedActionTTYNotifierName = "operator-tty"
 
-// The catalog guards that deny a restart while a database backup or restore
-// runs (mysql, mariadb, postgres and pgBackRest). The terminal notice keys on
+// The catalog guards that deny a restart while a backup or restore runs (mysql,
+// mariadb, postgres and slapd; Backrest). The terminal notice keys on
 // the guard, so an override that rewords its message keeps the notice, and
 // another block whose message mentions a backup does not raise it.
 const (

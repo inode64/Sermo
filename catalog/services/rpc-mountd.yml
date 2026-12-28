@@ -2,7 +2,9 @@ name: rpc-mountd
 display_name: NFS Mount Daemon
 category: storage
 description: >-
-  RPC.mountd. The mountd RPC port is commonly dynamic, so the standalone daemon monitors init state; the fixed-port mountd probe can be added per service when the host pins a port.
+  RPC.mountd. Its registration in rpcbind, whatever the port, decides the
+  restart. The mountd probe dials port 20048 and is optional, because mountd
+  takes a dynamic port unless the host pins one.
 service:
   systemd:
     - nfs-mountd

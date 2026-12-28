@@ -335,7 +335,7 @@ monitored and observability-ready) and `failed`. Without the daemon view, a
 configured active monitored service falls back to `collecting`; an active
 service that is not known to be monitored falls back to `started`.
 
-For the second warning case, `status` remains `failed` in the API: operations
+For the last warning case, `status` remains `failed` in the API: operations
 still follow the init backend and retain their normal locks, guards and
 preflight gates. The warning only prevents a working workload from being
 presented as an application outage.
@@ -505,7 +505,7 @@ whatever its control backend: init units, Docker containers
 ```text
 SERVICE      TYPE     STATE      MONITORED
 nginx-main   systemd  monitored  yes
-web-ctr      docker   paused     yes
+web-ctr      docker   paused     no
 vm-web01     libvirt  disabled   no
 ```
 
@@ -518,7 +518,7 @@ listed with state `error` and a warning on stderr.
 
 `--json` prints `{"services": [{"name", "display_name", "backend", "unit",
 "state", "monitored", "enabled", "error"}]}`. `--notify` sends a configured
-services health report: a monitored service in a failed, warning, stale or
+services health report: a monitored service in a failed, warning or
 restart-required state, and any service in the `error` state, counts as an
 issue, and disabled or unmonitored services are counted apart. Every selected
 notifier is tried: one that fails is named on stderr (`notify_failed`, a list of
@@ -540,9 +540,9 @@ watches in the Prometheus text format (0.0.4) and ends. It asks the daemon's
 | Metric (all gauges) | Labels | Value |
 | --- | --- | --- |
 | `sermo_service_state` | `service`, `state` | Always 1; `state` is the one `sermoctl services` shows |
-| `sermo_service_needs_attention` | `service` | 1 in the `failed`, `warning`, `stale` and `restart_required` states, else 0 |
+| `sermo_service_needs_attention` | `service` | 1 in the `failed`, `warning` and `restart_required` states, else 0 |
 | `sermo_service_monitored` | `service` | 1 while Sermo monitors the service, else 0 |
-| `sermo_service_start_time_seconds` | `service` | Start of its oldest process, as Unix time |
+| `sermo_service_start_time_seconds` | `service` | Start of its principal process, or of its oldest one when none is clearly the principal, as Unix time |
 | `sermo_service_resident_memory_bytes` | `service` | Resident memory of its processes |
 | `sermo_service_open_fds` | `service` | Open file descriptors of its processes |
 | `sermo_service_threads` | `service` | Threads of its processes |
@@ -814,7 +814,8 @@ killed `COMMAND` (for example `143` for `SIGTERM`), as a shell reports it.
 Mount actions are fstab-backed and use storage watch files with a `mount:` block
 from directories listed in `paths.watches` (the wizard writes
 `/etc/sermo/mounts` by default). A path target that is not configured is still
-accepted, but it uses safe defaults and must exist in `/etc/fstab`. While a
+accepted with safe defaults: mounting it needs its `/etc/fstab` entry,
+unmounting it does not. While a
 watch does not resolve, a path target exits `78` without mounting or unmounting,
 because that watch may be the one that owns the path. See
 [storage and mount units](configuration.md#storage-and-mount-units).

@@ -196,7 +196,7 @@ func serviceParam() Param {
 }
 
 func watchParam() Param {
-	return nameParam(paramWatch, "Watch name, as `service_status` or `watch_status` reports it.", true)
+	return nameParam(paramWatch, "Configured watch name, as `events` reports it; a service's own watch is `service:watch`.", true)
 }
 
 func forParam() Param {
@@ -217,13 +217,13 @@ func readDefinitions() []Definition {
 		},
 		{
 			Name: toolServiceStatus, Level: mcpaccess.Read,
-			Description: "Read one service's state, the reason behind it, its checks and watches.",
+			Description: "Read one service's state, the reason behind it and its failing checks.",
 			Params:      []Param{serviceParam()},
 			build:       func(a map[string]string) ([]string, error) { return []string{wordStatus, a[paramService]}, nil },
 		},
 		{
 			Name: toolWatchStatus, Level: mcpaccess.Read,
-			Description: "Read one watch's current sample, alarm and settings.",
+			Description: "Read one watch's state, alarm, last readings and next check time.",
 			Params:      []Param{watchParam()},
 			build: func(a map[string]string) ([]string, error) {
 				return []string{wordWatch, wordStatus, a[paramWatch]}, nil

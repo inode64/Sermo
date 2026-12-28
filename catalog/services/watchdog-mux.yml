@@ -25,9 +25,9 @@ watches:
       verify: true
   process:
     check:
-      # A package upgrade may leave the running image marked deleted until the
-      # daemon is restarted. Keep systemd authoritative and surface that process
-      # gap without weakening exact-executable matching.
+      # systemd stays authoritative. After a package upgrade this check reads the
+      # daemon as pending a restart, without a verdict, until it runs the
+      # installed binary.
       type: process
       exe: ${watchdog_mux_binary}
       user: ${user}

@@ -1,14 +1,15 @@
 name: raid
 category: storage
 # Linux md software RAID health from /proc/mdstat (no device, no root).
-# Portable: enable as-is on any host with md arrays. With only `degraded` it
-# fires when any array is degraded; add `recovering` to track resync windows.
+# Portable: enable as-is on any host with md arrays. It fires when any array is
+# degraded. Predicates AND together, so track resync windows in a watch of their
+# own: `recovering` beside `degraded` would silence an array that does not rebuild.
 monitor: disabled
 interval: 5m
 check:
   type: raid
   degraded: { op: ">", value: 0 }  # any degraded array
-  # recovering: { op: ">", value: 0 }  # array rebuilding/resyncing
+  # recovering: { op: ">", value: 0 }  # instead of degraded: rebuilding/resyncing
 for: { cycles: 2 }
 then:
   hook:

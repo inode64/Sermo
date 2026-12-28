@@ -19,4 +19,6 @@ check:
   timeout: 3s
 for: { duration: 10m }
 then:
+  # Sent when an assertion fails. A chronyd that does not answer is an `error`
+  # event, which only a global `event_notify` delivers.
   notify: [ops-email]

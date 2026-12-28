@@ -78,7 +78,7 @@ func writeServiceMetrics(out *bytes.Buffer, services []web.Service) {
 	gauge("monitored", "Whether Sermo monitors the service (1) or not (0).", func(s *web.Service) (float64, bool) {
 		return metricBool(s.Monitored), true
 	})
-	gauge("start_time_seconds", "Start time of the oldest process of the service, in seconds since the Unix epoch.", func(s *web.Service) (float64, bool) {
+	gauge("start_time_seconds", "Start time of the principal process of the service, or of its oldest one when none is clearly the principal, in seconds since the Unix epoch.", func(s *web.Service) (float64, bool) {
 		started, err := time.Parse(time.RFC3339, s.StartedAt)
 		return float64(started.Unix()), err == nil
 	})

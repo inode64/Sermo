@@ -248,8 +248,9 @@ func (c *certCheck) Run(ctx context.Context) Result {
 
 	var s CertSample
 	if c.path != "" {
-		// File source: a missing/unreadable/unparseable file is a configuration
-		// problem, so it is an alert (unlike a transient network error below).
+		// File source: a missing file is a configuration problem, so it is an
+		// alert (unlike a transient network error below). One that cannot be read
+		// or parsed says nothing about the certificate: unavailable.
 		data, err := hostfs.ReadFileTarget(c.path)
 		if err != nil {
 			if os.IsNotExist(err) {

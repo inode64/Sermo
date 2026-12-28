@@ -58,7 +58,7 @@ type Service struct {
 	ActiveLocks      []string        `json:"active_locks,omitempty"`      // named runtime locks blocking actions
 	OperationActive  bool            `json:"operation_active,omitempty"`  // true while the engine holds this service's operation lock: an action is running, whoever started it
 	PolicyCooldown   string          `json:"policy_cooldown,omitempty"`   // resolved automatic remediation cooldown
-	RemediationState string          `json:"remediation_state,omitempty"` // eligible | cooldown | rate limit | stored action history unreadable | paused | pending | disabled
+	RemediationState string          `json:"remediation_state,omitempty"` // eligible | cooldown | rate limit | stored action history unreadable | blocked | paused | pending | disabled
 	NextEligibleAt   string          `json:"next_eligible_at,omitempty"`  // RFC3339 when automatic remediation is next eligible
 	CanReload        bool            `json:"can_reload"`                  // true when init or native reload support is available
 	CanPause         bool            `json:"can_pause"`                   // true when the backend can freeze the target in place (libvirt domain, Docker container)
@@ -76,7 +76,7 @@ type Service struct {
 	// ProcessTotals so the service list and detail expansion use the same
 	// semantics: matched processes plus their child/descendant processes.
 	NoResidentProcess bool     `json:"no_resident_process,omitempty"` // true for oneshot/helper services with no resident process tree
-	StartedAt         string   `json:"started_at,omitempty"`          // oldest discovered process start time, RFC3339
+	StartedAt         string   `json:"started_at,omitempty"`          // start of the principal process, else of the oldest, RFC3339
 	UptimeSeconds     int64    `json:"uptime_seconds,omitempty"`
 	RSS               int64    `json:"rss,omitempty"`
 	IORead            int64    `json:"io_read,omitempty"`  // cumulative disk read bytes
@@ -474,7 +474,7 @@ type DaemonMetrics struct {
 type ServiceRuntime struct {
 	At string `json:"at,omitempty"` // RFC3339
 	ProcessTotals
-	StartedAt     string  `json:"started_at,omitempty"` // oldest discovered process start time, RFC3339
+	StartedAt     string  `json:"started_at,omitempty"` // start of the principal process, else of the oldest, RFC3339
 	UptimeSeconds int64   `json:"uptime_seconds,omitempty"`
 	IOReadRate    float64 `json:"io_read_rate,omitempty"`  // bytes/s
 	IOWriteRate   float64 `json:"io_write_rate,omitempty"` // bytes/s

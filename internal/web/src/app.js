@@ -3967,13 +3967,6 @@ function slaChartPanel(key, opts = {}) {
   </div>`;
 }
 
-// renderSLASection is the whole Availability section for a surface whose only
-// graph is this one: heading, window selector and panel. The service detail does
-// not use it — its selector moves every graph it shows at once, so it places
-// slaChartPanel in its own grid under the Graphs heading instead.
-// watchMetricDomID names one watch metric panel's summary or chart. It is
-// namespaced by the watch prefix like every other per-watch DOM id, so a watch
-// and a service that publish the same metric never collide.
 // hostCountHolders maps a host-wide count watch to the per-service field that
 // composes it. The host number says how many; only this says who — and both come
 // from data the dashboard already has, so naming the holders costs no request.
@@ -3987,11 +3980,6 @@ const hostCountHolders = {
 // answer the question and a longer list would bury the answer it gives.
 const holdersTopCount = 5;
 
-// renderCountHoldersSection names the services that make up a host-wide count.
-// A host with 879072 descriptors tells an operator nothing to act on; the same
-// host with "libvirtd 872172 (99%)" names the thing to look at. The figures are
-// the ones the service table already shows in its own column, and each name opens
-// that service, so this adds an answer rather than another reading of the count.
 // renderWatchProcessesSection lists the processes an unowned_processes watch
 // reports, each with the kill button its identity allows. The rows carry no
 // command line (the watch publishes the resolved executable only), so procLabel
@@ -4016,6 +4004,11 @@ function renderWatchProcessesSection(w) {
     </tr>`)}</tbody></table>`;
 }
 
+// renderCountHoldersSection names the services that make up a host-wide count.
+// A host with 879072 descriptors tells an operator nothing to act on; the same
+// host with "libvirtd 872172 (99%)" names the thing to look at. The figures are
+// the ones the service table already shows in its own column, and each name opens
+// that service, so this adds an answer rather than another reading of the count.
 function renderCountHoldersSection(w) {
   const holder = hostCountHolders[w && w.check_type];
   if (!holder) return nothing;
@@ -4046,6 +4039,9 @@ function renderCountHoldersSection(w) {
 // named "graphs:<name>" if this ever reached an availability path.
 function watchMetricsWindowKey(name) { return `watgraphs:${name}`; }
 
+// watchMetricDomID names one watch metric panel's summary or chart. It is
+// namespaced by the watch prefix like every other per-watch DOM id, so a watch
+// and a service that publish the same metric never collide.
 function watchMetricDomID(watch, metric, suffix) {
   return detailDomId(watchSLAKey(watch), `metric-${detailDomKey(metric)}-${suffix}`);
 }
@@ -4104,6 +4100,10 @@ function setWatchMetricWin(win, watch) {
   });
 }
 
+// renderSLASection is the whole Availability section for a surface whose only
+// graph is this one: heading, window selector and panel. The service detail does
+// not use it — its selector moves every graph it shows at once, so it places
+// slaChartPanel in its own grid under the Graphs heading instead.
 function renderSLASection(key) {
   const win = serviceMetricState(key).window;
   return tpl`<h2 class="expansion-heading">Availability <span class="muted">${winButtons(metricWins, win, "setSLAWin", "Availability time window", key)}</span></h2>
@@ -5867,8 +5867,6 @@ function storageUsageCell(w) {
   return tpl`${usageBar(usedPct)} <span class="muted">${fmtBytes(d.used_bytes)} / ${fmtBytes(d.total_bytes)}</span>`;
 }
 
-// storageRowHTML renders a Storage-panel row, surfacing the occupied-space bar,
-// filesystem and mount point in place of the generic type/summary columns.
 // Health readings arrive in two vocabularies: the LVM check normalises its own
 // to ok/error, while the SMART check reports the drive's verdict in smartctl's
 // words (PASSED/FAILED) plus `unknown` for a drive that answered without one and

@@ -10,10 +10,12 @@ service:
 also_service:
   systemd:
     - docker.socket
-# A replaced dockerd binary is alerted, never restarted on its own: restarting
-# the daemon stops every container that runs without live-restore. The
-# operator schedules that restart; `restart_on_stale_binary: true` in the
-# host's service file turns the automatic restart back on.
+# A replaced dockerd binary only alerts: restarting the daemon stops every
+# container that runs without live-restore, so the operator schedules it.
+# `restart_on_stale_binary: true` in the host's service file turns that restart
+# back on. This flag does not cover restart_on_change below: a new version of the
+# docker client still restarts the daemon unless the host's service file sets
+# `restart_on_change: {version: false}`.
 restart_on_stale_binary: false
 apps:
   - docker

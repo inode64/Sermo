@@ -905,7 +905,7 @@ Libvirt status maps to Sermo status as follows: running/blocked → `active`,
 paused/pmsuspended → `paused`, shutoff/nostate → `inactive`, crashed →
 `failed`, and shutdown (a guest still shutting down) → `unknown`, so a stop or
 restart keeps waiting until the domain is shut off. The CLI and web UI still expose backend `status=paused`; the aggregated
-service state is `failed` while monitoring is active, or `stopped` when Sermo
+service state is `failed` while monitoring is active, or `paused` when Sermo
 monitoring is paused.
 
 Process discovery is explicit for VM domains. To give the row uptime, CPU,
@@ -953,8 +953,9 @@ needs no selector. The fleet installer adds this selector for the backends it
 finds connected to a running domain's virtiofs sockets; `sermoctl wizard vm`
 does not detect them.
 
-`sermoctl wizard vm` can generate this service shape from domains
-detected through the local libvirt socket. It probes both
+`sermoctl wizard vm` can generate the `control:` block and its check from domains
+detected through the local libvirt socket; it writes no `processes:` selector, so
+add that one yourself. It probes both
 `/run/libvirt/libvirt-sock` and `/run/libvirt/virtqemud-sock` and writes the
 socket it actually used into the generated service and check.
 
@@ -1125,7 +1126,7 @@ Docker Engine API operations:
 Docker status maps to Sermo status as follows: running -> `active`, paused ->
 `paused`, created/exited -> `inactive`, restarting/dead/removing -> `failed`.
 The CLI and web UI still expose backend `status=paused`; the aggregated service
-state is `failed` while monitoring is active, or `stopped` when Sermo monitoring
+state is `failed` while monitoring is active, or `paused` when Sermo monitoring
 is paused.
 
 For process metrics and residual-process reporting, Sermo reads the container's
@@ -1920,8 +1921,9 @@ session evidence — a remote utmp leader reparented to PID 1, the exact
 child running the same executable, both in the sshd listener's cgroup — re-checked
 before each signalling round, with every delivery revalidated through a pidfd.
 Sermo sends `SIGTERM`, then
-`SIGKILL` after the service's `stop_policy.term_timeout` to what survives. See
-[safety.md](safety.md#the-operation-engine).
+`SIGKILL` after the service's `stop_policy.term_timeout` if both processes
+survive; one that outlives the other gets no further signal and the close fails.
+See [safety.md](safety.md#the-operation-engine).
 A missing utmp database still makes the SSH source unavailable; it does not
 prevent independent tmux or screen sources from working.
 
@@ -2101,9 +2103,14 @@ their local `/metrics` endpoint, while `pvedaemon`, `pveproxy` and `spiceproxy`
 use TCP reachability because their HTTP endpoints intentionally require a
 protocol-specific request or authentication.
 
-These profiles add monitoring and normal init-backed operator controls only.
-They do not ship automatic restart rules or enable `SIGKILL`. Boot setup units,
-systemd infrastructure, filesystem mount helpers and hardware state belong to
+These profiles add monitoring and normal init-backed operator controls. They
+declare no restart rule and no `force_kill` of their own. The restarts that Sermo
+generates for every service still apply, above all the one for a
+[binary replaced on disk](configuration.md#stale_binary--service-running-a-replaced-binary).
+`lxcfs`, `pve-container-%n` and `watchdog-mux` only alert about it, and an upgrade
+inside a container raises that alert for its unit. Set
+`restart_on_stale_binary: false` where another restart must wait for the operator.
+Boot setup units, systemd infrastructure, filesystem mount helpers and hardware state belong to
 their existing host watches rather than duplicate catalog services. Debian's
 `dm-event` and `smartmontools` unit names are service candidates of the
 existing `dmeventd` and `smartd` profiles, not catalog `aliases:`.
@@ -2402,7 +2409,7 @@ Sermo can clean them up and start the service.
 
 ### Optional components (`enable_if`)
 
-An entry under `processes`, `watches` or `preflight` may carry an
+An entry under `processes`, `checks`, `watches` or `preflight` may carry an
 `enable_if` guard that keeps it only when a key in a distro config file satisfies
 a predicate; otherwise the entry is dropped during service resolution. This
 models components that are optional per host — e.g. a Samba profile monitors
@@ -2649,8 +2656,12 @@ Nebula Mesh's accompanying components are cataloged separately as
 `nebula-agent` and `nebula-mgmt`. Both resolve their native systemd or OpenRC
 unit and exact process identity. The management-server profile reads `listen:`
 from `/etc/nebula-mgmt/server.yml` (falling back to `127.0.0.1:8080`) and checks
-its unauthenticated `/readyz` endpoint. These profiles are monitor-only: they
-do not add automatic restart rules for certificate or control-plane services.
+its unauthenticated `/readyz` endpoint. These profiles declare no restart rule of
+their own. The restarts that Sermo generates for every service still apply, above
+all the one for a
+[binary replaced on disk](configuration.md#stale_binary--service-running-a-replaced-binary):
+set `restart_on_stale_binary: false` where the restart must wait for the
+operator.
 
 ## Service unit
 
@@ -2700,14 +2711,19 @@ A service may `clone` another service to make a second instance:
 ```yaml
 name: redis-cache
 clone: redis-main
+service: redis-cache             # the second instance's own unit
 variables:
   port: 6380
 pidfile: /run/redis-cache/redis.pid
 ```
 
+Always name the unit of a second instance. A clone inherits the source's
+`service`, so without its own both would operate the same unit: a failure of the
+second instance would restart the healthy first one.
+
 Clone copies the source **before** variable expansion, so overriding the `port`
-variable alone is enough — every check that references `${port}` resolves to the
-new value. The redis catalog service lists its pidfiles directly rather than
+variable is enough for the checks — each one that references `${port}` resolves to
+the new value. The redis catalog service lists its pidfiles directly rather than
 through a variable, so the clone overrides `pidfile` itself. Clone chains
 resolve transitively; cycles are rejected. A clone does not inherit the
 source's top-level `enabled`: a disabled service can still serve as the source

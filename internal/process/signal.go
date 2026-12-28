@@ -268,11 +268,11 @@ func SignalName(sig syscall.Signal) string {
 	}
 }
 
-// signalNames maps the signal names accepted in configuration to their numbers.
-// These are the signals daemons actually use to reload/rotate/cycle in place; the
-// fatal/stop signals (TERM/KILL) are handled by the stop policy, not reload.
 const signalNamePrefix = "SIG"
 
+// signalNames maps the signal names reload.signal accepts to their numbers: the
+// ones daemons use to reload, rotate or cycle in place, TERM included. KILL is
+// left out because no process can handle it.
 var signalNames = map[string]syscall.Signal{
 	"HUP":   syscall.SIGHUP,
 	"INT":   syscall.SIGINT,

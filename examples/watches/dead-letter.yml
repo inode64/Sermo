@@ -10,8 +10,8 @@ category: files
 # cycle. Clearing it means emptying or removing the file:
 #   : > /root/dead.letter      # keeps the file, re-arms the watch
 #   rm /root/dead.letter       # removes it entirely
-# A file left in place is reported again after a daemon restart or a config
-# reload, which re-arms the watch's baseline.
+# A file left in place is reported again after a daemon restart, which re-arms
+# the watch's baseline. A config reload keeps it unless this `check` changed.
 monitor: disabled
 interval: 5m
 check:

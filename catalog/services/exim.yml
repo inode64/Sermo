@@ -1,7 +1,7 @@
 name: exim
 display_name: Exim
 category: messaging
-description: Gestor de correo SMTP Exim
+description: Exim SMTP mail server
 service: exim
 apps:
   - exim

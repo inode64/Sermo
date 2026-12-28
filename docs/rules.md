@@ -1504,8 +1504,9 @@ checks:
 All the assertions above (status, body, JSON, latency, methods, and certificate
 inspection) work the same over HTTP/3. The QUIC transport **never falls back to
 TCP**, so a server that does not speak HTTP/3 — or a blocked UDP/443 — makes the
-request fail and **fires the check's alert/hook**, which is how you monitor that
-HTTP/3 stays available. The negotiated protocol is reported in result data as
+check unavailable: a `failed:` rule fires, and a host watch records an `error`
+event without running its hook. That is how you monitor that HTTP/3 stays
+available. The negotiated protocol is reported in result data as
 `protocol` (e.g. `HTTP/3.0`; for normal checks it is `HTTP/2.0` or `HTTP/1.1`).
 HTTP/3 requires an `https` URL and cannot be combined with `proxy` (both rejected
 at config validation). It can be combined with `interface`; the standalone
@@ -1698,8 +1699,8 @@ reading whose binary is no longer installed or was replaced only beside the
 daemon, a `process` check whose executable was uninstalled, a `command` check
 whose program cannot load a library, and an identity probe's move into a state
 it accepts. A remediation rule that also alerts
-(`then: { actions: [alert, restart] }`, the shape of the generated
-`restart-on-stale-binary`) still delivers its alert on such a reading, with the
+(`then: { actions: [ { type: alert, message: "..." }, { type: restart } ] }`, the
+shape of the generated `restart-on-stale-binary`) still delivers its alert on such a reading, with the
 advisory readings as its output, records the withheld action as one
 `suppressed` event per episode naming those readings, and runs nothing. Its
 episode recovers like an alert's, and acts on its next cycle if the same
@@ -1795,7 +1796,12 @@ Protocols, in the order of the table above:
 - `mysql` (alias `mariadb`) — default port 3306; `tls` supported. `user` is
   **optional**: with no user/password it reads the server's initial handshake
   packet (sent before auth) to prove liveness and report the version — no
-  credentials, like the smtp/amqp greeting probes. With a user/password it
+  credentials, like the smtp/amqp greeting probes. Give a **remote** server a
+  user: it counts every handshake left unfinished against this host's address
+  and, after `max_connect_errors` in a row (100 by default) with no successful
+  login, refuses every client on this host with error 1129 until
+  `mysqladmin flush-hosts`. Loopback and socket connections are not counted.
+  With a user/password the probe
   authenticates and reads `SELECT VERSION()` in one round trip via
   `github.com/go-sql-driver/mysql` (the deeper
   check). An ERR handshake that says the server is saturated (too many
@@ -2308,8 +2314,9 @@ Protocols, in the order of the table above:
   `on_version_change`. Because `ups.status` is a space-separated flag list (e.g.
   `OL CHRG`), match it with `=~` rather than `==`.
 - `docker` — the Docker Engine API. By default it talks to the local Unix socket
-  `/run/docker.sock`; set `host` and/or `port` (default `127.0.0.1`, port 2375 /
-  2376 with `tls`) for a TCP daemon, or `socket` for a non-default path. No `user`. It GETs `/info`
+  `/run/docker.sock`; set `host` and/or `port` (default `127.0.0.1`, port 2375)
+  for a TCP daemon, or `socket` for a non-default path. `tls` supported; it does
+  not change the default port, so set `port: 2376` with it. No `user`. It GETs `/info`
   (proving the daemon is up), reports the engine `version` (pair with
   `on_version_change`), and exposes counts: **`containers`**,
   **`containers.running`**, `containers.paused`, `containers.stopped`, `images`,
@@ -2469,8 +2476,8 @@ Protocols, in the order of the table above:
   (implicit TLS). No auth. On connect the server sends a greeting of capability
   lines terminated by an `OK` response (RFC 5804); reading it and seeing the `OK`
   proves the server is up. The `IMPLEMENTATION` capability is reported as the server
-  `version` (a `NO`/`BYE` greeting, e.g. a connection-limit refusal, is
-  [busy](#busy-servers)).
+  `version`. A `NO`/`BYE` greeting that says the refusal is temporary, such as a
+  connection limit, is [busy](#busy-servers).
 - `mqtt` — default port 1883 (TCP); `tls` supported (MQTTS, port 8883). Performs an
   MQTT 3.1.1 `CONNECT` handshake and verifies the broker answers `CONNACK`
   accepting the connection (return code 0). With no credentials it is an anonymous
@@ -2730,6 +2737,7 @@ checks:
     value: "100"
   schema-version:
     type: sql
+    reports: health             # here a match is the expected state, not the alarm
     engine: sqlite
     path: /var/lib/app/app.db   # sqlite: a path, opened read-only
     query: "SELECT value FROM meta WHERE key = 'schema'"
@@ -3051,7 +3059,7 @@ checks:
     database: app
     collection: jobs
     filter: '{"status":"failed"}' # optional JSON filter; default {} (count all)
-    op: "<"                       # == | != | > | >= | < | <= | contains | =~
+    op: ">="                      # == | != | > | >= | < | <= | contains | =~
     value: "10"
   queued-jobs:                    # 2) aggregation pipeline (scalar at `result`)
     type: mongodb-query
@@ -3066,7 +3074,7 @@ checks:
     database: app                 # command runs here; defaults to admin
     command: '{"serverStatus":1}'
     result: "connections.current" # dotted path into the reply
-    op: "<"
+    op: ">="
     value: "5000"
 ```
 
@@ -3105,7 +3113,7 @@ checks:
     password: "${env:INFLUXPW}"
     database: telegraf          # required for influxql
     query: "SELECT mean(usage_user) FROM cpu WHERE time > now() - 5m"
-    op: "<"                     # == | != | > | >= | < | <= | contains | =~
+    op: ">="                    # == | != | > | >= | < | <= | contains | =~
     value: "80"
   disk-flux:                    # Flux (2.x)
     type: influxdb-query
@@ -3119,7 +3127,7 @@ checks:
         |> range(start: -5m)
         |> filter(fn: (r) => r._measurement == "disk" and r._field == "used_percent")
         |> mean()
-    op: "<"
+    op: ">="
     value: "90"
 ```
 
@@ -3522,7 +3530,8 @@ above is the authority, locked to the code by test. A **condition** check's
 so in rules `active: {check: x}` fires on it and as a watch the hook fires on
 it. A **health** check is the opposite (`OK == true` is healthy), so as a watch
 it fires the hook on **failure**; every connection-protocol check is
-health-style.
+health-style. A target that does not answer is neither: the observation is
+[unavailable](#unavailable-and-busy-observations) and a watch runs no hook on it.
 
 ### Edge sensors: a `for:` window suppresses them
 
@@ -4122,14 +4131,19 @@ time and graphed** in the service detail so gradual degradation is visible.
 
   ```yaml
   checks:
-    ssd-health:
+    sata-health:
       type: smart
-      device: /dev/nvme0
+      device: /dev/sda
       interval: 1h
       reallocated: { op: ">", value: 0 }       # any reallocated sector
       pending_sectors: { op: ">", value: 0 }   # unreadable sectors awaiting reallocation
       crc_errors: { op: ">", value: 0 }        # link errors: suspect the cable
-      wear: { op: ">", value: 90 }             # SSD/NVMe nearly worn out
+    nvme-health:
+      type: smart
+      device: /dev/nvme0
+      interval: 1h
+      media_errors: { op: ">", value: 0 }      # data the drive could not read back
+      wear: { op: ">", value: 90 }             # nearly worn out
   ```
 
 - **`storcli` / `ssacli`** — read-only hardware-RAID health. These are host
@@ -4488,7 +4502,8 @@ floor a bound and a measurement are indistinguishable for any decision, and on a
 host every non-zero row is a bound — a marker on every row distinguishes nothing.
 
 The CPU and `io*` metrics are rates: they are **not
-ready** on the first cycle and a condition over a not-ready value is false. A `%`
+ready** on the first cycle. A condition over a not-ready value is unknown, not
+false: it does not hold under `not:` either, and a guard denies. A `%`
 threshold needs a metric with a percentage form (`memory`, `swap`, `cpu`,
 `cpu_thread`, `fds`, `total_memory`, `total_swap`, `total_cpu`, `cpu_user`, `cpu_system`, `cpu_iowait`;
 `swap`/`memory`/`fds`/`total_memory`/`total_swap` also have an absolute form); a bare number needs an absolute form (everything else, including

@@ -739,8 +739,9 @@ func DryRun(tree map[string]any) bool {
 	return cfgval.Bool(tree[keyDryRun])
 }
 
-// Global is the effective global configuration (sermo.yml plus conf.d), kept
-// mostly generic so its `defaults` block merges into services unchanged.
+// Global is the effective global configuration (sermo.yml plus the notifier and
+// watch documents under `paths`), kept mostly generic so its `defaults` block
+// merges into services unchanged.
 type Global struct {
 	Path          string
 	Raw           map[string]any
@@ -910,7 +911,7 @@ type StopArtifacts struct {
 // that must be absent (`files_absent`), the master cleanup switch
 // (`clean_after_stop`), and the files/directories to delete on stop
 // (`clean_on_stop`, each a path string or a `{path, recursive}` mapping). The
-// `clean` bool is the single opt-in that enables all active deletion after a
+// `clean_after_stop` bool is the single opt-in that enables all active deletion after a
 // clean stop — both removing stale `pidfile_absent`/`files_absent` leftovers and
 // deleting the `clean_on_stop` list; with it off the invariants are verified and
 // warned about but nothing is deleted. All zero when absent.

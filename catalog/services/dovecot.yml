@@ -122,8 +122,9 @@ watches:
       expires_in_days: 21
       timeout: 5s
 
-  # Plain-IMAP liveness/remediation, optional for the same reason as `port`:
-  # IMAPS-only hosts do not serve 143, so this must not drive a restart there.
+  # Plain-IMAP liveness/remediation. `optional` keeps a refused 143 out of the
+  # health, but the rule still restarts the service for it: a host that serves
+  # IMAPS only must set `enabled: false` on this watch.
   restart-if-imap-failed:
     check:
       type: imap

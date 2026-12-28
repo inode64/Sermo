@@ -104,7 +104,7 @@ func BindDialContext(iface string) httpx.DialFunc {
 }
 
 // bindListenConfig is the net.ListenConfig equivalent of BindDialer, for packet
-// sockets opened with ListenPacket (e.g. the ICMP and TFTP probes).
+// sockets opened with ListenPacket (QUIC and the TFTP probe).
 func bindListenConfig(iface string) net.ListenConfig {
 	var lc net.ListenConfig
 	if iface != "" {

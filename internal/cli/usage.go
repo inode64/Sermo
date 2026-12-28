@@ -239,7 +239,7 @@ var commandUsages = []commandUsage{
 			"--if-running  skip targets that are not running (exit 0)",
 		},
 		Notes: []string{
-			"Stop uses the resolved stop policy and does not send SIGKILL unless the service explicitly allows it.",
+			"Stop uses the resolved stop policy. SIGKILL needs stop_policy.force_kill, which the shipped sermo.yml defaults to auto, and reaches only a process whose identity is proven.",
 		},
 		Examples: []string{
 			"sermoctl stop postgres-main",
@@ -252,7 +252,7 @@ var commandUsages = []commandUsage{
 			"sermoctl repair SERVICE",
 		},
 		Notes: []string{
-			"Repair is manual-only. It removes only a regular pidfile below /run when its exact PID is confirmed dead, resets a failed init-unit marker, then runs preflight, locks, guards and postflight before starting the service.",
+			"Repair is manual-only. Once locks, preflight and guards pass, it removes only a regular pidfile below /run when its exact PID is confirmed dead, resets a failed init-unit marker, starts the service and runs postflight.",
 			"It refuses an active or unknown service, a live PID, a malformed pidfile, symlinks and any path outside /run.",
 		},
 		Examples: []string{

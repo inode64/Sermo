@@ -191,8 +191,8 @@ per lock named `<service>[\<name>].lock`, with a literal backslash) and internal
 stale-reclaim semantics.
 
 Only service and app document directories have config-relative fallbacks. If
-`paths.services` or `paths.apps` is omitted, Sermo falls back to `services/` or
-`apps/` next to the loaded `sermo.yml` file. With the standard
+`paths.services` or `paths.apps` is omitted or empty, Sermo falls back to
+`services/` or `apps/` next to the loaded `sermo.yml` file. With the standard
 `/etc/sermo/sermo.yml` this means `/etc/sermo/services` and `/etc/sermo/apps`.
 
 Optional include directories have no implicit fallback. If `paths.notifiers`,
@@ -799,9 +799,11 @@ one, so those two stop rewriting every series every few minutes. The `24h` and
 reads per-minute buckets and is immediate. A `sermod` restart consolidates every
 archive on its first pass.
 
-Raising a retention costs proportionally more disk at that resolution; lowering one
-takes effect on the next maintenance pass. Reclaiming the freed pages needs a
-`VACUUM`, which `sermoctl state compact` performs.
+Raising a retention costs proportionally more disk at that resolution. `sermod`
+reads the retentions and `engine.rollup_interval` at startup only, so a changed
+value needs a restart, not a configuration reload: a lowered retention then prunes on
+the first maintenance pass. `sermoctl state compact` applies the configured
+retentions at once, and performs the `VACUUM` that reclaims the freed pages.
 
 Each series' name (its service, check and metric) is stored once and its buckets
 refer to it by number, so a long service or check name costs the same as a short one.
@@ -1120,21 +1122,12 @@ identity. If the init backend says the unit is active but Sermo cannot match the
 configured executable/user, the restart is blocked before stop/start so a bad
 daemon binary path cannot make Sermo act on an untrusted service identity.
 
-The dashboard keeps the last outcome of each service operation on the button
-that ran it, whether it came from the Web UI, `sermoctl` or an automatic rule.
-An amber ring with `!` means the last attempt was **blocked** before acting (a
-guard, a held lock, or the identity check above): the service was left as it
-was. A red ring with `✕` means it **failed**: `preflight_failed` refused it
-before acting, while `failed`, `postflight_failed` and `orphan_processes` come
-after the engine acted and may have left the service stopped. When a cascade
-target in `also_apply` fails, the primary's button turns red too (`cascade
-target failed`), from every source. The mark pulses three times when it first
-appears, then stays until a later operation on that service records a new
-outcome. The tooltip, the screen-reader hint and the service detail's **Last
-operation** field carry its age and message.
-
-Independently, the dashboard forecasts from the monitor's latest cycle what an
-action on an active service would record before anyone presses it. Restart
+The dashboard forecasts from the monitor's latest cycle what an action on an
+active service would record before anyone presses it, and draws a ring around
+its button. An amber ring with `!` means the action would be **blocked** before
+acting and leave the service as it is; a red ring with `✕` means it would
+**fail**. A forecast that changes pulses three times, and the tooltip and the
+screen-reader hint give the reason. Restart
 turns amber when the identity check above would refuse it, and Reload turns red
 when it would run and then fail its health check, because only a process that
 matches the configured executable and user proves the reloaded daemon healthy.
@@ -1597,7 +1590,9 @@ Read-only endpoints:
 - `GET /livez` — liveness, see below.
 - `GET /readyz` — readiness, see below. The dashboard reads `/readyz?verbose` to
   show **starting** or **stopping** beside the daemon's state icon.
-- `GET /api/whoami` — caller role, permissions and feature visibility.
+- `GET /api/whoami` — `role` of the caller, `can_act` (whether it may use the
+  state-changing endpoints), `auth` (whether authentication is configured) and
+  `session` (whether the caller came through the login page).
 - `GET /api/dashboard?since=24h` — aggregate snapshot used by the Web UI for
   frequently refreshed service, host and daemon panels. Its `generation` field
   and the `X-Sermo-Generation` header on dashboard data responses prevent the UI from
@@ -1620,9 +1615,9 @@ Read-only endpoints:
   present only while the service is active). `sermoctl services` reads this list for its STATE and MONITORED columns —
   see [cli.md](cli.md#configured-services). Process age is exposed as `uptime_seconds`;
   clients format the duration for display.
-- `GET /api/services/{name}` — service detail: latest checks, rolling SLA, named
-  runtime locks, discovered processes, automatic remediation policy state and
-  rule window progress.
+- `GET /api/services/{name}` — service detail: latest checks, named runtime
+  locks, discovered processes, automatic remediation policy state and rule
+  window progress. Its availability is at `/api/services/{name}/sla`.
 - `GET /api/sessions` — SSH terminals, tmux and screen sessions, SMB connections, running database statements and the state of
   each configured session source. A `partial` SSH source keeps every exactly
   verified session and reports each terminal whose `sshd` ancestry cannot be
@@ -1665,6 +1660,8 @@ Read-only endpoints:
   sample (with its original `at` timestamp); API reads never trigger another
   process discovery pass. Process age uses `uptime_seconds`, as in the service list.
 - `GET /api/services/{name}/events?limit=N` — events for one service.
+  `GET /api/applications/{name}/events?limit=N` gives those of one installed
+  application.
 - `GET /api/watches` — host-level and service-scoped watches, their `scope`,
   monitor state, conditions, notifications, live readings when available and
   recent activity. Service-scoped names use `service:watch`. `last_checked_at`
@@ -1673,14 +1670,14 @@ Read-only endpoints:
   paused watch and before the scheduler has started it, and a manual refresh
   does not move it. The dashboard shows both in each watch's detail, with how
   long ago the last check ran and a countdown to the next.
+- `GET /api/watches/{name}/sla?since=24h` — availability history of one watch, in
+  the shape of the service one.
+- `GET /api/watches/{name}/metrics?metric=KEY&since=24h` — history of one numeric
+  metric the watch publishes; `metric` is required.
 - `GET /api/mounts`, `GET /api/mounts/{name}/blockers` — mount units and the
   processes keeping one busy.
 - `GET /api/notifiers` — configured notifier targets. A muted one reports
   `notify_muted_until` and `notify_mute_source`.
-- `POST /api/notifiers/{name}/test` — sends an explicit test message through one enabled notifier.
-- `POST /api/notifiers/{name}/{action}` — `mute` with `for=DURATION` (`1m` to
-  `24h`) withholds everything the daemon monitors from that notifier, for every
-  service and watch, until then; `unmute` ends it.
 - `GET /api/applications` — installed catalog applications.
 - `GET /api/libraries` — installed catalog libraries.
 - `GET /api/daemon` — daemon/backend/runtime settings and host uptime.
@@ -1783,6 +1780,10 @@ accepted operation cannot switch targets during a concurrent reload.
   cycle (also the watches of a service whose unit the daemon could not
   resolve), or a name is unknown or disabled. Equivalent to
   `sermoctl apps refresh`, `libs refresh` and `watch refresh`.
+- `POST /api/notifiers/{name}/test` — sends an explicit test message through one enabled notifier.
+- `POST /api/notifiers/{name}/{action}` — `mute` with `for=DURATION` (`1m` to
+  `24h`) withholds everything the daemon monitors from that notifier, for every
+  service and watch, until then; `unmute` ends it.
 - `POST /api/watches/{name}/{action}` — watch action. `action` is
   `monitor`, `unmonitor`, `mute`, `unmute`, `silence`, `expand`, `probe`,
   `pause`, `resume` or `replication-start`. `mute` takes `for` as for a
@@ -1850,9 +1851,10 @@ reported`) and the web UI's top bar shows **starting** with a neutral grey tab
 favicon. Each monitored service, host watch and installed app also reports
 `state: starting` until its first observation cycle has completed, except a
 service with fresh trusted process evidence may report `state: active` (process
-confirmed, not check health). Services still waiting for an `active` init
-backend complete settling on the first status probe (they surface as `failed`
-while inactive); checks and remediation wait until the backend is active.
+confirmed, not check health). A service whose init
+backend is inactive completes settling on the first status probe (it surfaces as
+`failed` while inactive): that first cycle runs no checks and no rules, and the
+next one runs both.
 If the backend explicitly reports `failed` but Sermo has fresh evidence of an
 exact live process and every functional check passes, the aggregated service
 state is `warning`, not `failed`. The API still exposes `status: failed`: this
@@ -1863,9 +1865,9 @@ Only **installed** catalog applications with an active app-monitor participate
 in that settling registry; catalog entries whose binary is not present are
 omitted from `GET /api/applications` and never show `starting`. During settling,
 installed apps may appear with `state: starting` before their first app-watch
-cycle completes; during that window Sermo does not run service checks (while the
-backend is still inactive), and it suppresses alerts, hooks, notifications and
-automatic remediation on the first active observation cycle.
+cycle completes. The first cycle of each target only observes: it suppresses
+alerts, hooks, notifications and automatic remediation, and for a service whose
+backend is inactive it runs no checks either.
 
 During the startup grace period, the first-cycle settling, or while the daemon
 is shutting down, it returns **503**. To avoid a startup stampede the first
@@ -1878,7 +1880,8 @@ cycle completes.
 
 A plain request returns `ok` or `starting` / `shutting_down` as `text/plain`;
 `GET /readyz?verbose` returns JSON with `ready`, `status`, `backend`,
-`services`, `watches` (host watches plus installed-app monitors) and an optional
+`services`, `watches` (host watches, service watches and the monitors of
+installed apps, libraries and service artifacts) and an optional
 `message`. While panic mode is on, a ready daemon still answers `200` (plain
 `ok`), and the verbose form adds `panic: true` with `status: panic mode`. Like
 `/livez`, only the plain probe is public; the verbose form
@@ -1894,8 +1897,10 @@ to gate a reverse proxy until monitoring has actually begun.
 
 A **monitored service whose init backend stays inactive** (for example a unit you
 intentionally keep stopped) completes startup observation on the first status
-probe: it reports `state: failed` and no longer blocks `/readyz`. Sermo still
-defers service checks and automatic remediation until that unit becomes active.
+probe: it reports `state: failed` and no longer blocks `/readyz`. Only that first
+cycle skips its checks and rules. From the next one on, a rule such as
+`restart-if-down` can start the unit, so pause its monitoring with
+`sermoctl unmonitor SERVICE` if it must stay stopped.
 Service workers, host watches and installed-app monitors use separate settling
 keys, so a service and a catalog app that share a name (for example `redis`)
 both count toward readiness independently.
@@ -1944,8 +1949,8 @@ Check rows show compact readings and, where the check supplies one, a short
 success message. Shared connection fields, latency readings and the original
 message behind a compact success result are omitted from the check table.
 Failures, warnings, state sensors, configured `summary:` messages and results
-without a compact representation retain their diagnostic text. On phones, where
-the per-check table is hidden, connection details remain above the graphs.
+without a compact representation retain their diagnostic text. Connection
+details remain above the graphs at every width.
 For `terminal_sessions`, use [Sessions](#sessions-panel) to see current tmux
 and screen sessions. The service summary and routine check results omit the
 counts. **Checks** keeps the state and any diagnostics, and **Graphs** shows
@@ -2527,8 +2532,8 @@ subject closes an existing delivery receipt quietly. Reloading the configuration
 applies the filter to pending deliveries too. Explicit rule/watch `notify`
 actions are independent; use `notify: none` there when both routes must be quiet.
 
-This route sends `firing`, `warning`, `alert`, `recovered`, `error`, failed
-watch-action events, and automatic service remediation outcomes (including
+This route sends `firing`, `alert`, `recovered`, `error`, failed watch-action
+events, and automatic service remediation outcomes (including
 `dry-run` and `suppressed`). It includes the host and target in the message and
 does not send routine manual successful actions. Successful automatic configuration
 reloads and binary or library renewals are one-shot informational notices: they
@@ -2823,9 +2828,10 @@ document never merges into a service. (A service can also declare its own
 > `default` are always accepted. When `default` has nothing to inherit (no
 > global `notify` configured) it degrades to a monitor-only watch
 > (`notify: [none]`) with a one-line note — it never re-asks or aborts. The
-> wizard asks monitored entries for monitor state (`enabled`/`disabled`/
-> `previous`) and an optional check interval; mount watch files generated only
-> for mount operations are not monitored entries, so the mount assistant skips those questions.
+> wizard asks for monitor state (`enabled`/`disabled`/`previous`) and an optional
+> check interval. The mount assistant skips both questions: `sermod` monitors its
+> watches from startup at the global interval, so one for a `noauto` mount fails
+> while that is not mounted.
 
 A watch's `then` block (when present) declares the actions taken when it
 fires — a `hook`, a `notify` list, an `expand` or `remount` (storage only), a
@@ -3098,8 +3104,8 @@ These conventions keep the per-type sections below short:
 - **Evaluation model.** A **level check** (any condition-style type with
   numeric predicates — see the type table's style column in
   [Checks](rules.md#checks)) fires
-  when **every present predicate holds**
-  — a predicate is `{op, value}` with the operator set `>= > <= < == !=`; declare
+  when **every present predicate holds** (on `smart`, `sensors` and `lvm` any one
+  is enough) — a predicate is `{op, value}` with the operator set `>= > <= < == !=`; declare
   at least one, and add `for: { cycles: N }` or `for: { duration: 6m }` to
   require a sustained condition first.
   Predicate values share one grammar across every level check: a `*_pct` field
@@ -3264,7 +3270,7 @@ The repair, all under the mount's operation lock (the one manual
 2. `mount <path>` when `/etc/fstab` declares the path, or nothing when an
    autofs mount (the path itself or a parent such as `/net`) mounts it again on
    access. A path that is neither is a failure, reported as such;
-3. a `statfs` of the path within `timeout` confirms the new mount answers, and
+3. a `statfs` of the path within 30 seconds confirms the new mount answers, and
    the mount table that something is mounted there. A `mount` that exits 0
    without mounting (`nofail` with the disk absent, an NFS `bg` entry whose
    server does not answer) is a failure.
@@ -3422,9 +3428,9 @@ window ends; reassembling the array or rebooting also clears the freeze.
 `dry_run: true` reports the intended operation without writing.
 
 For an `lvm` watch, `then.notify_on: [on_change]` notifies only when its
-effective health changes between `ok` and `error`, including recovery. It cannot
-be combined with `then.notify_interval`. Panic mode suppresses that delivery and
-records the state transition as a `panic-suppressed` event.
+effective health changes between `ok`, `warning` and `error`, including recovery.
+It cannot be combined with `then.notify_interval`. Panic mode suppresses that
+delivery and records the state transition as a `panic-suppressed` event.
 
 **Checks and watches share the same check types.** Any single-shot check —
 host-resource and service checks alike, the full set is the type table in
@@ -3446,10 +3452,14 @@ watches. See
 
 A watch fires its hook on the check's **alert** outcome: threshold crossed for
 condition checks, **failure** for health checks
-(`tcp`/`http`/`firewall_rules`/`cert`/…), so e.g. an `http` watch alerts when
-the endpoint is down, a `firewall_rules` watch alerts when the loaded rule count
-is below `min_rules`, and a `cert` watch alerts when the certificate is invalid
-or expiring. The multi-metric (`net`, `icmp`, `swap`) watch shape below (a
+(`http`/`firewall_rules`/`cert`/…), so e.g. an `http` watch alerts when the
+answer has the wrong status, a `firewall_rules` watch alerts when the loaded rule
+count is below `min_rules`, and a `cert` watch alerts when the certificate is
+invalid or expiring. An endpoint that does not answer (connection refused,
+timeout) is an unavailable observation instead: the watch records an `error`
+event, which `event_notify` delivers, and runs neither its hook nor its
+`then.notify`. To act on an endpoint that is down, use a service rule with
+[`failed`](rules.md#rules). The multi-metric (`net`, `icmp`, `swap`) watch shape below (a
 `metrics:` map, one hook per metric) and the multi-target (`file`, `process`)
 types are watch-only; the single-metric form of `net`/`icmp`/`swap` (an explicit
 `metric:` field) also works as a service check-only watch or explicit `checks:`
@@ -3898,7 +3908,6 @@ Hook extras: `SERMO_HOST`, `SERMO_METRIC`, and — for the change metrics —
 unreachable one is the outage its `state` metric already reports.
 
 ICMP requires elevated privileges: the daemon needs the `CAP_NET_RAW` capability
-(or the host's `net.ipv4.ping_group_range` sysctl must include the daemon's gid)
 to open a raw ICMP socket. This iteration is **IPv4-only**.
 
 ### `clock` — wall-clock drift
@@ -4151,20 +4160,20 @@ reports as one `error` event, as for
 
 A `pids` watch checks the kernel PID table — the total scheduling entities
 alive (threads; each consumes a PID, from the fourth `/proc/loadavg` field)
-against `kernel.pid_max`. A full table makes every `fork()`/`clone()` fail with
-`EAGAIN` host-wide: the end state a runaway fork loop or a leaking thread pool
-reaches, and where the [`zombies`](#zombies--defunct-processes) growth warning
-ultimately lands.
+against the smaller of `kernel.pid_max` and `kernel.threads-max`. A full table
+makes every `fork()`/`clone()` fail with `EAGAIN` host-wide: the end state a
+runaway fork loop or a leaking thread pool reaches, and where the
+[`zombies`](#zombies--defunct-processes) growth warning ultimately lands.
 
 ```yaml
 check:                                   # in a watch body like `load` above
   type: pids
-  used_pct: { op: ">=", value: 90 }      # threads / kernel.pid_max
+  used_pct: { op: ">=", value: 90 }      # threads / the smaller limit
   # free: { op: "<", value: 5000 }       # absolute headroom, alternatively
 ```
 
-Predicates: `used_pct` (percent of the limit), `free` (`pid_max − threads`) and
-`count` (absolute threads). An unreadable `pid_max` leaves `used_pct`/`free`
+Predicates: `used_pct` (percent of the limit), `free` (`limit − threads`) and
+`count` (absolute threads). When neither limit can be read, `used_pct`/`free` are
 unknown (they never fire); `count` still works. Hook extras: `SERMO_COUNT`,
 `SERMO_MAX`, `SERMO_USED_PCT`, `SERMO_FREE`.
 
@@ -4271,7 +4280,8 @@ runtime values with service variables:
 
 Metric summaries preserve the metric unit: byte values render in IEC binary
 units (`B`, `KiB`, `MiB`, `GiB` or `TiB`, matching how size suffixes are parsed
-in configuration), and byte rates add `/s`.
+in configuration), and byte rates in SI decimal units (`B/s`, `KB/s`, `MB/s`,
+`GB/s` or `TB/s`).
 
 ```yaml
 check:
@@ -4606,6 +4616,7 @@ reports unavailable, resets the stability window and blocks automatic actions.
 ```yaml
 watches:
   recover-build-output:
+    interval: 1m
     dry_run: false
     check:
       type: terminal_output
@@ -4614,7 +4625,6 @@ watches:
           exe: /usr/bin/python3.13
           user: root
           cmd: '^/usr/bin/python3[.]13 /usr/lib/python-exec/python3[.]13/emerge '
-      interval: 1m
       timeout: 30s
       stable_for: 5m
     policy:
@@ -5568,7 +5578,7 @@ variable and have every `${var}` reference resolve to the new value.
 
 - Scalars and lists overwrite.
 - Maps merge recursively.
-- Named sections (`checks`, `preflight`, `processes`, `rules`)
+- Named sections (`checks`, `preflight`, `processes`, `rules`, `watches`)
   are maps keyed by name, so a child can override one field of one entry.
 - Disable an inherited entry with `enabled: false`; delete it with
   `delete: true`. Both take the literals `true` or `false`: YAML 1.2 reads
@@ -5824,8 +5834,9 @@ defaults:
   its own.
 - **Names:** must be unique (a duplicated YAML key is a load error) and must not
   be a **reserved name** — the selection keywords `all`/`none`/`default` and the
-  runtime tokens `date`/`event`/`action` are rejected. `binary` is allowed and is
-  resolved through `preflight.binary` when it carries path candidates. Builtin
+  runtime tokens `date`/`event`/`action` are rejected. `binary` is allowed; a
+  list takes its first existing path, because `preflight.binary` narrows only
+  candidates in a service's `variables`. Builtin
   names (`host`, `port`, …) are allowed and override the builtin (see precedence).
 - Values support `${env:...}` and list-first-existing exactly like per-service
   variables. They cannot contain another `${var}` (no nesting), like any variable.
@@ -5851,6 +5862,8 @@ notifiers:
   ops:
     type: email
     dsn: "${env:SMTP_DSN}"
+    from: sermo@example.com
+    to: [ops@example.com]
 ```
 
 - A shell-style default is supported: `${env:NAME:-fallback}` uses `fallback` when
@@ -5879,9 +5892,12 @@ service documents and in host watch documents, as they are under `engine`,
 in `rule_window`, `policy`, `stop_policy`, `reload`, `version`, `config`,
 `pidfile`, `socket` and `lockfile`, and in a watch's `metrics.<name>` block,
 hooks and `expand`.
-The exceptions are a notifier's entry and an inline `failed`/`active` probe other
-than `command`, `metric` and `process`: their unknown fields are not reported. A misspelling
-such as `dryrun: true` would otherwise be ignored and leave the service
+The exceptions are a notifier's entry, the entries of `checks`, `preflight` and
+`commands`, a watch's `check:` (other than `db_queries`), and an inline
+`failed`/`active` probe other than `command`, `metric` and `process`: a field they
+do not read is not reported, `interval` or `for` inside a host watch's `check:`
+among them. Everywhere else a misspelling is an error: `dryrun: true`, ignored,
+would leave the service
 performing real remediation, and a misspelt `for:` would let a restart act on
 the first failing cycle.
 

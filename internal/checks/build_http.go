@@ -165,8 +165,8 @@ func httpClientWithTransport(proxyURL *url.URL, iface string) *http.Client {
 	return httpx.NewProbeClient(httpx.ClientOptions{Proxy: proxyFunc(proxyURL), DialContext: conn.BindDialContext(iface)})
 }
 
-// proxyFunc turns an optional proxy URL into the transport hook, nil keeping
-// the environment proxy selection.
+// proxyFunc turns an optional proxy URL into the transport hook; nil makes
+// httpx.NewProbeClient connect directly, ignoring the environment proxy.
 func proxyFunc(proxyURL *url.URL) func(*http.Request) (*url.URL, error) {
 	if proxyURL == nil {
 		return nil

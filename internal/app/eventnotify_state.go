@@ -137,10 +137,10 @@ type serviceIncidents struct {
 
 // openServiceIncidents lists, per service, the open check and rule incidents a
 // new generation's workers adopt before their first cycle (see
-// Worker.restoreIncidents). A check snapshot or rule window from another
-// configuration is not restored, so the worker started with the episode closed
-// and never sent the recovery: event_notify reminded the incident every
-// repeat_interval although the service was healthy. An alert in flight or
+// Worker.restoreIncidents). A check snapshot from another configuration is not
+// restored, nor what a rule counted before its condition changed, so the worker
+// started with the episode closed and never sent the recovery: event_notify
+// reminded the incident every repeat_interval although the service was healthy. An alert in flight or
 // waiting for the summary counts: its notifier will hold the incident.
 func (n *EventNotifier) openServiceIncidents() map[string]serviceIncidents {
 	if n == nil {

@@ -141,9 +141,9 @@ const (
 )
 
 // NormalizeTLS maps a friendly tls value to the canonical mode: "" plaintext,
-// "true" verified TLS, "skip-verify" unverified TLS, or a custom name passed
-// through (e.g. a registered go-sql-driver tls config). Shared by the conn
-// probes and the Docker HTTP transport, which accept the same spellings.
+// "true" verified TLS, "skip-verify" unverified TLS, or any other name passed
+// through (the PostgreSQL sslmodes). Shared by the conn probes and the Docker
+// HTTP transport, which accept the same spellings.
 func NormalizeTLS(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", "false", "no", "off":

@@ -1043,7 +1043,7 @@ watches:
     check:
       type: metric
       scope: system  # system metrics may only drive alert rules
-      name: load5  # system: total_memory/total_swap/total_cpu/load1/load5/load15
+      name: load5  # system: total_memory/total_swap/total_cpu/cpu_user/cpu_system/cpu_iowait/load1/load5/load15
       op: ">"
       value: 4
       optional: true

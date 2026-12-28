@@ -16,9 +16,10 @@ variables:
 
 watches:
   # Certificate expiry read from the cert FILE (complements the catalog service's
-  # live-endpoint cert check). Unlike the endpoint form, a missing/unreadable/
-  # unparseable file IS an alert here — which is exactly why the path must be
-  # correct and so lives on the instance, not the base catalog service.
+  # live-endpoint cert check). Unlike an endpoint that cannot be reached, a
+  # missing file IS an alert here — which is exactly why the path must be correct
+  # and so lives on the instance, not the base catalog service. A file that cannot
+  # be read or parsed makes the check unavailable.
   tls-cert-file:
     check:
       type: cert

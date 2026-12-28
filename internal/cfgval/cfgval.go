@@ -461,7 +461,7 @@ func Float(v any) (float64, bool) {
 
 // Uint reads a non-negative count that may arrive as any Go integer or float
 // type (persisted check data round-trips through several) or as a decimal
-// string. A negative or fractional-only value reports false.
+// string. A negative value reports false; a float loses its fraction.
 func Uint(v any) (uint64, bool) {
 	switch t := v.(type) {
 	case uint64:

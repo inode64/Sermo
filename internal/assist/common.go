@@ -115,8 +115,8 @@ func watchHasSideEffect(env Env, notifiers []string, hasNativeAction bool) bool 
 }
 
 // applyMonitoredSettings writes the settings shared by every monitored service
-// or host watch. Mount units intentionally do not use it because they are
-// operated explicitly rather than monitored by the daemon.
+// or host watch. Mount watches keep the defaults: their wizard asks only about
+// mount operations.
 func applyMonitoredSettings(entry map[string]any, monitoring Monitoring, dryRun bool) {
 	monitoring.apply(entry)
 	if dryRun {

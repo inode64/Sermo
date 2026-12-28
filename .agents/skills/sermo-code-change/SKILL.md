@@ -114,8 +114,9 @@ Failures that come from the machine and not from the change:
 - The Python analyzers run from `bin/python-tools`, which `make` builds at the
   versions of `scripts/requirements.txt`. After a system Python upgrade they fail
   with `No module named …`; `make -B python-tools` builds them again.
-- A full `/tmp` breaks the linters: their caches live there, one per checkout
-  path. A long temporary directory path breaks the tests that create Unix sockets.
+- A full `/var/tmp` or `/tmp` breaks the linters: their caches live in the first
+  and the Go modules in the second, one directory per checkout path. A long
+  temporary directory path breaks the tests that create Unix sockets.
 
 Report any step you could not run and why. Do not replace it with a narrower
 one without saying so.
