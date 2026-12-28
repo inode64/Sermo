@@ -1,23 +1,16 @@
 package app
 
 import (
-	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"sermo/internal/metrics"
 	"sermo/internal/process"
-	"sermo/internal/state"
 	"sermo/internal/web"
 )
 
 func TestServiceMetricSamplerReadsPersistedHistory(t *testing.T) {
-	store, err := state.OpenContextWith(context.Background(), filepath.Join(t.TempDir(), state.Filename), state.Options{})
-	if err != nil {
-		t.Fatalf("open state: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := openRuleStateStore(t)
 
 	base := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
 	first := NewServiceMetricSampler(store)

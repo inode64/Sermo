@@ -454,7 +454,7 @@ func TestBuildAppWatchesKeepsCheckingButSuppressesNotifyInPanic(t *testing.T) {
 	if len(notifier.msgs) != 0 {
 		t.Fatalf("panic mode must suppress catalog app notifications, sent=%d", len(notifier.msgs))
 	}
-	if !hasEvent(events, eventKindFiring) || !hasEvent(events, eventKindPanicSuppressed) {
+	if !hasEventKind(events, eventKindFiring) || !hasEventKind(events, eventKindPanicSuppressed) {
 		t.Fatalf("panic mode must preserve app firing visibility and report suppression, events=%v", events)
 	}
 }

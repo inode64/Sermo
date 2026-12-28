@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +17,6 @@ import (
 	"sermo/internal/operation"
 	"sermo/internal/rules"
 	"sermo/internal/severity"
-	"sermo/internal/state"
 )
 
 type eventNotifyRecorder struct {
@@ -103,11 +101,7 @@ func TestEventNotifierQueueDoesNotBlockMonitoring(t *testing.T) {
 }
 
 func TestEventNotifierPersistsIncidentEdgesAndReminds(t *testing.T) {
-	store, err := state.OpenContextWith(t.Context(), filepath.Join(t.TempDir(), state.Filename), state.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openRuleStateStore(t)
 	recorder := &eventNotifyRecorder{messages: make(chan notify.Message, 10)}
 	configured := map[string]notify.Notifier{"ops": recorder}
 	policy := config.EventNotification{Targets: []string{"ops"}, RepeatInterval: 24 * time.Hour}
@@ -417,11 +411,7 @@ func TestEventNotifierRetainMetricIncidents(t *testing.T) {
 // nothing that can ever emit its recovery, so the incident must not be
 // reminded forever.
 func TestEventNotifierRetainDropsIncidentsNoTargetCanClose(t *testing.T) {
-	store, err := state.OpenContextWith(t.Context(), filepath.Join(t.TempDir(), state.Filename), state.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
+	store := openRuleStateStore(t)
 	recorder := &eventNotifyRecorder{messages: make(chan notify.Message, 20)}
 	router := NewEventNotifier("host-a", slog.New(slog.NewTextHandler(io.Discard, nil)), nil, store)
 	router.Update(config.EventNotification{Targets: []string{"ops"}, RepeatInterval: time.Hour}, map[string]notify.Notifier{"ops": recorder})

@@ -35,13 +35,13 @@ func TestDisabledSMBSourceCannotAuthorizeClose(t *testing.T) {
 	}
 }
 
-func smbTestEntry(t *testing.T) (*webEntry, mapProcReader) {
+func smbTestEntry(t *testing.T) (*webEntry, serviceOwnershipReader) {
 	t.Helper()
 	exe := filepath.Join(t.TempDir(), "smbd")
 	if err := os.WriteFile(exe, nil, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	reader := mapProcReader{
+	reader := serviceOwnershipReader{
 		100: {PID: 100, PPID: 1, Exe: exe, ExeOK: true, UID: 0, StartTicks: 1000, StartTicksOK: true},
 		101: {PID: 101, PPID: 100, Exe: exe, ExeOK: true, UID: 0, StartTicks: 1010, StartTicksOK: true},
 	}

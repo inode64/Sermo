@@ -297,7 +297,7 @@ watches:
     check: { type: tcp, host: 127.0.0.1, port: 80 }
     then: { action: restart }
 `)
-	if !hasIssueSubstr(errs, "would overwrite existing check") {
+	if !hasSub(errs, "would overwrite existing check") {
 		t.Fatalf("collision with an existing check should error, got %v", errs)
 	}
 }
@@ -612,15 +612,6 @@ watches:
 	if _, ok := rules["restart-if-tcp-failed"]; !ok {
 		t.Fatalf("the migrated watch must desugar into the same rules map, got %v", rules)
 	}
-}
-
-func hasIssueSubstr(errs []string, sub string) bool {
-	for _, e := range errs {
-		if strings.Contains(e, sub) {
-			return true
-		}
-	}
-	return false
 }
 
 // A watch that declares no `then:` is promoted to a plain check and its entry is

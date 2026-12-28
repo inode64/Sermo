@@ -511,11 +511,7 @@ func TestLoggedEventNormalizesLegacyWarningRows(t *testing.T) {
 // service's or an application's events must not become the whole persisted
 // history.
 func TestRecentTargetWithoutLimitIsBoundedByTheRing(t *testing.T) {
-	store, err := state.OpenContextWith(context.Background(), filepath.Join(t.TempDir(), state.Filename), state.Options{})
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer store.Close()
+	store := openRuleStateStore(t)
 	log, err := NewPersistentEventLog(3, store, nil)
 	if err != nil {
 		t.Fatalf("NewPersistentEventLog: %v", err)

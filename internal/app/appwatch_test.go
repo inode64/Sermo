@@ -205,9 +205,9 @@ func TestAppWatchNotifiesOnceAndRecovers(t *testing.T) {
 		}
 	}
 	if !hasEventKind(events, eventKindFiring) || !hasEventKind(events, eventKindRecovered) {
-		t.Fatalf("want firing and recovered, kinds = %v", eventKinds(events))
+		t.Fatalf("want firing and recovered, kinds = %v", kinds(events))
 	}
-	if !hasEvent(events, eventKindNotify) {
+	if !hasEventKind(events, eventKindNotify) {
 		t.Fatalf("expected a notify event, got %v", events)
 	}
 	if !hasEventMessage(events, eventKindFiring, "error: exit 1") {

@@ -38,8 +38,7 @@ func (b *WebBackend) loadCatalogItems(ctx context.Context, category string, expo
 	if len(names) == 0 {
 		return nil
 	}
-	runner := b.execRunner
-	runner = execx.RunnerOrDefault(runner)
+	runner := execx.RunnerOrDefault(b.execRunner)
 	opts := appinspect.WithUserLookup(b.userLookup)
 	type catalogResult struct {
 		item web.CatalogItem

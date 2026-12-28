@@ -8,6 +8,7 @@ import (
 	"sermo/internal/servicemgr"
 )
 
+// serviceOwnershipReader serves a fixed process table.
 type serviceOwnershipReader map[int]process.Identity
 
 func (r serviceOwnershipReader) PIDs() ([]int, error) {

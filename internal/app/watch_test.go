@@ -308,7 +308,7 @@ func TestWatchPanicSuppressesHookButStillFires(t *testing.T) {
 	if calls != 0 {
 		t.Fatalf("panic mode must suppress the hook, ran %d times", calls)
 	}
-	kinds := eventKinds(events)
+	kinds := kinds(events)
 	if strings.Join(kinds, ",") != "firing,panic-suppressed" {
 		t.Fatalf("event kinds = %v, want firing,panic-suppressed", kinds)
 	}
@@ -333,7 +333,7 @@ func TestWatchEmitsRecoveredAfterFiringClears(t *testing.T) {
 	w.RunCycle(context.Background())
 	w.RunCycle(context.Background())
 
-	if got := eventKinds(events); strings.Join(got, ",") != "firing,recovered" {
+	if got := kinds(events); strings.Join(got, ",") != "firing,recovered" {
 		t.Fatalf("event kinds = %v, want firing,recovered", got)
 	}
 	if events[1].Message != "dns ok" {
@@ -363,7 +363,7 @@ func TestWatchClearWindowHoldsEpisode(t *testing.T) {
 		w.RunCycle(context.Background())
 	}
 
-	if got := eventKinds(events); strings.Join(got, ",") != "firing,recovered" {
+	if got := kinds(events); strings.Join(got, ",") != "firing,recovered" {
 		t.Fatalf("event kinds = %v, want firing,recovered (one episode across the dip)", got)
 	}
 	if events[len(events)-1].Message != "dns ok" {
@@ -401,12 +401,12 @@ func TestWatchClearDurationIgnoresUnavailableCycles(t *testing.T) {
 		w.RunCycle(context.Background())
 	}
 	if !w.state.Firing() {
-		t.Fatalf("an unavailable gap must not clear the episode, events = %v", eventKinds(events))
+		t.Fatalf("an unavailable gap must not clear the episode, events = %v", kinds(events))
 	}
 	now = t0.Add(25 * time.Minute)
 	w.RunCycle(context.Background())
 	if w.state.Firing() {
-		t.Fatalf("a whole observed clear window must end the episode, events = %v", eventKinds(events))
+		t.Fatalf("a whole observed clear window must end the episode, events = %v", kinds(events))
 	}
 }
 
@@ -1002,14 +1002,6 @@ func countEvents(events []Event, kind string) int {
 	return count
 }
 
-func eventKinds(events []Event) []string {
-	kinds := make([]string, 0, len(events))
-	for _, e := range events {
-		kinds = append(kinds, e.Kind)
-	}
-	return kinds
-}
-
 var errExpandTest = expandTestError("boom")
 
 type expandTestError string
@@ -1178,7 +1170,7 @@ func TestWatchWrongMountAccessNeverRepairsOrGrows(t *testing.T) {
 	}
 	w.RunCycle(t.Context())
 	if len(rem.specs) != 0 || len(exp.calls) != 0 || !hasEventKind(events, eventKindExpandSkipped) {
-		t.Fatalf("remounts %v expansions %v events %v", rem.specs, exp.calls, eventKinds(events))
+		t.Fatalf("remounts %v expansions %v events %v", rem.specs, exp.calls, kinds(events))
 	}
 }
 
@@ -1250,13 +1242,13 @@ func TestWatchRemountsAHungMountWithinItsCooldown(t *testing.T) {
 		t.Fatalf("remounts %v expands %v, want one remount and no expansion", rem.specs, exp.calls)
 	}
 	if !hasEventKind(events, eventKindRemount) || !hasEventKind(events, eventKindRemountSkipped) || !hasEventKind(events, eventKindExpandSkipped) {
-		t.Fatalf("events = %v", eventKinds(events))
+		t.Fatalf("events = %v", kinds(events))
 	}
 	at = at.Add(11 * time.Minute)
 	rem.err = errors.New("still does not answer")
 	w.RunCycle(t.Context())
 	if len(rem.specs) != 2 || !hasEventKind(events, eventKindRemountFailed) {
-		t.Fatalf("remounts %v events %v, want a failed retry after the cooldown", rem.specs, eventKinds(events))
+		t.Fatalf("remounts %v events %v, want a failed retry after the cooldown", rem.specs, kinds(events))
 	}
 
 	spaceOnly := &fakeRemounter{}

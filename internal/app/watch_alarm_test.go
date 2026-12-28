@@ -83,7 +83,7 @@ func TestWatchAlarmStateChanges(t *testing.T) {
 		{name: "configuration", config: "new", next: state.WatchAlarmSlot{Active: true, Severity: severity.Warning.String()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+			alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 			fault := state.WatchAlarmSlot{Active: true, Severity: severity.Warning.String()}
 			alarms.Observe("watch", "metric", "", fault)
 			old := silenceAlarm(t, alarms, "watch")
@@ -112,7 +112,7 @@ func (s *failingWatchAlarmStore) SetWatchAlarmState(name string, rec state.Watch
 }
 
 func TestWatchAlarmPersistenceFailure(t *testing.T) {
-	store := &failingWatchAlarmStore{Store: openEventNotifyStore(t)}
+	store := &failingWatchAlarmStore{Store: openRuleStateStore(t)}
 	alarms := NewWatchAlarms(store, nil)
 	alarms.Observe("watch", "metric", "", state.WatchAlarmSlot{Active: true})
 	store.fail = true
@@ -137,7 +137,7 @@ func TestWatchAlarmPersistenceFailure(t *testing.T) {
 }
 
 func TestWatchAlarmConcurrentAcknowledgement(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	fault := state.WatchAlarmSlot{Active: true}
 	alarms.Observe("watch", "metric", "", fault)
 	revision := alarms.status("watch").Revision
@@ -156,7 +156,7 @@ func TestWatchAlarmConcurrentAcknowledgement(t *testing.T) {
 }
 
 func TestWatchSilencePreservesActionsAndConfirmedWindows(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	target := &fakeNotifier{name: "ops"}
 	hooks := 0
 	w := &Watch{Name: "disk", FireOnFail: true, Alarms: alarms,
@@ -189,7 +189,7 @@ func TestWatchSilencePreservesActionsAndConfirmedWindows(t *testing.T) {
 // confirmed the alarm keeps what it showed, so a silence survives it and a
 // healthy watch raises nothing.
 func TestWatchAlarmKeepsSilenceUntilUnavailabilityConfirmed(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	w := &Watch{Name: "dns", FireOnFail: true, Alarms: alarms}
 	unread := checks.Result{Unavailable: true, Message: "timeout"}
 	w.observeResult(t.Context(), checks.Result{OK: true}, false)
@@ -224,7 +224,7 @@ func TestWatchAlarmClearsUnavailabilityOnSkippedReturn(t *testing.T) {
 		{name: "firing", before: checks.Result{Message: "refused"}, wantActive: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+			alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 			var recovered int
 			w := &Watch{Name: "dns", FireOnFail: true, Alarms: alarms, Emit: func(e Event) {
 				if e.Kind == eventKindRecovered && e.Check == watchAvailabilityCheck {
@@ -247,7 +247,7 @@ func TestWatchAlarmClearsUnavailabilityOnSkippedReturn(t *testing.T) {
 // The process list failing to read once leaves the alarm as it was; a second
 // failure in a row shows the watch unavailable.
 func TestProcessWatchAlarmKeepsSilenceUntilUnreadListConfirmed(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	h := &procHarness{}
 	pw := h.watcher(procCond{memOp: ">", memValue: 1}, &fakeProcSampler{
 		cycles:     [][]ProcInfo{{}, {}, {{PID: 1, RSS: 10, HasRSS: true}}, {}, {}},
@@ -272,7 +272,7 @@ func TestProcessWatchAlarmKeepsSilenceUntilUnreadListConfirmed(t *testing.T) {
 }
 
 func TestProcessWatchSilenceKeepsHooksAndIgnoresPIDChanges(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	h := &procHarness{}
 	pw := h.watcher(procCond{memOp: ">", memValue: 1}, &fakeProcSampler{cycles: [][]ProcInfo{
 		{{PID: 1, RSS: 10, HasRSS: true}}, {{PID: 2, RSS: 10, HasRSS: true}}, {},
@@ -327,7 +327,7 @@ func TestSetProcessWatchAlarmCanBeSilenced(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+			alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 			target := &fakeNotifier{name: "ops"}
 			name, cycle := tc.build(t, &fakeProcSampler{cycles: [][]ProcInfo{{tc.first}, {tc.first, tc.next}, {}}}, target)
 			w := &Watch{Name: name, Alarms: alarms, Cycle: cycle}
@@ -351,7 +351,7 @@ func TestSetProcessWatchAlarmCanBeSilenced(t *testing.T) {
 // A process list unread once leaves a set watch's alarm as it was; a second
 // failure in a row shows the watch unavailable.
 func TestSetProcessWatchAlarmConfirmsAnUnreadList(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	pw, _, _ := testProcessPolicyWatcher(t, &fakeProcSampler{
 		cycles:     [][]ProcInfo{{}, {}, {}},
 		failCycles: []bool{false, true, true},
@@ -369,7 +369,7 @@ func TestSetProcessWatchAlarmConfirmsAnUnreadList(t *testing.T) {
 }
 
 func TestDBQueryWatchRearmsBeforeAnnouncingAnotherStatement(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	f := newDBQueryFixture(t)
 	target := &fakeNotifier{name: "ops"}
 	f.w.notifiers = []notify.Notifier{target}
@@ -389,7 +389,7 @@ func TestDBQueryWatchRearmsBeforeAnnouncingAnotherStatement(t *testing.T) {
 }
 
 func TestFileWatchAlarmSurvivesValueChangesAndRearmsOnRecovery(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	path := filepath.Join(t.TempDir(), "dead.letter")
 	writeSize(t, path, 10)
 	target := &fakeNotifier{name: "ops"}
@@ -419,7 +419,7 @@ func TestFileWatchAlarmSurvivesValueChangesAndRearmsOnRecovery(t *testing.T) {
 }
 
 func TestWatchSilenceInvalidatesDirectDeliveryBetweenNotifiers(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	fault := state.WatchAlarmSlot{Active: true}
 	alarms.Observe("watch", "metric", "", fault)
 	w := &Watch{Name: "watch", Alarms: alarms}

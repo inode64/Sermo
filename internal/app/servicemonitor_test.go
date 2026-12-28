@@ -108,7 +108,7 @@ func TestVersionMonitorKeepsCheckingButSuppressesNotifyInPanic(t *testing.T) {
 	if len(notifier.msgs) != 0 {
 		t.Fatalf("panic mode must suppress version notifications, sent=%d", len(notifier.msgs))
 	}
-	if !hasEvent(events, eventKindFiring) || !hasEvent(events, eventKindPanicSuppressed) {
+	if !hasEventKind(events, eventKindFiring) || !hasEventKind(events, eventKindPanicSuppressed) {
 		t.Fatalf("panic mode must preserve firing visibility and report suppression, events=%v", events)
 	}
 }

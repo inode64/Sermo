@@ -405,9 +405,7 @@ func configuredClockStepper(deps Deps) ClockStepper {
 func configuredVolumeExpander(deps Deps) VolumeExpander {
 	inner := deps.VolumeExpander
 	if inner == nil {
-		runner := deps.ExecxRunner
-		runner = execx.RunnerOrDefault(runner)
-		inner = volume.Expander{Runner: runner}
+		inner = volume.Expander{Runner: execx.RunnerOrDefault(deps.ExecxRunner)}
 	}
 	return lockedVolumeExpander{inner: inner, runtimeDir: deps.Runtime, timeout: deps.OperationTimeout, emit: deps.Emit}
 }

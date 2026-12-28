@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -20,16 +19,6 @@ import (
 	"sermo/internal/severity"
 	"sermo/internal/state"
 )
-
-func openEventNotifyStore(t *testing.T) *state.Store {
-	t.Helper()
-	store, err := state.OpenContextWith(t.Context(), filepath.Join(t.TempDir(), state.Filename), state.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	return store
-}
 
 func newRestoreRouter(store *state.Store, now *time.Time, targets ...notify.Notifier) *EventNotifier {
 	router := NewEventNotifier("host-a", slog.New(slog.NewTextHandler(io.Discard, nil)), nil, store)
@@ -47,7 +36,7 @@ func newRestoreRouter(store *state.Store, now *time.Time, targets ...notify.Noti
 // Only open health incidents of a service check or rule are handed to the
 // workers, at the gravest grade a configured notifier holds them.
 func TestOpenServiceIncidentsListsWhatConfiguredNotifiersHold(t *testing.T) {
-	store := openEventNotifyStore(t)
+	store := openRuleStateStore(t)
 	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	ops, old := &fakeNotifier{name: "ops"}, &fakeNotifier{name: "old"}
 
@@ -258,7 +247,7 @@ func TestRestoredIncidentRuleRecoversOnlyOnAnObservedClearCondition(t *testing.T
 // one recovery each once the new workers observe the service healthy, and are
 // no longer reminded.
 func TestRestartClosesIncidentsTheEpisodeMemoryLost(t *testing.T) {
-	store := openEventNotifyStore(t)
+	store := openRuleStateStore(t)
 	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	ops := &fakeNotifier{name: "ops"}
 	before := newRestoreRouter(store, &now, ops)
@@ -318,7 +307,7 @@ func TestRestartClosesIncidentsTheEpisodeMemoryLost(t *testing.T) {
 // generation sends it, keeps the incidents a watch still holds open, and the
 // next failure of the same grade is announced again.
 func TestRetainRecoversWatchIncidentsTheirWatchesClosed(t *testing.T) {
-	store := openEventNotifyStore(t)
+	store := openRuleStateStore(t)
 	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	ops := &fakeNotifier{name: "ops"}
 	before := newRestoreRouter(store, &now, ops)
@@ -425,7 +414,7 @@ func TestReloadDuringASend(t *testing.T) {
 	for name, send := range sends {
 		for _, keeps := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s keeps=%t", name, keeps), func(t *testing.T) {
-				store := openEventNotifyStore(t)
+				store := openRuleStateStore(t)
 				now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 				slow, ops := &reloadingNotifier{name: "slow"}, &fakeNotifier{name: "ops"}
 				router := newRestoreRouter(store, &now, slow, ops)
@@ -463,12 +452,10 @@ func TestReloadDuringASend(t *testing.T) {
 	}
 }
 
-// The new generation's watch does not hold the incident open, so the alert still
-// in flight gets the recovery that watch will never send.
 // A watch whose stored episode cannot be read may still be failing: its open
 // incident must not be announced as recovered.
 func TestRetainKeepsIncidentsOfAnUnreadWatch(t *testing.T) {
-	store := &failingWatchStateStore{Store: openEventNotifyStore(t), readErr: errors.New("database is locked")}
+	store := &failingWatchStateStore{Store: openRuleStateStore(t), readErr: errors.New("database is locked")}
 	router, _, _ := outageRouter(t, store.Store, 0)
 	router.deliver(t.Context(), eventNotification{Watch: "disk", Kind: eventKindFiring})
 	router.Retain(eventNotifyScopeOf(nil, []*Watch{{Name: "disk", StateStore: store, Emit: func(Event) {}}}))
@@ -477,10 +464,12 @@ func TestRetainKeepsIncidentsOfAnUnreadWatch(t *testing.T) {
 	}
 }
 
+// The new generation's watch does not hold the incident open, so the alert still
+// in flight gets the recovery that watch will never send.
 func TestRetainRecoversAWatchAlertInFlight(t *testing.T) {
 	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	ops := &reloadingNotifier{name: "ops"}
-	router := newRestoreRouter(openEventNotifyStore(t), &now, ops)
+	router := newRestoreRouter(openRuleStateStore(t), &now, ops)
 	ops.reload = func() {
 		if !router.deliveryMu.TryLock() {
 			t.Fatal("a reload would wait until the notifier answers")

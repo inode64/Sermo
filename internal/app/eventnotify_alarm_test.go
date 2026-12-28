@@ -12,7 +12,7 @@ import (
 )
 
 func TestWatchSilenceInvalidatesQueuedEventsSummariesAndReminders(t *testing.T) {
-	store := openEventNotifyStore(t)
+	store := openRuleStateStore(t)
 	alarms := NewWatchAlarms(store, nil)
 	router, target, now := outageRouter(t, store, time.Minute)
 	router.WatchAlarms = alarms
@@ -62,7 +62,7 @@ func TestWatchSilenceInvalidatesQueuedEventsSummariesAndReminders(t *testing.T) 
 }
 
 func TestWatchSilenceStopsNotificationRetries(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	alarms.Observe("disk", "space", "", state.WatchAlarmSlot{Active: true})
 	router, _, _ := outageRouter(t, nil, 0)
 	router.WatchAlarms = alarms

@@ -536,7 +536,7 @@ func TestSessionMetricsWithoutProcessSessionsSkipsProcAndForgetsRates(t *testing
 
 func TestSessionMetricsPreserveTreeAndWorkerScopes(t *testing.T) {
 	now := time.Unix(100, 0)
-	reader := mapProcReader{
+	reader := serviceOwnershipReader{
 		100: {PID: 100, StartTicks: 1000, StartTicksOK: true},
 		101: {PID: 101, PPID: 100, StartTicks: 1010, StartTicksOK: true},
 	}

@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"sermo/internal/metrics"
 	"sync"
 	"testing"
@@ -201,11 +200,7 @@ func TestDaemonMetricSamplerSeries(t *testing.T) {
 }
 
 func TestDaemonMetricSamplerReadsPersistedHistory(t *testing.T) {
-	store, err := state.OpenContextWith(context.Background(), filepath.Join(t.TempDir(), state.Filename), state.Options{})
-	if err != nil {
-		t.Fatalf("open state: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := openRuleStateStore(t)
 
 	reader := &fakeDaemonMetricReader{
 		cpu:       100,

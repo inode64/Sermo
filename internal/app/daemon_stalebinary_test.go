@@ -11,22 +11,6 @@ import (
 	"sermo/internal/servicemgr"
 )
 
-// mapProcReader serves a fixed process table.
-type mapProcReader map[int]process.Identity
-
-func (r mapProcReader) PIDs() ([]int, error) {
-	pids := make([]int, 0, len(r))
-	for pid := range r {
-		pids = append(pids, pid)
-	}
-	return pids, nil
-}
-
-func (r mapProcReader) Identity(pid int) (process.Identity, bool) {
-	id, ok := r[pid]
-	return id, ok
-}
-
 // The daemon's cycle builds its own stale-binary source over the cycle's
 // discovery; it must mark an uninstalled binary as the service wiring does, or
 // the running daemon keeps advising a restart that cannot start anything.
@@ -45,7 +29,7 @@ func TestWorkerStaleBinariesMarkAnUninstalledBinary(t *testing.T) {
 	// rather than a stray of the unit.
 	worker := deleted(101, upgraded)
 	worker.PPID = 100
-	reader := mapProcReader{100: deleted(100, removed), 101: worker}
+	reader := serviceOwnershipReader{100: deleted(100, removed), 101: worker}
 	w, _, warnings := buildWorker(t.Context(), "svc", "svc.service", map[string]any{}, Deps{
 		Backend: servicemgr.BackendSystemd, Manager: fakeManager{},
 		Runtime: t.TempDir(), DefaultTimeout: time.Second,

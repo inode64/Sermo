@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,16 +31,6 @@ func (f fakeMuteStore) NotificationMute(key string) (state.NotificationMuteRecor
 	}
 	rec, ok := f.rows[key]
 	return rec, ok, nil
-}
-
-func openMuteTestStore(t *testing.T) *state.Store {
-	t.Helper()
-	store, err := state.OpenContextWith(t.Context(), filepath.Join(t.TempDir(), state.Filename), state.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	return store
 }
 
 func TestNotifyMuteGateHoldsUntilItsEndAndFailsOpen(t *testing.T) {
@@ -143,7 +132,7 @@ func TestReminderAReloadCutWaitsForTheMuteToEnd(t *testing.T) {
 }
 
 func TestApplyNotificationMuteBoundsAndUnmute(t *testing.T) {
-	store := openMuteTestStore(t)
+	store := openRuleStateStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	for _, d := range []time.Duration{30 * time.Second, 25 * time.Hour} {
 		if _, _, err := applyNotificationMute(store, "web", d, state.SourceCLI, now); err == nil {
@@ -221,14 +210,14 @@ func TestWatchNotifyMuteWithholdsFiringAndItsRecovery(t *testing.T) {
 	if len(n.msgs) != 0 {
 		t.Fatalf("a muted watch sent %d messages", len(n.msgs))
 	}
-	if !hasEvent(events, eventKindFiring) || !hasEvent(events, eventKindNotifySuppressed) {
+	if !hasEventKind(events, eventKindFiring) || !hasEventKind(events, eventKindNotifySuppressed) {
 		t.Fatalf("want the firing event and a notify-suppressed one, got %v", events)
 	}
 
 	delete(mutes.rows, "watch:storage-root")
 	w.Check = stubCheck{name: "storage", ok: false, data: map[string]any{"path": "/", "used_pct": 40.0}}
 	w.RunCycle(context.Background())
-	if !hasEvent(events, eventKindRecovered) {
+	if !hasEventKind(events, eventKindRecovered) {
 		t.Fatalf("the watch must still recover, got %v", events)
 	}
 	if len(n.msgs) != 0 {
@@ -266,7 +255,7 @@ func TestRaidFailureWithheldByAMuteIsNotRecoveredAtItsLevel(t *testing.T) {
 // event_notify withholds a muted service's events and its service watches',
 // exactly as panic mode does, and sends again once the mute ends.
 func TestEventNotifierWithholdsMutedTargets(t *testing.T) {
-	store := openMuteTestStore(t)
+	store := openRuleStateStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	recorder := &eventNotifyRecorder{messages: make(chan notify.Message, 10)}
 	router := NewEventNotifier("host-a", slog.New(slog.NewTextHandler(io.Discard, nil)), nil, store)
@@ -298,7 +287,7 @@ func TestEventNotifierWithholdsMutedTargets(t *testing.T) {
 // A reminder of an incident announced before the mute waits for its end
 // instead of being dropped.
 func TestEventNotifierHoldsRemindersWhileMuted(t *testing.T) {
-	store := openMuteTestStore(t)
+	store := openRuleStateStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	recorder := &eventNotifyRecorder{messages: make(chan notify.Message, 10)}
 	router := NewEventNotifier("host-a", slog.New(slog.NewTextHandler(io.Discard, nil)), nil, store)
@@ -332,7 +321,7 @@ func TestEventNotifierHoldsRemindersWhileMuted(t *testing.T) {
 // event_notify routes error events, and an operator's own bad request must not
 // page anyone.
 func TestWebBackendSetNotifyMuteAuditsAndPersists(t *testing.T) {
-	store := openMuteTestStore(t)
+	store := openRuleStateStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	var events []Event
 	b := &WebBackend{
@@ -493,7 +482,7 @@ func TestWallReplacesTTYOnlyWhenItSends(t *testing.T) {
 // the opening it missed: the recovery after the mute stays quiet for it, and
 // an incident it did hear closes quietly on a recovery it misses.
 func TestEventNotifierWithholdsAMutedNotifier(t *testing.T) {
-	store := openMuteTestStore(t)
+	store := openRuleStateStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	email, chat := &fakeNotifier{name: "ops-email"}, &fakeNotifier{name: "ops-chat"}
 	router := NewEventNotifier("host-a", slog.New(slog.NewTextHandler(io.Discard, nil)), nil, store)
@@ -528,7 +517,7 @@ func TestEventNotifierWithholdsAMutedNotifier(t *testing.T) {
 
 // A reminder due while its notifier is muted waits for the mute to end.
 func TestEventNotifierHoldsRemindersOfAMutedNotifier(t *testing.T) {
-	store := openMuteTestStore(t)
+	store := openRuleStateStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	recorder := &eventNotifyRecorder{messages: make(chan notify.Message, 10)}
 	router := NewEventNotifier("host-a", slog.New(slog.NewTextHandler(io.Discard, nil)), nil, store)
@@ -554,7 +543,7 @@ func TestEventNotifierHoldsRemindersOfAMutedNotifier(t *testing.T) {
 }
 
 func TestWebBackendNotifierMuteAuditsAndShowsInTheList(t *testing.T) {
-	store := openMuteTestStore(t)
+	store := openRuleStateStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	var events []Event
 	b := &WebBackend{

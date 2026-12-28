@@ -204,7 +204,6 @@ const (
 
 const (
 	watchReadingUnitMegabitsPerSecond = metrics.MetricUnitMegabitsPerSecond
-	watchReadingUnitSeconds           = "s"
 	// watchReadingUnitPPM is the frequency-error unit chrony reports its
 	// oscillator correction and skew in.
 	watchReadingUnitPPM     = "ppm"
@@ -990,11 +989,11 @@ func clockCheckReadings(data map[string]any) []web.WatchReading {
 		addString(checks.DataKeyServer, watchReadingLabelServer).
 		addString(checks.DataKeySocket, watchReadingLabelSocket).
 		addInt(checks.DataKeyPort, watchReadingLabelPort).
-		addMetric(checks.DataKeyOffsetSeconds, watchReadingLabelOffset, watchReadingClockDecimals, watchReadingUnitSeconds).
-		addMetric(checks.DataKeyOffsetAbsSeconds, watchReadingLabelOffsetAbs, watchReadingClockDecimals, watchReadingUnitSeconds).
+		addMetric(checks.DataKeyOffsetSeconds, watchReadingLabelOffset, watchReadingClockDecimals, metrics.MetricUnitSeconds).
+		addMetric(checks.DataKeyOffsetAbsSeconds, watchReadingLabelOffsetAbs, watchReadingClockDecimals, metrics.MetricUnitSeconds).
 		addInt(checks.DataKeyStratum, watchReadingLabelStratum).
 		addString(checks.DataKeyLeap, watchReadingLabelLeap).
-		addMetric(checks.DataKeyPrecisionSeconds, watchReadingLabelPrecision, watchReadingClockPrecisionDecimals, watchReadingUnitSeconds).
+		addMetric(checks.DataKeyPrecisionSeconds, watchReadingLabelPrecision, watchReadingClockPrecisionDecimals, metrics.MetricUnitSeconds).
 		addMetric(checks.DataKeyRootDelayMS, watchReadingLabelRootDelay, watchReadingClockDecimals, metrics.MetricUnitMilliseconds).
 		addMetric(checks.DataKeyRootDispersionMS, watchReadingLabelRootDispersion, watchReadingClockDecimals, metrics.MetricUnitMilliseconds).
 		addString(checks.DataKeyReferenceID, watchReadingLabelReferenceID).
@@ -1003,7 +1002,7 @@ func clockCheckReadings(data map[string]any) []web.WatchReading {
 		addMetric(checks.DataKeyFrequencyPPM, watchReadingLabelFrequency, watchReadingClockDecimals, watchReadingUnitPPM).
 		addInt(checks.DataKeySourcesOnline, watchReadingLabelSourcesOnline).
 		addInt(checks.DataKeySourcesUnresolved, watchReadingLabelSourcesUnresolved).
-		addMetric(checks.DataKeyReferenceAgeSecs, watchReadingLabelReferenceAge, watchReadingWholeDecimals, watchReadingUnitSeconds).
+		addMetric(checks.DataKeyReferenceAgeSecs, watchReadingLabelReferenceAge, watchReadingWholeDecimals, metrics.MetricUnitSeconds).
 		readings()
 }
 

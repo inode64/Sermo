@@ -41,7 +41,7 @@ func TestEventNotifyExcludesQualifiedSubjects(t *testing.T) {
 }
 
 func TestEventNotifyExclusionReloadClosesQuietlyAndStopsPending(t *testing.T) {
-	store := openEventNotifyStore(t)
+	store := openRuleStateStore(t)
 	router, target, now := outageRouter(t, store, time.Minute)
 	event := Event{Watch: "ping-gateway", Kind: eventKindFiring}
 	router.deliver(t.Context(), eventNotification{Event: event})
@@ -88,7 +88,7 @@ func TestEventNotifyExclusionStopsRetries(t *testing.T) {
 }
 
 func TestEventNotifyExclusionDropsDeferredReceiptRead(t *testing.T) {
-	store := &failingEventNotifyStore{Store: openEventNotifyStore(t), readErr: errors.New("database unavailable")}
+	store := &failingEventNotifyStore{Store: openRuleStateStore(t), readErr: errors.New("database unavailable")}
 	router, target, now := outageRouter(t, store, 0)
 	router.deliver(t.Context(), eventNotification{Watch: "ping-gateway", Kind: eventKindFiring})
 	if len(router.unread) != 1 {

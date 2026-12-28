@@ -11,7 +11,7 @@ import (
 )
 
 func TestWatchSilenceDiscardsNotificationWaitingForHook(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	target := &fakeNotifier{name: "ops"}
 	w := &Watch{Name: "disk", FireOnFail: true, Alarms: alarms,
 		Notifiers: []notify.Notifier{target}, Hook: HookSpec{Command: []string{"/hook"}},
@@ -28,7 +28,7 @@ func TestWatchSilenceDiscardsNotificationWaitingForHook(t *testing.T) {
 }
 
 func TestStatefulWatchSilenceDiscardsNotificationWaitingForHook(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	alarms.Observe("queries", "query", "", state.WatchAlarmSlot{Active: true})
 	target := &fakeNotifier{name: "ops"}
 	w := &Watch{Name: "queries", Alarms: alarms}
@@ -49,7 +49,7 @@ func TestStatefulWatchSilenceDiscardsNotificationWaitingForHook(t *testing.T) {
 }
 
 func TestWatchSilenceAllowsStateObservedAfterSilencingDuringProbe(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	alarms.Observe("disk", "metric", "", state.WatchAlarmSlot{Active: true})
 	w := &Watch{Name: "disk", Alarms: alarms, FireOnFail: true}
 	ctx := w.alarmContext(t.Context())
@@ -64,7 +64,7 @@ func TestWatchSilenceAllowsStateObservedAfterSilencingDuringProbe(t *testing.T) 
 }
 
 func TestWatchSilenceDiscardsRecoveryWaitingForHook(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	target := &fakeNotifier{name: "ops"}
 	w := &Watch{Name: "disk", Alarms: alarms, FireOnFail: true, Notifiers: []notify.Notifier{target}}
 	w.observeResult(t.Context(), checks.Result{OK: false}, false)

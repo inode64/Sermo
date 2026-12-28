@@ -10,7 +10,7 @@ import (
 )
 
 func TestWebBackendSilenceWatchAlarmAuditsAndRejectsOldRevision(t *testing.T) {
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	alarms.now = func() time.Time { return time.Date(2026, 11, 12, 15, 0, 0, 0, time.FixedZone("fixture", 3600)) }
 	alarms.Observe("web:latency", "latency", "", state.WatchAlarmSlot{Active: true})
 	var events []Event

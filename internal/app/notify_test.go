@@ -167,7 +167,7 @@ func TestWatchDispatchesNotifyOnFire(t *testing.T) {
 	if msg.Subject == "" || msg.Fields["SERMO_PATH"] != "/" {
 		t.Fatalf("notification missing context: %+v", msg)
 	}
-	if !hasEvent(events, eventKindNotify) {
+	if !hasEventKind(events, eventKindNotify) {
 		t.Fatalf("expected a notify event, got %v", events)
 	}
 }
@@ -303,7 +303,7 @@ func TestWatchPanicSuppressesNotify(t *testing.T) {
 	if len(n.msgs) != 0 {
 		t.Fatalf("panic mode must suppress notifications, sent %d", len(n.msgs))
 	}
-	if !hasEvent(events, eventKindPanicSuppressed) {
+	if !hasEventKind(events, eventKindPanicSuppressed) {
 		t.Fatalf("expected a panic-suppressed event, got %v", events)
 	}
 }
@@ -333,7 +333,7 @@ func TestWatchNotifyFailureEmitsEvent(t *testing.T) {
 		Emit:      func(e Event) { events = append(events, e) },
 	}
 	w.RunCycle(context.Background())
-	if !hasEvent(events, eventKindNotifyFail) {
+	if !hasEventKind(events, eventKindNotifyFail) {
 		t.Fatalf("a failed delivery should emit notify-failed, got %v", events)
 	}
 }
@@ -352,13 +352,4 @@ func TestWatchDoesNotNotifyWhenNotFiring(t *testing.T) {
 	if len(n.msgs) != 0 {
 		t.Fatalf("a passing health check must not notify, got %d", len(n.msgs))
 	}
-}
-
-func hasEvent(events []Event, kind string) bool {
-	for _, e := range events {
-		if e.Kind == kind {
-			return true
-		}
-	}
-	return false
 }

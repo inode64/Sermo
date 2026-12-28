@@ -415,7 +415,7 @@ func TestWatchEscalatesAndHoldsWithinEpisode(t *testing.T) {
 func TestWatchKeepsASingleUnavailableCycleSilent(t *testing.T) {
 	ok := checks.Result{Check: "nfs", OK: true, Message: "nfs 192.168.0.243:2049 ok"}
 	gone := checks.Result{Check: "nfs", Unavailable: true, Message: "dial tcp 192.168.0.243:2049: i/o timeout"}
-	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
+	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	var events []Event
 	w := &Watch{
 		Name: "nfs-nas", CheckType: checks.CheckTypeTCP, FireOnFail: true, Alarms: alarms,
