@@ -35,7 +35,8 @@ jobs:
           config-file: ./.github/codeql/codeql-config.yml
           # The default suite is the narrow one. security-extended adds the
           # lower-precision security queries. High-severity results fail the
-          # job via scripts/codeql_fail_on_findings.py after upload.
+          # job via scripts/codeql_fail_on_findings.py after upload, unless a
+          # maintainer dismissed the alert on GitHub.
           queries: security-extended
       - uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.6
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.6
@@ -43,5 +44,16 @@ jobs:
           category: "/language:${{ matrix.language }}"
           output: results
           upload: always
+      # analyze waits until GitHub has processed the upload, so each alert
+      # already carries its position in this commit.
+      - name: Read the dismissed alerts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh api --paginate --slurp
+          "repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=dismissed&tool_name=CodeQL&ref=$GITHUB_REF&per_page=100"
+          > dismissed.json
       - name: Fail on high-severity CodeQL findings
-        run: python3 scripts/codeql_fail_on_findings.py results
+        run: >-
+          python3 scripts/codeql_fail_on_findings.py results
+          --dismissed dismissed.json --commit "$GITHUB_SHA"
