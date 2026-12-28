@@ -17,7 +17,6 @@ type creatingManager struct {
 	missing   bool
 	createErr error
 	verifyErr error
-	created   bool
 }
 
 func (m *creatingManager) Status(ctx context.Context, unit string) (servicemgr.ServiceStatus, error) {
@@ -35,7 +34,7 @@ func (m *creatingManager) Create(ctx context.Context) (string, error) {
 	if m.createErr != nil {
 		return "", m.createErr
 	}
-	m.missing, m.stopped, m.created = false, true, true
+	m.missing, m.stopped = false, true
 	return "new-container", nil
 }
 
