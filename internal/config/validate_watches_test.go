@@ -745,6 +745,14 @@ func TestValidateProcessWatchKillErrors(t *testing.T) {
 				"check": map[string]any{"type": "process", "name": "/usr/bin/sudo", "for": "1m"},
 				"then":  map[string]any{"kill": map[string]any{"signal": "TERM"}},
 			},
+			// The signal goes to the processes check selects, so a second selector
+			// would promise a limit that nothing applies.
+			"kill-only-if": map[string]any{
+				"check": map[string]any{"type": "process", "name": "/usr/bin/php", "user": "root", "for": "1m"},
+				"then": map[string]any{"kill": map[string]any{"kill_only_if": map[string]any{
+					"users": []any{"www-data"}, "exe_any": []any{"/usr/bin/php-fpm8.3"},
+				}}},
+			},
 			// kill is process-only; on a storage watch it must be rejected.
 			"kill-on-storage": map[string]any{
 				"check": map[string]any{"type": "storage", "path": "/", "used_pct": map[string]any{"op": ">=", "value": 90}},
@@ -757,6 +765,7 @@ func TestValidateProcessWatchKillErrors(t *testing.T) {
 		"watches.bad-timeout.then.kill.term_timeout \"soon\" must be a valid positive duration",
 		"watches.basename-kill.then.kill requires check.name to be an absolute resolved exe path",
 		"watches.missing-user-kill.then.kill requires check.user",
+		"watches.kill-only-if.then.kill.kill_only_if is not supported on a process watch",
 		"watches.kill-on-storage.then.kill is only valid on a process or unowned_processes watch")
 }
 
@@ -1321,6 +1330,75 @@ func TestValidateWatchesBad(t *testing.T) {
 	assertEachWatchInvalid(t, "w", cases)
 }
 
+// A hook runs with the daemon's account and a metric's hook follows the watch's
+// own dry_run, so a key either block does not read must not pass for a limit.
+func TestValidateRejectsUnknownHookAndMetricKeys(t *testing.T) {
+	hook := func(key string, value any) map[string]any {
+		return map[string]any{"command": []any{"/x"}, key: value}
+	}
+	load := map[string]any{"type": "load", "load1": map[string]any{"op": ">", "value": 4}}
+	metric := func(typ, name string, fields map[string]any) map[string]any {
+		block := map[string]any{"then": map[string]any{"hook": hook("timeout", "5s")}}
+		maps.Copy(block, fields)
+		check := map[string]any{"type": typ, "interface": "eth0"}
+		if typ == "icmp" {
+			check = map[string]any{"type": typ, "host": "192.0.2.1"}
+		}
+		return map[string]any{"check": check, "metrics": map[string]any{name: block}}
+	}
+	predicate := map[string]any{"op": ">", "value": 5}
+	assertWatchIssues(t, map[string]any{"watches": map[string]any{
+		"user":    map[string]any{"check": load, "then": map[string]any{"hook": hook("user", "backup")}},
+		"recover": map[string]any{"check": load, "then": map[string]any{"recover_hook": hook("timeuot", "5m")}},
+		"dry":     metric("net", "state", map[string]any{"on": "change", "dry_run": true}),
+		"off":     metric("net", "errors", map[string]any{"delta": predicate, "enabled": false}),
+		"paced":   metric("icmp", "state", map[string]any{"expect": "down", "policy": map[string]any{"cooldown": "1h"}}),
+		"window":  metric("swap", "io", map[string]any{"delta": predicate, "fro": map[string]any{"cycles": 3}}),
+	}},
+		"watches.user.then.hook.user is not supported",
+		"watches.recover.then.recover_hook.timeuot is not supported",
+		"watches.dry.metrics.state.dry_run is not supported",
+		"watches.off.metrics.errors.enabled is not supported",
+		"watches.paced.metrics.state.policy is not supported",
+		"watches.window.metrics.io.fro is not supported")
+
+	common := map[string]any{
+		"for": map[string]any{"cycles": 3}, "clear": map[string]any{"cycles": 2}, "severity": "warning",
+		"emission": map[string]any{"events": "every_cycle"}, "timeout": "5s", "sla": true, "summary": "${value}", "reports": "state",
+	}
+	with := func(fields map[string]any) map[string]any {
+		maps.Copy(fields, common)
+		return fields
+	}
+	assertNoWatchIssues(t, map[string]any{"watches": map[string]any{
+		"hook": map[string]any{"check": load, "then": map[string]any{"hook": map[string]any{
+			"command": []any{"/x"}, "timeout": "5s", "expect_exit": 0, "expect_stdout": "ok", "expect_stderr": "",
+		}}},
+		"net":  metric("net", "errors", with(map[string]any{"delta": predicate, "counters": []any{"rx_errors"}})),
+		"link": metric("net", "address", with(map[string]any{"expect": "present", "on": "change"})),
+		"icmp": metric("icmp", "latency", with(map[string]any{"threshold": predicate, "count": 5, "interface": "eth0", "interface_match": "any"})),
+		"step": metric("icmp", "latency", with(map[string]any{"change": map[string]any{"delta": 20}})),
+		"swap": metric("swap", "usage", with(map[string]any{"used_pct": predicate, "free_pct": predicate, "free_bytes": map[string]any{"op": "<", "value": "1G"}})),
+	}})
+}
+
+// The metrics block and the checks behind it are only built for net, icmp and
+// swap, and a path selection is checked wherever a check can choose one.
+func TestValidateWatchMetricsBlockNeedsAMultiMetricCheck(t *testing.T) {
+	assertWatchIssues(t, map[string]any{"watches": map[string]any{
+		"load": map[string]any{
+			"check":   map[string]any{"type": "load", "load1": map[string]any{"op": ">", "value": 4}},
+			"metrics": map[string]any{"load5": map[string]any{"then": map[string]any{"hook": map[string]any{"command": []any{"/x"}}}}},
+		},
+		"ping": map[string]any{
+			"check":   map[string]any{"type": "icmp", "host": "192.0.2.1", "interface": []any{"eth0", "eth1"}, "interface_match": "every"},
+			"metrics": map[string]any{"state": map[string]any{"on": "change"}},
+		},
+	}},
+		"watches.load.metrics is not supported on a load watch",
+		`watches.ping.check.interface_match "every" must be`)
+}
+
 func TestValidateWatchesMessageMentionsName(t *testing.T) {
 	issues := validateRawGlobal(t, map[string]any{
 		"watches": map[string]any{"storage-root": map[string]any{"check": map[string]any{"type": "storage"}}},
@@ -1396,6 +1474,7 @@ func TestValidateWatchesICMPBad(t *testing.T) {
 	cases := map[string]map[string]any{
 		"no host":    {"check": map[string]any{"type": "icmp"}, "metrics": map[string]any{"state": merge(map[string]any{"on": "change"})}},
 		"bad count":  {"check": map[string]any{"type": "icmp", "host": "h", "count": 0}, "metrics": map[string]any{"state": merge(map[string]any{"on": "change"})}},
+		"two hosts":  {"check": map[string]any{"type": "icmp", "host": []any{"h1", "h2"}}, "metrics": map[string]any{"state": merge(map[string]any{"on": "change"})}},
 		"no metrics": {"check": map[string]any{"type": "icmp", "host": "h"}},
 		"unknown metric": {"check": map[string]any{"type": "icmp", "host": "h"},
 			"metrics": map[string]any{"bogus": merge(map[string]any{"on": "change"})}},
@@ -1439,11 +1518,17 @@ func TestValidateWatchPolicy(t *testing.T) {
 				"policy": map[string]any{"cooldown": "30m", "max_actions": 3},
 				"then":   map[string]any{"expand": map[string]any{"by": "5G"}},
 			},
+			"90%full": map[string]any{
+				"check":  map[string]any{"type": "storage", "path": "/data", "free_pct": map[string]any{"op": "<", "value": 10}},
+				"policy": map[string]any{"cooldown": "30m", "max_actions": 0, "max_actions_window": "1h"},
+				"then":   map[string]any{"expand": map[string]any{"by": "5G"}},
+			},
 		},
 	},
 		`watches.bad-cooldown.policy.cooldown "-5m" must be a valid positive duration`,
 		"watches.bad-shape.policy must be a mapping",
-		"watches.bad-actions.policy.max_actions requires policy.max_actions_window")
+		"watches.bad-actions.policy.max_actions requires policy.max_actions_window",
+		"watches.90%full.policy.max_actions must be a positive integer")
 }
 
 func TestValidateExpandBy(t *testing.T) {
@@ -1462,11 +1547,16 @@ func TestValidateExpandBy(t *testing.T) {
 				"check": storageCheck,
 				"then":  map[string]any{"expand": "5G"},
 			},
+			"misspelt-bound": map[string]any{
+				"check": storageCheck,
+				"then":  map[string]any{"expand": map[string]any{"by": "5G", "max": "50G"}},
+			},
 		},
 	},
 		`watches.no-by.then.expand.by "" must be a positive size with a K/M/G/T suffix`,
 		`watches.unitless.then.expand.by "1024" must be a positive size with a K/M/G/T suffix`,
-		"watches.bad-shape.then.expand must be a mapping with a `by` size")
+		"watches.bad-shape.then.expand must be a mapping with a `by` size",
+		"watches.misspelt-bound.then.expand.max is not supported")
 }
 
 func TestValidateSwapUsageSharedGrammar(t *testing.T) {
@@ -1728,18 +1818,41 @@ func TestValidateFileProcessWatchRejectsEntryLevelWindow(t *testing.T) {
 					"type": "file", "path": "/etc/app.conf",
 					"size": map[string]any{"on": "change"},
 				},
-				"for":  map[string]any{"cycles": 3},
-				"then": map[string]any{"hook": map[string]any{"command": []any{"/x"}}},
+				"for":    map[string]any{"cycles": 3},
+				"policy": map[string]any{"cooldown": "1h"},
+				"then":   map[string]any{"hook": map[string]any{"command": []any{"/x"}}},
 			},
 			"proc": map[string]any{
 				"check":  map[string]any{"type": "process", "name": "nginx", "cpu": map[string]any{"op": ">", "value": 90}},
 				"within": map[string]any{"cycles": 5, "min_matches": 2},
+				"policy": map[string]any{"cooldown": "1h", "max_actions": 1, "max_actions_window": "1h"},
 				"then":   map[string]any{"hook": map[string]any{"command": []any{"/x"}}},
 			},
 		},
 	},
 		"watches.cfg.for is not valid on a file watch",
-		"watches.proc.within is not valid on a process watch")
+		"watches.cfg.policy is not valid on a file watch",
+		"watches.proc.within is not valid on a process watch",
+		"watches.proc.policy is not valid on a process watch")
+}
+
+// A watch that reports single processes records no availability, so it refuses
+// the switch; a file watch and a whole-selector process state watch keep it.
+func TestValidateWatchSLANeedsAnAvailabilityVerdict(t *testing.T) {
+	beat := map[string]any{"type": "file", "paths": []any{"/run/beat"}, "older_than": "10m", "sla": true}
+	state := map[string]any{"type": "process", "exe": "/usr/sbin/nginx", "user": "root", "state": "running", "sla": true}
+	assertNoWatchIssues(t, map[string]any{"watches": map[string]any{
+		"beat":  map[string]any{"check": beat},
+		"nginx": map[string]any{"check": state},
+	}})
+	assertWatchIssues(t, map[string]any{"watches": map[string]any{
+		"hot":     map[string]any{"check": map[string]any{"type": "process", "name": "nginx", "for": "5m", "sla": true}},
+		"policy":  map[string]any{"check": map[string]any{"type": "process_policy", "user": "postgres", "allow": map[string]any{"pg": map[string]any{"exe": "/usr/bin/postgres"}}, "sla": true}},
+		"unowned": map[string]any{"check": map[string]any{"type": "unowned_processes", "sla": false}},
+	}},
+		"watches.hot.check.sla is not supported on a process watch",
+		"watches.policy.check.sla is not supported on a process_policy watch",
+		"watches.unowned.check.sla is not supported on a unowned_processes watch")
 }
 
 func TestValidateWatchMakeStepAction(t *testing.T) {

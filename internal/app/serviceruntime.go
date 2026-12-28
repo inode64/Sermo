@@ -40,18 +40,10 @@ func runtimePublishMaxAge(interval time.Duration) time.Duration {
 type ServiceMetricSampler struct {
 	mu      sync.Mutex
 	store   ServiceMetricStore
-	prev    map[string]serviceMetricCounters
 	samples map[string][]serviceMetricSample
 	// principals keeps only each service's latest identity evidence, the
 	// input of the dashboard's operation forecast; history never reads it.
 	principals map[string]process.PrincipalIdentity
-}
-
-type serviceMetricCounters struct {
-	at      time.Time
-	ioRead  int64
-	ioWrite int64
-	ok      bool
 }
 
 type serviceMetricSample struct {
@@ -64,7 +56,6 @@ type serviceMetricSample struct {
 func NewServiceMetricSampler(store ServiceMetricStore) *ServiceMetricSampler {
 	return &ServiceMetricSampler{
 		store:      store,
-		prev:       map[string]serviceMetricCounters{},
 		samples:    map[string][]serviceMetricSample{},
 		principals: map[string]process.PrincipalIdentity{},
 	}
@@ -80,32 +71,20 @@ func (s *ServiceMetricSampler) record(ctx context.Context, name string, cur web.
 	cur.At = at.UTC().Format(time.RFC3339)
 
 	s.mu.Lock()
-	cur = s.recordLocked(name, cur, principal, at)
+	s.recordLocked(name, cur, principal, at)
 	s.mu.Unlock()
 	s.recordPersistent(ctx, name, cur, at)
 }
 
-func (s *ServiceMetricSampler) recordLocked(name string, cur web.ServiceRuntime, principal process.PrincipalIdentity, at time.Time) web.ServiceRuntime {
-	prev := s.prev[name]
-	if prev.ok && cur.Count > 0 && cur.IORead >= prev.ioRead && cur.IOWrite >= prev.ioWrite {
-		wall := at.Sub(prev.at).Seconds()
-		if wall > 0 {
-			cur.IOReadRate = float64(cur.IORead-prev.ioRead) / wall
-			cur.IOWriteRate = float64(cur.IOWrite-prev.ioWrite) / wall
-			cur.IORate = cur.IOReadRate + cur.IOWriteRate
-			cur.IOReady = true
-		}
-	}
-	s.prev[name] = serviceMetricCounters{at: at, ioRead: cur.IORead, ioWrite: cur.IOWrite, ok: cur.Count > 0}
+func (s *ServiceMetricSampler) recordLocked(name string, cur web.ServiceRuntime, principal process.PrincipalIdentity, at time.Time) {
 	s.samples[name] = append(s.samples[name], serviceMetricSample{at: at, current: cur})
 	s.principals[name] = principal
 	s.trimLocked(name, at.Add(-metricFallbackRetention))
-	return cur
 }
 
-// Forget drops the in-memory samples and IO counters of a service the running
-// configuration no longer has. Persisted history stays in the store, so a
-// service that comes back under the same name still shows it.
+// Forget drops the in-memory samples of a service the running configuration no
+// longer has. Persisted history stays in the store, so a service that comes back
+// under the same name still shows it.
 func (s *ServiceMetricSampler) Forget(name string) {
 	if s == nil {
 		return
@@ -113,7 +92,6 @@ func (s *ServiceMetricSampler) Forget(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.samples, name)
-	delete(s.prev, name)
 	delete(s.principals, name)
 }
 
@@ -273,7 +251,9 @@ func (b *WebBackend) latestPublishedServiceRuntime(name string, e *webEntry) (se
 	if !ok {
 		return serviceMetricSample{}, process.PrincipalIdentity{}, false
 	}
-	attachLiveTotals(&last.current.ProcessTotals, b.live, name)
+	if sample, ok := b.currentLive(name, e); ok {
+		attachLiveTotals(&last.current.ProcessTotals, sample)
+	}
 	return last, principal, true
 }
 
@@ -286,7 +266,9 @@ func (b *WebBackend) probeServiceRuntime(name string, e *webEntry) web.ServiceRu
 	procs, _ := e.discoverer.Discover(e.selectors)
 	_, totals := aggregateProcesses(procs, b.runtimeMetricReader())
 	if totals != nil {
-		attachLiveTotals(totals, b.live, name)
+		if sample, ok := b.currentLive(name, e); ok {
+			attachLiveTotals(totals, sample)
+		}
 		cur.ProcessTotals = *totals
 	}
 	if started, ok := serviceStartTime(procs, b.runtimeMetricReader(), now); ok {

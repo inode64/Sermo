@@ -1,8 +1,10 @@
 package checks
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -63,8 +65,45 @@ func TestSQLiteCheckNotADatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := sqliteCheck{name: "db", timeout: time.Second, path: path}
-	if c.Run(context.Background()).OK {
-		t.Fatal("a non-sqlite file must fail")
+	if res := c.Run(context.Background()); res.OK || !res.Unavailable {
+		t.Fatalf("a non-sqlite file must be unavailable: %+v", res)
+	}
+}
+
+// SQLite answers some damage with an error instead of a row that describes it.
+// Both are corruption, which must fail the check: an unavailable result would
+// never run the actions of a watch.
+func TestSQLiteCheckCorruptionFails(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(data []byte) []byte
+	}{
+		{"truncated file", func(data []byte) []byte { return data[:len(data)/2] }},
+		{"schema", func(data []byte) []byte {
+			return bytes.Replace(data, []byte("CREATE TABLE"), []byte("XREATE TABLE"), 1)
+		}},
+		{"table page header", func(data []byte) []byte {
+			copy(data[len(data)/2:], bytes.Repeat([]byte{0xff}, 12))
+			return data
+		}},
+	} {
+		for _, quick := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s quick=%t", tc.name, quick), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "damaged.db")
+				makeSQLiteDB(t, path)
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, tc.damage(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				c := sqliteCheck{name: "db", timeout: 5 * time.Second, path: path, quick: quick}
+				if res := c.Run(context.Background()); res.OK || res.Unavailable {
+					t.Fatalf("ok = %t unavailable = %t, want a failing result: %s", res.OK, res.Unavailable, res.Message)
+				}
+			})
+		}
 	}
 }
 

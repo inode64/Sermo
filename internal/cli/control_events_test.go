@@ -3,12 +3,18 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"sermo/internal/config"
+	"sermo/internal/notify"
 	"sermo/internal/state"
 )
 
@@ -109,4 +115,68 @@ func TestWatchControlsRecordWebEvents(t *testing.T) {
 	assertLastEvent(t, stateDir, state.EventRecord{Watch: name, Kind: "action", Action: "monitor", Status: "ok", Message: "monitoring resumed"})
 	run("watch", "unmute", name)
 	assertLastEvent(t, stateDir, state.EventRecord{Watch: name, Kind: "suppressed", Action: "unmute", Message: "notifications were not muted"})
+}
+
+// engine.access holds one line per command that changes state or acts for the
+// operator, refused ones included, and an umount's names its escalation flags.
+func TestControlsReachTheAccessLog(t *testing.T) {
+	global := writeServiceConfig(t, `
+engine:
+  runtime: @ROOT@/run
+  state: @ROOT@/state
+  access: @ROOT@/access.log
+paths:
+  services: [ @ROOT@/services ]
+  watches: [ @ROOT@/watches ]
+defaults:
+  policy:
+    cooldown: 5m
+`, map[string]string{
+		"services/web.yml":   "name: web\nservice: web\n",
+		"watches/backup.yml": "name: mount-backup\ncheck:\n  type: storage\n  path: /mnt/backup\n  mounted: true\nmount: {}\n",
+		// No md array has this name, so the control fails before it reads the host.
+		"watches/raid.yml": "name: raid\ncheck:\n  type: raid\n  array: not-an-array\nraid_control: { pause_resume: true }\n",
+	})
+	mounted := true
+	app := mountApp(t, &mounted, &bytes.Buffer{})
+	app.Detector = fakeBackendDetector{err: errors.New("no init system")}
+	app.BuildNotifiers = func(*config.Config) (map[string]notify.Notifier, []string) {
+		return map[string]notify.Notifier{"ops": &fakeReportNotifier{name: "ops"}}, nil
+	}
+	for _, tc := range []struct {
+		args                    []string
+		command, target, status string
+	}{
+		{[]string{"restart", "web"}, "restart", "web", "error"},
+		{[]string{"umount", "mount-backup", "--lazy", "--force"}, "umount --force --lazy", "mount-backup", "ok"},
+		{[]string{"mount", "/mnt/backup"}, "mount", "/mnt/backup", "ok"},
+		{[]string{"mount", "/mnt/other"}, "mount", "/mnt/other", "error"},
+		{[]string{"watch", "unmonitor", "mount-backup"}, "watch unmonitor", "watch:mount-backup", "ok"},
+		{[]string{"watch", "resume", "raid"}, "watch resume", "watch:raid", "error"},
+		{[]string{"notifier", "test", "ops"}, "notifier test", "notifier:ops", "ok"},
+	} {
+		app.Run(t.Context(), append([]string{"--config", global}, tc.args...))
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(global), "access.log"))
+		if err != nil {
+			t.Fatalf("%v left no access log: %v", tc.args, err)
+		}
+		want := fmt.Sprintf("%s %s %s", tc.command, tc.target, tc.status)
+		if got := accessRecords(t, data); !slices.Contains(got, want) {
+			t.Errorf("%v left access records %q, want %q", tc.args, got, want)
+		}
+	}
+}
+
+// accessRecords returns the "COMMAND TARGET STATUS" of each access log line.
+func accessRecords(t *testing.T, data []byte) []string {
+	t.Helper()
+	var records []string
+	for line := range bytes.Lines(data) {
+		var record struct{ Command, Target, Status string }
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatalf("access log line %q: %v", line, err)
+		}
+		records = append(records, fmt.Sprintf("%s %s %s", record.Command, record.Target, record.Status))
+	}
+	return records
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"log/slog"
 	"testing"
 	"time"
@@ -8,6 +9,42 @@ import (
 	"sermo/internal/config"
 	"sermo/internal/state"
 )
+
+// A stop during the start-up detection leaves targets undetected, not retired:
+// their open incidents and stored episodes wait for the next start.
+func TestMonitorStoppedDuringStartKeepsStoredState(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		store := openRuleStateStore(t)
+		router, _, _ := outageRouter(t, store, 0)
+		router.deliver(t.Context(), eventNotification{App: "demo", Kind: eventKindFiring})
+		if err := store.SetWatchRuntimeState("app:demo", watchStateDefaultSlot, state.WatchRuntimeRecord{Firing: true}); err != nil {
+			t.Fatal(err)
+		}
+		mon := NewMonitor(&config.Config{}, Deps{EventNotify: router, RuleState: store, WatchState: store}, Scheduler{}, nil, nil, nil, nil, nil)
+		mon.Logger = slog.New(slog.DiscardHandler)
+		ctx, stop := context.WithCancel(t.Context())
+		if stopped {
+			stop()
+		}
+		mon.mu.Lock()
+		mon.startGenerationLocked(ctx, true)
+		mon.stopGenerationLocked(true)
+		mon.mu.Unlock()
+		stop()
+
+		incidents, err := store.ActiveEventNotifyIncidents()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, found, err := store.WatchRuntimeState("app:demo", watchStateDefaultSlot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (len(incidents) == 1) != stopped || found != stopped {
+			t.Errorf("stopped=%t: open incidents = %q, stored episode kept = %t, want both kept only after a stop", stopped, incidents, found)
+		}
+	}
+}
 
 // A service or watch the generation does not run loses its persisted episode,
 // window and pacing, so configuring it again later opens a fresh episode; one
@@ -28,9 +65,24 @@ func TestMonitorGenerationDropsStateOfTargetsItDoesNotRun(t *testing.T) {
 		}
 	}
 	watchStates := []string{"disk", "gone", "app:demo", "web:queue", "unresolved:queue", "retired:queue"}
+	alarms := NewWatchAlarms(store, nil)
 	for _, watch := range watchStates {
 		if err := store.SetWatchRuntimeState(watch, watchStateDefaultSlot, state.WatchRuntimeRecord{Firing: true}); err != nil {
 			t.Fatalf("SetWatchRuntimeState(%s): %v", watch, err)
+		}
+		alarms.Observe(watch, watchStateDefaultSlot, "config", state.WatchAlarmSlot{Active: true})
+		silenceAlarm(t, alarms, watch)
+	}
+	// Of a multi-metric watch, "errors" is no longer configured; the metrics of a
+	// service whose unit did not resolve are unknown.
+	metricStates := map[[2]string]bool{
+		{"uplink", metricStateSlotPrefix + "state"}:             true,
+		{"uplink", metricStateSlotPrefix + "errors"}:            false,
+		{"unresolved:uplink", metricStateSlotPrefix + "errors"}: true,
+	}
+	for key := range metricStates {
+		if err := store.SetWatchRuntimeState(key[0], key[1], state.WatchRuntimeRecord{Firing: true}); err != nil {
+			t.Fatalf("SetWatchRuntimeState(%s/%s): %v", key[0], key[1], err)
 		}
 	}
 
@@ -40,8 +92,8 @@ func TestMonitorGenerationDropsStateOfTargetsItDoesNotRun(t *testing.T) {
 		"disabled":   {Name: "disabled", Body: map[string]any{"enabled": false}},
 	}}
 	workers := []*Worker{{Service: "web"}}
-	watches := []*Watch{{Name: "disk"}, {Name: "demo", App: "demo"}}
-	mon := NewMonitor(cfg, Deps{RuleState: store, WatchState: store}, Scheduler{}, nil, nil, nil, workers, watches)
+	watches := []*Watch{{Name: "disk"}, {Name: "demo", App: "demo"}, {Name: "uplink", StateSlot: metricStateSlotPrefix + "state"}}
+	mon := NewMonitor(cfg, Deps{RuleState: store, WatchState: store, WatchAlarms: alarms}, Scheduler{}, nil, nil, nil, workers, watches)
 	mon.Logger = slog.Default()
 
 	mon.retainTargetStateLocked()
@@ -68,6 +120,17 @@ func TestMonitorGenerationDropsStateOfTargetsItDoesNotRun(t *testing.T) {
 		want := watch == "disk" || watch == "app:demo" || watch == "unresolved:queue"
 		if found != want {
 			t.Errorf("%s watch state kept = %v, want %v", watch, found, want)
+		}
+		if watch == "app:demo" {
+			continue // an application's watch has no alarm
+		}
+		if live, stored := alarms.status(watch).Silenced, NewWatchAlarms(store, nil).status(watch).Silenced; live != want || stored != want {
+			t.Errorf("%s silenced alarm kept = (memory %v, store %v), want %v", watch, live, stored, want)
+		}
+	}
+	for key, want := range metricStates {
+		if _, found, err := store.WatchRuntimeState(key[0], key[1]); err != nil || found != want {
+			t.Errorf("%s/%s state kept = %v (err %v), want %v", key[0], key[1], found, err, want)
 		}
 	}
 }

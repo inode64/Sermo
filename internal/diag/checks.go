@@ -14,11 +14,13 @@ import (
 
 const (
 	diagScopeServiceCheckFormat = "service %s check %s"
+	diagScopeServiceWatchFormat = "service %s watch %s"
 	diagScopeWatchPrefix        = "watch "
 	diagMessagePathMissing      = "path %q does not exist"
 )
 
-// diagService diagnoses one service's per-check intervals and referenced paths.
+// diagService diagnoses one service's per-check intervals and the host resources
+// its checks and its own watches reference.
 // Disabled services and ones with resolution errors (already reported by the
 // config diagnostics) are skipped.
 func diagService(b *builder, cfg *config.Config, name string, global time.Duration, host Host) {
@@ -47,52 +49,33 @@ func diagService(b *builder, cfg *config.Config, name string, global time.Durati
 		}
 		diagCheckResources(b, scope, entry, host)
 	}
-}
-
-// diagWatches diagnoses host watches: interval alignment and referenced
-// interfaces, files/directories and mount points.
-func diagWatches(b *builder, cfg *config.Config, global time.Duration, host Host) {
-	watches, _ := cfg.ResolveWatches()
-	for _, name := range slices.Sorted(maps.Keys(watches)) {
-		entry, ok := watches[name].(map[string]any)
-		if !ok {
-			continue
-		}
-		if cfgval.Disabled(entry) {
-			continue
-		}
-		if config.MonitorMode(entry) == config.MonitorDisabled {
-			continue
-		}
-		scope := diagScopeWatchPrefix + name
-		if d := cfgval.Duration(entry[config.EntryKeyInterval]); d > 0 {
-			checkAlignment(b, scope, d, global)
-		}
-		check, _ := entry[config.WatchKeyCheck].(map[string]any)
-		if check == nil {
-			continue
-		}
-		switch cfgval.AsString(check[checks.CheckKeyType]) {
-		case checks.CheckTypeNet:
-			warnMissingInterface(b, scope, check, host)
-		case checks.CheckTypeFile:
-			if paths, err := config.FileWatchPaths(check); err == nil {
-				for _, path := range paths {
-					if !host.PathExists(path) {
-						b.addf(severity.Warning, scope, diagMessagePathMissing, path)
-					}
-				}
-			}
-		default:
-			// Every single-shot check type shares the same resource probes as a
-			// service's checks: section (unified check types).
-			diagCheckResources(b, scope, check, host)
-		}
+	watches, _ := resolved.Tree[config.SectionWatches].(map[string]any)
+	for _, wn := range slices.Sorted(maps.Keys(watches)) {
+		diagWatch(b, fmt.Sprintf(diagScopeServiceWatchFormat, name, wn), watches[wn], host)
 	}
 }
 
-// diagCheckResources flags host resources referenced by a single-shot check
-// that do not exist on this host. Shared by service checks and host watches.
+// diagWatches diagnoses the host watches.
+func diagWatches(b *builder, cfg *config.Config, host Host) {
+	watches, _ := cfg.ResolveWatches()
+	for _, name := range slices.Sorted(maps.Keys(watches)) {
+		diagWatch(b, diagScopeWatchPrefix+name, watches[name], host)
+	}
+}
+
+// diagWatch diagnoses the host resources of one watch, unless it is off. A watch
+// runs at exactly its own interval, so there is no alignment to look at.
+func diagWatch(b *builder, scope string, watch any, host Host) {
+	entry, ok := watch.(map[string]any)
+	if !ok || cfgval.Disabled(entry) || config.MonitorMode(entry) == config.MonitorDisabled {
+		return
+	}
+	check, _ := entry[config.WatchKeyCheck].(map[string]any)
+	diagCheckResources(b, scope, check, host)
+}
+
+// diagCheckResources flags host resources referenced by a check that do not
+// exist on this host. Shared by service checks and watches.
 func diagCheckResources(b *builder, scope string, entry map[string]any, host Host) {
 	switch cfgval.AsString(entry[checks.CheckKeyType]) {
 	case checks.CheckTypeStorage:
@@ -107,8 +90,10 @@ func diagCheckResources(b *builder, scope string, entry map[string]any, host Hos
 		if dev := cfgval.AsString(entry[checks.CheckKeyDevice]); dev != "" && !host.PathExists(dev) {
 			b.addf(severity.Warning, scope, "device %q does not exist", dev)
 		}
-	case checks.CheckTypeRoute:
+	case checks.CheckTypeRoute, checks.CheckTypeNet:
 		warnMissingInterface(b, scope, entry, host)
+	case checks.CheckTypeFile:
+		diagFileResources(b, scope, entry, host)
 	case checks.CheckTypePressure:
 		warnMissingKernelResource(b, scope, entry, checks.CheckKeyResource, checks.ProcPressureRootPath, "kernel exposes no /proc/pressure/%s (CONFIG_PSI off?); this check will never fire", host)
 	}
@@ -126,6 +111,19 @@ func warnMissingKernelResource(b *builder, scope string, entry map[string]any, k
 func warnMissingInterface(b *builder, scope string, entry map[string]any, host Host) {
 	if iface := cfgval.AsString(entry[checks.CheckKeyInterface]); iface != "" && !host.InterfaceExists(iface) {
 		b.addf(severity.Warning, scope, "network interface %q does not exist", iface)
+	}
+}
+
+// diagFileResources flags the missing paths of a file watch.
+func diagFileResources(b *builder, scope string, check map[string]any, host Host) {
+	paths, err := config.FileWatchPaths(check)
+	if err != nil {
+		return // no list of paths: a service's file check, or an invalid watch the configuration diagnostics report
+	}
+	for _, path := range paths {
+		if !host.PathExists(path) {
+			b.addf(severity.Warning, scope, diagMessagePathMissing, path)
+		}
 	}
 }
 

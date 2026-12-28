@@ -165,6 +165,36 @@ func TestHandleUpdateAuthorization(t *testing.T) {
 	}
 }
 
+// A reply goes to the topic of its command. In a group without topics the
+// thread of a message is not one, and the API refuses a reply that names it.
+func TestHandleUpdateRepliesInTheTopic(t *testing.T) {
+	for _, tc := range []struct {
+		name, thread string
+		want         any
+	}{
+		{"topic", `"message_thread_id":7,"is_topic_message":true`, float64(7)},
+		{"reply in a group without topics", `"message_thread_id":7`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&sent)
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			defer srv.Close()
+			var u update
+			if err := json.Unmarshal([]byte(`{"update_id":1,"message":{"chat":{"id":42},"text":"/status",`+tc.thread+`}}`), &u); err != nil {
+				t.Fatal(err)
+			}
+			b := &Bot{reporter: &fakeReporter{status: StatusReport{Host: "h"}}, log: discardLogger()}
+			b.handleUpdate(t.Context(), Config{Enabled: true, Token: "t", AllowedChats: []int64{42}}, testClient(srv.URL, "t"), u)
+			if sent["text"] == nil || sent[telegramapi.FieldThreadID] != tc.want {
+				t.Fatalf("reply = %v, want thread %v", sent, tc.want)
+			}
+		})
+	}
+}
+
 func TestHandleUpdateSplitsLongReply(t *testing.T) {
 	var texts []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -208,6 +238,8 @@ type fakeBotAPI struct {
 	arrivals map[string][]update
 	polled   map[string]bool
 	replies  map[string][]string
+	// outage is how many requests still fail before the API answers.
+	outage atomic.Int32
 }
 
 // fakeBotAPIPageSize is getUpdates' default limit.
@@ -220,6 +252,10 @@ func newFakeBotAPI() *fakeBotAPI {
 func (f *fakeBotAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/bot"), "/")
 	token, method := parts[0], parts[1]
+	if f.outage.Add(-1) >= 0 {
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+		return
+	}
 	switch method {
 	case telegramapi.MethodGetUpdates:
 		var body struct {
@@ -348,6 +384,19 @@ func TestRunSkipsBacklogLongerThanOnePage(t *testing.T) {
 			api.queued["a"] = append(api.queued["a"], commandUpdate(id+1, "/help"))
 		}
 		api.arrivals["a"] = []update{commandUpdate(fakeBotAPIPageSize+51, "/status")}
+		startBot(t, api, Config{Enabled: true, Token: "a", AllowedChats: []int64{42}, PollInterval: time.Second})
+		requireStatusReply(t, api, "a")
+	})
+}
+
+// The network is often not up yet when the daemon starts: a first call that
+// fails must not let the commands queued before it through.
+func TestRunSkipsBacklogAfterAFailedStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := newFakeBotAPI()
+		api.outage.Store(2)
+		api.queued["a"] = []update{commandUpdate(7, "/help"), commandUpdate(8, "/help")}
+		api.arrivals["a"] = []update{commandUpdate(9, "/status")}
 		startBot(t, api, Config{Enabled: true, Token: "a", AllowedChats: []int64{42}, PollInterval: time.Second})
 		requireStatusReply(t, api, "a")
 	})

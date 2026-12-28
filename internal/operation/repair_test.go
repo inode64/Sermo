@@ -142,6 +142,49 @@ func TestRepairRemovesProvenStaleRuntimePIDFileThenStarts(t *testing.T) {
 	}
 }
 
+// A pidfile Sermo deleted stays deleted when the repair fails afterwards, so the
+// failed result, the operation's only event, has to name it.
+func TestFailedRepairNamesThePIDFilesItRemoved(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		live     repairReader
+		startErr error
+		want     string
+	}{
+		{name: "start fails", startErr: errors.New("unit is masked"), want: "unit is masked"},
+		{name: "a later pidfile is refused", live: repairReader{6001: true}, want: "pid 6001 is running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtimeDir := filepath.Join(t.TempDir(), "run")
+			if err := os.Mkdir(runtimeDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			stale, other := filepath.Join(runtimeDir, "app.pid"), filepath.Join(runtimeDir, "worker.pid")
+			for path, pid := range map[string]string{stale: "5023\n", other: "6001\n"} {
+				if err := os.WriteFile(path, []byte(pid), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h := defaultHarness()
+			h.mgr.status = servicemgr.StatusFailed
+			h.mgr.startErr = tc.startErr
+			e := h.engine()
+			e.RepairStalePIDFiles = repairStalePIDFiles(h.mgr, e.Unit, []process.Selector{{
+				Name: process.SelectorPidfile, Type: process.SelectorPidfile, Paths: []string{stale, other},
+			}}, tc.live, runtimeDir)
+
+			result := e.Do(t.Context(), ActionRepair)
+
+			if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+				t.Fatalf("stale pidfile should be removed, err=%v", err)
+			}
+			if result.OK() || !strings.Contains(result.Message, tc.want) || !strings.Contains(result.Message, "removed stale pidfile: "+stale) {
+				t.Fatalf("repair result = %s %q, want %q and the removed %s", result.Status, result.Message, tc.want, stale)
+			}
+		})
+	}
+}
+
 // A crashed unit whose daemon (or a child) survived must not have its failed
 // marker cleared and a second instance started beside the survivor.
 func TestRepairReconcilesSurvivorsBeforeResetAndStart(t *testing.T) {

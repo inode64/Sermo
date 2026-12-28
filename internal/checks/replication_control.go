@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"sermo/internal/cfgval"
+	"sermo/internal/conn"
 )
 
 // StartReplication is the manual repair a DBA performs on a stopped replica,
@@ -136,7 +137,7 @@ func replicationStartStatements(connection string, rows []replicationRow) []stri
 	return []string{"START REPLICA", "START SLAVE"}
 }
 
-// execStartReplica issues the first start statement the server accepts.
+// execStartReplica issues the first start statement the server knows.
 func execStartReplica(ctx context.Context, db *sql.DB, statements []string) error {
 	var lastErr error
 	for _, statement := range statements {
@@ -145,6 +146,9 @@ func execStartReplica(ctx context.Context, db *sql.DB, statements []string) erro
 			return nil
 		}
 		lastErr = err
+		if !conn.MySQLSyntaxRefused(err) {
+			break
+		}
 	}
 	return fmt.Errorf("replication start: %w", lastErr)
 }

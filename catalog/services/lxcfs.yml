@@ -7,6 +7,10 @@ service:
     - lxcfs
   openrc:
     - lxcfs
+# A replaced lxcfs binary is alerted, never restarted on its own: stopping the
+# daemon unmounts /var/lib/lxcfs, and the containers that already run keep bind
+# mounts of the old filesystem until they restart too.
+restart_on_stale_binary: false
 apps:
   - lxcfs
 variables:

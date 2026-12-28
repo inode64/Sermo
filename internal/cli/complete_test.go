@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/pflag"
+
 	"sermo/internal/config"
 )
 
@@ -111,8 +113,9 @@ func TestCompleteWithoutConfiguration(t *testing.T) {
 	}
 }
 
-// Completion reads commandUsages: a flag that its text misspells would be
-// offered and then refused.
+// Completion and the check for misplaced flags read commandUsages: a flag that
+// its text misspells would be offered and then refused, and one that no help
+// names would be refused by every command.
 func TestUsageNamesDeclaredFlags(t *testing.T) {
 	flags := newFlagSet(&options{}, new(string), new([]string))
 	for _, usage := range commandUsages {
@@ -122,6 +125,12 @@ func TestUsageNamesDeclaredFlags(t *testing.T) {
 			}
 		}
 	}
+	flags.VisitAll(func(flag *pflag.Flag) {
+		name := "--" + flag.Name
+		if !slices.Contains(globalFlags(), name) && len(commandsWithFlag(name)) == 0 {
+			t.Errorf("sermoctl declares %s, which no help names", name)
+		}
+	})
 }
 
 func TestCompletionPrintsTheScript(t *testing.T) {

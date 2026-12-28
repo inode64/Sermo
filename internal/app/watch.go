@@ -192,6 +192,7 @@ type Watch struct {
 	policyState    rules.RemediationState
 	firing         bool
 	lastNotifyAt   time.Time // when a notification was last dispatched this firing episode
+	notifyOwed     bool      // a reload or a stop cut the episode's last notification short
 	settled        bool      // true after the startup observation cycle completed
 	stateLoaded    bool
 	stateRestored  bool
@@ -499,7 +500,7 @@ func (w *Watch) recover(ctx context.Context, res checks.Result, level, announced
 	w.firing = false
 	w.observeAlarm(res, false, level)
 	ctx = captureWatchAlarmDelivery(ctx)
-	w.lastNotifyAt = time.Time{}
+	w.lastNotifyAt, w.notifyOwed = time.Time{}, false
 	w.emit(Event{Watch: w.Name, Kind: eventKindRecovered, Severity: level, Message: res.Message})
 	w.runRecoverHook(ctx, res, level)
 	w.notifyRecovery(ctx, res, announced)
@@ -598,16 +599,23 @@ func (w *Watch) dispatchFiringActions(ctx context.Context, res checks.Result, st
 // notification announced at, so the recovery reaches the same audience. A RAID/LVM watch
 // announces its own transitions instead.
 func (w *Watch) notifyFiring(ctx context.Context, step watchStep, msg notify.Message) {
-	if !watchAlarmDeliveryAllowed(ctx) || len(w.RaidNotifyEvents) > 0 || !w.shouldNotify(step) {
+	muted, _ := notifyMutedFrom(ctx)
+	if !watchAlarmDeliveryAllowed(ctx) || len(w.RaidNotifyEvents) > 0 || !w.shouldNotify(step, muted) {
 		return
+	}
+	now := w.clock()
+	announced, cut := dispatchNotifyFiltered(ctx, w.Notifiers, msg, w.Name, w.emit, dryRunFilter(w.DryRun))
+	// The generation or the daemon that takes over sends what this one could not.
+	w.notifyOwed = cut
+	if !cut {
+		w.lastNotifyAt = now
 	}
 	// A dry-run notification reaches the console only, and a muted one no one:
 	// the audience a later live recovery must match is the one that really
 	// heard the episode.
-	if muted, _ := notifyMutedFrom(ctx); !w.DryRun && !muted {
+	if announced && !w.DryRun && !muted {
 		w.state.MarkNotified(step.level)
 	}
-	dispatchNotifyFiltered(ctx, w.Notifiers, msg, w.Name, w.emit, dryRunFilter(w.DryRun))
 }
 
 func (w *Watch) dispatchLVMTransition(ctx context.Context, res checks.Result) {
@@ -816,22 +824,19 @@ func (w *Watch) clock() time.Time {
 // every escalation; if NotifyInterval is set, it re-notifies as a reminder at
 // the held severity once that interval elapses while the watch stays firing,
 // counted from the last announcement. lastNotifyAt is reset on recovery, so a
-// fresh firing episode always notifies again.
-func (w *Watch) shouldNotify(step watchStep) bool {
-	now := w.clock()
+// fresh firing episode always notifies again. A reminder of an incident that was
+// announced waits for a mute to end instead of being spent on it.
+func (w *Watch) shouldNotify(step watchStep, muted bool) bool {
 	if w.emissionPolicy().Notify == emission.ModeEveryCycle {
-		w.lastNotifyAt = now
 		return true
 	}
-	if !step.wasFiring || step.escalated {
-		w.lastNotifyAt = now
+	if !step.wasFiring || step.escalated || w.notifyOwed {
 		return true
 	}
-	if w.NotifyInterval > 0 && now.Sub(w.lastNotifyAt) >= w.NotifyInterval {
-		w.lastNotifyAt = now
-		return true
+	if muted && w.state.Notified().Valid() {
+		return false
 	}
-	return false
+	return w.NotifyInterval > 0 && w.clock().Sub(w.lastNotifyAt) >= w.NotifyInterval
 }
 
 func (w *Watch) shouldEmitFiring(wasFiring bool) bool {
@@ -1020,13 +1025,24 @@ func (w *Watch) emit(e Event) {
 
 // dispatchNotify delivers msg to each notifier, emitting one event per result. A
 // failed delivery is reported but never aborts the cycle (other targets and the
-// hook still run) — notifications are best-effort.
-func dispatchNotify(ctx context.Context, notifiers []notify.Notifier, msg notify.Message, watch string, emit func(Event)) {
-	dispatchNotifyFiltered(ctx, notifiers, msg, watch, emit, nil)
+// hook still run) — notifications are best-effort. Only a delivery that a reload
+// or a stop cut short is owed; announced is false when that befell all of them.
+func dispatchNotify(ctx context.Context, notifiers []notify.Notifier, msg notify.Message, watch string, emit func(Event)) (announced, cut bool) {
+	return dispatchNotifyFiltered(ctx, notifiers, msg, watch, emit, nil)
 }
 
-func dispatchNotifyFiltered(ctx context.Context, notifiers []notify.Notifier, msg notify.Message, watch string, emit func(Event), allow func(notify.Notifier) bool) {
-	deliverNotification(ctx, notifiers, msg, allow, deliveryReport(emit, Event{Watch: watch}))
+func dispatchNotifyFiltered(ctx context.Context, notifiers []notify.Notifier, msg notify.Message, watch string, emit func(Event), allow func(notify.Notifier) bool) (announced, cut bool) {
+	report := deliveryReport(emit, Event{Watch: watch})
+	finished := false
+	deliverNotification(ctx, notifiers, msg, allow, func(n notify.Notifier, err error) {
+		report(n, err)
+		if err != nil && ctx.Err() != nil && !errors.As(err, new(notificationsMutedError)) {
+			cut = true
+			return
+		}
+		finished = true
+	})
+	return finished || !cut, cut
 }
 
 func dryRunConsoleNotifier(n notify.Notifier) bool {
@@ -1046,7 +1062,9 @@ type watchFireSpec struct {
 	emit        func(Event)
 	dryRunLabel string // rendered actions for the dry-run event
 	panicLabel  string // suppression notice for panic mode
-	action      func() // runs between the hook and the notify fan-out (e.g. kill)
+	// action runs between the hook and the notify fan-out (e.g. kill). It reports
+	// false when a reload or a stop cut it.
+	action func() bool
 	// announced runs once the notification went out live to the notifiers:
 	// not in dry-run or panic mode, nor muted or silenced. A hook or an action
 	// that ran is no announcement a later recovery is owed for.
@@ -1055,10 +1073,11 @@ type watchFireSpec struct {
 }
 
 // runWatchHook runs a watch hook and emits its hook/hook-failed completion
-// event; the shape every watcher shares.
-func runWatchHook(ctx context.Context, hook HookSpec, runner HookRunner, emit func(Event), watch, msg string, env map[string]string) {
+// event; the shape every watcher shares. It reports false when a reload or a stop
+// cut the hook.
+func runWatchHook(ctx context.Context, hook HookSpec, runner HookRunner, emit func(Event), watch, msg string, env map[string]string) bool {
 	if len(hook.Command) == 0 {
-		return
+		return true
 	}
 	if err := hook.Run(ctx, defaultHookRunner(runner), env); err != nil {
 		failure := err.Error()
@@ -1066,40 +1085,45 @@ func runWatchHook(ctx context.Context, hook HookSpec, runner HookRunner, emit fu
 			failure = msg + ": " + failure
 		}
 		emit(Event{Watch: watch, Kind: eventKindHookFail, Message: failure})
-		return
+		return ctx.Err() == nil
 	}
 	emit(Event{Watch: watch, Kind: eventKindHook, Message: msg})
+	return true
 }
 
 // dispatchWatchFire applies the dry-run → panic → hook → action → notify tail
-// every watcher fire ends with. It reports whether it acted live (a hook, an
-// action or a notification); spec.announced hears only the notification.
-// Individual delivery failures are reported through events.
+// every watcher fire ends with. It reports whether the fire is complete: one that
+// a reload or a stop cut short is owed, and the watcher must not remember it as
+// done. Individual delivery failures are reported through events.
 func dispatchWatchFire(ctx context.Context, spec watchFireSpec, msg string, env map[string]string) bool {
 	ctx = captureWatchAlarmDelivery(ctx)
 	env[sermoEnvSeverity] = spec.severity.Resolved().String()
 	if spec.dryRun {
 		spec.emit(Event{Watch: spec.name, Kind: eventKindDryRun, Message: spec.dryRunLabel + ": " + msg})
-		dispatchNotifyFiltered(ctx, spec.notifiers, watchMessage(spec.name, msg, env), spec.name, spec.emit, dryRunConsoleNotifier)
-		return false
+		_, cut := dispatchNotifyFiltered(ctx, spec.notifiers, watchMessage(spec.name, msg, env), spec.name, spec.emit, dryRunConsoleNotifier)
+		return !cut
 	}
 	if spec.inPanic != nil && spec.inPanic() {
 		spec.emit(Event{Watch: spec.name, Kind: eventKindPanicSuppressed, Message: spec.panicLabel + ": " + msg})
+		return true
+	}
+	if !runWatchHook(ctx, spec.hook, spec.runner, spec.emit, spec.name, msg, env) {
 		return false
 	}
-	runWatchHook(ctx, spec.hook, spec.runner, spec.emit, spec.name, msg, env)
-	if spec.action != nil {
-		spec.action()
+	if ctx.Err() != nil && (spec.action != nil || len(spec.notifiers) > 0) {
+		return false // what is left could only fail
 	}
-	dispatchNotify(ctx, spec.notifiers, watchMessage(spec.name, msg, env), spec.name, spec.emit)
+	if spec.action != nil && !spec.action() {
+		return false
+	}
+	announced, cut := dispatchNotify(ctx, spec.notifiers, watchMessage(spec.name, msg, env), spec.name, spec.emit)
 	// A muted notification reached no one, like a silenced alarm's: it must
 	// not count as the delivery that later announces the recovery.
 	muted, _ := notifyMutedFrom(ctx)
-	notified := len(spec.notifiers) > 0 && watchAlarmDeliveryAllowed(ctx) && !muted
-	if notified && spec.announced != nil {
+	if announced && len(spec.notifiers) > 0 && watchAlarmDeliveryAllowed(ctx) && !muted && spec.announced != nil {
 		spec.announced()
 	}
-	return len(spec.hook.Command) > 0 || spec.action != nil || notified
+	return !cut
 }
 
 // watchMessage builds a notification from a fired watch's message and hook env.

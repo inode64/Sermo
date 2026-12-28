@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -325,6 +326,39 @@ checks:
 	}, "db", "ping", "port", "7000")
 }
 
+// TestPortFieldReplacesInheritedPort pins the contract of the field: an instance
+// sets its port once. The catalog's own variables.port won over it, so the checks
+// probed the first instance and their rules restarted this one.
+func TestPortFieldReplacesInheritedPort(t *testing.T) {
+	cases := []struct {
+		name, service, local, want string
+	}{
+		{"over the catalog service", "uses: db\nport: 3307\n", "", "3307"},
+		{"over the clone source", "clone: first\nport: 3308\n", "", "3308"},
+		{"over a global variable", "service: db\nport: 3309\nwatches: { ping: { check: { type: tcp, host: h, port: \"${port}\" } } }\n", "", "3309"},
+		{"from a local override", "uses: db\nport: 3307\n", "port: 3310\n", "3310"},
+		{"local override of a variable", "uses: db\nvariables: { port: 3307 }\n", "port: 3311\n", "3311"},
+		{"variable in the same document wins", "uses: db\nport: 3307\nvariables: { port: 3312 }\n", "", "3312"},
+		{"variable in a later document wins", "uses: db\nport: 3307\n", "variables: { port: 3313 }\n", "3313"},
+		{"with a reference", "uses: db\nport: \"${listen}\"\nvariables: { listen: 3314 }\n", "", "3314"},
+		{"empty", "uses: db\nport: \"\"\n", "", "3306"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				"sermo.yml":               baseGlobal + "  variables: { port: 1 }\n",
+				"catalog/services/db.yml": "name: db\nservice: db\nvariables: { port: 3306 }\nwatches: { ping: { check: { type: tcp, host: h, port: \"${port}\" } } }\n",
+				"services/first.yml":      "name: first\nuses: db\n",
+				"services/svc.yml":        "name: svc\n" + tc.service,
+			}
+			if tc.local != "" {
+				files["services.local/svc.yml"] = "name: svc\n" + tc.local
+			}
+			assertResolvedCheckField(t, files, "svc", "ping", "port", tc.want)
+		})
+	}
+}
+
 func TestUndefinedPortVariableErrors(t *testing.T) {
 	// With neither a top-level port nor a variables.port, ${port} is undefined.
 	global := writeConfig(t, map[string]string{
@@ -532,6 +566,38 @@ defaults: { policy: { cooldown: 5m } }
 	}
 }
 
+// TestCatalogVariablesReadEveryConfigForm runs the packaged patterns over the
+// forms their files admit. A form a pattern misses falls back to the default or
+// takes a neighbour's value, and the probe then dials an address nobody set.
+func TestCatalogVariablesReadEveryConfigForm(t *testing.T) {
+	root := repoRoot(t)
+	for _, tc := range []struct{ service, conf, variable, want string }{
+		{"nebula-%i", "static_host_map:\n  192.0.2.1: [203.0.113.7:4243, 198.51.100.9:4244]\n", "host", "203.0.113.7"},
+		{"nebula-%i", "static_host_map:\n  192.0.2.1: [203.0.113.7:4243, 198.51.100.9:4244]\n", "port", "4243"},
+		{"nebula-%i", "static_host_map:\n  '192.0.2.1': ['203.0.113.7:4243', '198.51.100.9:4244']\n", "host", "203.0.113.7"},
+		{"nebula-%i", "static_host_map:\n  '192.0.2.1': ['203.0.113.7:4243', '198.51.100.9:4244']\n", "port", "4243"},
+		{"nebula-%i", "static_host_map:\n  \"192.0.2.1\": [\"[2001:db8::7]:4243\"]\n", "host", "2001:db8::7"},
+		{"nebula-%i", "static_host_map:\n  'fd00::1':\n    - '203.0.113.7:4243'\n", "host", "203.0.113.7"},
+		{"nebula-%i", "static_host_map:\n  192.0.2.1:\n    - vpn.example.com:4243\n    - 198.51.100.9:4244\n", "port", "4243"},
+		{"nebula-mgmt", "listen: \":9000\"\n", "port", "9000"},
+		{"nebula-mgmt", "listen: 192.0.2.5:9000\n", "port", "9000"},
+		{"nebula-mgmt", "listen: '[::1]:9000'\n", "port", "9000"},
+		{"upsdrv", "[ups1]\n\tdriver = \"snmp-ups\"\n\tport = \"192.0.2.10\"\n", "driver", "snmp-ups"},
+		{"upsdrv", "[ups1]\n\tdriver = blazer_ser # rack\n", "driver", "blazer_ser"},
+		{"upsdrv.%i", "[ups1]\n\tdriver = \"snmp-ups\"\n[ups2]\n\tdriver = usbhid-ups\n", "driver", "snmp-ups"},
+	} {
+		spec := nested(t, catalogDocByName(t, root, "services", tc.service), "variables", tc.variable)
+		pattern := strings.ReplaceAll(cfgval.String(spec["pattern"]), "${instance}", "ups1")
+		got := ""
+		if match := regexp.MustCompile(pattern).FindStringSubmatch(tc.conf); match != nil {
+			got = match[1]
+		}
+		if got != tc.want {
+			t.Errorf("%s %s from %q = %q, want %q", tc.service, tc.variable, tc.conf, got, tc.want)
+		}
+	}
+}
+
 func TestNUTDriverServiceResolvesUPSConfigDriver(t *testing.T) {
 	root := t.TempDir()
 	upsConf := filepath.Join(root, "ups.conf")
@@ -654,6 +720,38 @@ defaults: { policy: { cooldown: 5m } }
 	instExes := cfgval.StringList(nested(t, inst.Tree, "checks", "process")["exe_any"])
 	if !slices.Contains(instExes, "/usr/lib64/nut/snmp-ups") {
 		t.Fatalf("instance process exe_any = %v, want snmp-ups path", instExes)
+	}
+}
+
+// TestFromFilePathUsesBuiltins pins that a from_file path sees resolved built-ins
+// and global variables: ${service} still held the field's own references, so the
+// default was used without a word, and an app's path failed only in the services
+// that link the app.
+func TestFromFilePathUsesBuiltins(t *testing.T) {
+	old := detectedHostname
+	detectedHostname = "host-a"
+	t.Cleanup(func() { detectedHostname = old })
+	dir := t.TempDir()
+	writeFile(t, dir, "mon@host-a.conf", "port 1234\ninstance b\n")
+	writeFile(t, dir, "tool-host-a.conf", "port 5678\n")
+	cases := []struct {
+		name, body, arg, want string
+	}{
+		{"service field in the path", "service: \"mon@${hostname}\"\nvariables:\n  port: { from_file: \"${confdir}/${service}.conf\", directive: port, default: 99 }\n", "${port}", "1234"},
+		{"file value in the service field", "service: \"mon@${inst}\"\nvariables:\n  inst: { from_file: \"${confdir}/mon@host-a.conf\", directive: instance, default: x }\n", "${service}", "mon@b"},
+		{"path of a linked app", "service: x\napps: [tool]\n", "${port}", "5678"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved := resolveInstance(t, map[string]string{
+				"sermo.yml":             baseGlobal + "  variables: { confdir: " + dir + " }\n",
+				"catalog/apps/tool.yml": "name: tool\nvariables:\n  port: { from_file: \"${confdir}/${name}-${hostname}.conf\", directive: port, default: 99 }\n",
+				"services/svc.yml":      "name: svc\n" + tc.body + "commands:\n  show: { command: [\"/bin/echo\", \"" + tc.arg + "\"] }\n",
+			}, "svc")
+			if got := cfgval.StringArray(nested(t, resolved.Tree, "commands", "show")["command"]); len(got) != 2 || got[1] != tc.want {
+				t.Fatalf("command = %q, want %s", got, tc.want)
+			}
+		})
 	}
 }
 

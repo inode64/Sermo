@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"sermo/internal/config"
 	"sermo/internal/notify"
@@ -39,24 +40,26 @@ func deliverNotification(ctx context.Context, notifiers []notify.Notifier, msg n
 	if !allowed {
 		return
 	}
+	admitted := slices.DeleteFunc(slices.Clone(notifiers), func(n notify.Notifier) bool {
+		return (allow != nil && !allow(n)) || !notify.Accepts(n, msg.Severity)
+	})
 	if muted, until := notifyMutedFrom(ctx); muted {
-		for _, n := range notifiers {
-			if (allow == nil || allow(n)) && notify.Accepts(n, msg.Severity) {
-				report(n, notificationsMutedError{until: until})
-			}
+		for _, n := range notify.PreferWall(admitted) {
+			report(n, notificationsMutedError{until: until})
 		}
 		return
 	}
-	for _, n := range notifiers {
+	admitted = slices.DeleteFunc(admitted, func(n notify.Notifier) bool {
+		muted, until := notifierMutedFrom(ctx, n.Name())
+		if muted {
+			report(n, notificationsMutedError{until: until, notifier: true})
+		}
+		return muted
+	})
+	// Only a wall that takes this message covers the terminals of a tty.
+	for _, n := range notify.PreferWall(admitted) {
 		if !scope.alarms.allowsNotification(scope.name, epoch) {
 			return
-		}
-		if (allow != nil && !allow(n)) || !notify.Accepts(n, msg.Severity) {
-			continue
-		}
-		if muted, until := notifierMutedFrom(ctx, n.Name()); muted {
-			report(n, notificationsMutedError{until: until, notifier: true})
-			continue
 		}
 		report(n, n.Send(ctx, msg))
 	}

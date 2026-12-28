@@ -36,7 +36,7 @@ func (s *Server) handleSeries(w http.ResponseWriter, r *http.Request) {
 	case check != "":
 		notFound = apiErrorUnknownServiceOrCheck
 	}
-	s.serveSeries(w, r, notFound, func(ctx context.Context, backend Backend, since time.Duration) ([]SeriesPoint, bool) {
+	s.serveSeries(w, r, notFound, func(ctx context.Context, backend Backend, since time.Duration) ([]SeriesPoint, bool, error) {
 		return backend.Series(ctx, r.PathValue(apiParamName), check, metric, since)
 	})
 }
@@ -49,20 +49,19 @@ func (s *Server) handleWatchSeries(w http.ResponseWriter, r *http.Request) {
 	if metric != "" {
 		notFound = apiErrorUnknownCheckBand
 	}
-	s.serveSeries(w, r, notFound, func(ctx context.Context, backend Backend, since time.Duration) ([]SeriesPoint, bool) {
+	s.serveSeries(w, r, notFound, func(ctx context.Context, backend Backend, since time.Duration) ([]SeriesPoint, bool, error) {
 		return backend.WatchSeries(ctx, r.PathValue(apiParamName), metric, since)
 	})
 }
 
-func (s *Server) serveSeries(w http.ResponseWriter, r *http.Request, notFound string, fetch func(context.Context, Backend, time.Duration) ([]SeriesPoint, bool)) {
+func (s *Server) serveSeries(w http.ResponseWriter, r *http.Request, notFound string, fetch func(context.Context, Backend, time.Duration) ([]SeriesPoint, bool, error)) {
 	since := s.seriesSince(r)
 	backend, generation, ok := s.backendRead(w)
 	if !ok {
 		return
 	}
-	points, ok := fetch(r.Context(), backend, since)
-	if !ok {
-		writeError(w, http.StatusNotFound, notFound)
+	points, ok, err := fetch(r.Context(), backend, since)
+	if !historyRead(w, ok, err, notFound) {
 		return
 	}
 	s.writeBackendJSON(w, http.StatusOK, map[string]any{apiJSONKeySince: since.String(), apiJSONKeyPoints: points}, generation)
@@ -74,19 +73,19 @@ func (s *Server) serveSeries(w http.ResponseWriter, r *http.Request, notFound st
 // than an empty series that would read as a measured flat line.
 func (s *Server) handleWatchMetrics(w http.ResponseWriter, r *http.Request) {
 	s.serveMetrics(w, r, apiQueryMetric, apiErrorMetricQueryRequired, apiErrorUnknownWatchMetric,
-		func(ctx context.Context, backend Backend, metric string, since time.Duration) (MetricSeries, bool) {
+		func(ctx context.Context, backend Backend, metric string, since time.Duration) (MetricSeries, bool, error) {
 			return backend.WatchMetrics(ctx, r.PathValue(apiParamName), metric, since)
 		})
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	s.serveMetrics(w, r, apiQueryCheck, apiErrorCheckQueryRequired, apiErrorUnknownServiceOrCheck,
-		func(ctx context.Context, backend Backend, check string, since time.Duration) (MetricSeries, bool) {
+		func(ctx context.Context, backend Backend, check string, since time.Duration) (MetricSeries, bool, error) {
 			return backend.Metrics(ctx, r.PathValue(apiParamName), check, r.URL.Query().Get(apiQueryMetric), since)
 		})
 }
 
-func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request, required, missing, notFound string, fetch func(context.Context, Backend, string, time.Duration) (MetricSeries, bool)) {
+func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request, required, missing, notFound string, fetch func(context.Context, Backend, string, time.Duration) (MetricSeries, bool, error)) {
 	value := r.URL.Query().Get(required)
 	if value == "" {
 		writeError(w, http.StatusBadRequest, missing)
@@ -96,10 +95,24 @@ func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request, required, 
 	if !ok {
 		return
 	}
-	res, ok := fetch(r.Context(), backend, value, s.seriesSince(r))
-	if !ok {
-		writeError(w, http.StatusNotFound, notFound)
+	res, ok, err := fetch(r.Context(), backend, value, s.seriesSince(r))
+	if !historyRead(w, ok, err, notFound) {
 		return
 	}
 	s.writeBackendJSON(w, http.StatusOK, res, generation)
+}
+
+// historyRead reports whether there is a series to serve, and writes the
+// refusal when there is not: an unread history answered as an empty one would
+// claim that nothing was ever measured.
+func historyRead(w http.ResponseWriter, found bool, err error, notFound string) bool {
+	switch {
+	case !found:
+		writeError(w, http.StatusNotFound, notFound)
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+	default:
+		return true
+	}
+	return false
 }

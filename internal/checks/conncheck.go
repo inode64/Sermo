@@ -120,6 +120,12 @@ func (c connCheck) Run(ctx context.Context) Result {
 		r.Data = c.resultData(elapsed, perIface, res)
 		return r
 	}
+	// Sample every cycle, whatever on_change or expect decide: a window that
+	// skipped the cycles where they failed would measure growth across a gap.
+	growths := sampleFieldIncreases(c.increases, c.window, c.clock, func(inc fieldIncrease) (any, bool) {
+		value, ok := res.Extra[inc.field]
+		return value, ok
+	})
 	if problems, extra, changed := c.changed(res); changed {
 		r := c.result(false, fmt.Sprintf("%s %s: %s", c.proto.Name(), addr, strings.Join(problems, "; ")), start)
 		r.Data = c.resultData(elapsed, perIface, res)
@@ -134,12 +140,6 @@ func (c connCheck) Run(ctx context.Context) Result {
 		return r
 	}
 	ok, msg, unavailable := c.evaluateResponse(res, elapsed, addr)
-	// Sample every cycle, whatever expect decided: a window that skipped the
-	// cycles where another assertion failed would measure growth across a gap.
-	growths := sampleFieldIncreases(c.increases, c.window, c.clock, func(inc fieldIncrease) (any, bool) {
-		value, ok := res.Extra[inc.field]
-		return value, ok
-	})
 	if ok {
 		if fail, missing := increaseFailure(growths); fail != "" {
 			ok, unavailable = false, missing
@@ -303,10 +303,11 @@ func (c connCheck) resultData(elapsed time.Duration, perIface map[string]any, re
 }
 
 // expectField returns the probe value an expect assertion reads: "version" (the
-// Result.Version) or a key of Result.Extra.
+// Result.Version) or a key of Result.Extra. Several probes read the version best
+// effort, so an empty one is a field the probe did not return.
 func expectField(res conn.Result, path string) (string, bool) {
 	if path == DataKeyVersion {
-		return res.Version, true
+		return res.Version, res.Version != ""
 	}
 	v, ok := res.Extra[path]
 	return v, ok
@@ -365,8 +366,8 @@ func buildConnCheck(b base, proto conn.Protocol, entry map[string]any) (Check, s
 	cfg.Port = connectionPort(entry)
 	cfg.Socket = cfgval.AsString(entry[CheckKeySocket])
 	cfg.Query = cfgval.AsString(entry[CheckKeyQuery])
-	// cfg.Interface is set per-attempt by connCheck.Run from the interface set;
-	// it pins the probe's egress (SO_BINDTODEVICE) on multi-homed hosts.
+	// connCheck.Run replaces cfg.Interface per attempt from the interface set; it
+	// pins the probe's egress (SO_BINDTODEVICE) on multi-homed hosts.
 	if err := configureConnProtocol(&cfg, protoName, entry); err != nil {
 		return nil, err.Error()
 	}
@@ -409,10 +410,11 @@ func buildConnCheck(b base, proto conn.Protocol, entry map[string]any) (Check, s
 
 func baseConnectionConfig(entry map[string]any) conn.Config {
 	cfg := conn.Config{
-		Host:     cfgval.AsString(entry[CheckKeyHost]),
-		User:     cfgval.AsString(entry[CheckKeyUser]),
-		Password: cfgval.AsString(entry[CheckKeyPassword]),
-		TLS:      tlsString(entry[CheckKeyTLS]),
+		Host:      cfgval.AsString(entry[CheckKeyHost]),
+		User:      cfgval.AsString(entry[CheckKeyUser]),
+		Password:  cfgval.AsString(entry[CheckKeyPassword]),
+		TLS:       tlsString(entry[CheckKeyTLS]),
+		Interface: firstInterface(entry),
 	}
 	return cfg
 }
@@ -591,15 +593,24 @@ func configureDHCP(cfg *conn.Config, entry map[string]any) error {
 }
 
 func configureOpenVPN(cfg *conn.Config, entry map[string]any) error {
-	transport := strings.ToLower(cfgval.AsString(entry[CheckKeyTransport]))
-	if transport == "" {
-		return nil
-	}
-	if transport != conn.TransportUDP && transport != conn.TransportTCP {
-		return fmt.Errorf("openvpn check: transport must be %s, got %q", conn.TransportSummary, transport)
+	transport, err := OpenVPNTransport(entry)
+	if err != nil {
+		return fmt.Errorf("openvpn check: %w", err)
 	}
 	setConnParam(cfg, conn.ParamKeyTransport, transport)
 	return nil
+}
+
+// OpenVPNTransport reads an openvpn check's transport, or "" when it declares
+// none and the probe picks its default.
+func OpenVPNTransport(entry map[string]any) (string, error) {
+	transport := strings.ToLower(cfgval.String(entry[CheckKeyTransport]))
+	switch transport {
+	case "", conn.TransportUDP, conn.TransportTCP:
+		return transport, nil
+	default:
+		return "", fmt.Errorf("%s must be %s, got %q", CheckKeyTransport, conn.TransportSummary, transport)
+	}
 }
 
 func setConnQuery(cfg *conn.Config, entry map[string]any, key string) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"sermo/internal/web"
@@ -34,11 +35,15 @@ func (a App) runWatchKill(ctx context.Context, opts options) int {
 	if cfg == nil {
 		return code
 	}
-	watch, ok := a.fetchDaemonWatchDetail(ctx, cfg, name)
-	if !ok {
+	var watches []web.Watch
+	if err := a.daemonAPIRead(ctx, cfg, web.APIPathWatches, &watches); err != nil {
+		return a.fail(opts, "watch kill: "+err.Error())
+	}
+	watches = slices.DeleteFunc(watches, func(watch web.Watch) bool { return watch.Name != name })
+	if len(watches) == 0 {
 		return a.fail(opts, fmt.Sprintf("watch kill: the daemon lists no watch %q", name))
 	}
-	row, found := findWatchProcess(watch, pid)
+	row, found := findWatchProcess(watches[0], pid)
 	if !found {
 		return a.fail(opts, fmt.Sprintf("pid %d is not listed by %s; refresh with sermoctl watch refresh %s", pid, name, name))
 	}

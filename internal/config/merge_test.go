@@ -129,6 +129,8 @@ processes:
 	}{
 		{"one disabled", "processes:\n  worker: { enabled: false }\n", []string{"main"}, ServiceProcessResident},
 		{"all disabled", "processes:\n  main: { enabled: false }\n  worker: { enabled: false }\n", nil, ServiceProcessInit},
+		{"all deleted", "processes:\n  main: { delete: true }\n  worker: { delete: true }\n", nil, ServiceProcessInit},
+		{"deleted and disabled", "processes:\n  main: { delete: true }\n  worker: { enabled: false }\n", nil, ServiceProcessInit},
 		{"enabled stays", "processes:\n  worker: { enabled: true }\n", []string{"main", "worker"}, ServiceProcessResident},
 	}
 	for _, tc := range cases {

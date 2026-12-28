@@ -22,6 +22,7 @@ func TestSQLValueString(t *testing.T) {
 		{"\nfirst\n\nlast\n", "first\n\nlast"},
 		{int64(7), "7"},
 		{3.5, "3.5"},
+		{12345678.0, "12345678"},
 	}
 	for _, c := range cases {
 		if got := sqlValueString(c.in); got != c.want {
@@ -76,6 +77,28 @@ func TestBuildSQLCheckSQLiteEndToEnd(t *testing.T) {
 	}, Deps{DefaultTimeout: time.Second})
 	if res := built[0].Check.Run(context.Background()); !res.OK {
 		t.Fatalf("expected regex match for v3: %q", res.Message)
+	}
+
+	// Only the first column of the first row counts.
+	built, _ = Build(map[string]any{
+		"wide": map[string]any{
+			"type": "sql", "engine": "sqlite", "path": path,
+			"query": "SELECT v, k FROM meta ORDER BY k", "op": "==", "value": "42",
+		},
+	}, Deps{DefaultTimeout: time.Second})
+	if res := built[0].Check.Run(context.Background()); !res.OK {
+		t.Fatalf("a query with several columns must read the first: %q", res.Message)
+	}
+
+	// A query without rows has no value to compare.
+	built, _ = Build(map[string]any{
+		"empty": map[string]any{
+			"type": "sql", "engine": "sqlite", "path": path,
+			"query": "SELECT v FROM meta WHERE k='absent'", "op": "==", "value": "42",
+		},
+	}, Deps{DefaultTimeout: time.Second})
+	if res := built[0].Check.Run(context.Background()); res.OK || !res.Unavailable || !strings.Contains(res.Message, sql.ErrNoRows.Error()) {
+		t.Fatalf("a query without rows must be unavailable and say so: %+v", res)
 	}
 
 	// Comparison that does not hold -> OK=false (condition-style, no error).

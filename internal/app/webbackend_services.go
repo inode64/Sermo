@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"iter"
 	"slices"
@@ -82,6 +83,9 @@ type serviceLockView struct {
 	active          []string
 	operationActive bool
 	ready           bool
+	// readAt is when the batch had been read: every row shares it, so services
+	// that changed together refresh the unit listing once. Zero reads one row.
+	readAt          time.Time
 	monitorRecords  map[string]state.MonitorRecord
 	settlingRecords map[string]state.OperationSettlingRecord
 	// muteRecords is the batch of notification mutes; nil reads them for
@@ -144,7 +148,7 @@ func (b *WebBackend) viewWithRuntime(ctx context.Context, name string, e *webEnt
 	// Both times come in whole seconds, so a change in the second the status was
 	// cached may be newer than it.
 	if cachedAt := statusAt.Truncate(time.Second); !monitorChangedAt.Before(cachedAt) || !eventAt.Before(cachedAt) {
-		e.invalidateStatusCache()
+		e.invalidateStatusCache(cmp.Or(lockView.readAt, observation.at))
 		status, statusAt = e.backendStatusSnapshot(ctx, observation.at)
 	}
 	status = observation.freshServiceCheckStatus(e, status, statusAt)
@@ -752,14 +756,15 @@ func (b *WebBackend) servicesWithLockReports(ctx context.Context, reports map[st
 			settling = map[string]state.OperationSettlingRecord{}
 		}
 	}
+	readAt := b.webNow()
 	for _, name := range b.order {
 		e := b.entries[name]
 		if e == nil {
 			continue
 		}
 		svc := b.viewWithRuntime(ctx, name, e, b.observeService(name, e), lastEvents[name], serviceLockView{
-			active:         activeLockNamesFromReport(reports[name]),
-			monitorRecords: monitored, settlingRecords: settling, muteRecords: mutes,
+			active: activeLockNamesFromReport(reports[name]),
+			readAt: readAt, monitorRecords: monitored, settlingRecords: settling, muteRecords: mutes,
 			operationActive: operating[name],
 			ready:           true,
 		})
@@ -793,13 +798,12 @@ func (b *WebBackend) Detail(ctx context.Context, name string) (web.Detail, bool)
 		d.Checks = append(d.Checks, observation.checkView(cn, e))
 	}
 
-	if lockErr == nil {
-		for i := range report.Locks {
-			d.Locks = append(d.Locks, lockToWebAt(report.Locks[i], name, now))
-		}
-		if len(report.Warnings) > 0 {
-			d.LockWarnings = slices.Clone(report.Warnings)
-		}
+	for i := range report.Locks {
+		d.Locks = append(d.Locks, lockToWebAt(report.Locks[i], name, now))
+	}
+	d.LockWarnings = slices.Clone(report.Warnings)
+	if lockErr != nil {
+		d.LockWarnings = append(d.LockWarnings, lockErr.Error())
 	}
 
 	if !e.noResidentProcess {
@@ -809,7 +813,9 @@ func (b *WebBackend) Detail(ctx context.Context, name string) (web.Detail, bool)
 			d.ProcessWarnings = procWarnings
 		}
 		d.Processes, d.ProcessTotals = aggregateProcesses(procs, b.runtimeMetricReader())
-		attachLiveCPU(&d, b.live, name)
+		if sample, ok := b.currentLive(name, e); ok {
+			attachLiveCPU(&d, sample)
+		}
 	}
 	if b.remediation != nil {
 		if rep, ok := b.remediation.Get(name); ok {

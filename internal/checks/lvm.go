@@ -25,11 +25,14 @@ const (
 	// LVMHealthError is the normalised failing state exposed by the LVM check.
 	LVMHealthError = "error"
 	// LVMNotifyOnChange is the state-transition selector for LVM watches.
-	LVMNotifyOnChange       = "on_change"
-	lvmLVAttrTypeIndex      = 0
-	lvmLVAttrSuspendedIndex = 4
-	lvmLVAttrHealthIndex    = 8
-	lvmLVAttrThinPool       = 't'
+	LVMNotifyOnChange    = "on_change"
+	lvmLVAttrTypeIndex   = 0
+	lvmLVAttrStateIndex  = 4
+	lvmLVAttrHealthIndex = 8
+	lvmLVAttrThinPool    = 't'
+	// lvmHealthWriteMostly is how lvs shows a RAID1 leg the operator set to
+	// serve reads last. It is a setting, not a fault.
+	lvmHealthWriteMostly = "writemostly"
 )
 
 // LVMTransition carries the effective health-state change for a LVM watch.
@@ -316,16 +319,32 @@ func parseLVMNumber(value string) (float64, bool) {
 	return number, true
 }
 
+// lvmReasons names the faults of one LV. lv_health_status leaves out a suspended
+// LV, a snapshot that overflowed or failed to merge and a thin volume of a failed
+// pool: only the attributes tell those.
 func lvmReasons(row lvmRow) []string {
 	var reasons []string
-	if lvmAttributeAt(row.LVAttr, lvmLVAttrHealthIndex) == 'p' {
+	switch lvmAttributeAt(row.LVAttr, lvmLVAttrHealthIndex) {
+	case 'p':
 		reasons = append(reasons, "partial")
+	case 'F':
+		reasons = append(reasons, "failed")
 	}
-	if lvmAttributeAt(row.LVAttr, lvmLVAttrSuspendedIndex) == 's' {
+	switch lvmAttributeAt(row.LVAttr, lvmLVAttrStateIndex) {
+	case 's', 'C':
 		reasons = append(reasons, "suspended")
+	case 'I':
+		reasons = append(reasons, "invalid snapshot")
+	case 'S':
+		reasons = append(reasons, "invalid snapshot", "suspended")
+	case 'm':
+		reasons = append(reasons, "snapshot merge failed")
+	case 'M':
+		reasons = append(reasons, "snapshot merge failed", "suspended")
 	}
-	// lvs reports a partial LV both in its attributes and as its health status.
-	if status := strings.TrimSpace(row.LVHealth); status != "" && status != "healthy" && !slices.Contains(reasons, status) {
+	switch status := strings.TrimSpace(row.LVHealth); {
+	case status == "", status == "healthy", status == lvmHealthWriteMostly, slices.Contains(reasons, status):
+	default:
 		reasons = append(reasons, status)
 	}
 	return reasons

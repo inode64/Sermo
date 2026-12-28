@@ -3,9 +3,11 @@ package app
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
+	"sermo/internal/checks"
 	"sermo/internal/severity"
 	"sermo/internal/state"
 )
@@ -50,6 +52,35 @@ func TestPersistenceEventsWatchRetriesAfterReturningToPersistedState(t *testing.
 	}
 }
 
+// A reload between a failed write and the return to the stored state must not
+// forget the failure: nothing would write again, and its incident stay open.
+func TestPersistenceEventsWatchRetriesAfterAReload(t *testing.T) {
+	store := &failingWatchStateStore{Store: openRuleStateStore(t)}
+	var events []Event
+	p := NewPersistenceEvents(func(e Event) { events = append(events, e) }, nil)
+	build := func(breached bool) *Watch {
+		return &Watch{Name: "root", CheckType: checks.CheckTypeStorage, Check: stubCheck{name: "root", ok: breached}, StateStore: store, Emit: p.Emit}
+	}
+	old := build(true)
+	store.writeErr = errors.New("disk full")
+	old.RunCycle(t.Context())
+	store.writeErr = nil
+
+	next := build(false)
+	applyWatchState([]*Watch{next}, captureWatchState([]*Watch{old}))
+	next.RunCycle(t.Context())
+	next.RunCycle(t.Context())
+	var stored []string
+	for _, e := range events {
+		if e.Check == persistenceCheck {
+			stored = append(stored, e.Kind)
+		}
+	}
+	if !slices.Equal(stored, []string{eventKindFiring, eventKindRecovered}) || store.writes != 2 {
+		t.Fatalf("persistence events = %v with %d writes, want the failure, one retry and its recovery", stored, store.writes)
+	}
+}
+
 func TestPersistenceEventsPIDStateRetriesWithoutAnotherTransition(t *testing.T) {
 	for _, active := range []bool{false, true} {
 		t.Run(fmt.Sprintf("active=%t", active), func(t *testing.T) {
@@ -88,7 +119,7 @@ func TestPIDIncidentsReadTheStoredIncidentAgainAfterAFailedRead(t *testing.T) {
 	tracker := newPIDIncidents("processes", processPolicyStateSlot, 0, severity.Warning, store, p.Emit)
 	cycle := func() (recovered, announced bool) {
 		recovered, announced = tracker.settle(0)
-		tracker.cycle(t0, nil, nil, nil)
+		tracker.cycle(t.Context(), t0, nil, nil, nil)
 		return recovered, announced
 	}
 	if recovered, _ := cycle(); recovered {

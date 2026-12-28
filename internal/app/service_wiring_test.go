@@ -57,8 +57,8 @@ func TestBuildServiceRuntimeDetectsInitProcInfoOnce(t *testing.T) {
 			ExecxRunner: runner, BackendPIDs: func() []int { return []int{1} },
 		},
 	})
-	if runner.detectCalls != 2 {
-		t.Fatalf("init definition queries = %d, want one PIDFile and one ExecStart query", runner.detectCalls)
+	if runner.detectCalls != 1 {
+		t.Fatalf("init definition queries = %d, want one", runner.detectCalls)
 	}
 }
 
@@ -67,13 +67,9 @@ type countingDetectRunner struct {
 }
 
 func (r *countingDetectRunner) Run(_ context.Context, _ string, args ...string) (execx.Result, error) {
-	joined := strings.Join(args, " ")
-	if strings.Contains(joined, "-p PIDFile") {
+	if strings.Contains(strings.Join(args, " "), "PIDFile") {
 		r.detectCalls++
-		return execx.Result{Stdout: "/run/web.pid\n"}, nil
-	}
-	if strings.Contains(joined, "-p ExecStart") {
-		r.detectCalls++
+		return execx.Result{Stdout: "Type=forking\nPIDFile=/run/web.pid\n"}, nil
 	}
 	return execx.Result{}, nil
 }
@@ -197,22 +193,26 @@ func TestPidfileClaimUsesSelectorsThenBackendPIDs(t *testing.T) {
 // A pidfile check accepts systemd's live PIDs unless the unit is Type=forking:
 // only then does systemd need the PIDFile= to find the main PID, so its absence
 // while active is a fault. Loki's Type=simple unit names a file nothing writes.
+// A query systemd left unanswered at start proves no such binding.
 func TestBuildServiceRuntimePidfileFallbackFollowsUnitType(t *testing.T) {
 	tree := map[string]any{
 		"processes": map[string]any{"main": map[string]any{"exe": "/usr/bin/loki", "user": "loki"}},
 	}
 	for _, tc := range []struct {
 		unitType     string
+		err          error
 		wantFallback bool
 	}{
 		{unitType: "simple", wantFallback: true},
 		{unitType: "forking", wantFallback: false},
+		{unitType: "unanswered", err: context.DeadlineExceeded, wantFallback: true},
 	} {
 		t.Run(tc.unitType, func(t *testing.T) {
-			runner := &execxtest.Runner{ByLine: map[string]execx.Result{
-				"systemctl show -p PIDFile --value -- loki.service": {Stdout: "/run/loki.pid\n"},
-				"systemctl show -p Type --value -- loki.service":    {Stdout: tc.unitType + "\n"},
-			}}
+			const line = "systemctl show -p PIDFile,Type,ExecStart -- loki.service"
+			runner := &execxtest.Runner{
+				ByLine: map[string]execx.Result{line: {Stdout: "Type=" + tc.unitType + "\nPIDFile=/run/loki.pid\n"}},
+				Errs:   map[string]error{line: tc.err},
+			}
 			rt := BuildServiceRuntime(t.Context(), ServiceRuntimeConfig{
 				Service: "loki", Unit: "loki.service", Tree: tree,
 				Deps: Deps{

@@ -40,6 +40,8 @@ func (a App) runStatus(ctx context.Context, opts options) int {
 		return code
 	}
 
+	ctx, cancel := withExplicitTimeout(ctx, opts)
+	defer cancel()
 	cfg := a.statusConfig(opts)
 	status, service, configured, code := a.serviceStatus(ctx, opts, cfg)
 	if code != exitSuccess {
@@ -78,6 +80,8 @@ func (a App) runIsActive(ctx context.Context, opts options) int {
 		return code
 	}
 
+	ctx, cancel := withExplicitTimeout(ctx, opts)
+	defer cancel()
 	cfg := a.statusConfig(opts)
 	status, service, configured, code := a.serviceStatus(ctx, opts, cfg)
 	if code != exitSuccess {

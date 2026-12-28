@@ -18,6 +18,9 @@ type DiagnosticLog struct {
 	cfg  *config.Config
 	file *logfile.Writer
 	now  func() time.Time
+	host diag.Host
+	// onWriteError hears of each snapshot that did not reach file.
+	onWriteError func(error)
 }
 
 const (
@@ -31,11 +34,13 @@ const (
 )
 
 // NewDiagnosticLog builds a scheduled diagnostics exporter. file must be set.
-func NewDiagnosticLog(cfg *config.Config, file *logfile.Writer, now func() time.Time) *DiagnosticLog {
+func NewDiagnosticLog(cfg *config.Config, file *logfile.Writer, now func() time.Time, onWriteError func(error)) *DiagnosticLog {
 	return &DiagnosticLog{
-		cfg:  cfg,
-		file: file,
-		now:  clockOrNow(now),
+		cfg:          cfg,
+		file:         file,
+		now:          clockOrNow(now),
+		host:         diag.NewOSHost(DefaultEngineCheckTimeout),
+		onWriteError: onWriteError,
 	}
 }
 
@@ -58,15 +63,15 @@ func (l *DiagnosticLog) Export() {
 	cfg := l.cfg
 	l.mu.Unlock()
 
-	findings := collectDiagnosticFindings(cfg, diag.OSHost{})
+	findings := collectDiagnosticFindings(cfg, l.host)
 	at := l.now().UTC()
 	errors, warnings := countDiagFindingLevels(findings)
-	_ = l.file.Write(map[string]any{
+	reportCallbackError(l.onWriteError, l.file.Write(map[string]any{
 		diagFieldTime:     at.Format(time.RFC3339),
 		diagFieldErrors:   errors,
 		diagFieldWarnings: warnings,
 		diagFieldFindings: findings,
-	})
+	}))
 }
 
 // Run exports immediately and then on every interval until ctx is cancelled.

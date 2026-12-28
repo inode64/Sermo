@@ -628,9 +628,14 @@
      is position:absolute but table rows still extend the document without a clipped
      containing block — visible when the Daemon panel is open). */
   .chart-box {
+    container-type: inline-size;
     position: relative; overflow: hidden;
     width: 100%; aspect-ratio: 640 / 160; max-width: 640px;
   }
+  .chart-label { fill: var(--text-2); font-size: 10px; }
+  /* The labels scale down with the chart: in a narrow box they need larger
+     units to stay readable. */
+  @container (max-width: 480px) { .chart-label { font-size: 18px; } }
   /* The SLA timeline is a short fixed-height bar strip (2.4rem bars + axis), not a
      4:1 SVG, so it reserves just the strip height and grows for its incident list.
      A 640/160 aspect ratio at full grid width left a tall empty gap below it. */
@@ -764,10 +769,10 @@
     /* processes (1 PID · 2 CMD · 3 User · 4 Role · 5 CPU · 6 Max core · 7 Mem ·
        8 IO r/w · 9 FDs · 10 Threads): ten columns cannot fit a tablet; keep
        identity plus CPU and memory, as the services table does. */
-    .detail-compact-table th:nth-child(6), .detail-compact-table td:nth-child(6),
-    .detail-compact-table th:nth-child(8), .detail-compact-table td:nth-child(8),
-    .detail-compact-table th:nth-child(9), .detail-compact-table td:nth-child(9),
-    .detail-compact-table th:nth-child(10), .detail-compact-table td:nth-child(10) { display: none; }
+    .service-process-table th:nth-child(6), .service-process-table td:nth-child(6),
+    .service-process-table th:nth-child(8), .service-process-table td:nth-child(8),
+    .service-process-table th:nth-child(9), .service-process-table td:nth-child(9),
+    .service-process-table th:nth-child(10), .service-process-table td:nth-child(10) { display: none; }
     /* A tablet or a phone has no room for the band in one row and lays it out
        as two. With an odd count the last tile takes the two columns left, so
        the band stays a rectangle. The fixed host facts are desk reading (the
@@ -779,8 +784,14 @@
   }
   @media (max-width: 760px) { .metric-grid { grid-template-columns: 1fr; } }
   @media (max-width: 640px) {
-    .detail-compact-table th:nth-child(3), .detail-compact-table td:nth-child(3),
-    .detail-compact-table th:nth-child(4), .detail-compact-table td:nth-child(4) { display: none; }
+    .service-process-table th:nth-child(3), .service-process-table td:nth-child(3),
+    .service-process-table th:nth-child(4), .service-process-table td:nth-child(4) { display: none; }
+    /* unowned processes (1 PID · 2 CMD · 3 User · 4 Reason · 5 CPU · 6 Mem ·
+       7 Action): why one is listed goes before its usage, in whole words. */
+    .watch-process-table th:nth-child(3), .watch-process-table td:nth-child(3),
+    .watch-process-table th:nth-child(5), .watch-process-table td:nth-child(5),
+    .watch-process-table th:nth-child(6), .watch-process-table td:nth-child(6) { display: none; }
+    .watch-process-table :is(th, td) { overflow-wrap: normal; }
     body { padding: 0 .7rem 1rem; }
     #topbar { padding: .5rem .7rem; margin: 0 -.7rem; }
     /* A phone's first line is the host itself: the product name gives its

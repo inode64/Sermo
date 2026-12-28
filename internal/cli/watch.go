@@ -155,9 +155,16 @@ func (a App) runWatchRAIDControl(ctx context.Context, opts options, action strin
 	if action == app.RaidControlPause && opts.confirm != array {
 		return a.commandUsageError(commandWatch, "watch pause requires --confirm "+array)
 	}
+	restoreSIGPIPE := a.finishWithoutReader()
+	defer restoreSIGPIPE()
 	timeout := manualOperationTimeout(cfg, opts)
 	reclaims := a.newLockReclaimLog()
 	result := app.ControlRAID(ctx, cfg.Global.RuntimeDir(), array, action, timeout, reclaims.watch(opts.args[1]))
+	status := accessStatusOK
+	if !result.OK {
+		status = accessStatusError
+	}
+	a.recordAccess(cfg, "watch "+action, app.WatchMonitorKey(opts.args[1]), status, result.Message)
 	a.flushLockReclaims(ctx, cfg, reclaims)
 	var events controlEvents
 	app.ReportControlOutcome(events.subject(app.Event{Watch: opts.args[1]}), action, result.OK, result.Message)
@@ -185,6 +192,15 @@ func manualOperationTimeout(cfg *config.Config, opts options) time.Duration {
 		return opts.timeout
 	}
 	return app.EngineOperationTimeout(cfg)
+}
+
+// withExplicitTimeout bounds everything a command does by the operator's
+// --timeout; a command's default budget bounds only the steps it is meant for.
+func withExplicitTimeout(ctx context.Context, opts options) (context.Context, context.CancelFunc) {
+	if !opts.timeoutSet {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, opts.timeout)
 }
 
 // daemonActionTimeout bounds a request that waits for work the daemon runs under
@@ -219,8 +235,7 @@ func (a App) runWatchMonitor(ctx context.Context, opts options, pause bool) int 
 	if cfg == nil {
 		return code
 	}
-	failPrefix := "watch " + verb
-	return a.applyMonitorTransition(ctx, opts, cfg, app.WatchMonitorKey(name), app.Event{Watch: name}, failPrefix, pause, nil,
+	return a.applyMonitorTransition(ctx, opts, cfg, app.WatchMonitorKey(name), app.Event{Watch: name}, "watch "+verb, pause,
 		func(_ *state.Store, status string) int {
 			if opts.json {
 				writeJSON(a.Stdout, map[string]any{cliJSONKeyWatch: name, cliJSONKeyMonitoring: status})

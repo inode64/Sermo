@@ -39,4 +39,8 @@ func TestOperationGroupUsesTheSharedEngineGate(t *testing.T) {
 	if result.Status != ResultBlocked || len(manager.calls) != 0 {
 		t.Fatalf("related operation reached backend: %+v, calls=%v", result, manager.calls)
 	}
+	// statd has no operation of its own: only the group's name explains the block.
+	if result.Message != "operation group rpc: operation in progress" {
+		t.Fatalf("message = %q, want the busy group named", result.Message)
+	}
 }

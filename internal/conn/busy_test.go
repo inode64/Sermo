@@ -33,6 +33,25 @@ func TestMySQLStatementRefused(t *testing.T) {
 	}
 }
 
+func TestMySQLSyntaxRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		refused bool
+	}{
+		{"syntax, wrapped", fmt.Errorf("status: %w", &mysql.MySQLError{Number: 1064, Message: "You have an error in your SQL syntax"}), true},
+		{"access denied", &mysql.MySQLError{Number: 1227, Message: "Access denied"}, false},
+		{"transport error", errors.New("invalid connection"), false},
+		{"nil", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := MySQLSyntaxRefused(tc.err); got != tc.refused {
+				t.Fatalf("MySQLSyntaxRefused(%v) = %v, want %v", tc.err, got, tc.refused)
+			}
+		})
+	}
+}
+
 // AsBusy classifies the driver errors the sql and db_queries checks see, through
 // any wrapping; authentication, permission and missing-object errors are not busy.
 func TestAsBusy(t *testing.T) {

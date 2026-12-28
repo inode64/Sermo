@@ -4,7 +4,7 @@ category: database
 variables:
   binary:
     - ${bindir}/mariadb-backup
-    - ${bindir}/mariadbbackup
+    - ${bindir}/mariabackup
 preflight:
   binary: { type: binary, path: "${binary}" }
   # --no-defaults: a my.cnf option it adjusts prints a warning ahead of the version.

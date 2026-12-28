@@ -62,7 +62,8 @@ const (
 	replicationStartVerifyAttempts = 10
 )
 
-// replicationStatusQueries are tried in order; the first that answers wins.
+// replicationStatusQueries are tried in order while the server does not know the
+// statement; any other answer is the one to report.
 var replicationStatusQueries = []string{
 	"SHOW ALL SLAVES STATUS",
 	"SHOW REPLICA STATUS",
@@ -157,7 +158,7 @@ type replicationState struct {
 	// when it was not measured, and pendingErr says why it could not be.
 	pending    replicationPending
 	hasPending bool
-	pendingErr string
+	pendingErr error
 }
 
 func (c replicationCheck) Run(ctx context.Context) Result {
@@ -185,8 +186,15 @@ func (c replicationCheck) Run(ctx context.Context) Result {
 	}
 	lagging := c.lagExceeded(state)
 	backlogged := c.pendingExceeded(state)
-	res := c.result(replicationVerdict(state, lagging || backlogged), c.message(state, lagging, backlogged), start)
-	res.Data = replicationData(c.engine, state)
+	msg, data := c.message(state, lagging, backlogged), replicationData(c.engine, state)
+	res := c.result(replicationVerdict(state, lagging || backlogged), msg, start)
+	if busy, ok := conn.AsBusy(state.pendingErr); ok && replicationVerdict(state, lagging) && backlogged {
+		// Only the source's refusal fails the check, so no rule restarts a healthy
+		// replica over it.
+		res = c.busyResult(msg, start)
+		AddBusyEvidence(data, busy)
+	}
+	res.Data = data
 	return res
 }
 
@@ -247,7 +255,7 @@ func (c replicationCheck) pendingNote(s replicationState) string {
 	case s.hasPending:
 		return ", " + HumanizeSignedBytes(s.pending.total()) + " pending"
 	default:
-		return ", pending unknown: " + s.pendingErr
+		return ", pending unknown: " + s.pendingErr.Error()
 	}
 }
 
@@ -256,7 +264,7 @@ func (c replicationCheck) pendingNote(s replicationState) string {
 func (c replicationCheck) measurePending(ctx context.Context, rows []replicationRow, s *replicationState) {
 	worst, err := c.worstPending(ctx, rows)
 	if err != nil {
-		s.pendingErr = err.Error()
+		s.pendingErr = err
 		return
 	}
 	s.pending, s.hasPending = worst, true
@@ -394,8 +402,8 @@ func replicationData(engine string, s replicationState) map[string]any {
 		data[DataKeyUnreceivedBytes] = s.pending.unreceived
 		data[DataKeyUnappliedBytes] = s.pending.unapplied
 	}
-	if s.pendingErr != "" {
-		data[DataKeyPendingError] = s.pendingErr
+	if s.pendingErr != nil {
+		data[DataKeyPendingError] = s.pendingErr.Error()
 	}
 	if len(s.connections) > 0 {
 		data[DataKeyConnections] = strings.Join(s.connections, ", ")
@@ -505,7 +513,7 @@ func buildReplicationCheck(b base, entry map[string]any) (Check, string) {
 		}
 	}
 	if sourceDefaultsFile := cfgval.AsString(entry[CheckKeySourceDefaultsFile]); sourceDefaultsFile != "" {
-		check.binlogs = sourceBinlogSampler(sourceDefaultsFile)
+		check.binlogs = sourceBinlogSampler(sourceDefaultsFile, firstInterface(entry))
 	} else if check.pendingBound != nil {
 		return nil, replicationPendingNeedsSource
 	}
@@ -539,9 +547,9 @@ func sampleReplication(ctx context.Context, open func() (*sql.DB, error)) ([]rep
 // come from the status row, so the option file's own host, port and socket are
 // not used. The account needs BINLOG MONITOR (REPLICATION CLIENT on MySQL).
 // The caller names the source in the error.
-func sourceBinlogSampler(defaultsFile string) binlogSampler {
+func sourceBinlogSampler(defaultsFile, iface string) binlogSampler {
 	return func(ctx context.Context, host string, port int) ([]binlogFile, error) {
-		target, err := mysqlTarget(conn.Config{Host: host, Port: port}, defaultsFile)
+		target, err := mysqlTarget(conn.Config{Host: host, Port: port, Interface: iface}, defaultsFile)
 		if err != nil {
 			return nil, err
 		}
@@ -581,6 +589,9 @@ func queryReplicationRows(ctx context.Context, db *sql.DB) ([]replicationRow, er
 			return rows, nil
 		}
 		lastErr = err
+		if !conn.MySQLSyntaxRefused(err) {
+			break
+		}
 	}
 	return nil, fmt.Errorf("replication: status query: %w", lastErr)
 }

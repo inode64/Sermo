@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,8 +15,10 @@ import (
 
 func TestCaptureAndApplyWorkerState(t *testing.T) {
 	t0 := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
+	ruleSet := []rules.Rule{{Name: "restart-if-down"}}
 	old := &Worker{
 		Service: "web",
+		Rules:   ruleSet,
 		cycle:   7,
 		State: &rules.RemediationState{
 			LastActionAt:   t0,
@@ -35,7 +38,7 @@ func TestCaptureAndApplyWorkerState(t *testing.T) {
 	}
 	saved := captureWorkerState([]*Worker{old})
 
-	fresh := &Worker{Service: "web", State: &rules.RemediationState{}}
+	fresh := &Worker{Service: "web", Rules: ruleSet, State: &rules.RemediationState{}}
 	applyWorkerState([]*Worker{fresh}, saved)
 
 	if fresh.cycle != 7 {
@@ -128,6 +131,35 @@ func TestCaptureAndApplyWatchState(t *testing.T) {
 	}
 }
 
+// The matches a watch counted belong to its check: another one under the same
+// name starts its window over, and only an observation closes an open episode.
+func TestReloadRestartsTheWindowOfAWatchWithAnotherCheck(t *testing.T) {
+	r := rules.Rule{For: &rules.ForWindow{Cycles: 3}}
+	for _, tc := range []struct {
+		name        string
+		configID    string
+		cycles      int
+		consecutive int
+		firing      bool
+	}{
+		{name: "same check", configID: "ping", cycles: 2, consecutive: 2},
+		{name: "another check", configID: "disk", cycles: 2},
+		{name: "another check with an open episode", configID: "disk", cycles: 3, consecutive: 3, firing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := &Watch{Name: "backup", Window: r, configID: "ping"}
+			for range tc.cycles {
+				old.state.FiresGradedAt(r, true, severity.Error, t0)
+			}
+			fresh := &Watch{Name: "backup", Window: r, configID: tc.configID}
+			applyWatchState([]*Watch{fresh}, captureWatchState([]*Watch{old}))
+			if got := fresh.state.Snapshot(); got.Consecutive != tc.consecutive || got.Firing != tc.firing {
+				t.Fatalf("window = %+v, want consecutive %d and firing %v", got, tc.consecutive, tc.firing)
+			}
+		})
+	}
+}
+
 func TestCaptureAndApplyWatchStateKeepsMetricSlotsSeparate(t *testing.T) {
 	r := rules.Rule{For: &rules.ForWindow{Cycles: 4}}
 	rx := &Watch{Name: "uplink", StateSlot: "metric:rx", Window: r}
@@ -146,6 +178,97 @@ func TestCaptureAndApplyWatchStateKeepsMetricSlotsSeparate(t *testing.T) {
 	}
 	if got := freshTX.state.Snapshot().Consecutive; got != 2 {
 		t.Fatalf("tx consecutive = %d, want 2", got)
+	}
+}
+
+// windowedRestartTree restarts the service on the third failure of check, whose
+// command is given, counted by window.
+func windowedRestartTree(check, command, window string) map[string]any {
+	tree := remediationTree("restart-if-down", check, "restart")
+	tree["checks"] = map[string]any{
+		"http": map[string]any{"type": "command", "command": []any{command}},
+		"libs": map[string]any{"type": "command", "command": []any{"/opt/libs"}},
+	}
+	spec := map[string]any{"cycles": 3}
+	if window == "within" {
+		spec["min_matches"] = 3
+	}
+	tree["rules"].(map[string]any)["restart-if-down"].(map[string]any)[window] = spec
+	return tree
+}
+
+// The failures a window counted belong to the condition the rule had. A reload
+// that points the rule at another check, or redefines the one it reads, must not
+// let the new condition act on them.
+func TestReloadRestartsTheWindowOfAChangedCondition(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		check, command string
+		cycles         int
+	}{
+		{name: "unchanged", check: "http", command: "/opt/http", cycles: 1},
+		{name: "another check", check: "libs", command: "/opt/http", cycles: 3},
+		{name: "the check redefined", check: "http", command: "/opt/https", cycles: 3},
+	} {
+		for _, window := range []string{"for", "within"} {
+			t.Run(tc.name+" "+window, func(t *testing.T) {
+				h := &workerHarness{cache: map[string]checks.Result{"http": {Check: "http"}, "libs": {Check: "libs"}}, opResult: operation.Result{Status: operation.ResultOK}}
+				old := h.worker(windowedRestartTree("http", "/opt/http", window), rules.Policy{Cooldown: time.Minute}, nil)
+				old.RunCycle(t.Context())
+				old.RunCycle(t.Context())
+
+				fresh := h.worker(windowedRestartTree(tc.check, tc.command, window), rules.Policy{Cooldown: time.Minute}, nil)
+				applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{old}))
+				for cycle := 1; cycle <= tc.cycles; cycle++ {
+					if len(h.ops) != 0 {
+						t.Fatalf("ops = %v after %d failures of the new condition, want %d", h.ops, cycle-1, tc.cycles)
+					}
+					fresh.RunCycle(t.Context())
+				}
+				if len(h.ops) != 1 {
+					t.Fatalf("ops = %v after %d cycles, want one restart", h.ops, tc.cycles)
+				}
+			})
+		}
+	}
+}
+
+// Only an observation closes an open episode, so a rule whose condition changed
+// keeps the one it announced and recovers it once.
+func TestReloadKeepsTheOpenEpisodeOfAChangedCondition(t *testing.T) {
+	tree := func(command string) map[string]any {
+		tree := alertRuleTree(nil)
+		tree["checks"] = map[string]any{"http": map[string]any{"type": "command", "command": []any{command}}}
+		tree["rules"].(map[string]any)["warn-down"].(map[string]any)["clear"] = map[string]any{"cycles": 1}
+		return tree
+	}
+	h := &workerHarness{cache: failedCache("http")}
+	old := h.worker(tree("/opt/http"), rules.Policy{}, nil)
+	old.RunCycle(t.Context())
+	fresh := h.worker(tree("/opt/https"), rules.Policy{}, nil)
+	applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{old}))
+	fresh.RunCycle(t.Context())
+	h.cache = map[string]checks.Result{"http": {Check: "http", OK: true}}
+	fresh.RunCycle(t.Context())
+	if alerts, recovered := h.countEvents(eventKindAlert), h.countEvents(eventKindRecovered); alerts != 1 || recovered != 1 {
+		t.Fatalf("alerts = %d, recovered = %d, want one of each: %+v", alerts, recovered, h.events)
+	}
+}
+
+// A rule that a reload removed while it fired has no episode left when another
+// one adds it back: its next outage is announced.
+func TestReloadForgetsTheWindowOfARemovedRule(t *testing.T) {
+	h := &workerHarness{cache: failedCache("http")}
+	w := h.worker(alertRuleTree(nil), rules.Policy{}, nil)
+	w.RunCycle(t.Context())
+	for _, tree := range []map[string]any{{}, alertRuleTree(nil)} {
+		fresh := h.worker(tree, rules.Policy{}, nil)
+		applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{w}))
+		w = fresh
+	}
+	w.RunCycle(t.Context())
+	if got := h.countEvents(eventKindAlert); got != 2 {
+		t.Fatalf("alerts = %d, want the outage after the rule came back announced too: %+v", got, h.events)
 	}
 }
 
@@ -207,6 +330,90 @@ func TestReloadDoesNotRetryOrReannounceARefusedRemediation(t *testing.T) {
 	fresh.RunCycle(t.Context())
 	if len(h.ops) != 2 || h.countEvents(eventKindError) != 2 || len(ops.msgs) != 1 {
 		t.Fatalf("after retry time: operations=%v events=%v notifications=%v", h.ops, h.events, ops.msgs)
+	}
+}
+
+// A preflight a reload cancelled refused nothing, so its rule does not wait for
+// the cooldown to try again.
+func TestReloadRetriesARemediationWhosePreflightItCut(t *testing.T) {
+	h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{Status: operation.ResultPreflightFailed, Message: "preflight failed"}}
+	tree, policy := remediationTree("restart-if-down", "http", "restart"), rules.Policy{Cooldown: 30 * time.Minute}
+	w := h.worker(tree, policy, nil)
+	ctx, reload := context.WithCancel(t.Context())
+	operate := w.Operate
+	w.Operate = func(ctx context.Context, action string) operation.Result {
+		reload()
+		return operate(ctx, action)
+	}
+	w.RunCycle(ctx)
+
+	fresh := h.worker(tree, policy, nil)
+	applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{w}))
+	fresh.RunCycle(t.Context())
+	if len(h.ops) != 2 {
+		t.Fatalf("ops = %v, want the restart tried again after the reload", h.ops)
+	}
+}
+
+// cutNotifier is a notifier whose next delivery a reload cancels.
+type cutNotifier struct {
+	fakeNotifier
+	reload context.CancelFunc
+}
+
+func (n *cutNotifier) Send(ctx context.Context, m notify.Message) error {
+	if n.reload == nil {
+		return n.fakeNotifier.Send(ctx, m)
+	}
+	n.reload()
+	n.reload = nil
+	return ctx.Err()
+}
+
+// A reload cancels a delivery instead of waiting for a dead notifier. What it cut
+// is sent by the next generation, and only once.
+func TestReloadSendsAgainTheMessageItCut(t *testing.T) {
+	for _, cut := range []string{"alert", "recovery"} {
+		t.Run(cut, func(t *testing.T) {
+			tree := alertRuleTree(nil)
+			tree["rules"].(map[string]any)["warn-down"].(map[string]any)["clear"] = map[string]any{"cycles": 1}
+			h := &workerHarness{}
+			ops := &cutNotifier{name: "ops"}
+			generation := func() *Worker {
+				w := h.worker(tree, rules.Policy{}, nil)
+				w.Notifiers, w.GlobalNotify = map[string]notify.Notifier{"ops": ops}, []string{"ops"}
+				return w
+			}
+			w := generation()
+			cycle := func(cache map[string]checks.Result, reload bool) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				h.cache = cache
+				if !reload {
+					w.RunCycle(ctx)
+					return
+				}
+				ops.reload = cancel
+				w.RunCycle(ctx)
+				fresh := generation()
+				applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{w}))
+				w = fresh
+			}
+			healthy := map[string]checks.Result{"http": {Check: "http", OK: true}}
+
+			cycle(failedCache("http"), cut == "alert")
+			cycle(failedCache("http"), false)
+			cycle(failedCache("http"), false)
+			if len(ops.msgs) != 1 {
+				t.Fatalf("messages during the outage = %+v, want one alert", ops.msgs)
+			}
+			cycle(healthy, cut == "recovery")
+			cycle(healthy, false)
+			cycle(healthy, false)
+			if len(ops.msgs) != 2 || ops.msgs[1].Fields[sermoEnvEvent] != eventKindRecovered {
+				t.Fatalf("messages = %+v, want one alert and one recovery", ops.msgs)
+			}
+		})
 	}
 }
 

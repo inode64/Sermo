@@ -34,7 +34,8 @@ func (b *WebBackend) appendDBQueries(result *web.SessionInventory) {
 		}
 		source := web.SessionSource{Kind: web.SessionKindDatabase, Service: service, Check: watch, State: web.SessionSourceCollecting}
 		snaps := b.watchSnapshots.Get(name, checks.CheckTypeDBQueries)
-		if len(snaps) == 0 || (w.interval > 0 && now.Sub(snaps[0].At) > dbQueryStaleIntervals*w.interval) {
+		if len(snaps) == 0 || !snapshotConfigMatches(w.configID, snaps[0].ConfigID) ||
+			(w.interval > 0 && now.Sub(snaps[0].At) > dbQueryStaleIntervals*w.interval) {
 			result.Sources = append(result.Sources, source)
 			continue
 		}

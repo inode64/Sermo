@@ -22,7 +22,8 @@ func validateDBQueriesWatch(name string, check, entry map[string]any, service bo
 	for key := range unknownBlockKeys(check, dbQueriesCheckKeys) {
 		add(validationNotSupportedFormat, watchCheckFieldPath(name, key))
 	}
-	validateConnStrings(checkPath, check, add)
+	validateConnStrings(checkPath, check, add, checks.CheckKeyHost, checks.CheckKeySocket)
+	validateInterfaceFields(checkPath, check, add)
 	if _, present := check[checks.CheckKeyLevels]; present {
 		add("%s is not supported on a db_queries watch: each statement is graded by the watch's severity", watchCheckFieldPath(name, checks.CheckKeyLevels))
 	}
@@ -76,7 +77,7 @@ func validateDBQueriesPolicy(name string, entry map[string]any, hasKill bool, ad
 
 // dbQueriesCheckKeys are a db_queries check's keys.
 var dbQueriesCheckKeys = set(checks.CheckKeyType, checks.CheckKeyEngine, checks.CheckKeyHost, checks.CheckKeyPort,
-	checks.CheckKeySocket, checks.CheckKeyUser, checks.CheckKeyPassword, checks.CheckKeyDatabase, checks.CheckKeyTLS,
+	checks.CheckKeySocket, checks.CheckKeyInterface, checks.CheckKeyUser, checks.CheckKeyPassword, checks.CheckKeyDatabase, checks.CheckKeyTLS,
 	checks.CheckKeyDefaultsFile, checks.CheckKeyMinDuration, checks.CheckKeyUsers, checks.CheckKeyExcludeUsers,
 	checks.CheckKeyDatabases, checks.CheckKeyExcludeDatabases, checks.CheckKeyStates, checks.CheckKeyMaxQueryLength,
 	checks.CheckKeyMaxRows, checks.CheckKeyTimeout, checks.CheckKeySeverity, checks.CheckKeySummary, checks.CheckKeyLevels,

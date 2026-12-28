@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/checks"
@@ -25,7 +26,6 @@ func TestWebBackendPreflight(t *testing.T) {
 		entries: map[string]*webEntry{
 			"web": {engine: engine},
 		},
-		defaultTimeout: 10 * time.Second,
 	}
 
 	res, ok := b.Preflight(context.Background(), "web")
@@ -40,6 +40,32 @@ func TestWebBackendPreflight(t *testing.T) {
 	}
 }
 
+// A config test may declare more time than engine.default_timeout. On demand it
+// gets what the operation would give it, or the page reports a failure that the
+// restart does not have.
+func TestWebBackendPreflightGetsTheOperationTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &WebBackend{
+			defaultTimeout: 10 * time.Second,
+			entries: map[string]*webEntry{"web": {engine: operation.Engine{
+				OperationTimeout: 90 * time.Second,
+				Preflight: func(ctx context.Context) checks.Outcome {
+					select {
+					case <-time.After(time.Minute):
+						return checks.Outcome{OK: true}
+					case <-ctx.Done():
+						return checks.Outcome{}
+					}
+				},
+			}}},
+		}
+		start := time.Now()
+		if res, _ := b.Preflight(t.Context(), "web"); !res.OK {
+			t.Fatalf("a one-minute config test was cut after %s", time.Since(start))
+		}
+	})
+}
+
 func TestWebBackendPreflightUnknown(t *testing.T) {
 	b := &WebBackend{entries: map[string]*webEntry{}}
 	if _, ok := b.Preflight(context.Background(), "ghost"); ok {
@@ -49,8 +75,7 @@ func TestWebBackendPreflightUnknown(t *testing.T) {
 
 func TestWebBackendPreflightNoChecks(t *testing.T) {
 	b := &WebBackend{
-		entries:        map[string]*webEntry{"web": {engine: operation.Engine{}}},
-		defaultTimeout: time.Second,
+		entries: map[string]*webEntry{"web": {engine: operation.Engine{}}},
 	}
 	res, ok := b.Preflight(context.Background(), "web")
 	if !ok || !res.OK || len(res.Checks) != 0 {

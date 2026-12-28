@@ -157,11 +157,11 @@ func TestButtonBudgetIsTheButtonTimeout(t *testing.T) {
 	}{
 		{"web", "flush", 5 * time.Minute},
 		{"web", "quick", 90 * time.Second},
-		{"web", "ghost", 90 * time.Second},
-		{"ghost", "flush", 90 * time.Second},
+		{"web", "ghost", 0},
+		{"ghost", "flush", 0},
 	} {
-		if got := ButtonBudget(cfg, tc.service, tc.button, 90*time.Second); got != tc.want {
-			t.Errorf("ButtonBudget(%s, %s) = %v, want %v", tc.service, tc.button, got, tc.want)
+		if got, found := ButtonBudget(cfg, tc.service, tc.button, 90*time.Second); got != tc.want || found != (tc.want > 0) {
+			t.Errorf("ButtonBudget(%s, %s) = %v, %v, want %v", tc.service, tc.button, got, found, tc.want)
 		}
 	}
 }

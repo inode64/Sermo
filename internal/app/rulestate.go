@@ -32,7 +32,17 @@ func loadRuleState(store RuleStateStore, service string, ruleSet []rules.Rule) (
 	records, err := store.RuleWindowStates(service)
 	if err != nil {
 		warnings = append(warnings, "load rule window state: "+err.Error())
-		return remediation, nil, warnings
+	}
+	return remediation, windowsFromRecords(records, ruleSet), warnings
+}
+
+// windowsFromRecords returns the stored windows of the rules in ruleSet, nil when
+// records is nil because the store could not be read. A row that cannot be
+// decoded is missing from records: its rule starts over and the next write
+// replaces the row.
+func windowsFromRecords(records map[string]state.RuleWindowRecord, ruleSet []rules.Rule) map[string]*rules.WindowState {
+	if records == nil {
+		return nil
 	}
 	plan := newRuleStatePlan(ruleSet)
 	windows := make(map[string]*rules.WindowState, len(records))
@@ -42,9 +52,38 @@ func loadRuleState(store RuleStateStore, service string, ruleSet []rules.Rule) (
 		}
 		windows[name] = windowStateFromRecord(rec)
 	}
-	return remediation, windows, warnings
+	return windows
 }
 
+// readUnreadWindows retries the read of the stored windows that failed at
+// startup, before a rule counts on them.
+func (w *Worker) readUnreadWindows() {
+	if w.windowStore == nil {
+		return
+	}
+	records, err := w.windowStore.RuleWindowStates(w.Service)
+	reportPersistenceResult(w.emit, Event{Service: w.Service}, ruleWindowStateSource, "load rule window state", err)
+	stored := windowsFromRecords(records, w.Rules)
+	if stored == nil {
+		return
+	}
+	w.windowStore = nil
+	w.windows = overlayOpenWindows(stored, w.windows)
+}
+
+// overlayOpenWindows returns stored with the episodes that opened while it could
+// not be read, which are the current ones.
+func overlayOpenWindows(stored, current map[string]*rules.WindowState) map[string]*rules.WindowState {
+	for name, window := range current {
+		if window.Firing() {
+			stored[name] = window
+		}
+	}
+	return stored
+}
+
+// ruleStatePersister returns the worker's PersistState. Nil windows are the ones
+// not read yet: writing before a good read would erase the stored ones.
 func ruleStatePersister(store RuleStateStore, emit func(Event), service string, ruleSet []rules.Rule) func(*rules.RemediationState, map[string]*rules.WindowState) {
 	if store == nil {
 		return nil
@@ -87,6 +126,10 @@ func ruleStatePersister(store RuleStateStore, emit func(Event), service string, 
 		}
 		remediationErr := store.SetRemediationState(service, remediationRecord)
 		reportPersistenceResult(emit, Event{Service: service}, remediationStateSource, context, remediationErr)
+		if windows == nil {
+			lastPrimed = false
+			return
+		}
 		windowsErr := store.SetRuleWindowStates(service, records)
 		reportPersistenceResult(emit, Event{Service: service}, ruleWindowStateSource, "persist rule window state", windowsErr)
 		if remediationErr == nil && windowsErr == nil {

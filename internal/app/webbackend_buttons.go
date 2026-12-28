@@ -70,17 +70,17 @@ func buttonTimeout(button serviceButton, operationTimeout time.Duration) time.Du
 
 // ButtonBudget is how long the daemon may run the button of service: sermoctl
 // waits as long, so a button with a timeout above the operation timeout is not
-// reported failed while it still runs. An unknown button gets the operation
-// timeout; the daemon refuses it at once.
-func ButtonBudget(cfg *config.Config, service, button string, operationTimeout time.Duration) time.Duration {
+// reported failed while it still runs. found is false when service configures no
+// such button.
+func ButtonBudget(cfg *config.Config, service, button string, operationTimeout time.Duration) (budget time.Duration, found bool) {
 	for _, resolution := range cfg.ResolveServices([]string{service}) {
 		for _, candidate := range serviceButtons(resolution.Resolved.Tree) {
 			if candidate.name == button {
-				return buttonTimeout(candidate, operationTimeout)
+				return buttonTimeout(candidate, operationTimeout), true
 			}
 		}
 	}
-	return operation.ResolveTimeout(operationTimeout, nil)
+	return 0, false
 }
 
 // serviceButtonViews projects the configured buttons into the payload: name

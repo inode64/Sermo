@@ -68,9 +68,6 @@ func (a App) listCategory(ctx context.Context, opts options, l catalogListing) i
 	if len(opts.args) > 1 || (len(opts.args) == 1 && opts.args[0] != commandArgAll) {
 		return a.commandUsageError(jsonKey, l.usage+" accepts only optional `all`")
 	}
-	if len(opts.notifyNames) > 0 && category != config.CategoryService {
-		return a.commandUsageError(jsonKey, "--notify is only supported by services")
-	}
 	includeMissing := len(opts.args) > 0 && opts.args[0] == commandArgAll
 
 	cfg, code := a.loadConfig(opts)
@@ -86,7 +83,9 @@ func (a App) listCategory(ctx context.Context, opts options, l catalogListing) i
 	if category == config.CategoryApp {
 		if states := a.fetchDaemonApplicationStates(ctx, cfg); len(states) > 0 {
 			for i := range reports {
-				if st, ok := states[reports[i].Name]; ok && st != "" {
+				st, ok := states[reports[i].Name]
+				// "failed" would only hide the reason this inspection found.
+				if ok && st != "" && (reports[i].OK || st != app.TargetStateFailed) {
 					reports[i].Status = st
 				}
 			}
@@ -113,8 +112,8 @@ func (a App) listCategory(ctx context.Context, opts options, l catalogListing) i
 // refresh brings the daemon's state, events and dashboard up to date.
 func (a App) runListingRefresh(ctx context.Context, opts options, l catalogListing) int {
 	label := l.usage + " " + commandArgRefresh
-	if len(opts.args) > 1 || len(opts.notifyNames) > 0 || opts.long {
-		return a.commandUsageError(l.jsonKey, label+" takes no arguments, --notify or --long")
+	if len(opts.args) > 1 || opts.long {
+		return a.commandUsageError(l.jsonKey, label+" takes no arguments or --long")
 	}
 	return a.runDaemonRefresh(ctx, opts, label, web.RefreshPath(l.refreshPath))
 }

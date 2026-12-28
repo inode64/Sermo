@@ -193,9 +193,11 @@ const ReasonTrackedOutsideDiscovery = "tracked process remains outside service d
 // A generation discovery kept stays kept. Once its daemon exits it is reparented
 // to PID 1 and a fresh look cannot tell a same-binary child from a surviving
 // daemon instance; the earlier observation that saw it under the daemon can.
-// Keeping it only removes signal authority.
+// Keeping it only removes signal authority. A generation below a delegated
+// process stays delegated for the same reason: delegation flows down the tree,
+// and its parent may have exited.
 //
-// For the same reason, a generation the earlier observation attributed without
+// Likewise, a generation the earlier observation attributed without
 // refusal, which a fresh look only finds as an external candidate refused for
 // ownership (a daemon's forked sessions after an upgrade replaced its binary),
 // is a tracked survivor outside discovery: unit-cgroup membership may prove it
@@ -209,8 +211,8 @@ func (o Observation) RetainSurvivors(previous []Process) []Process {
 			continue
 		}
 		if old.Delegated {
-			if i := slices.IndexFunc(procs, old.SameGeneration); old.Kept && i >= 0 {
-				procs[i].Delegated, procs[i].Kept = true, true
+			if i := slices.IndexFunc(procs, old.SameGeneration); i >= 0 {
+				procs[i].Delegated, procs[i].Kept = true, procs[i].Kept || old.Kept
 			}
 			continue
 		}
@@ -219,7 +221,7 @@ func (o Observation) RetainSurvivors(previous []Process) []Process {
 		}
 		index := slices.IndexFunc(procs, func(p Process) bool { return p.PID == old.PID })
 		if index < 0 {
-			p := toProcess(id, old.Role, old.Source)
+			p := ToProcess(id, old.Role, old.Source)
 			p.SignalBlockReason = ReasonTrackedOutsideDiscovery
 			procs = append(procs, p)
 			continue

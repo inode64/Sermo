@@ -88,6 +88,11 @@ func (c fakeMySQLConn) QueryContext(ctx context.Context, query string, args []dr
 	return &fakeRows{columns: make([]string, 14)}, nil
 }
 
+func (c fakeMySQLConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	_, err := c.QueryContext(ctx, query, args)
+	return driver.ResultNoRows, err
+}
+
 type fakeRows struct {
 	columns []string
 	rows    [][]driver.Value

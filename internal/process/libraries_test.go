@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -66,7 +67,7 @@ func libraryFixture() (libraryReader, Process) {
 			return libraryFile{identity: ExecutableFile{Device: 2049, Inode: 43}, regular: true}, nil
 		},
 	}
-	return r, toProcess(id, RoleMain, SourceBackend)
+	return r, ToProcess(id, RoleMain, SourceBackend)
 }
 
 func TestScanLibrariesIdentityAndFilesystem(t *testing.T) {
@@ -290,7 +291,7 @@ func TestScanLibrariesReadsSandboxedChrootThroughItsNamespacePeer(t *testing.T) 
 		},
 	}
 
-	report, err := r.scan(t.Context(), []Process{toProcess(identity(master), RoleMain, SourceBackend), toProcess(identity(worker), RoleChild, SourceChild)})
+	report, err := r.scan(t.Context(), []Process{ToProcess(identity(master), RoleMain, SourceBackend), ToProcess(identity(worker), RoleChild, SourceChild)})
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
@@ -298,13 +299,13 @@ func TestScanLibrariesReadsSandboxedChrootThroughItsNamespacePeer(t *testing.T) 
 		t.Fatalf("libraries = %+v, want the worker's replaced library, marked chrooted", report.Libraries)
 	}
 
-	if _, err := r.scan(t.Context(), []Process{toProcess(identity(master), RoleMain, SourceBackend), toProcess(identity(unrelated), RoleChild, SourceChild)}); err == nil {
+	if _, err := r.scan(t.Context(), []Process{ToProcess(identity(master), RoleMain, SourceBackend), ToProcess(identity(unrelated), RoleChild, SourceChild)}); err == nil {
 		t.Fatal("a chroot in a namespace no peer can read must leave the inventory incomplete")
 	}
 
 	// The namespace index must not tax the common scan that meets no chroot.
 	statCalls = 0
-	if _, err := r.scan(t.Context(), []Process{toProcess(identity(master), RoleMain, SourceBackend)}); err != nil {
+	if _, err := r.scan(t.Context(), []Process{ToProcess(identity(master), RoleMain, SourceBackend)}); err != nil {
 		t.Fatalf("scan: %v", err)
 	}
 	if statCalls > 6 {
@@ -430,5 +431,30 @@ func TestScanLibrariesExitThatBreaksAReadIsNotFailure(t *testing.T) {
 				t.Fatalf("exits=%v broken=%s: scan error = %v", exits, broken, err)
 			}
 		}
+	}
+}
+
+// The kernel frees an exiting process's memory map before it is a zombie: its
+// maps are empty and its executable unreadable, which is churn, not a failure.
+func TestScanLibrariesOfAnExitingProcessIsNotFailure(t *testing.T) {
+	for name, duringScan := range map[string]bool{"before the inventory": false, "during the scan": true} {
+		t.Run(name, func(t *testing.T) {
+			r, p := libraryFixture()
+			ids := r.reader.(fakeReader).ids
+			exiting := ids[p.PID]
+			exiting.Exe, exiting.ExeOK, exiting.Exiting = "", false, true
+			procs := []Process{p}
+			if !duringScan {
+				ids[p.PID], procs = exiting, nil
+			}
+			r.readFile = func(string) ([]byte, error) {
+				ids[p.PID] = exiting
+				return nil, syscall.ESRCH
+			}
+			report, err := r.scan(t.Context(), procs)
+			if err != nil || len(report.Libraries) != 0 {
+				t.Fatalf("exiting process: %+v, %v; want an empty, complete inventory", report, err)
+			}
+		})
 	}
 }

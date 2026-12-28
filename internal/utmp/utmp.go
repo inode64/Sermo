@@ -5,8 +5,13 @@
 package utmp
 
 import (
+	"errors"
+	"os"
 	"slices"
+	"strconv"
 	"time"
+
+	"sermo/internal/hostfs"
 )
 
 // DevRoot is the canonical Linux device root used to resolve terminal lines.
@@ -40,6 +45,20 @@ func distinctUsers(sessions []Session) int {
 	return len(users)
 }
 
+// Stale reports a record a forced exit left behind: a killed sshd never clears
+// its own. Both the terminal and the recorded process must be proven absent, so
+// one that cannot be read still counts as a login.
+func (s Session) Stale(terminal func(line string) (Terminal, error), readFile func(path string) ([]byte, error)) bool {
+	if s.PID <= 1 {
+		return false
+	}
+	if _, err := terminal(s.Line); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	_, err := readFile("/proc/" + strconv.Itoa(s.PID) + "/stat")
+	return errors.Is(err, os.ErrNotExist)
+}
+
 // DistinctUserCount reports the number of distinct users with an active login
 // session in the system utmp database.
 func DistinctUserCount() (int, error) {
@@ -47,7 +66,8 @@ func DistinctUserCount() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return distinctUsers(sessions), nil
+	terminal := func(line string) (Terminal, error) { return TerminalInfo(DevRoot, line) }
+	return distinctUsers(slices.DeleteFunc(sessions, func(s Session) bool { return s.Stale(terminal, hostfs.ReadFile) })), nil
 }
 
 // DefaultPaths returns the usual utmp locations in lookup order. The returned

@@ -353,7 +353,7 @@ func TestProcessPolicyWatcherSampleFailurePublishesFailure(t *testing.T) {
 	)
 
 	watcher.runCycle(context.Background())
-	if snapshot.OK || snapshot.Message != "process policy user postgres: sample unavailable" || len(*events) != 0 {
+	if snapshot.Observation() != checks.ObservationUnavailable || snapshot.Message != "process policy user postgres: sample unavailable" || len(*events) != 0 {
 		t.Fatalf("sample failure snapshot/events = %+v/%+v", *snapshot, *events)
 	}
 }

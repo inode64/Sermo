@@ -620,6 +620,11 @@ func configDirEntries(dir, label string) (names, subdirs []string, err error) {
 
 	names = make([]string, 0, len(entries))
 	for _, e := range entries {
+		// Editors and deployment tools keep locks and partial copies under hidden
+		// names (`.#web.yml` is a dangling symlink), which must not stop a load.
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
 		if e.IsDir() {
 			subdirs = append(subdirs, e.Name())
 			continue
@@ -672,6 +677,11 @@ func (c *Config) mergeWatchDocument(doc *Document) error {
 	entry, err := watchEntryFromDocument(doc)
 	if err != nil {
 		return err
+	}
+	// applyOSSelectors reads an `os:` key of the watches map as a selector and
+	// would drop the watch.
+	if doc.Name == keyOS {
+		return fmt.Errorf("%s: watch name %q is reserved for the os: selector; rename the watch", doc.Path, doc.Name)
 	}
 	dst := c.registry(pathKeyWatches)
 	if _, exists := dst[doc.Name]; exists {

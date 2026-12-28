@@ -16,6 +16,7 @@ import (
 	"sermo/internal/execx"
 	"sermo/internal/hostfs"
 	"sermo/internal/locks"
+	"sermo/internal/output"
 	"sermo/internal/process"
 	"sermo/internal/rules"
 	"sermo/internal/servicemgr"
@@ -82,7 +83,9 @@ func UnitCgroupMember(unit string) func(process.Process) bool {
 // closures, residual discovery, the kill policy and the reaper from the resolved
 // config tree.
 func New(c Config) Engine {
-	if c.Discoverer.ProcessOwnership == nil {
+	// A libvirt or Docker target is not an init unit name: every host process
+	// would read as another unit's.
+	if c.Discoverer.ProcessOwnership == nil && servicemgr.Backend(c.Backend).HasUnitCgroups() {
 		c.Discoverer.ProcessOwnership = UnitProcessOwnership(c.Unit)
 	}
 	// Leave sleep nil when unset so process.Wait uses its cancellable timer in
@@ -326,13 +329,15 @@ func ReloadSupported(ctx context.Context, tree map[string]any, mgr servicemgr.Ma
 // running its command, or sending its signal to the service's main process.
 func nativeReloadFunc(spec config.ReloadSpec, deps checks.Deps, backend, unit string, tree map[string]any, discoverer process.Discoverer, selectors []process.Selector) func(context.Context) error {
 	if spec.HasSignal {
-		return nativeSignalReloadFunc(spec.Signal, deps.Runner, backend, unit, reloadPidfile(tree), discoverer, selectors, process.OSSignaler{})
+		pidfiles := cfgval.StringList(tree[process.ServiceKeyPidfile])
+		return nativeSignalReloadFunc(spec.Signal, deps.Runner, backend, unit, pidfiles, discoverer, selectors, process.OSSignaler{})
 	}
 	return nativeCommandReloadFunc(spec.Command, deps.Runner)
 }
 
-func nativeSignalReloadFunc(signal syscall.Signal, runner execx.Runner, backend, unit, pidfile string, discoverer process.Discoverer, selectors []process.Selector, signaler process.Signaler) func(context.Context) error {
+func nativeSignalReloadFunc(signal syscall.Signal, runner execx.Runner, backend, unit string, pidfiles []string, discoverer process.Discoverer, selectors []process.Selector, signaler process.Signaler) func(context.Context) error {
 	return func(ctx context.Context) error {
+		pidfile := reloadPidfile(pidfiles, discoverer, selectors)
 		pid, source, err := reloadPID(ctx, runner, backend, unit, pidfile)
 		if err != nil {
 			return err
@@ -384,23 +389,20 @@ func nativeCommandReloadFunc(argv []string, runner execx.Runner) func(context.Co
 	}
 }
 
+// reloadCommandError words a failed reload command. The exit code comes before
+// err: a non-zero exit carries both, and err only repeats the code.
 func reloadCommandError(res execx.Result, err error) error {
-	if err != nil {
-		if res.ExitCode == execx.ExitCodeRunFailure {
-			msg := execx.OperatorFailureOr(err, res, execx.NoTimeout, execx.CommandDidNotStart)
-			return errors.New(msg)
+	switch {
+	case res.ExitCode == execx.ExitCodeRunFailure:
+		return errors.New(execx.OperatorFailureOr(err, res, execx.NoTimeout, execx.CommandDidNotStart))
+	case res.ExitCode != execx.ExitCodeSuccess:
+		message := fmt.Sprintf("%s exited %d", reloadCommandLabel, res.ExitCode)
+		if cause := output.FailureCause(res.Stdout, res.Stderr); cause != "" {
+			message += ": " + cause
 		}
+		return errors.New(message)
+	case err != nil:
 		return fmt.Errorf("%s: %w", reloadCommandLabel, err)
-	}
-	if res.ExitCode == execx.ExitCodeRunFailure {
-		return errors.New(execx.CommandDidNotStart)
-	}
-	if res.ExitCode != execx.ExitCodeSuccess {
-		message := strings.TrimSpace(res.Stderr)
-		if message == "" {
-			message = strings.TrimSpace(res.Stdout)
-		}
-		return fmt.Errorf("%s exited %d: %s", reloadCommandLabel, res.ExitCode, message)
 	}
 	return nil
 }
@@ -445,13 +447,24 @@ func reloadContextError(err error) error {
 	return errors.New(execx.ContextFailure(err, execx.NoTimeout))
 }
 
-// reloadPidfile returns the service's top-level pidfile path, used as the signal
-// target when the backend has no MainPID (OpenRC).
-func reloadPidfile(tree map[string]any) string {
-	if paths := cfgval.StringList(tree[process.ServiceKeyPidfile]); len(paths) > 0 {
-		return paths[0]
+// reloadPidfile picks the service's top-level pidfile, used as the signal target
+// when the backend has no MainPID (OpenRC). A profile lists one candidate per
+// distribution, so the one that names a running principal is this host's. When
+// none does, the first stands and the reload reports what is wrong with it.
+func reloadPidfile(candidates []string, discoverer process.Discoverer, selectors []process.Selector) string {
+	for _, path := range candidates {
+		pid, err := hostfs.ReadPidfile(path)
+		if err != nil {
+			continue
+		}
+		if _, ok := discoverer.StrictMatchPID(pid, selectors); ok {
+			return path
+		}
 	}
-	return ""
+	if len(candidates) == 0 {
+		return ""
+	}
+	return candidates[0]
 }
 
 func hasCommandMatchSelector(selectors []process.Selector) bool {

@@ -242,6 +242,34 @@ func TestStaleBinaryMessageNamesPerBackendServiceUnit(t *testing.T) {
 	}
 }
 
+// TestGeneratedAlertsNameTheService pins the label of a service without a
+// display_name: the merge strips its name, so the alerts called it by its unit, or
+// by the word "service".
+func TestGeneratedAlertsNameTheService(t *testing.T) {
+	for _, unit := range []string{"", "service: apache2\n"} {
+		resolved := resolveInstance(t, map[string]string{
+			"sermo.yml":          baseGlobal,
+			"services/myapp.yml": "name: myapp\n" + unit + "processes: { main: { exe: /usr/bin/x, user: root } }\nrestart_on_change: { paths: [/etc/x.conf] }\n",
+		}, "myapp")
+		messages := 0
+		walkScalars(nested(t, resolved.Tree, rules.SectionRules), func(path, key, value string) {
+			if key != rules.RuleFieldMessage {
+				return
+			}
+			messages++
+			if !strings.HasPrefix(value, "myapp ") {
+				t.Errorf("unit %q: %s = %q, want the service name", unit, path, value)
+			}
+		})
+		if messages == 0 {
+			t.Fatal("no generated alert")
+		}
+		if name, kept := resolved.Tree[keyName]; kept {
+			t.Errorf("resolved tree keeps the meta key name: %v", name)
+		}
+	}
+}
+
 func TestGeneratedSensorsRejectMalformedSections(t *testing.T) {
 	for _, section := range []string{sectionChecks, rules.SectionRules} {
 		for _, raw := range []any{nil, "broken", []any{"broken"}} {

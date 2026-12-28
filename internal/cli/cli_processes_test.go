@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -125,6 +126,23 @@ func TestProcessesNoResults(t *testing.T) {
 	}
 }
 
+// Without the init backend the listing would lack what only it reports, and read
+// as a stopped service.
+func TestProcessesFailsWithoutItsBackend(t *testing.T) {
+	global := writeProcessConfig(t, "/run/x.pid")
+	var stdout, stderr bytes.Buffer
+	app := hermeticApp(t, App{
+		Detector: fakeBackendDetector{err: context.DeadlineExceeded},
+		Env:      func(string) string { return "" },
+		Stdout:   &stdout,
+		Stderr:   &stderr,
+	})
+	code := app.Run(t.Context(), []string{"--config", global, "processes", "mysql-main"})
+	if code != exitRuntimeError || !strings.Contains(stderr.String(), "backend detection failed: context deadline exceeded") {
+		t.Fatalf("exit = %d, stdout = %q, stderr = %q; want the backend failure", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestProcessesUsesSystemdMainPIDWhenPidfileMissing(t *testing.T) {
 	global := writeProcessConfig(t, "/run/missing-node-exporter.pid")
 	var stdout, stderr bytes.Buffer
@@ -190,5 +208,31 @@ func TestProcessesRealPidfileSelf(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "pid="+strconv.Itoa(os.Getpid())+" ") {
 		t.Fatalf("stdout did not include self pid:\n%s", stdout.String())
+	}
+}
+
+// A libvirt domain is no init unit: the control group of the process its
+// selector names, which is never the domain's, must not drop it from the list.
+func TestProcessesOfAGuestIgnoresUnitOwnership(t *testing.T) {
+	self, ok := process.OSReader{}.Identity(os.Getpid())
+	if !ok || !self.ExeOK {
+		t.Fatalf("own identity = %+v, want a readable executable", self)
+	}
+	global := writeServiceConfig(t, servicesDirGlobal, map[string]string{
+		"services/vm.yml": fmt.Sprintf("name: vm\ncontrol: { type: libvirt, domain: web01 }\nprocesses:\n  main: { exe: %q, user: %q }\n",
+			self.Exe, strconv.FormatUint(uint64(self.UID), 10)),
+	})
+	var stdout, stderr bytes.Buffer
+	app := hermeticApp(t, App{
+		Detector: fakeBackendDetector{detection: servicemgr.BackendSystemd},
+		Env:      func(string) string { return "" },
+		Stdout:   &stdout,
+		Stderr:   &stderr,
+	})
+	if code := app.Run(t.Context(), []string{"--config", global, "processes", "vm"}); code != exitSuccess {
+		t.Fatalf("Run() exit = %d; stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "pid="+strconv.Itoa(self.PID)+" ") {
+		t.Fatalf("stdout = %q, want the process the selector names; stderr=%s", stdout.String(), stderr.String())
 	}
 }

@@ -20,7 +20,8 @@ watches:
     check:
       type: process
       exe: ${garbd_binary}
-      user: root
+      # Galera's garb.service and Gentoo's init script both run it as nobody.
+      user: nobody
       state: running
       requires:
         - service

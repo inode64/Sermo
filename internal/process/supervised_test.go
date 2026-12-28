@@ -101,6 +101,37 @@ func TestSupervisedProcessRespawn(t *testing.T) {
 	}
 }
 
+// A worker being torn down has no executable link any more. The supervisor is
+// about to replace it, so the wait goes on instead of refusing its identity.
+func TestSupervisedProcessWaitsOutAnEndingWorker(t *testing.T) {
+	for name, end := range map[string]func(*Identity){
+		"exiting": func(id *Identity) { id.Exiting = true },
+		"zombie":  func(id *Identity) { id.State = ProcStateZombie },
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec, source, ids := supervisedFixture()
+			next, ending := ids[21], ids[21]
+			next.PID, next.StartTicks = 23, 50
+			ending.Exe, ending.ExeOK = "", false
+			end(&ending)
+			ids[21] = ending
+			read, calls := source.readFile, 0
+			source.readFile = func(path string) ([]byte, error) {
+				calls++
+				if calls == 3 {
+					delete(ids, 21)
+					ids[next.PID] = next
+				}
+				return read(path)
+			}
+			sample, err := source.wait(t.Context(), spec)
+			if err != nil || sample.WorkerPID != next.PID {
+				t.Fatalf("got %+v, %v; want the respawned worker %d", sample, err, next.PID)
+			}
+		})
+	}
+}
+
 func TestSupervisedProcessTimeoutAndCancellation(t *testing.T) {
 	spec, source, ids := supervisedFixture()
 	delete(ids, 21)

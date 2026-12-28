@@ -28,11 +28,11 @@ variables:
   # silently fell back to 127.0.0.1:4242 on block-style configs).
   host:
     from_file: ${config}
-    pattern: (?m)^\s*static_host_map:\s*\n\s*(?:"[^"]+"|[^:\n]+)\s*:\s*(?:\[\s*"?|\n\s*-\s*"?)\[?([^"\]\n]+)\]?:\d+
+    pattern: (?m)^\s*static_host_map:\s*\n\s*(?:"[^"]+"|'[^']+'|[^:\n]+)\s*:\s*(?:\[\s*["']?|\n\s*-\s*["']?)\[?([^"',\]\n]+)\]?:\d+
     default: 127.0.0.1
   port:
     from_file: ${config}
-    pattern: (?m)^\s*static_host_map:\s*\n\s*(?:"[^"]+"|[^:\n]+)\s*:\s*(?:\[\s*"?|\n\s*-\s*"?)[^"\n]*:(\d+)
+    pattern: (?m)^\s*static_host_map:\s*\n\s*(?:"[^"]+"|'[^']+'|[^:\n]+)\s*:\s*(?:\[\s*["']?|\n\s*-\s*["']?)[^"',\n]*:(\d+)
     default: 4242
   user: root
 config_files:

@@ -17,6 +17,7 @@ import (
 	"sermo/internal/checks"
 	"sermo/internal/config"
 	"sermo/internal/execx"
+	"sermo/internal/execx/execxtest"
 	"sermo/internal/locks"
 	"sermo/internal/process"
 )
@@ -25,33 +26,39 @@ type fakeRunner struct {
 	mounted   *bool
 	busy      bool
 	force     bool
+	skips     bool // mount succeeds without mounting, as with an absent nofail device
+	below     int  // filesystems mounted under the topmost one
 	calls     []string
 	signalled *int
+}
+
+// detach takes the topmost filesystem off, as umount(8) does.
+func (r *fakeRunner) detach() (execx.Result, error) {
+	*r.mounted = r.below > 0
+	r.below = max(r.below-1, 0)
+	return execx.Result{}, nil
 }
 
 func (r *fakeRunner) Run(_ context.Context, name string, args ...string) (execx.Result, error) {
 	r.calls = append(r.calls, strings.Join(append([]string{name}, args...), " "))
 	switch name {
 	case ActionMount:
-		*r.mounted = true
+		*r.mounted = !r.skips
 		return execx.Result{}, nil
 	case ActionUmount:
 		if len(args) > 0 && args[0] == "-l" {
-			*r.mounted = false
-			return execx.Result{}, nil
+			return r.detach()
 		}
 		if len(args) > 0 && args[0] == "-f" {
 			if r.force {
-				*r.mounted = false
-				return execx.Result{}, nil
+				return r.detach()
 			}
 			return execx.Result{ExitCode: 32}, errors.New("run umount: exit code 32")
 		}
 		if r.busy && (r.signalled == nil || *r.signalled == 0) {
 			return execx.Result{ExitCode: 32}, errors.New("run umount: exit code 32")
 		}
-		*r.mounted = false
-		return execx.Result{}, nil
+		return r.detach()
 	default:
 		return execx.Result{}, fmt.Errorf("unexpected command %s", name)
 	}
@@ -202,6 +209,26 @@ func TestAcquireRefcountMountsOnlyOnFirstUse(t *testing.T) {
 	}
 }
 
+// mount(8) exits 0 for a nofail entry whose device is absent and for an NFS bg
+// mount: a caller told "mounted" would write into the filesystem below.
+func TestAcquireFailsWhenNothingGotMounted(t *testing.T) {
+	mounted := false
+	c := testController(t, &mounted, &fakeRunner{mounted: &mounted, skips: true})
+	spec := EphemeralSpec("/mnt/backup")
+	// Another caller's count, taken before the filesystem went away.
+	if err := c.writeState(spec, State{Refcount: 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := c.Acquire(t.Context(), spec)
+	if err == nil || !strings.Contains(err.Error(), "nothing is mounted there") {
+		t.Fatalf("Acquire = %+v, %v; want a failure for an empty mount point", res, err)
+	}
+	if status, err := c.ReadStatus(spec); err != nil || status.Refcount != 1 || status.Mounted {
+		t.Fatalf("status = %+v, %v; want the previous count of 1", status, err)
+	}
+}
+
 func TestReadStatusesSamplesMountTableOnce(t *testing.T) {
 	calls := 0
 	c := Controller{
@@ -300,6 +327,24 @@ func TestReleaseUnmountsOnlyWhenRefcountReachesZero(t *testing.T) {
 	}
 }
 
+func TestReleaseSaysWhyItFailedAfterUnmounting(t *testing.T) {
+	mounted := true
+	c := testController(t, &mounted, &fakeRunner{mounted: &mounted})
+	spec := EphemeralSpec("/mnt/backup")
+	// A directory where the temporary file goes blocks the write of the state.
+	if err := os.MkdirAll(c.statePath(spec)+tmpFileExt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := c.ReleaseWithOptions(context.Background(), spec, ReleaseOptions{})
+	if err == nil || mounted {
+		t.Fatalf("Release = %+v/%v mounted=%t, want an unmounted path and an error", res, err, mounted)
+	}
+	if res.Status != ResultFailed || !strings.Contains(res.Message, err.Error()) {
+		t.Fatalf("Release = %+v, want failed with the reason %q", res, err)
+	}
+}
+
 func TestReleaseRefusesRootMount(t *testing.T) {
 	mounted := true
 	runner := &fakeRunner{mounted: &mounted}
@@ -310,6 +355,10 @@ func TestReleaseRefusesRootMount(t *testing.T) {
 		return []process.Process{{PID: 123}}, nil
 	}
 	spec := EphemeralSpec("/")
+	// Two earlier `mount /`: a release that only lowered the count would answer ok.
+	if err := c.writeState(spec, State{Refcount: 2}); err != nil {
+		t.Fatal(err)
+	}
 
 	res, err := c.ReleaseWithOptions(context.Background(), spec, ReleaseOptions{})
 	if err == nil {
@@ -524,6 +573,61 @@ func TestReleaseBusySurfacesCanceledDiscoveryError(t *testing.T) {
 
 func TestReleaseBusySurfacesDiscoveryError(t *testing.T) {
 	assertReleaseBusyDiscoveryError(t, errors.New("read /proc: permission denied"), "could not enumerate blockers")
+}
+
+// umount(8) exits 32 for a busy mount and for a refused request alike, and
+// translates its messages: only what it said tells the operator which it was.
+func TestReleaseSaysWhyUmountFailed(t *testing.T) {
+	exited := errors.New("run umount: exit code 32")
+	rsync := []process.Process{{PID: 123, Exe: "/usr/bin/rsync", ExeOK: true, UID: 1000}}
+	for _, tc := range []struct {
+		name     string
+		res      execx.Result
+		err      error
+		blockers []process.Process
+		want     string
+	}{
+		{name: "not root", res: execx.Result{ExitCode: 32, Stderr: "umount: /mnt/backup: must be superuser to unmount.\n"}, err: exited,
+			want: "umount /mnt/backup: exit code 32: umount: /mnt/backup: must be superuser to unmount."},
+		{name: "timeout", res: execx.Result{ExitCode: execx.ExitCodeRunFailure}, err: context.DeadlineExceeded,
+			want: "umount /mnt/backup: timeout after 30s"},
+		{name: "busy without a visible blocker", res: execx.Result{ExitCode: 32, Stderr: "umount: /mnt/backup: target is busy.\n"}, err: exited,
+			want: "mount is busy: umount /mnt/backup: exit code 32: umount: /mnt/backup: target is busy."},
+		{name: "busy in another language", res: execx.Result{ExitCode: 32, Stderr: "umount: /mnt/backup: el destino está ocupado.\n"}, err: exited, blockers: rsync,
+			want: "mount is busy: umount /mnt/backup: exit code 32: umount: /mnt/backup: el destino está ocupado."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mounted := true
+			c := testController(t, &mounted, nil)
+			c.Runner = execxtest.Fixed(tc.res, tc.err)
+			c.DiscoverUsers = func(string) ([]process.Process, error) { return tc.blockers, nil }
+
+			res, err := c.ReleaseWithOptions(t.Context(), EphemeralSpec("/mnt/backup"), ReleaseOptions{})
+			if err == nil || res.Message != tc.want || !res.Mounted || len(res.Blockers) != len(tc.blockers) {
+				t.Fatalf("Release = %+v, %v; want %q", res, err, tc.want)
+			}
+		})
+	}
+}
+
+// umount(8) detaches the topmost filesystem of a stack and exits 0. The path is
+// not released, and the escalation allowed for the first one stays off the next.
+func TestReleaseReportsAFilesystemMountedBelow(t *testing.T) {
+	mounted := true
+	runner := &fakeRunner{mounted: &mounted, below: 1}
+	c := testController(t, &mounted, runner)
+	spec := EphemeralSpec("/mnt/backup")
+
+	res, err := c.ReleaseWithOptions(t.Context(), spec, ReleaseOptions{AllowForce: true, AllowLazy: true})
+	if err == nil || !res.Mounted || !strings.Contains(res.Message, "another filesystem is still mounted at /mnt/backup") {
+		t.Fatalf("Release = %+v, %v; want the remaining filesystem reported", res, err)
+	}
+	if got := strings.Join(runner.calls, "|"); got != "umount /mnt/backup" {
+		t.Fatalf("commands = %q, want one umount and no escalation", got)
+	}
+	if res, err := c.ReleaseWithOptions(t.Context(), spec, ReleaseOptions{}); err != nil || res.Mounted {
+		t.Fatalf("second Release = %+v, %v; want the path unmounted", res, err)
+	}
 }
 
 // assertReleaseUnmountsWith drives a busy mount released under opts and asserts the

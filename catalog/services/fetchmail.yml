@@ -5,6 +5,7 @@ service: fetchmail
 apps:
   - fetchmail
 variables:
+  user: fetchmail
   config:
     - /etc/fetchmailrc
     - /etc/fetchmail/fetchmailrc
@@ -14,7 +15,9 @@ preflight:
   config:
     type: command
     # The system-wide fetchmailrc is optional: a host that keeps only per-user
-    # files has nothing here to validate.
+    # files has nothing here to validate. fetchmail refuses a file its caller
+    # does not own, so it reads this one as the account that runs the daemon.
+    user: ${user}
     command:
       - ${fetchmail_binary}
       - --configdump
@@ -41,7 +44,7 @@ watches:
     check:
       type: process
       exe: ${fetchmail_binary}
-      user: root
+      user: ${user}
       state: running
       requires:
         - service

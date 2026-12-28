@@ -29,6 +29,9 @@ type lockedStatusRecorder struct {
 }
 
 func (m lockedStatusRecorder) Status(ctx context.Context, unit string) (servicemgr.ServiceStatus, error) {
+	if err := ctx.Err(); err != nil {
+		return servicemgr.ServiceStatus{}, err
+	}
 	if m.calls != nil {
 		m.mu.Lock()
 		*m.calls = append(*m.calls, unit)
@@ -69,6 +72,8 @@ func writeConfiguredServices(t *testing.T, servicesDir string) {
 	// local-only even though no Docker or libvirt endpoint exists here.
 	mustWrite(t, filepath.Join(servicesDir, "ctr.yml"), "name: ctr\nenabled: false\ncontrol: {type: docker, container: web}\n")
 	mustWrite(t, filepath.Join(servicesDir, "vm.yml"), "name: vm\nenabled: false\ncontrol: {type: libvirt, domain: web01}\n")
+	// The host runs systemd: this one has no unit here.
+	mustWrite(t, filepath.Join(servicesDir, "absent.yml"), "name: absent\nenabled: false\nservice: { openrc: [absent] }\n")
 }
 
 func TestConfiguredServicesLocal(t *testing.T) {
@@ -96,6 +101,7 @@ func TestConfiguredServicesLocal(t *testing.T) {
 		"quiet":   {"quiet", "systemd", sermoapp.TargetStateStarted, "no"},
 		"ctr":     {"ctr", "docker", sermoapp.TargetStateDisabled, "no"},
 		"vm":      {"vm", "libvirt", sermoapp.TargetStateDisabled, "no"},
+		"absent":  {"absent", "-", sermoapp.TargetStateDisabled, "no"},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("services output:\n%s", stdout.String())
@@ -191,6 +197,44 @@ defaults:
 	}
 	if strings.Join(statusCalls, ",") != "late.service" {
 		t.Errorf("local status queries = %v, want only the service the daemon did not report", statusCalls)
+	}
+}
+
+// A sermod that accepts the request and never answers must leave the local probes
+// time to stand in for it, as a stopped one does.
+func TestConfiguredServicesProbeLocallyWhenTheDaemonHangs(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	root, global, _ := daemonAPITestConfig(t, srv.URL, `
+web:
+  address: HOST
+  port: PORT
+paths:
+  services: [SERVICES]
+defaults:
+  policy: { cooldown: 5m }
+`)
+	servicesDir := filepath.Join(root, "services")
+	if err := os.MkdirAll(servicesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(servicesDir, "web.yml"), "name: web\nservice: nginx\n")
+
+	var stdout, stderr bytes.Buffer
+	app := configuredServicesTestApp(t, testConfigLoader(t), &stdout, &stderr, nil)
+	if code := app.Run(t.Context(), []string{"--config", global, "--timeout", "1s", "services"}); code != exitSuccess {
+		t.Fatalf("services exit = %d, stderr = %s", code, stderr.String())
+	}
+	want := localServiceState(servicemgr.ServiceStatus{Status: servicemgr.StatusActive}, monitorView{Configured: true, Enabled: true})
+	if !slices.Contains(strings.Fields(stdout.String()), want) {
+		t.Fatalf("stdout = %q, stderr = %q; want %q from the init system", stdout.String(), stderr.String(), want)
 	}
 }
 

@@ -10,9 +10,11 @@ apps:
 variables:
   user: root
 processes:
+  # The unit starts /usr/sbin/ksmtuned, while ${ksmtuned_binary} reads
+  # /usr/bin/ksmtuned where /usr/sbin links to it.
   main:
     exe: /usr/bin/bash
-    cmd: (^|/)bash .*${ksmtuned_binary}( |$)
+    cmd: (^|/)bash .*/s?bin/ksmtuned( |$)
     user: ${user}
 watches:
   service:
@@ -24,7 +26,7 @@ watches:
     check:
       type: process
       exe: /usr/bin/bash
-      cmd: (^|/)bash .*${ksmtuned_binary}( |$)
+      cmd: (^|/)bash .*/s?bin/ksmtuned( |$)
       user: ${user}
       state: running
       requires:

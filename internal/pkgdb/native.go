@@ -21,6 +21,8 @@ const (
 	// without limit.
 	scanBufferSize = 64 << 10
 	maxLineSize    = 1 << 20
+	// dpkgDiversionLines is the length of one entry of dpkg's diversions file.
+	dpkgDiversionLines = 3
 )
 
 // Gentoo: /var/db/pkg/<category>/<pkg-version>/CONTENTS lists
@@ -136,6 +138,27 @@ func (x *Index) buildDpkg(ctx context.Context, paths pathSet) error {
 		if err != nil {
 			return fmt.Errorf("pkgdb: dpkg: %w", err)
 		}
+	}
+	return x.addDpkgDiversions(paths)
+}
+
+// addDpkgDiversions indexes where dpkg-divert moved packaged files: the lists
+// keep the path a package ships and the diversions file names the one it is
+// installed at. Each entry is three lines: that path, the diverted one and who
+// diverts it.
+func (x *Index) addDpkgDiversions(paths pathSet) error {
+	var entry []string
+	err := scanLines(x.join(dpkgDiversions), func(line string) {
+		if entry = append(entry, line); len(entry) < dpkgDiversionLines {
+			return
+		}
+		if paths.has(entry[0]) {
+			paths.add(entry[1])
+		}
+		entry = entry[:0]
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("pkgdb: dpkg: %w", err)
 	}
 	return nil
 }

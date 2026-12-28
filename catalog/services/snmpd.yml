@@ -14,8 +14,12 @@ variables:
   user: root
   port: 161
 os:
-  # Debian's unit starts snmpd with `-u Debian-snmp -g Debian-snmp`.
+  # Debian's unit starts snmpd with `-u Debian-snmp -g Debian-snmp`; Ubuntu
+  # ships it.
   debian:
+    variables:
+      user: Debian-snmp
+  ubuntu:
     variables:
       user: Debian-snmp
 pidfile: /run/snmpd.pid

@@ -21,12 +21,14 @@ pidfile:
 # TuneD is a Python script, so /proc/<pid>/exe resolves to the interpreter
 # (`/usr/bin/python3.13 -Es /usr/sbin/tuned -l -P`) and an `exe` selector can
 # never match. Narrow on the script path in the cmdline instead, as the unifi
-# profile does for its JVM. Without any process selector the profile relied on
-# the pidfile alone, and a stopped service has no pidfile — which made discovery
-# fail and blocked Sermo from ever starting it.
+# profile does for its JVM. The init definitions start /usr/sbin/tuned, while
+# ${tuned_binary} reads /usr/bin/tuned where /usr/sbin links to it. Without any
+# process selector the profile relied on the pidfile alone, and a stopped service
+# has no pidfile — which made discovery fail and blocked Sermo from ever
+# starting it.
 processes:
   main:
-    cmd: (^|/)python[0-9.]* .*${tuned_binary}( |$)
+    cmd: (^|/)python[0-9.]* .*/s?bin/tuned( |$)
     user: root
 policy:
   cooldown: 15m

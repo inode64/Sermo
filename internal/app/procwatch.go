@@ -57,7 +57,9 @@ func (m ProcMatch) description() string {
 type ProcInfo struct {
 	process.Identity
 	CPUTicks uint64 // accumulated CPU jiffies (utime+stime)
+	HasCPU   bool   // false when the CPU counters were unreadable
 	RSS      uint64 // resident memory bytes
+	HasRSS   bool   // false when the resident memory was unreadable
 	IOBytes  uint64 // cumulative read+write bytes (/proc/<pid>/io)
 	HasIO    bool   // false when /proc/<pid>/io was unreadable
 	// StartTime is when the process itself started (/proc/<pid>/stat field 22
@@ -111,6 +113,7 @@ type procState struct {
 	prevCPU    uint64
 	prevIO     uint64
 	prevAt     time.Time
+	hadCPU     bool
 	hadIO      bool
 	fired      bool // previous cycle's predicate, for edge detection
 }
@@ -179,6 +182,7 @@ type killSpec struct {
 // procWatcher monitors the processes matching a name for a minimum age and/or
 // CPU/memory/IO thresholds, firing the hook once per matching PID when its
 // conditions are newly met (edge-triggered) — one event and one hook per PID.
+// The event is a notice: no recovery closes it.
 type procWatcher struct {
 	name string
 	// severity grades every fire this watch reports.
@@ -203,6 +207,10 @@ type procWatcher struct {
 	publish   func(string, string, checks.Result)
 
 	state map[int]*procState
+	// pending holds the PIDs signalled this cycle whose escalation is owed. They
+	// are escalated together after the last PID, so the cycle waits the grace
+	// periods once and no PID is signalled on a reading minutes old.
+	pending []*pendingKill
 	// unreadCycles counts the consecutive cycles the process list could not
 	// be read.
 	unreadCycles int
@@ -227,11 +235,21 @@ func (w *procWatcher) runCycle(ctx context.Context) {
 	observed := w.match
 	observed.Replaced = true
 	samples, ok := w.sampler.Sample(observed)
-	if !w.listRead(ctx, ok) {
+	if !ok {
+		// A list that could not be read (a transient /proc failure) is not "all
+		// matching PIDs vanished": that would fire a spurious `gone` for every
+		// tracked PID and discard their state, so the state stays untouched.
+		reportUnread(ctx, &w.unreadCycles, w.publish, checks.CheckTypeProcess, w.severity, checks.Result{
+			Check:   w.name,
+			Message: "process " + w.match.description() + sampleUnavailable,
+			Data:    map[string]any{watchReadingFieldProcess: w.match.description()},
+		})
 		return
 	}
+	w.unreadCycles = 0
 	slices.SortFunc(samples, func(a, b ProcInfo) int { return cmp.Compare(a.PID, b.PID) })
-	defer w.publishSnapshot(samples, true)
+	defer w.finishKills(ctx) // after the snapshot: the grace periods must not delay it
+	defer w.publishSnapshot(samples)
 
 	t := now()
 	active := false
@@ -241,100 +259,97 @@ func (w *procWatcher) runCycle(ctx context.Context) {
 			return
 		}
 		seen[samples[i].PID] = true
-		st := w.state[samples[i].PID]
-		if st != nil && st.supersededBy(samples[i]) {
-			// Another process now holds this PID. The one we tracked is gone even
-			// though the number is still in use, and the sweep below only sees PIDs
-			// absent from the sample — so report it here, before dropping its state.
-			active = w.fireGone(ctx, samples[i].PID, st, t) || active
-			st = nil
-		}
-		if st == nil {
-			st = &procState{firstSeen: t}
-			w.state[samples[i].PID] = st
-		}
-		// Adopt each start reading on the first sample that carries it: a transient
-		// /proc read failure must not pin this PID to the fallback age, nor leave it
-		// without the identity that detects PID reuse.
-		if st.startTime.IsZero() {
-			st.startTime = samples[i].StartTime
-		}
-		if st.startTicks == 0 {
-			st.startTicks = samples[i].StartTicks
-		}
-
-		fire, env, msg := w.evaluate(st, t, samples[i])
-		active = active || fire
-
-		if fire && !st.fired && !observeOnlyCycle(ctx) {
-			w.fire(ctx, samples[i], msg, env)
-		}
-		if !observeOnlyCycle(ctx) {
-			st.fired = fire
-		}
-		// Remember this sample for next cycle's rate computation.
-		st.prevCPU, st.prevIO, st.prevAt, st.hadIO = samples[i].CPUTicks, samples[i].IOBytes, t, samples[i].HasIO
+		active = w.judge(ctx, samples[i], t) || active
 	}
 
 	// Processes that vanished: fire `gone` (if configured) once per PID, then drop
-	// their state — which also re-arms a reused PID.
-	var gone []int
+	// their state — which also re-arms a reused PID. A report that a reload or a
+	// stop cut keeps the state, so that the next generation makes it.
 	for _, pid := range slices.Sorted(maps.Keys(w.state)) {
-		if !seen[pid] {
-			gone = append(gone, pid)
+		st := w.state[pid]
+		if seen[pid] || st == nil {
+			continue
 		}
-	}
-	for _, pid := range gone {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || !w.fireGone(ctx, pid, st, t) {
 			return
 		}
-		if st := w.state[pid]; st != nil {
-			active = w.fireGone(ctx, pid, st, t) || active
-		}
+		active = active || w.reportsGone(ctx)
 		delete(w.state, pid)
 	}
-	w.observeAlarm(ctx, active, false)
+	w.observeAlarm(ctx, active)
 }
 
-// listRead reports whether this cycle read the process list. One it could not
-// read (a transient /proc failure) is not "all matching PIDs vanished": that
-// would fire a spurious `gone` for every tracked PID and discard their state,
-// so the state stays untouched until the next cycle. Like a check watch's, the
-// alarm shows the failure only once it is confirmed.
-func (w *procWatcher) listRead(ctx context.Context, ok bool) bool {
-	if ok {
-		w.unreadCycles = 0
-		return true
+// judge evaluates one sampled process against what is remembered of its PID,
+// fires it on the edge and remembers this sample. It reports whether the process
+// keeps the watch's alarm active.
+func (w *procWatcher) judge(ctx context.Context, s ProcInfo, t time.Time) bool {
+	active := false
+	st := w.state[s.PID]
+	if st != nil && st.supersededBy(s) {
+		// Another process now holds this PID. The one we tracked is gone even
+		// though the number is still in use, and the cycle's sweep only sees PIDs
+		// absent from the sample — so report it here, before dropping its state.
+		if !w.fireGone(ctx, s.PID, st, t) {
+			return true
+		}
+		active = w.reportsGone(ctx)
+		st = nil
 	}
-	if confirmUnread(&w.unreadCycles) {
-		w.observeAlarm(ctx, true, true)
+	if st == nil {
+		st = &procState{firstSeen: t}
+		w.state[s.PID] = st
 	}
-	w.publishSnapshot(nil, false)
-	return false
+	// Adopt each start reading on the first sample that carries it: a transient
+	// /proc read failure must not pin this PID to the fallback age, nor leave it
+	// without the identity that detects PID reuse.
+	if st.startTime.IsZero() {
+		st.startTime = s.StartTime
+	}
+	if st.startTicks == 0 {
+		st.startTicks = s.StartTicks
+	}
+
+	fire, env, msg := w.evaluate(st, t, s)
+	if !observeOnlyCycle(ctx) {
+		st.fired = fire && (st.fired || w.fire(ctx, s, msg, env))
+	}
+	// Remember this sample for next cycle's rate computation.
+	st.prevCPU, st.hadCPU = s.CPUTicks, s.HasCPU
+	st.prevIO, st.hadIO = s.IOBytes, s.HasIO
+	st.prevAt = t
+	return active || fire
+}
+
+// finishKills escalates the kills of this cycle. One that a reload or a stop cut
+// forgets that its PID fired, so that it fires again.
+func (w *procWatcher) finishKills(ctx context.Context) {
+	w.killer.escalate(ctx, w.pending)
+	for _, kill := range w.pending {
+		if st := w.state[kill.target.info.PID]; kill.cut && st != nil {
+			st.fired = false
+		}
+	}
+	w.pending = nil
+}
+
+// reportsGone reports whether this cycle tells of processes that disappeared.
+func (w *procWatcher) reportsGone(ctx context.Context) bool {
+	return w.cond.onGone && !observeOnlyCycle(ctx)
 }
 
 // fireGone reports a tracked PID's disappearance, whether it vanished from the
-// sample or was replaced by another process holding the same number.
+// sample or was replaced by another process holding the same number. It returns
+// false when a reload or a stop cut the report.
 func (w *procWatcher) fireGone(ctx context.Context, pid int, st *procState, t time.Time) bool {
-	if !w.cond.onGone || observeOnlyCycle(ctx) {
-		return false
+	if !w.reportsGone(ctx) {
+		return true
 	}
 	env := w.procEnv(pid, procChangeGone, st.age(t))
-	w.fire(ctx, ProcInfo{PID: pid}, fmt.Sprintf("%s pid %d is gone", w.match.description(), pid), env)
-	return true
+	return w.fire(ctx, ProcInfo{PID: pid}, fmt.Sprintf("%s pid %d is gone", w.match.description(), pid), env)
 }
 
-func (w *procWatcher) publishSnapshot(samples []ProcInfo, ok bool) {
+func (w *procWatcher) publishSnapshot(samples []ProcInfo) {
 	if w.publish == nil {
-		return
-	}
-	if !ok {
-		w.publish(w.name, checks.CheckTypeProcess, checks.Result{
-			Check:   w.name,
-			OK:      false,
-			Message: "process " + w.match.description() + ": sample unavailable",
-			Data:    map[string]any{watchReadingFieldProcess: w.match.description()},
-		})
 		return
 	}
 	data := processWatchData(w.match.description(), w.match.User, samples)
@@ -437,42 +452,47 @@ func (w *procWatcher) evaluate(st *procState, now time.Time, s ProcInfo) (bool, 
 	age := st.age(now)
 
 	env := w.procEnv(s.PID, procChangeThreshold, age)
-	env[sermoEnvMemory] = s.RSS
+	rss := "unreadable"
+	if s.HasRSS {
+		env[sermoEnvMemory] = s.RSS
+		rss = checks.HumanizeSignedBytes(uintToInt64(s.RSS))
+	}
 
 	// A watch with only `gone` never fires on presence.
 	ok := c.hasPresence()
 	if c.minAge > 0 && age < c.minAge {
 		ok = false
 	}
-	if c.memOp != "" && !cfgval.CompareFloat(float64(s.RSS), c.memOp, c.memValue) {
+	if c.memOp != "" && (!s.HasRSS || !cfgval.CompareFloat(float64(s.RSS), c.memOp, c.memValue)) {
 		ok = false
 	}
 
-	if cpuPct, ready := cpuPercent(st.prevCPU, s.CPUTicks, st.prevAt, now); ready {
+	cpuPct, hasCPU := cpuPercent(st.prevCPU, s.CPUTicks, st.hadCPU, s.HasCPU, st.prevAt, now)
+	if hasCPU {
 		env[sermoEnvCPU] = strconv.FormatFloat(cpuPct, envFloatFormat, procWatchCPUPrecision, envFloatBits)
-		if c.cpuOp != "" && !cfgval.CompareFloat(cpuPct, c.cpuOp, c.cpuValue) {
-			ok = false
-		}
-	} else if c.cpuOp != "" {
-		ok = false // no rate yet (first cycle for this PID): cannot fire on CPU
 	}
-
-	if ioRate, ready := ioBytesPerSec(st.prevIO, s.IOBytes, st.hadIO, s.HasIO, st.prevAt, now); ready {
+	ioRate, hasIO := ioBytesPerSec(st.prevIO, s.IOBytes, st.hadIO, s.HasIO, st.prevAt, now)
+	if hasIO {
 		env[sermoEnvIO] = strconv.FormatFloat(ioRate, envFloatFormat, procWatchIOPrecision, envFloatBits)
-		if c.ioOp != "" && !cfgval.CompareFloat(ioRate, c.ioOp, c.ioValue) {
-			ok = false
-		}
-	} else if c.ioOp != "" {
-		ok = false
 	}
+	ok = ok && rateHolds(cpuPct, hasCPU, c.cpuOp, c.cpuValue) && rateHolds(ioRate, hasIO, c.ioOp, c.ioValue)
 
-	msg := fmt.Sprintf("%s pid %d matches (age %s, rss %s)", w.match.description(), s.PID, units.HumanizeDuration(age), checks.HumanizeSignedBytes(uintToInt64(s.RSS)))
+	msg := fmt.Sprintf("%s pid %d matches (age %s, rss %s)", w.match.description(), s.PID, units.HumanizeDuration(age), rss)
 	return ok, env, msg
 }
 
-func (w *procWatcher) fire(ctx context.Context, info ProcInfo, msg string, values map[string]any) {
-	w.observeAlarm(ctx, true, false)
+// rateHolds reports whether a rate meets its condition, if there is one. Without a
+// rate (the PID's first cycle, or a failed read) no threshold can be met.
+func rateHolds(rate float64, known bool, op string, value float64) bool {
+	return op == "" || known && cfgval.CompareFloat(rate, op, value)
+}
+
+// fire records one finding and runs its actions. It reports false when a reload
+// or a stop cut them.
+func (w *procWatcher) fire(ctx context.Context, info ProcInfo, msg string, values map[string]any) bool {
+	w.observeAlarm(ctx, true)
 	msg = w.summaryMessage(info, msg, values)
+	w.emitEvent(Event{Watch: w.name, Kind: eventKindFiring, Severity: w.severity, Message: msg, Notice: true})
 	env := map[string]string{}
 	watchValuesEnv(env, values)
 	env[sermoEnvWatch] = w.name
@@ -481,6 +501,9 @@ func (w *procWatcher) fire(ctx context.Context, info ProcInfo, msg string, value
 	// The kill action only applies to a presence fire (a matched, still-present
 	// PID); a `gone` fire has nothing to signal.
 	killable := w.kill != nil && env[sermoEnvChange] == procChangeThreshold
+	if len(w.hook.Command) == 0 && len(w.notifiers) == 0 && !killable {
+		return true
+	}
 	spec := watchFireSpec{
 		name:        w.name,
 		hook:        w.hook,
@@ -494,9 +517,11 @@ func (w *procWatcher) fire(ctx context.Context, info ProcInfo, msg string, value
 		severity:    w.severity,
 	}
 	if killable {
-		spec.action = func() { w.doKill(ctx, info, msg) }
+		spec.action = func() bool {
+			return w.killer.signalQueued(ctx, killTarget{info: info, spec: *w.kill, resample: w.matchingProcess, msg: msg}, &w.pending)
+		}
 	}
-	dispatchWatchFire(ctx, spec, msg, env)
+	return dispatchWatchFire(ctx, spec, msg, env)
 }
 
 func (w *procWatcher) summaryMessage(info ProcInfo, message string, env map[string]any) string {
@@ -542,12 +567,6 @@ func (w *procWatcher) dryRunActions(killable bool) string {
 		return watchDryRunMessage(w.hook, w.notifiers)
 	}
 	return watchDryRunMessage(w.hook, w.notifiers, config.WatchThenKeyKill)
-}
-
-// doKill signals a matched PID through the shared pidKiller: the first signal,
-// then — with escalate — a re-verified SIGKILL after the grace period.
-func (w *procWatcher) doKill(ctx context.Context, info ProcInfo, msg string) {
-	w.killer.kill(ctx, killTarget{info: info, spec: *w.kill, resample: w.matchingProcess, msg: msg})
 }
 
 // matchingProcess re-samples the watch's selector and returns pid's current
@@ -596,10 +615,10 @@ func (s ProcInfo) asProcess() process.Process {
 func (w *procWatcher) emitEvent(e Event) { emitSafe(w.emit, e) }
 
 // cpuPercent derives a process's CPU% from two tick samples: Δticks/hz over the
-// elapsed wall time across all CPUs. Not ready without a previous sample, and a
-// counter that went backwards (exec/PID reuse) is treated as not ready.
-func cpuPercent(prevTicks, curTicks uint64, prevAt, now time.Time) (float64, bool) {
-	if prevAt.IsZero() {
+// elapsed wall time across all CPUs. Not ready unless both samples were read, and
+// a counter that went backwards (exec/PID reuse) is treated as not ready.
+func cpuPercent(prevTicks, curTicks uint64, hadCPU, hasCPU bool, prevAt, now time.Time) (float64, bool) {
+	if !hadCPU || !hasCPU || prevAt.IsZero() {
 		return 0, false
 	}
 	// OSReader counts host CPUs from /proc/stat rather than this process's
@@ -678,10 +697,10 @@ func (s osProcSampler) Sample(m ProcMatch) ([]ProcInfo, bool) {
 			info.StartTicks, info.StartTime = ticks, at
 		}
 		if v, ok := mr.ProcessCPU(pid); ok {
-			info.CPUTicks = v
+			info.CPUTicks, info.HasCPU = v, true
 		}
 		if v, ok := mr.ProcessRSS(pid); ok {
-			info.RSS = v
+			info.RSS, info.HasRSS = v, true
 		}
 		if read, write, ok := mr.ProcessIO(pid); ok {
 			info.IOBytes, info.HasIO = read+write, true
@@ -790,9 +809,9 @@ func procNameMatches(m ProcMatch, id process.Identity) bool {
 	return exe != "" && (m.Name == exe || m.Name == filepath.Base(exe))
 }
 
-func (w *procWatcher) observeAlarm(ctx context.Context, active, unavailable bool) {
+func (w *procWatcher) observeAlarm(ctx context.Context, active bool) {
 	if observeOnlyCycle(ctx) {
 		return
 	}
-	observeWatchAlarm(ctx, checks.CheckTypeProcess, state.WatchAlarmSlot{Active: active, Unavailable: unavailable, Severity: w.severity.Resolved().String()})
+	observeWatchAlarm(ctx, checks.CheckTypeProcess, state.WatchAlarmSlot{Active: active, Severity: w.severity.Resolved().String()})
 }

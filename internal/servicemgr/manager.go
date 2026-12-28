@@ -677,10 +677,13 @@ func openRCLineStatus(line string) (Status, bool) {
 // openRCStartedInactive), not a stopped one, so it is transitional and reports
 // unknown. Mapping it to inactive would let start reconciliation treat the live
 // daemon as a survivor of a stable stop and apply stop_policy to it.
+// `unsupervised` is `crashed` for a service whose supervise-daemon died: nothing
+// would restart its daemon, and OpenRC still counts it as started.
 func openrcStateTextStatus(text string) Status {
 	state := strings.ToLower(strings.TrimSpace(text))
 	switch {
-	case strings.Contains(state, openRCStateCrashed):
+	case strings.Contains(state, openRCStateCrashed),
+		strings.Contains(state, openRCStateUnsupervised):
 		return StatusFailed
 	case strings.Contains(state, openRCStateInactive):
 		return StatusUnknown

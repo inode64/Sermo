@@ -98,7 +98,9 @@ func (n *ttyNotifier) sendToTargets(ctx context.Context, targets []ttyTarget, ms
 			return fmt.Errorf("check terminal delivery context: %w", err)
 		}
 		if err := n.writeTTY(ctx, target, payload); err != nil {
-			if errors.Is(err, errTTYMessagesDisabled) || errors.Is(err, errTTYOtherOwner) {
+			// A utmp record can name a terminal that has no device: a session that
+			// ended without closing its record, or the ":0" of a display manager.
+			if errors.Is(err, errTTYMessagesDisabled) || errors.Is(err, errTTYOtherOwner) || errors.Is(err, os.ErrNotExist) {
 				skipped = append(skipped, fmt.Errorf("%s: %w", target, err))
 				continue
 			}
@@ -110,7 +112,7 @@ func (n *ttyNotifier) sendToTargets(ctx context.Context, targets []ttyTarget, ms
 	if len(errs) > 0 {
 		err := errors.Join(errs...)
 		if delivered > 0 {
-			return fmt.Errorf("%s notifier delivered to %d terminal(s), failed on %d: %w", n.Type(), delivered, len(errs), err)
+			return fmt.Errorf("%s notifier %w: delivered to %d terminal(s), failed on %d: %w", n.Type(), ErrPartialDelivery, delivered, len(errs), err)
 		}
 		return err
 	}

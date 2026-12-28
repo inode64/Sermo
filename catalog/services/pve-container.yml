@@ -2,6 +2,10 @@ name: pve-container-%n
 display_name: Proxmox LXC container ${n}
 category: container
 description: Proxmox VE managed LXC container instance.
+# lxc-start is the container itself: a restart reboots the guest. A replaced
+# binary is alerted, never restarted; the guest takes the new one at its next
+# reboot.
+restart_on_stale_binary: false
 service:
   systemd:
     - pve-container@${n}

@@ -49,25 +49,27 @@ func TestSummaryCheckKeepsUnknownReferencesVisible(t *testing.T) {
 // diagnostic must survive. The exim tidy watches shipped a summary over an
 // sqlite check whose database does not exist on most hosts; every dashboard
 // showed "Exim callout DB has ${value} records" instead of the open error.
-func TestSummaryKeepsDiagnosticOfUnavailableResult(t *testing.T) {
-	base := Result{
-		Check:       "tidy-callout-db-if-large",
-		OK:          false,
-		Unavailable: true,
-		Message:     `sql sqlite: unable to open database file`,
-	}
-	result := ApplySummary("Exim callout DB has ${value} records (limit ${check.value})",
-		map[string]any{CheckKeyValue: 100}, base)
-	if result.Message != base.Message {
-		t.Fatalf("summary overwrote an unavailable diagnostic: got %q, want %q", result.Message, base.Message)
-	}
-	if !result.Unavailable {
-		t.Fatal("summary cleared Unavailable")
+func TestSummaryKeepsDiagnosticOfAResultWithoutReading(t *testing.T) {
+	for name, base := range map[string]Result{
+		"unavailable": {Unavailable: true, Message: `sql sqlite: unable to open database file`},
+		"busy":        {Busy: true, Message: `replication mariadb: server busy: Too many connections (1040)`},
+		"skipped":     {Skipped: true, Message: `baseline recorded`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := ApplySummary("Exim callout DB has ${value} records (limit ${check.value})",
+				map[string]any{CheckKeyValue: 100}, base)
+			if result.Message != base.Message {
+				t.Fatalf("summary overwrote the diagnostic: got %q, want %q", result.Message, base.Message)
+			}
+			if result.Unavailable != base.Unavailable || result.Busy != base.Busy || result.Skipped != base.Skipped {
+				t.Fatalf("summary changed the verdict: %+v, want %+v", result, base)
+			}
+		})
 	}
 }
 
-// The guard is scoped to unavailability alone: an ordinary failing result still
-// gets its configured summary, which is the whole point of the field.
+// The guard is scoped to results without a reading: an ordinary failing result
+// still gets its configured summary, which is the whole point of the field.
 func TestSummaryStillAppliesToAvailableFailingResult(t *testing.T) {
 	result := ApplySummary("Exim callout DB has ${value} records (limit ${check.value})",
 		map[string]any{CheckKeyValue: 100},
@@ -87,6 +89,9 @@ func TestFormatDisplayValueFormatsDecimalsAndThousands(t *testing.T) {
 	}
 	if got, want := FormatDisplayValue(DataKeyValue, -1234.5), "-1,234.5"; got != want {
 		t.Fatalf("formatted negative = %q, want %q", got, want)
+	}
+	if got, want := FormatDisplayValue(DataKeyValue, -0.001), "0"; got != want {
+		t.Fatalf("formatted negative that rounds to zero = %q, want %q", got, want)
 	}
 }
 

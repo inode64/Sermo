@@ -73,6 +73,7 @@ type fakeBackend struct {
 	seriesCheck                 string
 	eventQuery                  EventQuery
 	metricCheck                 string
+	historyErr                  error
 	metricSince                 time.Duration
 	preflightCalled             string
 	events                      []Event
@@ -179,18 +180,18 @@ func (f *fakeBackend) Detail(_ context.Context, name string) (Detail, bool) {
 	}
 	return Detail{}, false
 }
-func (f *fakeBackend) Series(_ context.Context, name, check, metric string, since time.Duration) ([]SeriesPoint, bool) {
+func (f *fakeBackend) Series(_ context.Context, name, check, metric string, since time.Duration) ([]SeriesPoint, bool, error) {
 	// The one band the fake declares, so the handler's served and refused
 	// paths are both exercised.
 	if metric != "" {
 		if name != "web" || check != testSeriesCheck || metric != testBandMetric {
-			return nil, false
+			return nil, false, nil
 		}
 		f.seriesSince, f.seriesCheck = since, check+":"+metric
-		return []SeriesPoint{{Start: "2026-06-07T10:00:00Z", Up: 5, Total: 6}}, true
+		return []SeriesPoint{{Start: "2026-06-07T10:00:00Z", Up: 5, Total: 6}}, true, f.historyErr
 	}
 	if check != "" && check != testSeriesCheck {
-		return nil, false
+		return nil, false, nil
 	}
 	for _, s := range f.services {
 		if s.Name != name {
@@ -201,37 +202,37 @@ func (f *fakeBackend) Series(_ context.Context, name, check, metric string, sinc
 		if check != "" {
 			total = 4 // distinguishes the check series from the service's
 		}
-		return []SeriesPoint{{Start: "2026-06-07T10:00:00Z", Up: 2, Total: total}}, true
+		return []SeriesPoint{{Start: "2026-06-07T10:00:00Z", Up: 2, Total: total}}, true, f.historyErr
 	}
-	return nil, false
+	return nil, false, nil
 }
 
 // WatchSeries answers for a watch that keeps availability, and refuses one that
 // does not, which is the distinction the handler has to carry to the API.
-func (f *fakeBackend) WatchSeries(_ context.Context, name, metric string, since time.Duration) ([]SeriesPoint, bool) {
+func (f *fakeBackend) WatchSeries(_ context.Context, name, metric string, since time.Duration) ([]SeriesPoint, bool, error) {
 	if metric != "" {
 		if name != testBandWatch || metric != testBandMetric {
-			return nil, false
+			return nil, false, nil
 		}
 		f.seriesSince = since
-		return []SeriesPoint{{Start: "2026-06-07T10:00:00Z", Up: 11, Total: 12}}, true
+		return []SeriesPoint{{Start: "2026-06-07T10:00:00Z", Up: 11, Total: 12}}, true, f.historyErr
 	}
 	if name != testAvailabilityWatch {
-		return nil, false
+		return nil, false, nil
 	}
 	f.seriesSince = since
-	return []SeriesPoint{{Start: "2026-06-07T10:00:00Z", Up: 3, Total: 3}}, true
+	return []SeriesPoint{{Start: "2026-06-07T10:00:00Z", Up: 3, Total: 3}}, true, f.historyErr
 }
 
 // WatchMetrics answers for the one metric the fake watch publishes and refuses
 // anything else, which is the distinction the handler carries to the API.
-func (f *fakeBackend) WatchMetrics(_ context.Context, name, metric string, since time.Duration) (MetricSeries, bool) {
+func (f *fakeBackend) WatchMetrics(_ context.Context, name, metric string, since time.Duration) (MetricSeries, bool, error) {
 	if name != testAvailabilityWatch || metric != testWatchMetric {
-		return MetricSeries{}, false
+		return MetricSeries{}, false, nil
 	}
 	f.seriesSince = since
 	return MetricSeries{Check: "net", Metric: metric, Since: since.String(), Unit: "%",
-		Points: []MetricPoint{{Start: "2026-06-07T10:00:00Z", N: 1, Avg: 12, Min: 12, Max: 12}}}, true
+		Points: []MetricPoint{{Start: "2026-06-07T10:00:00Z", N: 1, Avg: 12, Min: 12, Max: 12}}}, true, f.historyErr
 }
 
 func (f *fakeBackend) EventPage(_ context.Context, query EventQuery) EventPage {
@@ -287,7 +288,7 @@ func (f *fakeBackend) PruneEvents(_ context.Context, before time.Time) (int, err
 	f.events = kept
 	return cleared, nil
 }
-func (f *fakeBackend) Metrics(_ context.Context, name, check, _ string, since time.Duration) (MetricSeries, bool) {
+func (f *fakeBackend) Metrics(_ context.Context, name, check, _ string, since time.Duration) (MetricSeries, bool, error) {
 	for _, s := range f.services {
 		if s.Name == name {
 			f.metricCheck, f.metricSince = check, since
@@ -295,10 +296,10 @@ func (f *fakeBackend) Metrics(_ context.Context, name, check, _ string, since ti
 				Check: check, Since: since.String(), Unit: "ms",
 				Summary: MetricSummary{Count: 10, Avg: 12.5, Min: 3, Max: 40},
 				Points:  []MetricPoint{{Start: "2026-06-07T10:00:00Z", N: 2, Avg: 12.5, Min: 3, Max: 40}},
-			}, true
+			}, true, f.historyErr
 		}
 	}
-	return MetricSeries{}, false
+	return MetricSeries{}, false, nil
 }
 func (f *fakeBackend) ServiceRuntime(_ context.Context, name string, since time.Duration) (ServiceRuntimeMetrics, bool) {
 	for _, s := range f.services {
@@ -985,6 +986,23 @@ func TestWatchMetricsSeries(t *testing.T) {
 	}
 	if body.Metric != testWatchMetric || len(body.Points) != 1 {
 		t.Fatalf("unexpected series: %+v", body)
+	}
+}
+
+// A history that could not be read answers its error instead of an empty series.
+func TestSeriesRoutesReportAnUnreadHistory(t *testing.T) {
+	h := newServer(&fakeBackend{services: []Service{{Name: "web"}}, historyErr: errors.New("read history: disk I/O error")})
+	for _, path := range []string{
+		testServicePath("web", apiSegmentSLA),
+		testPathQuery(testServicePath("web", apiSegmentMetrics), testQueryParam(apiQueryCheck, testSeriesCheck)),
+		testWatchPath(testAvailabilityWatch, apiSegmentSLA),
+		testPathQuery(testWatchPath(testAvailabilityWatch, apiSegmentMetrics), testQueryParam(apiQueryMetric, testWatchMetric)),
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "disk I/O error") {
+			t.Errorf("%s = %d %s, want 500 with the read error", path, rec.Code, rec.Body)
+		}
 	}
 }
 

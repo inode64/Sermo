@@ -22,7 +22,10 @@ watches:
       expect: active
   process:
     check:
+      # dm-event.socket starts the daemon when a volume needs monitoring, so on a
+      # host without one no process is the healthy state.
       type: process
+      skip_when_idle: dm-event
       exe: ${dmeventd_binary}
       user: root
       state: running

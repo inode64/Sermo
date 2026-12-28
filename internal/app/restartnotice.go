@@ -26,6 +26,8 @@ const (
 	restartNoticeRuntimeUptimeSecs = "${restart.uptime_seconds}"
 	restartNoticeRuntimeStartedAt  = "${restart.started_at}"
 	restartNoticeRuntimeThreshold  = "${restart.threshold}"
+	restartNoticeLoadErrKey        = restartNoticeRule + "-load"
+	restartNoticeSaveErrKey        = restartNoticeRule + "-save"
 
 	sermoEnvEvent              = sermoEnvPrefix + "EVENT"
 	sermoEnvRestartService     = sermoEnvPrefix + "RESTART_SERVICE"
@@ -171,16 +173,18 @@ func (w *Worker) observeServiceRestart(ctx context.Context, mode workerCycleMode
 	record := state.ServiceRestartNoticeRecord{PID: principal.process.PID, StartTicks: principal.process.StartTicks, StartedAt: principal.startedAt}
 	previous, found, err := store.ServiceRestartNotice(w.Service)
 	if err != nil {
-		w.emitStoreError(restartNoticeRule+"-load", err.Error())
+		w.emitStoreError(restartNoticeLoadErrKey, err.Error())
 		return
 	}
+	w.clearEvalError(restartNoticeLoadErrKey)
 	if found && sameServiceRestartNotice(previous, record) {
 		return
 	}
 	if err := store.SetServiceRestartNotice(w.Service, record); err != nil {
-		w.emitStoreError(restartNoticeRule+"-save", err.Error())
+		w.emitStoreError(restartNoticeSaveErrKey, err.Error())
 		return
 	}
+	w.clearEvalError(restartNoticeSaveErrKey)
 	if mode.operation {
 		return
 	}

@@ -9,6 +9,7 @@ import (
 
 	"sermo/internal/app"
 	"sermo/internal/config"
+	"sermo/internal/control"
 	"sermo/internal/operation"
 	"sermo/internal/process"
 )
@@ -21,32 +22,45 @@ func (a App) runProcesses(ctx context.Context, opts options) int {
 		return code
 	}
 
+	target, err := a.processesTarget(ctx, opts, resolved, service)
+	if err != nil {
+		return a.fail(opts, err.Error())
+	}
 	selectors, warnings := process.ParseSelectors(resolved.Tree)
-	procs, discWarnings := a.discoverProcesses(ctx, opts, cfg, resolved, service, selectors)
+	procs, discWarnings := a.discoverProcesses(ctx, cfg, resolved, target, selectors)
 	warnings = append(warnings, discWarnings...)
 
 	return renderServiceList(a, opts, service, cliJSONKeyProcesses, procs,
 		warnings, "no processes found for %s\n", formatProcess)
 }
 
-func (a App) discoverProcesses(ctx context.Context, opts options, cfg *config.Config, resolved config.Resolved, service string, selectors []process.Selector) ([]process.Process, []string) {
+// processesTarget resolves the unit, container or guest of service. Without it
+// the listing would miss every process that only the backend reports, and an
+// empty one would read as a stopped service.
+func (a App) processesTarget(ctx context.Context, opts options, resolved config.Resolved, service string) (control.Target, error) {
+	dependencies, err := a.controlDependenciesFor(ctx, opts.backend)
+	if err != nil {
+		return control.Target{}, err
+	}
+	target, err := a.resolveControlTarget(ctx, opts, service, resolved.Tree, dependencies.backend, dependencies.manager, dependencies.resolver)
+	if err != nil {
+		return control.Target{}, fmt.Errorf("control target failed: %w", err)
+	}
+	return target, nil
+}
+
+func (a App) discoverProcesses(ctx context.Context, cfg *config.Config, resolved config.Resolved, target control.Target, selectors []process.Selector) ([]process.Process, []string) {
 	if a.Discover != nil {
 		return a.Discover(selectors)
 	}
 	discoverer := process.NewDiscovererWithUserLookup(app.EngineUserLookup(cfg, a.Runner))
 	discoverer.KeepChildren = process.KeepChildren(resolved.Tree)
-	dependencies, err := a.controlDependenciesFor(ctx, opts.backend)
-	if err != nil {
-		return observedProcesses(discoverer, selectors)
-	}
-	target, err := a.resolveControlTarget(ctx, opts, service, resolved.Tree, dependencies.backend, dependencies.manager, dependencies.resolver)
-	if err != nil {
-		return observedProcesses(discoverer, selectors)
-	}
 	if query := app.ServiceBackendPIDs(ctx, target.Backend, target.Unit, target.BackendPIDs, a.Runner); query != nil {
 		discoverer.BackendPIDs, discoverer.FreshBackendPIDs = process.DiscoveryPIDs(query), query
 	}
-	discoverer.ProcessOwnership = operation.UnitProcessOwnership(target.Unit)
+	if target.Backend.HasUnitCgroups() {
+		discoverer.ProcessOwnership = operation.UnitProcessOwnership(target.Unit)
+	}
 	return observedProcesses(discoverer, selectors)
 }
 

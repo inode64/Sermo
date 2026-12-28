@@ -77,6 +77,7 @@ type webEntry struct {
 	policyCooldown    time.Duration
 	engine            operation.Engine
 	status            func(context.Context) (servicemgr.Status, error)
+	activeUnits       *servicemgr.ActiveUnitSnapshot // shared listing status answers from; nil when it queries live
 	liveStatus        func(context.Context) (servicemgr.Status, error)
 	checkNames        []string          // sorted
 	checkTypes        map[string]string // check name -> type
@@ -179,6 +180,7 @@ type WebBackend struct {
 	notifiers              map[string]*webNotifier
 	notifierRegistry       map[string]notify.Notifier
 	store                  MonitorStore
+	panicGate              *PanicGate
 	operationSettling      OperationSettlingStore
 	snapshots              *Snapshots
 	watchSnapshots         *WatchSnapshots
@@ -219,8 +221,7 @@ type WebBackend struct {
 	operationTimeout       time.Duration
 	now                    func() time.Time
 
-	probeMu sync.Mutex
-	probes  map[string]time.Time
+	inFlight *webInFlight
 
 	applications catalogInventoryCache
 	libraries    catalogInventoryCache
@@ -230,15 +231,10 @@ type WebBackend struct {
 	mountUsage       map[string][]process.Process
 	mountUsageErrors map[string]string
 
-	mountOperationsMu sync.Mutex
-	mountOperations   map[string]web.MountOperation
-
-	sshSessionsMu         sync.Mutex
-	sshSessionCache       map[string]cachedSSHSessions
-	sessionMetricsMu      sync.Mutex
-	sessionMetricKeys     map[string]struct{}
-	terminalSourcesMu     sync.Mutex
-	closedTerminalSources map[string]time.Time
+	sshSessionsMu     sync.Mutex
+	sshSessionCache   map[string]cachedSSHSessions
+	sessionMetricsMu  sync.Mutex
+	sessionMetricKeys map[string]struct{}
 }
 
 func (b *WebBackend) webNow() time.Time {
@@ -288,7 +284,7 @@ func NewWebBackend(ctx context.Context, cfg *config.Config, deps Deps) (*WebBack
 	}
 	mountAlerter := deps.MountUserAlerter
 	if mountAlerter == nil {
-		mountAlerter = ttyMountUserAlerter{}
+		mountAlerter = ttyMountUserAlerter{notifier: notify.NewTargetedTTY}
 	}
 	operationSettling := deps.OperationSettling
 	if operationSettling == nil {
@@ -310,6 +306,7 @@ func NewWebBackend(ctx context.Context, cfg *config.Config, deps Deps) (*WebBack
 		notifiers:             map[string]*webNotifier{},
 		notifierRegistry:      deps.Notifiers,
 		store:                 deps.Monitor,
+		panicGate:             deps.Panic,
 		operationSettling:     operationSettling,
 		snapshots:             deps.Snapshots,
 		watchSnapshots:        deps.WatchSnapshots,
@@ -345,9 +342,8 @@ func NewWebBackend(ctx context.Context, cfg *config.Config, deps Deps) (*WebBack
 		checkLimiter:          deps.CheckLimiter,
 		operationTimeout:      deps.OperationTimeout,
 		now:                   deps.Now,
-		probes:                map[string]time.Time{},
+		inFlight:              newWebInFlight(),
 		sessionMetricKeys:     map[string]struct{}{},
-		closedTerminalSources: map[string]time.Time{},
 	}
 	if deps.Collector != nil && deps.Collector.Reader != nil {
 		wb.sessionMetricCollector = metrics.New(deps.Collector.Reader)
@@ -484,6 +480,7 @@ func attachServiceRuntime(ctx context.Context, entry *webEntry, name string, tre
 	// time the status cache expires. Judging an operation stays a live query.
 	entry.status = idleUnitStatus(serviceDeps, target.Unit, checkDeps.Status)
 	if deps.Backend == target.Backend {
+		entry.activeUnits = deps.ActiveUnits
 		entry.status = activeUnitStatus(deps.ActiveUnits, target.Unit, entry.status)
 	}
 	entry.liveStatus = checkDeps.Status
@@ -602,10 +599,6 @@ func newWebWatch(name string, entry map[string]any, globalNotify []string, defau
 	if iv <= 0 {
 		iv = defaultInterval
 	}
-	var hookCommand []string
-	var notifierNames []string
-	var expand *ExpandSpec
-	var warn string
 	raidControl := false
 	if raidControlConfig, ok := entry[config.WatchKeyRAIDControl].(map[string]any); ok {
 		raidControl = cfgval.Bool(raidControlConfig[config.RAIDControlKeyPauseResume])
@@ -614,25 +607,7 @@ func newWebWatch(name string, entry map[string]any, globalNotify []string, defau
 	if controlConfig, ok := entry[config.WatchKeyReplicationControl].(map[string]any); ok {
 		replicationControl = cfgval.Bool(controlConfig[config.ReplicationControlKeyStart])
 	}
-	// The same then grammar the daemon builds from: a malformed block is the
-	// row's warning, never a silently empty action.
-	then, err := thenMap(entry)
-	if err != nil {
-		warn = err.Error()
-	} else if then != nil {
-		if hook, err := parseHookMap(then, config.WatchThenKeyHook); err != nil {
-			warn = err.Error()
-		} else {
-			hookCommand = hook.Command
-		}
-		notifierNames = effectiveNotify(cfgval.StringList(then[rules.RuleFieldNotify]), globalNotify)
-		if parsed, err := parseExpand(then, ctype); err != nil {
-			warn = err.Error()
-		} else {
-			expand = parsed
-		}
-	}
-	return &webWatch{
+	w := &webWatch{
 		name:               name,
 		displayName:        config.DisplayName(entry, name),
 		category:           config.CategoryLabel(entry, config.WatchCategoryWatch),
@@ -644,19 +619,54 @@ func newWebWatch(name string, entry map[string]any, globalNotify []string, defau
 		disabled:           cfgval.Disabled(entry),
 		monitorMode:        config.MonitorMode(entry),
 		fireOnFail:         checks.FiresOnFailure(ctype),
-		hookCommand:        hookCommand,
-		notifiers:          notifierNames,
 		dryRun:             config.DryRun(entry),
 		check:              checkMap(entry),
 		metrics:            metricsMap(entry),
 		severity:           watchSeverityFor(ctype, entry, checkMap(entry)),
 		declared:           checks.DeclaredSeverity(entry, checkMap(entry)),
-		expand:             expand,
 		expandMax:          parseExpandControl(entry, ctype),
 		raidControl:        raidControl,
 		replicationControl: replicationControl,
 		serviceScoped:      serviceScoped,
-	}, warn
+	}
+	if !checks.IsMultiMetricType(ctype) {
+		if err := w.addActions(entry, globalNotify); err != nil {
+			return w, err.Error()
+		}
+		return w, ""
+	}
+	for _, metric := range slices.Sorted(maps.Keys(w.metrics)) {
+		block, _ := w.metrics[metric].(map[string]any)
+		if err := w.addActions(block, globalNotify); err != nil {
+			return w, config.SectionMetrics + "." + metric + ": " + err.Error()
+		}
+	}
+	return w, ""
+}
+
+// addActions adds what a `then` block runs to the row, by the grammar the
+// daemon builds from: a malformed block is the row's warning, never a silently
+// empty action. A multi-metric watch has one block per metric, and the row
+// names every notifier but, having room for one command, the first hook.
+func (w *webWatch) addActions(block map[string]any, globalNotify []string) error {
+	then, err := thenMap(block)
+	if err != nil || then == nil {
+		return err
+	}
+	hook, names, err := parseActions(then)
+	if err != nil {
+		return err
+	}
+	if len(w.hookCommand) == 0 {
+		w.hookCommand = hook.Command
+	}
+	for _, name := range effectiveNotify(names, globalNotify) {
+		if !slices.Contains(w.notifiers, name) {
+			w.notifiers = append(w.notifiers, name)
+		}
+	}
+	w.expand, err = parseExpand(then, w.checkType)
+	return err
 }
 
 // resolveWatchGraphs is the payload's line-metric resolution for one watch,

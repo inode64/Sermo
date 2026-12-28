@@ -347,7 +347,9 @@ func run(args []string) int {
 	runner := execx.CommandRunner{}
 	var diagnosticLog *app.DiagnosticLog
 	if diagFile != nil {
-		diagnosticLog = app.NewDiagnosticLog(cfg, diagFile, time.Now)
+		diagnosticLog = app.NewDiagnosticLog(cfg, diagFile, time.Now, func(err error) {
+			reportPersistence("export diagnostics failed", err)
+		})
 		go diagnosticLog.Run(ctx, config.EngineDuration(cfg, config.EngineKeyDiagnosticsInterval, config.DefaultEngineDiagnosticsInterval))
 	}
 	panicGate := app.NewPanicGate(store)
@@ -513,6 +515,7 @@ func run(args []string) int {
 			AllowedHosts:           webAllowedHosts(cfg),
 			Logger:                 logger,
 			AccessLog:              accessLog,
+			AccessLogError:         func(err error) { reportPersistence("write access log failed", err) },
 			MaxSeriesWindow:        app.EngineRetention(cfg).MaxWindow(),
 			OperationTimeout:       webHolder.MaxOperationTimeout(),
 			OperationTimeoutSource: webHolder.MaxOperationTimeout,

@@ -196,7 +196,7 @@ func inotifyData(s InotifySample, worst inotifyWorst, values map[string]float64,
 	data := map[string]any{
 		DataKeyInstances:      worst.instances.Instances,
 		DataKeyInstancesMax:   s.MaxInstances,
-		DataKeyInstancesUID:   worst.instances.UID,
+		DataKeyInstancesUID:   int(worst.instances.UID),
 		DataKeyDimension:      worst.dimension,
 		DataKeyUsers:          uint64(len(s.Users)),
 		fieldInstancesUsedPct: values[fieldInstancesUsedPct],
@@ -206,7 +206,7 @@ func inotifyData(s InotifySample, worst inotifyWorst, values map[string]float64,
 	if s.WatchesRead {
 		data[DataKeyWatches] = worst.watches.Watches
 		data[DataKeyWatchesMax] = s.MaxWatches
-		data[DataKeyWatchesUID] = worst.watches.UID
+		data[DataKeyWatchesUID] = int(worst.watches.UID)
 		data[fieldWatchesUsedPct] = values[fieldWatchesUsedPct]
 	}
 	if holders := inotifyHolderText(worst.instances.Holders); holders != "" {

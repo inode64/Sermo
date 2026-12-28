@@ -165,7 +165,7 @@ func (m *Monitor) Reload(ctx context.Context) {
 
 	applyWorkerState(workers, savedWorkers)
 	applyWatchState(watches, savedWatches)
-	resetRemovedServiceMetrics(m.collector, m.deps.ServiceMetrics, oldWorkers, workers)
+	resetRemovedServiceMetrics(m.collector, m.deps.LiveCollector, m.deps.ServiceMetrics, oldWorkers, workers)
 
 	m.installGenerationLocked(ctx, newCfg, workers, watches, warnings)
 }
@@ -263,12 +263,15 @@ func (m *Monitor) startGenerationLocked(ctx context.Context, firstBoot bool) {
 	m.genCancel = cancel
 
 	// Before any worker can open a new incident, drop the open ones this
-	// generation no longer has a target to close.
-	scope := eventNotifyScopeOf(m.workers, m.watches)
-	m.deps.PersistenceEvents.retain(scope)
-	m.deps.EventNotify.Retain(scope)
-	restoreServiceIncidents(m.workers, m.deps.EventNotify.openServiceIncidents())
-	m.retainTargetStateLocked()
+	// generation no longer has a target to close. A stop during the start cuts
+	// the detection short: the targets it did not reach are not gone.
+	if ctx.Err() == nil {
+		scope := eventNotifyScopeOf(m.workers, m.watches)
+		m.deps.PersistenceEvents.retain(scope)
+		m.deps.EventNotify.Retain(scope)
+		restoreServiceIncidents(m.workers, m.deps.EventNotify.openServiceIncidents())
+		m.retainTargetStateLocked()
+	}
 
 	sched := m.scheduler
 	// startup_delay applies once per process: the first boot fixes its deadline
@@ -317,12 +320,13 @@ func (m *Monitor) startGenerationLocked(ctx context.Context, firstBoot bool) {
 }
 
 // retainTargetStateLocked drops the persisted rule and watch state of the
-// services and watches this generation does not run, so one configured again
-// later opens a fresh episode instead of inheriting an old firing flag, window
-// start or cooldown. A service the config still enables keeps its state, and so
-// do its watches, even when its unit failed to resolve: a transient resolution
-// failure must not reset its cooldown or backoff. Workers already loaded the
-// state they keep, and the previous generation has stopped writing.
+// services, watches and watch metrics this generation does not run, so one
+// configured again later opens a fresh episode instead of inheriting an old
+// firing flag, window start, cooldown or silenced alarm. A service the config
+// still enables keeps its state, and so do its watches, even when its unit
+// failed to resolve: a transient resolution failure must not reset its cooldown
+// or backoff. Workers already loaded the state they keep, and the previous
+// generation has stopped writing.
 func (m *Monitor) retainTargetStateLocked() {
 	services := map[string]bool{}
 	if m.cfg != nil {
@@ -342,15 +346,13 @@ func (m *Monitor) retainTargetStateLocked() {
 			m.Logger.Error("drop rule state of services no longer run", monitorLogFieldError, err)
 		}
 	}
-	store := m.deps.WatchState
-	if store == nil {
-		return
-	}
 	watches := make(map[string]bool, len(m.watches))
+	slots := make(map[[2]string]bool, len(m.watches))
 	for _, w := range m.watches {
 		if w != nil {
 			watches[w.Name] = true
 			watches[w.runtimeStateName()] = true
+			slots[[2]string{w.runtimeStateName(), w.runtimeStateSlot()}] = true
 		}
 	}
 	keep := func(watch string) bool {
@@ -360,8 +362,19 @@ func (m *Monitor) retainTargetStateLocked() {
 		service, _, scoped := strings.Cut(watch, serviceWatchNameSeparator)
 		return scoped && services[service] && !built[service]
 	}
-	if err := store.RetainWatchRuntimeStates(keep); err != nil {
-		m.Logger.Error("drop runtime state of watches no longer run", monitorLogFieldError, err)
+	if err := m.deps.WatchAlarms.retain(keep); err != nil {
+		m.Logger.Error("drop alarms of watches no longer run", monitorLogFieldError, err)
+	}
+	if store := m.deps.WatchState; store != nil {
+		// Only a metric's slot is named by the configuration; the others belong to
+		// the watch whatever it declares.
+		keepSlot := func(watch, slot string) bool {
+			removed := watches[watch] && strings.HasPrefix(slot, metricStateSlotPrefix) && !slots[[2]string{watch, slot}]
+			return keep(watch) && !removed
+		}
+		if err := store.RetainWatchRuntimeStates(keepSlot); err != nil {
+			m.Logger.Error("drop runtime state of watches no longer run", monitorLogFieldError, err)
+		}
 	}
 }
 

@@ -45,7 +45,7 @@ func newGCCSlotFixture(pids ...int) *gccSlotFixture {
 	for _, pid := range pids {
 		id := Identity{PID: pid, UID: 0, Exe: gccExe, ExeOK: true, StartTicks: uint64(100 + pid), StartTicksOK: true}
 		ids[pid] = id
-		f.procs = append(f.procs, toProcess(id, RoleMain, SourceBackend))
+		f.procs = append(f.procs, ToProcess(id, RoleMain, SourceBackend))
 	}
 	f.reader = libraryReader{
 		reader: fakeReader{ids: ids},

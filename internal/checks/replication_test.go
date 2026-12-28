@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 // mariadbRow builds a MariaDB-vocabulary status row.
@@ -233,6 +236,38 @@ func TestReplicationStartStatements(t *testing.T) {
 	}
 }
 
+// A server reads only its own spelling of a statement. What it answers to that
+// one is the reason to report, not the syntax error of the older spellings.
+func TestReplicationStatementsReportTheAnswerToTheKnownSpelling(t *testing.T) {
+	for _, tc := range []struct {
+		known  string
+		answer *mysql.MySQLError
+		run    func(context.Context, *fakeMySQLServer) error
+	}{
+		{"SHOW REPLICA STATUS", &mysql.MySQLError{Number: 1227, Message: "Access denied; you need the REPLICATION CLIENT privilege"},
+			func(ctx context.Context, server *fakeMySQLServer) error {
+				_, err := queryReplicationRows(ctx, openFakeMySQL(t, server))
+				return err
+			}},
+		{"START REPLICA", &mysql.MySQLError{Number: 1872, Message: "Replica failed to initialize applier metadata"},
+			func(ctx context.Context, server *fakeMySQLServer) error {
+				return execStartReplica(ctx, openFakeMySQL(t, server), replicationStartStatements("", nil))
+			}},
+	} {
+		t.Run(tc.known, func(t *testing.T) {
+			server := &fakeMySQLServer{query: func(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+				if query == tc.known {
+					return nil, tc.answer
+				}
+				return nil, &mysql.MySQLError{Number: 1064, Message: "You have an error in your SQL syntax"}
+			}}
+			if err := tc.run(t.Context(), server); !errors.Is(err, tc.answer) {
+				t.Fatalf("error = %v, want the server's answer to %s", err, tc.known)
+			}
+		})
+	}
+}
+
 // positionedRow is a healthy MariaDB row whose IO thread has read up to
 // readFile:readPos and whose SQL thread has applied up to execFile:execPos.
 func positionedRow(host, readFile string, readPos int, execFile string, execPos int) replicationRow {
@@ -356,6 +391,39 @@ func TestReplicationPendingUnknown(t *testing.T) {
 	}
 	if res := c.Run(t.Context()); res.OK || !strings.Contains(res.Message, "source db01.example: no longer lists mariadb-bin.000009") {
 		t.Fatalf("a purged read position must fail the bound naming the file: %q", res.Message)
+	}
+}
+
+// A saturated source leaves the bound unverified, but the replica it feeds is
+// healthy: the failure is busy unless the replica breaks something itself.
+func TestReplicationPendingBusySource(t *testing.T) {
+	calls := 0
+	healthy := positionedRow("db01.example", "mariadb-bin.000011", 0, "mariadb-bin.000011", 0)
+	stopped := positionedRow("db01.example", "mariadb-bin.000011", 0, "mariadb-bin.000011", 0)
+	stopped["Slave_SQL_Running"] = "No"
+	for _, tc := range []struct {
+		name  string
+		row   replicationRow
+		bound bool
+		ok    bool
+		busy  bool
+	}{
+		{"bound", healthy, true, false, true},
+		{"no bound", healthy, false, true, false},
+		{"stopped replica", stopped, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := replicationCheckWith([]replicationRow{tc.row}, nil)
+			c.binlogs = sourceLogs(&calls, nil, &mysql.MySQLError{Number: 1040, Message: "Too many connections"})
+			if tc.bound {
+				c.pendingBound = &levelPred{field: CheckKeyPendingBytes, op: "<", value: 1024}
+			}
+			res := c.Run(t.Context())
+			_, evidence := res.Data[DataKeyBusyReason]
+			if res.OK != tc.ok || res.Busy != tc.busy || evidence != tc.busy || !strings.Contains(res.Message, "Too many connections") {
+				t.Fatalf("result = %+v, want ok=%t busy=%t", res, tc.ok, tc.busy)
+			}
+		})
 	}
 }
 

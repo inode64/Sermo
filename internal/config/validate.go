@@ -441,6 +441,8 @@ func validateGlobalDefaults(cfg *Config, raw map[string]any, add addFunc) {
 		add(validationPositiveDurationFormat, defaultsPathPolicyCooldown, cooldown)
 	}
 	validateDefaultsKeys(defaults, add)
+	clearWindow, hasClearWindow := defaults[sectionClearWindow]
+	validateWindowBlock(defaultsFieldPath(sectionClearWindow), sectionClearWindow, clearWindow, hasClearWindow, add)
 	validateDefaultsVariables(defaults, add)
 	validateDefaultsGateBlock(defaults, keyRestartOnChange, add, keyRestartConfig, keyRestartVersion)
 	// reload_on_change carries only the config permission gate: paths are
@@ -573,13 +575,8 @@ func validateDocument(cfg *Config, doc *Document) ([]Issue, bool) {
 	if doc.Name == "" {
 		return append(issues, Issue{Scope: scope, Msg: "document has no name"}), false
 	}
-	if !validDocumentName(doc.Name) {
-		issues = append(issues, Issue{Scope: scope, Msg: fmt.Sprintf("document name %q must be a simple name without path separators", doc.Name)})
-	}
-	// "<service>:<watch>" names a service's embedded watch, so a name holding
-	// the separator would be paused and muted with an unrelated service.
-	if strings.Contains(doc.Name, ":") {
-		issues = append(issues, Issue{Scope: scope, Msg: fmt.Sprintf("document name %q must not contain ':'", doc.Name)})
+	if msg := DocumentNameIssue(doc.Name); msg != "" {
+		issues = append(issues, Issue{Scope: scope, Msg: msg})
 	}
 	return issues, true
 }
@@ -918,6 +915,19 @@ func validateBinaryVariables(doc *Document, scope string) []Issue {
 	return issues
 }
 
+// DocumentNameIssue says why a document cannot be called name, or "" when it can.
+func DocumentNameIssue(name string) string {
+	if !validDocumentName(name) {
+		return fmt.Sprintf("document name %q must be a simple name without path separators", name)
+	}
+	// "<service>:<watch>" names a service's embedded watch, so a name holding
+	// the separator would be paused and muted with an unrelated service.
+	if strings.Contains(name, ":") {
+		return fmt.Sprintf("document name %q must not contain ':'", name)
+	}
+	return ""
+}
+
 func validDocumentName(name string) bool {
 	return name != "." && name != ".." && !strings.Contains(name, "/") && !strings.Contains(name, `\`)
 }
@@ -944,17 +954,18 @@ func validateServices(cfg *Config) []Issue {
 		if name == "" {
 			continue
 		}
+		scope := cfg.serviceScope(name)
 		gated := cfg.serviceDeclaresEnableIf(name)
 		for _, pruneOptional := range []bool{false, true} {
 			resolved, errs := cfg.resolveServiceWithInputs(name, pruneOptional, inputs)
 			for _, e := range errs {
-				addIssue(Issue{Scope: name, Msg: e})
+				addIssue(Issue{Scope: scope, Msg: e})
 			}
 			if resolved.Tree == nil {
 				continue
 			}
 			for _, issue := range validateResolved(name, resolved.Tree, cfg.Global.RuntimeDir(), defined, defaultNotify, services, inputs.backend) {
-				addIssue(issue)
+				addIssue(Issue{Scope: scope, Msg: issue.Msg})
 			}
 			if !gated {
 				break
@@ -1004,7 +1015,7 @@ func validateStorageMount(mount map[string]any, add addFunc) {
 		add("%s key %q is not one of %s", mountPathStopPolicy, key, process.StopPolicyKeyKillOnlyIf)
 	}
 	validateStopPolicy(mount, func(format string, args ...any) {
-		add(mountPath + "." + fmt.Sprintf(format, args...))
+		add("%s.%s", mountPath, fmt.Sprintf(format, args...))
 	})
 }
 
@@ -1108,12 +1119,21 @@ func documentScope(doc *Document) string {
 	if doc.Name != "" {
 		scope = kind + " " + doc.Name
 	}
-	// Name the file the operator actually edited: a finding in a merged document
-	// is as likely to come from the override as from the generated base.
-	if doc.LocalOverride != "" {
-		scope += " (override " + doc.LocalOverride + ")"
+	return scope + overrideNote(doc)
+}
+
+// serviceScope is the scope of a finding in a resolved service.
+func (c *Config) serviceScope(name string) string {
+	return name + overrideNote(c.Services[name])
+}
+
+// overrideNote names the file the operator actually edited: a finding in a merged
+// document is as likely to come from the override as from the generated base.
+func overrideNote(doc *Document) string {
+	if doc == nil || doc.LocalOverride == "" {
+		return ""
 	}
-	return scope
+	return " (override " + doc.LocalOverride + ")"
 }
 
 var mountKeys = set(MountKeyRefcount, MountKeyUmount, process.SectionStopPolicy)

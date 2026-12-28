@@ -178,16 +178,16 @@ func TestWatchSeriesServesBands(t *testing.T) {
 			"watch-off":         {name: "watch-off", checkType: checks.CheckTypeFile, bands: fileBands, disabled: true},
 		},
 	}
-	if _, ok := b.WatchSeries(context.Background(), "watch-dead-letter", "size", time.Hour); !ok {
+	if _, ok, _ := b.WatchSeries(context.Background(), "watch-dead-letter", "size", time.Hour); !ok {
 		t.Fatal("a declared band must serve even though the file watch keeps no availability")
 	}
-	if _, ok := b.WatchSeries(context.Background(), "watch-dead-letter", "ghost", time.Hour); ok {
+	if _, ok, _ := b.WatchSeries(context.Background(), "watch-dead-letter", "ghost", time.Hour); ok {
 		t.Fatal("an undeclared band must be refused")
 	}
-	if _, ok := b.WatchSeries(context.Background(), "watch-dead-letter", "", time.Hour); ok {
+	if _, ok, _ := b.WatchSeries(context.Background(), "watch-dead-letter", "", time.Hour); ok {
 		t.Fatal("a file watch keeps no availability series; metric-less must still refuse")
 	}
-	if _, ok := b.WatchSeries(context.Background(), "watch-off", "size", time.Hour); ok {
+	if _, ok, _ := b.WatchSeries(context.Background(), "watch-off", "size", time.Hour); ok {
 		t.Fatal("a disabled watch serves nothing")
 	}
 }
@@ -203,13 +203,13 @@ func TestSeriesServesCheckBands(t *testing.T) {
 			checkBands: map[string][]checks.BandMetric{"raid0": raidBands},
 		}},
 	}
-	if _, ok := b.Series(context.Background(), "storage", "raid0", "degraded", time.Hour); !ok {
+	if _, ok, _ := b.Series(context.Background(), "storage", "raid0", "degraded", time.Hour); !ok {
 		t.Fatal("a declared check band must serve")
 	}
-	if _, ok := b.Series(context.Background(), "storage", "raid0", "ghost", time.Hour); ok {
+	if _, ok, _ := b.Series(context.Background(), "storage", "raid0", "ghost", time.Hour); ok {
 		t.Fatal("an undeclared band must be refused")
 	}
-	if _, ok := b.Series(context.Background(), "storage", "", "degraded", time.Hour); ok {
+	if _, ok, _ := b.Series(context.Background(), "storage", "", "degraded", time.Hour); ok {
 		t.Fatal("a band request without its check must be refused")
 	}
 }

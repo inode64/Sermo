@@ -474,6 +474,7 @@ func buildCertCheck(b base, entry map[string]any, deps Deps) (Check, string) {
 		port:        port,
 		serverName:  serverName,
 		path:        path,
+		iface:       firstInterface(entry),
 		certOptions: certOptionsFromEntry(entry, certCheckOptionKeys, b.levels),
 		sampler:     deps.CertSampler,
 	}, ""

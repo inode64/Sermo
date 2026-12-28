@@ -49,6 +49,11 @@ func (c Controller) Remount(ctx context.Context, spec Spec) (Result, error) {
 			res.Message = fmt.Sprintf("%s still does not answer: %v", spec.Path, err)
 			return res, errors.New(res.Message)
 		}
+		// With nothing mounted, the filesystem around the empty directory answered.
+		if err := c.confirmMounted(spec.Path); err != nil {
+			res.Message = err.Error()
+			return res, err
+		}
 		res.Status, res.Message, res.Mounted = ResultOK, remountMessage(res), true
 		return res, nil
 	})
@@ -69,7 +74,8 @@ func (c Controller) detach(ctx context.Context, path string) (lazy bool, err err
 }
 
 // stillMounted reports a filesystem at path; an unreadable mount table counts
-// as mounted, so a read failure never passes for a successful detach.
+// as mounted, so a read failure never passes for a successful detach nor for a
+// mount that did nothing.
 func (c Controller) stillMounted(path string) bool {
 	table, err := c.sampleMounts()
 	return err != nil || realMountAt(table, path)

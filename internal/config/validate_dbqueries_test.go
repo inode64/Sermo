@@ -23,6 +23,10 @@ func TestDBQueriesResourceValidation(t *testing.T) {
 			{name: "bad memory", check: map[string]any{"memory": map[string]any{"op": ">", "value": "50%"}}, want: "memory value"},
 			{name: "no thresholds", check: map[string]any{}, want: "requires min_duration"},
 			{name: "unquoted password", check: map[string]any{"min_duration": "30s", "password": 12345678}, want: "check.password must be a string"},
+			{name: "several hosts", check: map[string]any{"min_duration": "30s", "host": []any{"db1.example", "db2.example"}}, want: "check.host must be a string"},
+			{name: "unquoted numeric exclusion", check: map[string]any{"min_duration": "30s", "exclude_databases": []any{2024}}, want: "exclude_databases must be a name or a list of names"},
+			{name: "interface", check: map[string]any{"min_duration": "30s", "interface": "eth1"}},
+			{name: "bad interface", check: map[string]any{"min_duration": "30s", "interface": 1}, want: "check.interface must be a string"},
 			{name: "unknown field", check: map[string]any{"min_duration": "30s", "cpu_total": map[string]any{"op": ">", "value": 20}}, want: "cpu_total is not supported"},
 			{name: "unsafe automatic kill", check: map[string]any{"min_duration": "30s", "cpu_thread": map[string]any{"op": ">", "value": 90}}, kill: true, want: "kill_query"},
 		} {

@@ -206,6 +206,24 @@ func TestPrepareProtocol(t *testing.T) {
 	}
 }
 
+func TestSupportsTLS(t *testing.T) {
+	for protocol, want := range map[string]bool{
+		ProtocolNameRedis:    true,
+		protocolAliasMariaDB: true, // negotiated in-band by the driver
+		ProtocolNameUniFi:    true,
+		ProtocolNameGuacd:    false,
+		ProtocolNameLibvirt:  false,
+		ProtocolNameSSH:      false,
+		ProtocolNameDNS:      false,
+		ProtocolNameACPID:    false,
+		"missing":            false,
+	} {
+		if got := SupportsTLS(protocol); got != want {
+			t.Errorf("SupportsTLS(%q) = %v, want %v", protocol, got, want)
+		}
+	}
+}
+
 func TestSupportsSocket(t *testing.T) {
 	tests := []struct {
 		name     string

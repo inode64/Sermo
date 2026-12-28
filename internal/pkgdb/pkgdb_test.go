@@ -52,6 +52,29 @@ func TestDpkgBackend(t *testing.T) {
 	})
 }
 
+// dpkg-divert leaves the package's list as it is and moves the file.
+func TestDpkgDiversions(t *testing.T) {
+	root := t.TempDir()
+	dpkgFixture(t, root)
+	writeFile(t, root, "var/lib/dpkg/info/screen.list", "/usr/bin/screen\n")
+	writeFile(t, root, "usr/bin/screen.distrib", "#!bin")
+	x := refreshed(t, root)
+	if got := owned(t.Context(), x, "/usr/bin/screen.distrib"); got != NotOwned {
+		t.Fatalf("Owned before the diversion = %v, want NotOwned", got)
+	}
+
+	// The status file does not change, only the diversions do.
+	writeFile(t, root, "var/lib/dpkg/diversions",
+		"/usr/bin/screen\n/usr/bin/screen.distrib\n:\n/usr/bin/local\n/usr/bin/local.distrib\nother\n")
+	if err := x.Refresh(t.Context()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	expectOwnership(t, x, map[string]Ownership{
+		"/usr/bin/screen.distrib": Owned,
+		"/usr/bin/local.distrib":  NotOwned, // no package ships /usr/bin/local
+	})
+}
+
 func TestPacmanBackend(t *testing.T) {
 	root := t.TempDir()
 	pacmanFixture(t, root)

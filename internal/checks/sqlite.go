@@ -3,12 +3,15 @@ package checks
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver (pure Go)
+	"modernc.org/sqlite" // also registers the "sqlite" database/sql driver (pure Go)
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"sermo/internal/hostfs"
 )
@@ -20,6 +23,8 @@ const (
 	sqliteQuickPragma          = "PRAGMA quick_check;"
 	sqliteURIScheme            = "file"
 	sqliteReadOnlyQueryPattern = "mode=ro&_pragma=busy_timeout(%d)"
+	// An extended result code keeps its primary code in the low byte.
+	sqlitePrimaryCodeMask = 0xff
 )
 
 // sqliteReadOnlyDSN builds the URI SQLite opens read-only. The path is escaped
@@ -33,9 +38,10 @@ func sqliteReadOnlyDSN(path string) string {
 
 // sqliteCheck verifies a SQLite database file is healthy by running SQLite's
 // integrity check. It passes (health-style, OK==true) when the check reports
-// "ok"; a missing/unreadable file, a non-database file, or reported corruption
-// fail it. The file is opened read-only so the check never modifies it. With
-// quick set it runs the faster PRAGMA quick_check (skips some per-row checks).
+// "ok"; a missing file or corruption fails it, and a file that cannot be read or
+// is not a database leaves it unavailable. The file is opened read-only so the
+// check never modifies it. With quick set it runs the faster PRAGMA quick_check
+// (skips some per-row checks).
 type sqliteCheck struct {
 	base
 	path  string
@@ -69,21 +75,21 @@ func (c sqliteCheck) Run(ctx context.Context) Result {
 	// detail instead of only the first line.
 	rows, err := db.QueryContext(ctx, pragma)
 	if err != nil {
-		return c.unavailableResult(fmt.Sprintf("%s: %v", c.path, err), start)
+		return c.readFailure(err, start)
 	}
 	defer func() { _ = rows.Close() }()
 	var problems []string
 	for rows.Next() {
 		var line string
 		if err := rows.Scan(&line); err != nil {
-			return c.unavailableResult(fmt.Sprintf("%s: %v", c.path, err), start)
+			return c.readFailure(err, start)
 		}
 		if line != sqliteIntegrityOK {
 			problems = append(problems, line)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return c.unavailableResult(fmt.Sprintf("%s: %v", c.path, err), start)
+		return c.readFailure(err, start)
 	}
 	if len(problems) > 0 {
 		return c.result(false, fmt.Sprintf("%s: %s", c.path, strings.Join(problems, "; ")), start)
@@ -92,4 +98,14 @@ func (c sqliteCheck) Run(ctx context.Context) Result {
 	res := c.result(true, c.path+": integrity ok", start)
 	res.Data = map[string]any{DataKeyPath: c.path}
 	return res
+}
+
+// readFailure tells a damaged database from one the check could not examine:
+// SQLite stops at some damage with an error instead of listing it in the rows.
+func (c sqliteCheck) readFailure(err error, start time.Time) Result {
+	msg := fmt.Sprintf("%s: %v", c.path, err)
+	if sqliteErr, ok := errors.AsType[*sqlite.Error](err); ok && sqliteErr.Code()&sqlitePrimaryCodeMask == sqlite3.SQLITE_CORRUPT {
+		return c.result(false, msg, start)
+	}
+	return c.unavailableResult(msg, start)
 }

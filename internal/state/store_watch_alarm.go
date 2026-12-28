@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -56,4 +57,23 @@ func (s *Store) SetWatchAlarmState(watch string, rec WatchAlarmRecord) error {
 		return fmt.Errorf("save watch alarm %s: %w", watch, err)
 	}
 	return nil
+}
+
+// RetainWatchAlarmStates deletes the control record of each watch keep rejects,
+// so a watch configured again later is not silenced by an old acknowledgement.
+func (s *Store) RetainWatchAlarmStates(keep func(watch string) bool) error {
+	watches, err := s.distinctKeys("watches with an alarm record", `SELECT watch FROM watch_alarm_state ORDER BY watch;`)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, watch := range watches {
+		if keep(watch) {
+			continue
+		}
+		if _, err := s.exec(s.sqlCtx(), `DELETE FROM watch_alarm_state WHERE watch = ?;`, watch); err != nil {
+			errs = append(errs, fmt.Errorf("clear watch alarm %s: %w", watch, err))
+		}
+	}
+	return errors.Join(errs...)
 }

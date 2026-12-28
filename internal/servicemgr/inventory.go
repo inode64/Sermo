@@ -25,6 +25,7 @@ const (
 	openRCStateNotStarted       = "not started"
 	openRCStateStopped          = "stopped"
 	openRCStateCrashed          = "crashed"
+	openRCStateUnsupervised     = "unsupervised"
 	openRCStateInactive         = "inactive"
 	systemdListUnitNameIndex    = 0
 	openRCServiceNameIndex      = 0
@@ -112,6 +113,20 @@ func (s *ActiveUnitSnapshot) Active(ctx context.Context, unit string) bool {
 	}
 	_, ok := s.units[NormalizeUnit(s.backend, unit)]
 	return ok
+}
+
+// Invalidate drops a listing taken before since, when a unit is known to have
+// changed: it may still name one that has stopped. A newer listing stays, so
+// units that changed together cost one refresh.
+func (s *ActiveUnitSnapshot) Invalidate(since time.Time) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.at.Before(since) {
+		s.at = time.Time{}
+	}
 }
 
 // ListStartedUnits returns the service units the init backend holds started,

@@ -136,6 +136,13 @@ func validateEnableIfSpec(path string, spec any, add addFunc) {
 	if cfgval.String(m[keyEnableIfKey]) == "" {
 		add("%s.key is required", path)
 	}
+	// A service or app gate is evaluated before expansion and would compare the
+	// reference itself; a host watch's is evaluated after it and has none left.
+	for _, field := range []string{keyEnableIfFile, keyEnableIfKey, keyEnableIfContains, keyEnableIfEquals, keyEnableIfMatches} {
+		if value := cfgval.String(m[field]); varRef.MatchString(value) {
+			add("%s.%s %q uses a variable, but the gate is evaluated before variables are expanded; write the value itself", path, field, value)
+		}
+	}
 	if predicates := validateEnableIfPredicates(path, m, add); predicates != 1 {
 		add("%s must define exactly one of %s", path, enableIfPredicateSummary)
 	}

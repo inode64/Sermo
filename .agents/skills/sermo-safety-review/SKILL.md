@@ -102,7 +102,7 @@ replaced-binary children the stop attributed, still in the unit cgroup: stop pol
 owed start after orphan_processes: only once every listed generation has exited, a single attempt, max_actions holds, a pause or operation drops it
 keep_children keeps non-principals; a reparented daemon instance stays principal; the backend's first PID alone is not a principal
 delegated selector: observed, never signalled, never a residual or stray
-residual sudo close: refused on any missing or changed evidence; TERM, then KILL after term_timeout
+residual sudo close: refused on any missing or changed evidence; TERM, then KILL after term_timeout only while both processes verify; a lone survivor gets no KILL
 no start after orphans
 cooldown prevents loops; manual action exempt; missing or zero cooldown rejected
 system-scope metric in a remediation rule rejected

@@ -19,6 +19,9 @@ variables:
   # every recursive server must answer.
   recursion_query: example.com
 os:
+  debian:
+    variables:
+      user: bind
   ubuntu:
     variables:
       user: bind

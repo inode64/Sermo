@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sermo/internal/httpx"
 )
 
 // serveInflux runs a fake InfluxDB /query endpoint returning body, optionally
@@ -205,6 +207,22 @@ func TestInfluxErrorBody(t *testing.T) {
 	}
 	if got := influxErrorBody([]byte("plain text")); got != "plain text" {
 		t.Errorf("non-JSON body = %q, want the trimmed raw body", got)
+	}
+	if got := influxErrorBody([]byte(strings.Repeat("<p>Bad gateway</p>", 1000))); len(got) != httpx.ErrorBodyLimit {
+		t.Errorf("proxy error page = %d bytes, want the first %d", len(got), httpx.ErrorBodyLimit)
+	}
+}
+
+// A Flux query that fails after the response started still answers 200, with an
+// error table in place of the result.
+func TestInfluxFluxErrorTable(t *testing.T) {
+	host, port := serveFlux(t, "#datatype,string,string\n#group,true,true\n#default,,\n,error,reference\n,memory allocation limit reached,897\n", "t", "o")
+	res := runInflux(t, map[string]any{
+		"type": "influxdb-query", "host": host, "port": port, "language": "flux",
+		"org": "o", "token": "t", "query": "from()", "op": "<", "value": "10",
+	})
+	if res.OK || !res.Unavailable || !strings.Contains(res.Message, "query error: memory allocation limit reached") {
+		t.Fatalf("error table = %+v, want the query's own error", res)
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"sermo/internal/app"
 	"sermo/internal/cfgval"
@@ -80,13 +82,28 @@ func (a App) runMountOperation(ctx context.Context, opts options, cfg *config.Co
 	if code != exitSuccess {
 		return code
 	}
+	restoreSIGPIPE := a.finishWithoutReader()
+	defer restoreSIGPIPE()
 	controller := a.mountController(cfg, opts)
 	reclaims := a.newLockReclaimLog()
 	controller.OnLockReclaimed = reclaims.mount
 	res, err := run(controller, spec)
+	a.recordMountAccess(cfg, opts, target, action, res, err)
 	a.flushLockReclaims(ctx, cfg, reclaims)
 	a.syncStorageMountMonitoring(ctx, cfg, spec.Name, action, app.StorageMountChanged(action, res, err))
 	return a.printMountResult(opts, res, err)
+}
+
+// recordMountAccess records the request with its escalation flags: whether an
+// umount could signal processes is what the access log is read for.
+func (a App) recordMountAccess(cfg *config.Config, opts options, target, action string, res mountctl.Result, err error) {
+	flags := slices.DeleteFunc(slices.Clone(opts.given), func(flag string) bool { return slices.Contains(globalFlags(), flag) })
+	command := strings.Join(append([]string{action}, flags...), " ")
+	if err != nil {
+		a.recordAccess(cfg, command, target, accessStatusError, err.Error())
+		return
+	}
+	a.recordAccess(cfg, command, target, accessStatusOK, res.Message)
 }
 
 func (a App) runMountStatus(opts options, target string) int {

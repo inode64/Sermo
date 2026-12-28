@@ -105,9 +105,10 @@ watches:
 	if err := os.MkdirAll(servicesDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"sshd", "shell", "smb", "exim"} {
+	for _, name := range []string{"sshd", "shell", "smb"} {
 		mustWrite(t, filepath.Join(servicesDir, name+".yml"), "name: "+name+"\nservice: "+name+".service\n")
 	}
+	mustWrite(t, filepath.Join(servicesDir, "exim.yml"), "name: exim\nservice: exim.service\nbuttons:\n  flush-queue: { command: [/usr/sbin/exim, -qff] }\n")
 	var stdout, stderr bytes.Buffer
 	app := hermeticApp(t, App{Env: func(string) string { return "" }, LoadConfig: testConfigLoader(t), Stdout: &stdout, Stderr: &stderr})
 	return app, &stdout, &stderr, global
@@ -187,6 +188,7 @@ func TestDaemonControlsRefuseUnlistedTargets(t *testing.T) {
 		{"unknown watch", []string{"watch", "expand", "storage-ghost"}, exitRuntimeError, `unknown watch "storage-ghost"`},
 		{"mount without a mount block", []string{"mount", "alert", "storage-data"}, exitRuntimeError, "has no mount block"},
 		{"unknown service button", []string{"button", "ghost", "flush-queue"}, exitRuntimeError, "ghost"},
+		{"unknown button", []string{"button", "exim", "nope"}, exitRuntimeError, `service "exim" has no button "nope" configured`},
 		{"button without its name", []string{"button", "exim"}, exitUsage, "button requires SERVICE BUTTON"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -196,6 +196,17 @@ func usageFlags(usage commandUsage) []string {
 	return slices.Compact(names)
 }
 
+// commandsWithFlag lists the commands whose help names flag.
+func commandsWithFlag(flag string) []string {
+	var names []string
+	for _, usage := range commandUsages {
+		if slices.Contains(usageFlags(usage), flag) {
+			names = append(names, usage.Name)
+		}
+	}
+	return names
+}
+
 // usageWord is a positional word of a usage line: the choices that `|`
 // separates, each one a literal or a placeholder in capitals.
 type usageWord struct {

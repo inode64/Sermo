@@ -14,8 +14,11 @@ variables:
   port: 111
   user: root
 os:
-  # Debian's rpcbind drops to _rpc once its ports are bound.
+  # Debian's rpcbind drops to _rpc once its ports are bound; Ubuntu ships it.
   debian:
+    variables:
+      user: _rpc
+  ubuntu:
     variables:
       user: _rpc
 socket: /run/rpcbind.sock

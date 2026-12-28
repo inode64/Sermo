@@ -14,8 +14,8 @@ import (
 )
 
 // SetPanic enables or disables the daemon-wide panic mode, persisting the flag
-// so it survives daemon restarts. The running workers pick up the change within
-// the panic gate's refresh window.
+// so it survives daemon restarts. The daemon's gate reads it back at once: the
+// page asks for readiness right after the reply.
 func (b *WebBackend) SetPanic(_ context.Context, on bool) web.ActionResult {
 	emit := SubjectEmitter(Event{}, b.emit)
 	if b.store == nil {
@@ -27,6 +27,7 @@ func (b *WebBackend) SetPanic(_ context.Context, on bool) web.ActionResult {
 	if err != nil {
 		return web.ActionResult{OK: false, Message: err.Error()}
 	}
+	b.panicGate.Expire()
 	return web.ActionResult{OK: true, Message: msg}
 }
 
@@ -162,7 +163,7 @@ func (b *WebBackend) operationResult(ctx context.Context, name, action string) o
 		return operation.Result{Service: name, Action: action, Status: operation.ResultFailed, Message: message}
 	}
 	r := e.engine.Do(ctx, action)
-	e.invalidateStatusCache()
+	e.invalidateStatusCache(b.webNow())
 	return r
 }
 

@@ -107,16 +107,17 @@ func (b *Bot) Run(ctx context.Context) {
 			// would make getUpdates skip (and confirm) every new command, or
 			// replay the new bot's queue.
 			b.offset = 0
-			b.skipBacklog(ctx, cl)
+			if err := b.skipBacklog(ctx, cl); err != nil {
+				if !b.backOff(ctx, err) {
+					return
+				}
+				continue
+			}
 			skippedToken = cfg.Token
 		}
 		updates, err := cl.getUpdates(ctx, b.offset, cfg.PollInterval)
 		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			b.log.Warn("telegram getUpdates failed", "error", err)
-			if !ctxutil.Sleep(ctx, pollErrorBackoff) {
+			if !b.backOff(ctx, err) {
 				return
 			}
 			continue
@@ -128,21 +129,32 @@ func (b *Bot) Run(ctx context.Context) {
 	}
 }
 
+// backOff logs a failed poll and waits before the next one. It reports false
+// once ctx ends.
+func (b *Bot) backOff(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	b.log.Warn("telegram getUpdates failed", "error", err)
+	return ctxutil.Sleep(ctx, pollErrorBackoff)
+}
+
 // skipBacklog advances the offset past updates already queued for cl's token
 // without acting on them. A negative offset makes the Bot API forget every
 // earlier update and return only the last one, so a backlog larger than one
-// getUpdates page is skipped whole. Best effort: on error the offset stays at
-// zero and the main loop proceeds.
-func (b *Bot) skipBacklog(ctx context.Context, cl *client) {
+// getUpdates page is skipped whole. After an error the backlog is still there:
+// polling before a later call succeeds would answer it.
+func (b *Bot) skipBacklog(ctx context.Context, cl *client) error {
 	updates, err := cl.getUpdates(ctx, forgetBacklogOffset, 0)
 	if err != nil {
-		return
+		return err
 	}
 	for _, u := range updates {
 		if next := u.UpdateID + 1; next > b.offset {
 			b.offset = next
 		}
 	}
+	return nil
 }
 
 // handleUpdate authorizes and dispatches one update, then replies. A panic in a
@@ -173,7 +185,7 @@ func (b *Bot) handleUpdate(ctx context.Context, cfg Config, cl *client, u update
 	// per-message limit and would be rejected whole; send it in order as
 	// several messages, capped so one command cannot flood the chat.
 	for _, part := range telegramapi.SplitText(reply, maxReplyParts) {
-		if err := cl.sendMessage(ctx, msg.Chat.ID, msg.MessageThreadID, part); err != nil {
+		if err := cl.sendMessage(ctx, msg.Chat.ID, msg.topicID(), part); err != nil {
 			b.log.Warn("telegram sendMessage failed", "error", err)
 			return
 		}

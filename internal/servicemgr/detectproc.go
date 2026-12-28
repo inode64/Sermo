@@ -112,8 +112,8 @@ type ProcInfo struct {
 	Pidfile string
 	// PidfileUnused marks a systemd unit whose Type= is not forking: systemd
 	// knows the main PID it started, so the declared PIDFile= may name a file
-	// nothing writes (Gentoo's loki.service). An unreadable Type leaves it
-	// false, keeping the declaration binding.
+	// nothing writes (Gentoo's loki.service). An answer without a Type leaves
+	// it false, keeping the declaration binding.
 	PidfileUnused bool
 	Exe           string
 	Cmd           string
@@ -152,23 +152,21 @@ func DetectProcInfo(ctx context.Context, runner execx.Runner, readFile func(stri
 	}
 }
 
+// detectSystemdProc reads the three properties in one query, because its caller
+// keeps the answer until the next reload: a PIDFile= whose Type= went unanswered
+// would bind the pidfile check to a file nothing may write.
 func detectSystemdProc(ctx context.Context, runner execx.Runner, unit string) ProcInfo {
-	var info ProcInfo
-	if res, err := runSystemctlShow(ctx, runner, defaultDetectTimeout, systemctlPropertyPIDFile, unit); err == nil {
-		if v := strings.TrimSpace(res.Stdout); v != "" {
-			info.Pidfile = cleanProcPath(v)
-		}
+	const keys = systemctlPropertyPIDFile + "," + systemctlPropertyType + "," + systemctlPropertyExecStart
+	res, err := execx.Run(ctx, runner, defaultDetectTimeout, cmdSystemctl, systemctlCmdShow, systemctlFlagProperty, keys, commandArgTerminator, unit)
+	if err != nil {
+		return ProcInfo{}
 	}
-	if info.Pidfile != "" {
-		if res, err := runSystemctlShow(ctx, runner, defaultDetectTimeout, systemctlPropertyType, unit); err == nil {
-			unitType := strings.TrimSpace(res.Stdout)
-			info.PidfileUnused = unitType != "" && unitType != systemdTypeForking
-		}
-	}
-	if res, err := runSystemctlShow(ctx, runner, defaultDetectTimeout, systemctlPropertyExecStart, unit); err == nil {
-		if m := systemdExecPath.FindStringSubmatch(res.Stdout); m != nil {
-			info.Exe = cleanProcPath(m[systemdExecPathGroup])
-		}
+	props := showProperties(res.Stdout)
+	info := ProcInfo{Pidfile: cleanProcPath(props[systemctlPropertyPIDFile])}
+	unitType := props[systemctlPropertyType]
+	info.PidfileUnused = info.Pidfile != "" && unitType != "" && unitType != systemdTypeForking
+	if m := systemdExecPath.FindStringSubmatch(props[systemctlPropertyExecStart]); m != nil {
+		info.Exe = cleanProcPath(m[systemdExecPathGroup])
 	}
 	return info
 }

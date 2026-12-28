@@ -2,23 +2,10 @@ package app
 
 import (
 	"context"
-	"time"
 
 	"sermo/internal/checks"
 	"sermo/internal/web"
 )
-
-const preflightDeadlineMargin = 5 * time.Second
-
-// PreflightDeadline bounds a preflight run generously above a single check's
-// timeout so concurrent checks each get their full per-check budget. Shared by
-// the daemon's web preflight and the sermoctl preflight command.
-func PreflightDeadline(perCheck time.Duration) time.Duration {
-	if perCheck <= 0 {
-		perCheck = DefaultEngineCheckTimeout
-	}
-	return perCheck + preflightDeadlineMargin
-}
 
 func preflightToWeb(out checks.Outcome) web.PreflightResult {
 	res := web.PreflightResult{OK: out.OK}
@@ -35,7 +22,8 @@ func preflightToWeb(out checks.Outcome) web.PreflightResult {
 }
 
 // Preflight runs a service's preflight checks on demand (parity with
-// `sermoctl preflight SERVICE`).
+// `sermoctl preflight SERVICE`), within the deadline an operation gives them:
+// a config test may declare a timeout far above engine.default_timeout.
 func (b *WebBackend) Preflight(ctx context.Context, name string) (web.PreflightResult, bool) {
 	e := b.entries[name]
 	if e == nil {
@@ -47,8 +35,7 @@ func (b *WebBackend) Preflight(ctx context.Context, name string) (web.PreflightR
 	if e.engine.Preflight == nil {
 		return web.PreflightResult{OK: true}, true
 	}
-	deadline := PreflightDeadline(b.defaultTimeout)
-	ctx, cancel := context.WithTimeout(ctx, deadline)
+	ctx, cancel := context.WithTimeout(ctx, e.engine.OperationTimeout)
 	defer cancel()
 	return preflightToWeb(e.engine.Preflight(ctx)), true
 }

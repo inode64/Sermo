@@ -33,7 +33,8 @@ const (
 func (a App) runEvents(ctx context.Context, opts options) int {
 	args := opts.args
 	if len(args) > 0 && args[0] == commandArgClear {
-		if len(args) > 1 || opts.limitsEvents() {
+		// A clear that ignored the limit would delete everything.
+		if len(args) > 1 || opts.eventLimit != 0 {
 			return a.commandUsageError(commandEvents, "events clear accepts only optional --before TIME")
 		}
 		return a.runEventsClear(ctx, opts, commandEvents)
@@ -232,18 +233,12 @@ func eventTableMessage(message string) string {
 // recent-events view, so clearing it uses the same daemon event-prune path.
 func (a App) runActivity(ctx context.Context, opts options) int {
 	if len(opts.args) > 0 && opts.args[0] == commandArgClear {
-		if len(opts.args) > 1 || opts.limitsEvents() {
+		if len(opts.args) > 1 {
 			return a.commandUsageError(commandActivity, "activity clear accepts only optional --before TIME")
 		}
 		return a.runEventsClear(ctx, opts, "activity entries")
 	}
 	return a.commandUsageError(commandActivity, "activity supports only: clear [--before TIME]")
-}
-
-// limitsEvents reports a flag that reads as a limit on what `clear` deletes. It
-// applies to other commands only, so a clear given one would delete everything.
-func (o options) limitsEvents() bool {
-	return o.eventLimit != 0 || o.muteForSet
 }
 
 func (a App) runEventsClear(ctx context.Context, opts options, noun string) int {
@@ -253,7 +248,7 @@ func (a App) runEventsClear(ctx context.Context, opts options, noun string) int 
 	}
 	before, err := state.ParseCutoff(beforeFlagLabel, opts.before, time.Now())
 	if err != nil {
-		return a.fail(opts, err.Error())
+		return a.commandUsageError(opts.command, err.Error())
 	}
 	n, err := a.PruneEvents(ctx, cfg, before)
 	if err != nil {

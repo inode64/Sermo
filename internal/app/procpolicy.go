@@ -97,7 +97,7 @@ func parseProcessPolicyAllows(user string, check map[string]any) ([]processIdent
 func (w *processPolicyWatcher) runCycle(ctx context.Context) {
 	samples, ok := w.sampler.Sample(ProcMatch{User: w.user})
 	if !ok {
-		w.publishUnavailable(ctx, processPolicySubject(w.user), map[string]any{watchReadingFieldUser: w.user})
+		w.publishUnavailable(ctx, processPolicySubject(w.user)+sampleUnavailable, map[string]any{watchReadingFieldUser: w.user})
 		return
 	}
 	slices.SortFunc(samples, func(a, b ProcInfo) int { return cmp.Compare(a.PID, b.PID) })
@@ -122,9 +122,9 @@ func (w *processPolicyWatcher) runCycle(ctx context.Context) {
 	w.observeAlarm(ctx, len(violations))
 	w.settle(ctx, len(violations), processPolicySubject(w.user)+": no violations", map[string]string{sermoEnvUser: w.user})
 	keys := incidentKeys(violations, func(v processPolicyViolation) ProcInfo { return v.info })
-	w.incidents.cycle(w.clock(), keys,
-		func(i int, notifyNow bool) { w.fire(ctx, violations[i], notifyNow) },
-		func(i int) { w.remind(ctx, violations[i]) })
+	w.incidents.cycle(ctx, w.clock(), keys,
+		func(i int, notifyNow bool) bool { return w.fire(ctx, violations[i], notifyNow) },
+		func(i int) bool { return w.remind(ctx, violations[i]) })
 }
 
 func (w *processPolicyWatcher) violationReason(info ProcInfo, byPID map[int]ProcInfo) string {
@@ -264,17 +264,15 @@ func processPolicySubject(user string) string {
 	return processPolicyMessagePrefix + user
 }
 
-func (w *processPolicyWatcher) fire(ctx context.Context, violation processPolicyViolation, notifyNow bool) {
+func (w *processPolicyWatcher) fire(ctx context.Context, violation processPolicyViolation, notifyNow bool) bool {
 	message, env := w.message(violation)
 	w.emitEvent(Event{Watch: w.name, Kind: eventKindFiring, Severity: w.severity, Message: message})
-	if notifyNow {
-		w.notify(ctx, message, env)
-	}
+	return !notifyNow || w.notify(ctx, message, env)
 }
 
-func (w *processPolicyWatcher) remind(ctx context.Context, violation processPolicyViolation) {
+func (w *processPolicyWatcher) remind(ctx context.Context, violation processPolicyViolation) bool {
 	message, env := w.message(violation)
-	w.notify(ctx, message, env)
+	return w.notify(ctx, message, env)
 }
 
 func (w *processPolicyWatcher) message(violation processPolicyViolation) (string, map[string]string) {

@@ -345,6 +345,29 @@ checks:
 		`checks.socketidle.skip_when_idle unit "virtnetworkd.socket" must be one systemd service name`)
 }
 
+// TestValidatePreflightGates pins that preflight refuses the gates it never
+// applied: `requires` left the operation blocked by the check it was to skip. The
+// periodic copy of preflight.config does honor skip_when_changed.
+func TestValidatePreflightGates(t *testing.T) {
+	assertServiceValidation(t, `
+name: svc
+service: x
+policy: { cooldown: 5m }
+preflight:
+  config: { type: command, command: ["/bin/true"], skip_when_changed: /etc/x.conf, skip_when_idle: virtqemud }
+`, "", `
+name: svc
+service: x
+policy: { cooldown: 5m }
+preflight:
+  binary: { type: binary, path: /usr/bin/x }
+  config: { type: command, command: ["/bin/true"], requires: [binary] }
+  tables: { type: command, command: ["/bin/true"], skip_when_changed: /etc/x.conf }
+`,
+		"preflight.config.requires is not supported on a preflight check",
+		"preflight.tables.skip_when_changed is not supported on a preflight check")
+}
+
 func TestValidateSkipWhenIdleOnWatchChecks(t *testing.T) {
 	assertServiceValidation(t, `
 name: svc

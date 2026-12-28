@@ -8,8 +8,10 @@ service:
 apps:
   - tuned-ppd
 processes:
+  # The unit starts /usr/sbin/tuned-ppd, while ${tuned_ppd_binary} reads
+  # /usr/bin/tuned-ppd where /usr/sbin links to it.
   main:
-    cmd: (^|/)python[0-9.]* .*${tuned_ppd_binary}( |$)
+    cmd: (^|/)python[0-9.]* .*/s?bin/tuned-ppd( |$)
     user: root
 watches:
   service:

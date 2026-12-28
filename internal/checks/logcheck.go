@@ -35,7 +35,8 @@ const (
 // matched files within the window that match the regex satisfies the
 // predicate. It follows each file by offset like a tail: the first cycle only
 // baselines at EOF (existing lines are history, not news), and a file that was
-// rotated (new inode) or truncated (shrank) is read again from its start.
+// created later, rotated (new inode) or truncated (shrank) is read from its
+// start.
 type logCheck struct {
 	base
 	path   string
@@ -52,10 +53,18 @@ type logCheck struct {
 // config reload or a daemon restart re-baselines. Matches are dated when read,
 // rather than derived from a cumulative counter that needs an older baseline.
 type logState struct {
-	started bool
+	// since is when the log began to be followed: the first cycle that read it or
+	// found that it does not exist yet.
+	since   time.Time
 	files   map[logIdentity]*logFileState
 	matches []logMatchBatch
 	lastGap time.Time
+}
+
+func (s *logState) follow(now time.Time) {
+	if s.since.IsZero() {
+		s.since = now
+	}
 }
 
 type logMatchBatch struct {
@@ -141,21 +150,27 @@ func (c logCheck) Run(ctx context.Context) Result {
 	defer run.close()
 	start := run.start
 
-	paths, _, err := expandPathGlob(c.path)
+	now := windowClock(c.clock)()
+	paths, glob, err := expandPathGlob(c.path)
 	if err != nil {
 		return c.unavailableResult(fmt.Sprintf("log %s: %v", c.path, err), start)
 	}
 	if len(paths) == 0 {
+		c.state.follow(now)
 		return c.unavailableResult("log: no file matches "+c.path, start)
 	}
 
 	tally, err := c.state.advance(ctx, paths, c.regex, c.readBudget())
 	// Preserve matches already read even if a later file was unavailable. Their
 	// offsets have advanced, so discarding this batch would lose those events.
-	count, captures, incomplete := c.state.countWithin(windowClock(c.clock)(), tally, c.window)
+	count, captures, incomplete := c.state.countWithin(now, tally, c.window)
 	if err != nil {
+		if !glob && missingFromItsDirectory(c.path, err) {
+			c.state.follow(now)
+		}
 		return c.unavailableResult(fmt.Sprintf("log %s: %v", c.path, err), start)
 	}
+	c.state.follow(now)
 	ok := cfgval.CompareFloat(float64(count), c.op, c.value)
 
 	msg := fmt.Sprintf("%d line(s) matching %s in %s across %d file(s) (want %s %s)",
@@ -167,6 +182,10 @@ func (c logCheck) Run(ctx context.Context) Result {
 		msg += fmt.Sprintf("; some bytes were unavailable or outside the %d-byte read budget, count is a lower bound", c.readBudget())
 	}
 	res := c.gradeValue(c.result(ok, msg, start), CheckKeyCount, float64(count))
+	if res.Observation() == ObservationFailing && c.failsOnSilence() && now.Sub(c.state.since) < c.window {
+		// The line it misses may have been written before the log was followed.
+		res = c.baselineResult(fmt.Sprintf("%s; no verdict until the log has been followed for %s", msg, c.window), start)
+	}
 	res.Data = map[string]any{
 		DataKeyPath:      c.path,
 		DataKeyRegex:     c.regex.String(),
@@ -181,6 +200,23 @@ func (c logCheck) Run(ctx context.Context) Result {
 		DataKeyTruncated: incomplete,
 	}
 	return res
+}
+
+// failsOnSilence reports whether a window without one matching line fails the
+// check, as it does when the line is expected (a heartbeat).
+func (c logCheck) failsOnSilence() bool {
+	return c.result(cfgval.CompareFloat(0, c.op, c.value), "", time.Time{}).Observation() == ObservationFailing
+}
+
+// missingFromItsDirectory reports whether err says that path does not exist in a
+// directory that does. Without the directory nothing is known about the file:
+// its filesystem may not be mounted yet.
+func missingFromItsDirectory(path string, err error) bool {
+	if !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	_, dirErr := hostfs.StatTarget(filepath.Dir(path))
+	return dirErr == nil
 }
 
 func (c logCheck) readBudget() int64 {
@@ -252,7 +288,6 @@ func (s *logState) advance(ctx context.Context, paths []string, re *regexp.Regex
 		}
 		delete(s.files, id)
 	}
-	s.started = true
 	return tally, nil
 }
 
@@ -300,7 +335,10 @@ func (s *logState) advanceFile(ctx context.Context, path string, re *regexp.Rege
 	if !ok {
 		return fmt.Errorf("cannot identify log file %s", path)
 	}
-	if expected != nil && id != *expected {
+	fs := s.files[id]
+	// A rotated log never shrinks: a smaller file is another one, which took the
+	// inode of a log compressed or deleted meanwhile.
+	if expected != nil && (id != *expected || fs == nil || info.Size() < fs.offset) {
 		tally.truncated = true
 		return nil
 	}
@@ -308,11 +346,10 @@ func (s *logState) advanceFile(ctx context.Context, path string, re *regexp.Rege
 		return nil
 	}
 	seen[id] = true
-	fs := s.files[id]
 	if fs == nil {
 		fs = &logFileState{path: path}
 		s.files[id] = fs
-		if !s.started {
+		if s.since.IsZero() {
 			fs.offset = info.Size()
 		}
 	}

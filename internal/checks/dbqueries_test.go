@@ -47,6 +47,11 @@ func TestParseDBQueryConfig(t *testing.T) {
 		"negative max_rows":  {"engine": "mysql", "min_duration": "5m", "max_rows": -1},
 		"bad min_duration":   {"engine": "mysql", "min_duration": "soon"},
 		"defaults_file + pg": {"engine": "postgres", "user": "p", "min_duration": "5m", "defaults_file": "/root/.my.cnf"},
+		"numeric user":       {"engine": "mysql", "min_duration": "5m", "users": []any{1001}},
+		"numeric exclusion":  {"engine": "mysql", "min_duration": "5m", "exclude_users": []any{"backup", 1001}},
+		"numeric database":   {"engine": "mysql", "min_duration": "5m", "databases": 2024},
+		"numeric archive":    {"engine": "mysql", "min_duration": "5m", "exclude_databases": []any{2024, 2025}},
+		"numeric state":      {"engine": "postgres", "user": "p", "min_duration": "5m", "states": []any{1}},
 	} {
 		if _, err := ParseDBQueryConfig(entry); err == nil {
 			t.Errorf("%s: want an error", name)
@@ -84,6 +89,28 @@ func TestReadMySQLOptionFile(t *testing.T) {
 	}
 }
 
+// The values are what the client's own my_print_defaults reads from each line.
+func TestReadMySQLOptionFileValues(t *testing.T) {
+	for _, tt := range []struct{ line, want string }{
+		{`password="ab\\cd\"ef"`, `ab\cd"ef`},
+		{`password='x\sy'`, `x y`},
+		{`password=root#admin`, `root`},
+		{`password="abc#def" # comment`, `abc#def`},
+		{`password = "it's"`, `it's`},
+		{`password=C:\dir`, `C:\dir`},
+		{`password=`, ``},
+	} {
+		path := filepath.Join(t.TempDir(), "my.cnf")
+		if err := os.WriteFile(path, []byte("[client]\n"+tt.line+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		opts, err := readMySQLOptionFile(path)
+		if err != nil || opts["password"] != tt.want {
+			t.Errorf("%s = %q, %v; want %q", tt.line, opts["password"], err, tt.want)
+		}
+	}
+}
+
 func TestRedactSQL(t *testing.T) {
 	for _, tt := range []struct{ in, secret string }{
 		{"CREATE USER 'a'@'%' IDENTIFIED BY 'hunter2'", "hunter2"},
@@ -95,6 +122,11 @@ func TestRedactSQL(t *testing.T) {
 		{"SET PASSWORD FOR 'a'@'%' = 'hunter2'", "hunter2"},
 		{"CHANGE MASTER TO MASTER_HOST='h', MASTER_PASSWORD='hunter2'", "hunter2"},
 		{"ALTER ROLE app WITH ENCRYPTED PASSWORD 'hunter2'", "hunter2"},
+		{`ALTER ROLE app PASSWORD E'it\'s hunter2'`, "hunter2"},
+		{"ALTER ROLE app PASSWORD U&'hunter2'", "hunter2"},
+		{"ALTER ROLE app PASSWORD $$it's hunter2$$", "hunter2"},
+		{"ALTER ROLE app PASSWORD $pw$it's hunter2$pw$ VALID UNTIL 'infinity'", "hunter2"},
+		{"ALTER ROLE app PASSWORD $$hunter2", "hunter2"},   // truncated mid-literal
 		{"ALTER USER a IDENTIFIED BY 'hunter2", "hunter2"}, // truncated mid-literal
 		{`CREATE USER a IDENTIFIED BY 'it\'s hunter2'`, "hunter2"},
 		{"START REPLICA USER='r' PASSWORD='hunter2'", "hunter2"},
@@ -301,6 +333,8 @@ func TestParseDBQueryKill(t *testing.T) {
 		"after too short": map[string]any{"after": "1m", "users": []any{"r"}},
 		"bad mode":        map[string]any{"after": "30m", "mode": "nuke", "users": []any{"r"}},
 		"no selector":     map[string]any{"after": "30m"},
+		"numeric scope":   map[string]any{"after": "30m", "users": []any{"r"}, "databases": []any{2023}},
+		"numeric user":    map[string]any{"after": "30m", "users": []any{"r", 1001}},
 	} {
 		if _, err := ParseDBQueryKill(raw, DBQueryConfig{MinDuration: 5 * time.Minute}); err == nil {
 			t.Errorf("%s: want an error", name)
@@ -365,6 +399,24 @@ func TestDBQueryTargetHonoursDefaultsFile(t *testing.T) {
 	target, _ = cfg.target()
 	if target.Host != "10.0.0.5" || target.Port != 3307 || target.Socket != "" || cfg.Local() {
 		t.Fatalf("a remote option-file host: %+v local=%v", target, cfg.Local())
+	}
+	// Neither the check's own port nor a remote host in the file may be lost to
+	// the file's socket, which names another server.
+	if err := os.WriteFile(path, []byte("[client]\nsocket=/run/mysqld/mysqld.sock\nhost=localhost\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if target, _ = cfg.target(); target.Socket != "/run/mysqld/mysqld.sock" {
+		t.Fatalf("the file's local socket: %+v", target)
+	}
+	second, _ := ParseDBQueryConfig(map[string]any{"engine": "mariadb", "port": 3307, "defaults_file": path, "min_duration": "5m"})
+	if target, _ = second.target(); target.Socket != "" || target.Port != 3307 || !second.Local() {
+		t.Fatalf("the check's own port: %+v", target)
+	}
+	if err := os.WriteFile(path, []byte("[client]\nsocket=/run/mysqld/mysqld.sock\nhost=10.0.0.5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if target, _ = cfg.target(); target.Socket != "" || target.Host != "10.0.0.5" || cfg.Local() {
+		t.Fatalf("a remote option-file host beside a socket: %+v", target)
 	}
 	// An explicit socket still wins over the file.
 	cfg, _ = ParseDBQueryConfig(map[string]any{"engine": "mariadb", "socket": "/run/mysqld/mysqld.sock", "defaults_file": path, "min_duration": "5m"})

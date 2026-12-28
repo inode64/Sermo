@@ -133,6 +133,7 @@ func (c *Config) resolveExpandedService(merged map[string]any, name string, inpu
 	expanded, expErrs := expandTree(merged, vars)
 	errs = append(errs, expErrs...)
 	apps := cfgval.StringList(expanded[keyApps])
+	expanded[keyName] = name // labels the generated alerts; merging stripped it as a meta key
 	errs = append(errs, c.expandRestartOnChange(expanded)...)
 	errs = append(errs, c.resolveChangedLibraries(expanded)...)
 	errs = append(errs, expandReloadOnChange(expanded)...)
@@ -150,6 +151,7 @@ func (c *Config) resolveExpandedService(merged map[string]any, name string, inpu
 	// binary, or a libraries check that names none.
 	errs = append(errs, expandLibrariesBinary(expanded)...)
 	resolveUpgradeActions(expanded)
+	delete(expanded, keyName)
 	return Resolved{Name: name, Tree: expanded, Apps: apps, PatternSets: patternSets}, errs
 }
 
@@ -356,8 +358,8 @@ func expandPidfiles(tree map[string]any) []string {
 			errs = append(errs, path+" role must be a simple name without path separators")
 			continue
 		}
-		paths := cfgval.StringList(pidfiles[role])
-		if len(paths) == 0 {
+		paths, err := cfgval.StrictStringList(pidfiles[role])
+		if err != nil || len(paths) == 0 {
 			errs = append(errs, fmt.Sprintf(validationNonEmptyPathListFormat, path))
 			continue
 		}
@@ -390,6 +392,8 @@ func expandServiceArtifact(tree map[string]any, artifact string) []string {
 	return errs
 }
 
+var serviceArtifactKeys = set(keyPath, keyOptional)
+
 type serviceArtifactPaths struct {
 	paths    []string
 	optional bool
@@ -398,15 +402,22 @@ type serviceArtifactPaths struct {
 func parseServiceArtifactPaths(kind string, raw any) (serviceArtifactPaths, []string) {
 	pathRaw := raw
 	optional := false
+	var errs []string
 	if m, ok := raw.(map[string]any); ok {
+		for key := range unknownBlockKeys(m, serviceArtifactKeys) {
+			errs = append(errs, fmt.Sprintf(validationNotSupportedFormat, kind+"."+key))
+		}
+		if m[keyOptional] != nil {
+			errs = append(errs, validateGateFlags(kind, m, nil, keyOptional)...)
+		}
 		pathRaw = m[keyPath]
 		optional = cfgval.Bool(m[keyOptional])
 	}
-	paths := cfgval.StringList(pathRaw)
-	if len(paths) == 0 {
-		return serviceArtifactPaths{}, []string{kind + " must be a non-empty path string, list or {path: ...} mapping"}
+	paths, err := cfgval.StrictStringList(pathRaw)
+	if err != nil || len(paths) == 0 {
+		return serviceArtifactPaths{}, append(errs, kind+" must be a non-empty path string, list or {path: ...} mapping")
 	}
-	return serviceArtifactPaths{paths: paths, optional: optional}, validateArtifactAbsolutePaths(kind, paths)
+	return serviceArtifactPaths{paths: paths, optional: optional}, append(errs, validateArtifactAbsolutePaths(kind, paths)...)
 }
 
 func validateArtifactAbsolutePaths(kind string, paths []string) []string {
@@ -460,13 +471,18 @@ func ensureServiceArtifactCheck(tree map[string]any, name, checkType string, pat
 // declaresServiceCheck reports whether the `service` check the generated artifact
 // checks gate on will exist. An override may disable or delete that watch, and a
 // requirement nobody wrote must not then fail validation. It may be a watch still
-// to be promoted.
+// to be promoted, which one with only side effects (hook, notify) never is.
 func declaresServiceCheck(tree map[string]any) bool {
 	if _, declared := SectionMap(tree, sectionChecks)[ServiceKeyService]; declared {
 		return true
 	}
 	watch, declared := SectionMap(tree, sectionWatches)[ServiceKeyService].(map[string]any)
-	return declared && !cfgval.Disabled(watch)
+	if !declared || cfgval.Disabled(watch) {
+		return false
+	}
+	rawThen, hasThen := watch[rules.RuleFieldThen]
+	then, _ := rawThen.(map[string]any)
+	return !hasThen || isRuleClassAction(cfgval.String(then[rules.RuleFieldAction]))
 }
 
 func serviceArtifactPathValue(paths []string) any {
@@ -1002,8 +1018,11 @@ func (c *Config) globalVars() map[string]string {
 
 func (c *Config) expansionVariables(tree map[string]any, name string, inputs resolutionInputs) (map[string]string, []string) {
 	vars := maps.Clone(inputs.globalVars)
-	appVars, errs := c.appVariables(tree)
+	appVars, errs := c.appVariables(tree, inputs)
 	maps.Copy(vars, appVars)
+	if cfgval.String(tree[VariableKeyPort]) != "" {
+		delete(vars, VariableKeyPort) // the service's port: overrides the app and global one too
+	}
 	maps.Copy(vars, collectVariables(tree)) // service/doc variables override app and global custom ones
 	errs = append(errs, validateVariableValues(vars)...)
 	copied := slices.DeleteFunc(slices.Clone(fieldBuiltins), func(key string) bool {
@@ -1011,20 +1030,27 @@ func (c *Config) expansionVariables(tree map[string]any, name string, inputs res
 		return set
 	})
 	injectBuiltinVariables(vars, name, tree, inputs.backend)
-	errs = append(errs, resolveFileVars(vars, tree)...)
+	raw := maps.Clone(vars)
 	// Expansion is one pass, so a raw copy would leave ${service} on a
 	// `foo@${hostname}` unit literal. A reference that fails here is reported
 	// where the field itself expands.
-	for _, key := range copied {
-		if value, ok := vars[key]; ok {
-			var reported []string
-			vars[key] = expandString(value, vars, key, &reported)
+	expandCopied := func() {
+		for _, key := range copied {
+			if value, ok := raw[key]; ok {
+				var reported []string
+				vars[key] = expandString(value, vars, key, &reported)
+			}
 		}
 	}
+	// Either side can name the other: a from_file path ${service}, and a field a
+	// variable read from a file.
+	expandCopied()
+	errs = append(errs, resolveFileVars(vars, tree)...)
+	expandCopied()
 	return vars, errs
 }
 
-func (c *Config) appVariables(tree map[string]any) (map[string]string, []string) {
+func (c *Config) appVariables(tree map[string]any, inputs resolutionInputs) (map[string]string, []string) {
 	names := cfgval.StringList(tree[keyApps])
 	if len(names) == 0 {
 		return nil, nil
@@ -1042,7 +1068,15 @@ func (c *Config) appVariables(tree map[string]any) (map[string]string, []string)
 		body := stripMeta(doc.Body)
 		prepareExpansionInputs(body)
 		appVars := collectVariables(body)
-		errs = append(errs, resolveFileVars(appVars, body)...)
+		// A from_file path resolves here as it does for the app alone, but the
+		// service receives only the app's own variables.
+		scope := maps.Clone(inputs.globalVars)
+		maps.Copy(scope, appVars)
+		injectBuiltinVariables(scope, name, body, inputs.backend)
+		errs = append(errs, resolveFileVars(scope, body)...)
+		for varName := range appVars {
+			appVars[varName] = scope[varName]
+		}
 		// Iterate variable names in sorted order so conflict errors surface in a
 		// stable, reproducible order (map ranging is randomized).
 		varNames := slices.Sorted(maps.Keys(appVars))
@@ -1770,7 +1804,7 @@ func (c *Config) mergedService(name string, chain []string) (map[string]any, err
 		}
 	}
 
-	merged = mergeMaps(merged, doc.Body)
+	merged = mergeDocument(merged, doc.Body)
 	for key := range metaKeys {
 		delete(merged, key)
 	}

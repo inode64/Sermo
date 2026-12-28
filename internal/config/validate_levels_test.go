@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -253,6 +254,98 @@ watches:
 	// A watch promoted to a check and a rule is named as the operator wrote it.
 	mustHave(t, warnings, "watches.alert-if-backlog-high.check.levels.error.expect_stdout <= 400 is not stricter than <= 500; ignored")
 	mustNotHave(t, warnings, "levels.critical")
+}
+
+// A policy that paces nothing loads, and Warnings says so: the operator would
+// otherwise expect a cooldown between two runs of the hook.
+func TestWarningsReportPolicyWithoutEffect(t *testing.T) {
+	const hook = "then: { hook: { command: [/x] } }"
+	cfg, err := loadConfig(t, writeConfig(t, map[string]string{
+		"sermo.yml": baseGlobal + `
+watches:
+  hooked: { check: { type: load, load1: { op: ">", value: 4 } }, policy: { cooldown: 1h }, ` + hook + ` }
+  link:
+    check: { type: net, interface: eth0 }
+    metrics: { state: { on: change, ` + hook + ` } }
+    policy: { cooldown: 1h }
+  disabled: { enabled: false, check: { type: load, load1: { op: ">", value: 4 } }, policy: { cooldown: 1h }, ` + hook + ` }
+  grown:
+    check: { type: storage, path: /srv, free_pct: { op: "<", value: 10 } }
+    policy: { cooldown: 1h, max_actions: 2, max_actions_window: 6h }
+    then: { expand: { by: 5G } }
+  uncounted:
+    check: { type: storage, path: /srv, free_pct: { op: "<", value: 10 } }
+    policy: { cooldown: 1h, max_actions_window: 6h }
+    then: { expand: { by: 5G } }
+`,
+		"services/svc.yml": `
+kind: service
+name: svc
+unit: svc.service
+policy: { cooldown: 5m, max_actions_window: 1h }
+watches:
+  hooked: { check: { type: memory, available_pct: { op: "<", value: 5 } }, policy: { cooldown: 1h }, ` + hook + ` }
+`,
+	}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	mustNotHave(t, Validate(cfg), "policy")
+	var got []string
+	for _, warning := range Warnings(cfg) {
+		got = append(got, warning.Scope+" "+warning.Msg)
+	}
+	const inert = ".policy has no effect: it only paces the then actions expand, remount, makestep, drain_output, kill_query, never a hook or a notification"
+	want := []string{
+		"global watches.hooked" + inert,
+		"global watches.link" + inert,
+		"global watches.uncounted.policy.max_actions_window limits nothing without max_actions",
+		"svc policy.max_actions_window limits nothing without max_actions",
+		"svc watches.hooked" + inert,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("warnings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestWarningsReportDisabledEntryWithoutBase pins that disabling a watch or a
+// selector under a misspelt name is reported: the entry it meant stays active, and
+// a rule that restarts the service with it. It is no error, because a deployed file
+// may disable an entry that a newer catalog removed.
+func TestWarningsReportDisabledEntryWithoutBase(t *testing.T) {
+	cfg := loadCatalog(t, map[string]string{
+		"sermo.yml": baseGlobal,
+		"catalog/services/web.yml": `
+name: web
+service: web
+processes:
+  main: { exe: /usr/bin/web, user: root }
+  worker: { cmd: "^web: worker", user: web }
+watches:
+  restart-if-http: { check: { type: tcp, host: 127.0.0.1, port: 80 }, then: { action: restart } }
+  restart-if-tls: { check: { type: tcp, host: 127.0.0.1, port: 443 }, then: { action: restart } }
+`,
+		"services/svc.yml": `
+name: svc
+uses: web
+processes: { worker: { enabled: false }, wroker: { enabled: false } }
+watches: { restart-if-tls: { enabled: false }, restart-if-htp: { enabled: false } }
+`,
+	})
+	if issues := Validate(cfg); len(issues) != 0 {
+		t.Fatalf("Validate() issues = %v, want none", issues)
+	}
+	var got []string
+	for _, warning := range Warnings(cfg) {
+		got = append(got, warning.Scope+": "+warning.Msg)
+	}
+	want := []string{
+		"svc: processes.wroker is disabled but the service inherits no such entry; check its name",
+		"svc: watches.restart-if-htp is disabled but the service inherits no such entry; check its name",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Warnings() = %q, want %q", got, want)
+	}
 }
 
 func TestValidateRuleSeverity(t *testing.T) {

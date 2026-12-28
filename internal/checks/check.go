@@ -497,20 +497,53 @@ func (b base) baselineResult(message string, start time.Time) Result {
 	return res
 }
 
-// NeedsTwoSamples reports whether entry declares a check whose first run gives a
-// baselineResult: it measures a counter's growth since its previous sample.
+// NeedsTwoSamples reports whether entry declares a check that measures only what
+// changed since an earlier sample of the same instance, so its first run can
+// never meet its condition.
 func NeedsTwoSamples(entry map[string]any) bool {
 	metric := cfgval.AsString(entry[CheckKeyMetric])
 	switch cfgval.AsString(entry[CheckKeyType]) {
-	case CheckTypeDiskIO:
+	case CheckTypeDiskIO, CheckTypeLog, CheckTypeOOM, CheckTypeCoredump:
 		return true
-	case CheckTypeNet:
-		return metric == NetMetricErrors
+	case CheckTypeNet, CheckTypeICMP:
+		return metric == NetMetricErrors || FiresOnChange(entry)
 	case CheckTypeSwap:
 		return metric == SwapMetricIO
+	case CheckTypeCount:
+		_, growth := entry[CheckKeyDelta]
+		return growth
+	case CheckTypeSize:
+		return GrowthOnlySize(entry)
+	case CheckTypeStrays:
+		_, growth := entry[CheckKeyMaxIncrease]
+		_, level := entry[CheckKeyMax]
+		return growth && !level
 	default:
 		return false
 	}
+}
+
+// FiresOnChange reports whether a net or icmp entry has no expected value: its
+// condition holds only in the cycle that sees the measured one change.
+func FiresOnChange(entry map[string]any) bool {
+	switch cfgval.AsString(entry[CheckKeyMetric]) {
+	case NetMetricState, NetMetricAddress:
+		return cfgval.AsString(entry[CheckKeyExpect]) == ""
+	case NetMetricSpeed:
+		return true
+	case IcmpMetricLatency:
+		_, step := entry[CheckKeyChange]
+		return step
+	default:
+		return false
+	}
+}
+
+// GrowthOnlySize reports whether a size entry has no absolute limit, which would
+// hold for as long as the path stays over it. An empty value counts as absent,
+// as it does for the parser.
+func GrowthOnlySize(entry map[string]any) bool {
+	return cfgval.String(entry[CheckKeyGrowBy]) != "" && cfgval.String(entry[CheckKeyMax]) == ""
 }
 
 // busyResult builds the result of a server that answered it cannot serve now.

@@ -39,6 +39,18 @@ func mergeMaps(dst, src map[string]any) map[string]any {
 	return out
 }
 
+// mergeDocument merges a document's body onto the one it inherits from. The
+// document's `port:` replaces an inherited `variables.port`, which would
+// otherwise win over it as an explicit variable; one it sets itself still does.
+func mergeDocument(inherited, body map[string]any) map[string]any {
+	merged := mergeMaps(inherited, body)
+	_, explicit := SectionMap(body, sectionVariables)[VariableKeyPort]
+	if cfgval.String(body[VariableKeyPort]) != "" && !explicit {
+		delete(SectionMap(merged, sectionVariables), VariableKeyPort)
+	}
+	return merged
+}
+
 // overridesType reports an override that gives a typed entry another type.
 func overridesType(dst, src map[string]any) bool {
 	typ, typed := src[checks.CheckKeyType]
@@ -53,6 +65,7 @@ func mergeableMaps(dst, src any) (map[string]any, map[string]any, bool) {
 
 // applyDeletes drops entries marked `delete: true` from named sections after a
 // merge. `enabled: false` entries are kept so a later clone can re-enable them.
+// A `processes` section left empty goes too, as in dropDisabledSelectors.
 func applyDeletes(tree map[string]any) {
 	for _, section := range namedSections {
 		entries, ok := tree[section].(map[string]any)
@@ -64,8 +77,12 @@ func applyDeletes(tree map[string]any) {
 			if !ok {
 				continue
 			}
-			if cfgval.Bool(entry[keyDelete]) {
-				delete(entries, name)
+			if !cfgval.Bool(entry[keyDelete]) {
+				continue
+			}
+			delete(entries, name)
+			if section == process.SectionProcesses && len(entries) == 0 {
+				delete(tree, section)
 			}
 		}
 	}

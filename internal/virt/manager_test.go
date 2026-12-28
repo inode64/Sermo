@@ -155,7 +155,10 @@ func TestManagerActions(t *testing.T) {
 		run   func(Manager) error
 		want  []string
 	}{
-		{name: "start", run: func(m Manager) error { return m.Start(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "create", "disconnect"}},
+		{name: "start", state: libvirt.DomainShutoff, run: func(m Manager) error { return m.Start(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "state", "create", "disconnect"}},
+		// libvirt refuses to create a running domain.
+		{name: "start already running", run: func(m Manager) error { return m.Start(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "state", "disconnect"}},
+		{name: "start paused is left to libvirt's refusal", state: libvirt.DomainPaused, run: func(m Manager) error { return m.Start(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "state", "create", "disconnect"}},
 		{name: "stop", run: func(m Manager) error { return m.Stop(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "state", "shutdown", "disconnect"}},
 		{name: "resume", state: libvirt.DomainPaused, run: func(m Manager) error { return m.Resume(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "state", "resume", "disconnect"}},
 		{name: "resume suspended to RAM", state: libvirt.DomainPmsuspended, run: func(m Manager) error { return m.Resume(context.Background(), "svc") }, want: []string{"connect", "lookup-name vm01", "state", "wakeup", "disconnect"}},

@@ -106,6 +106,22 @@ func TestOperateRenewsWriteDeadlineAfterTheAction(t *testing.T) {
 	}
 }
 
+// A preflight runs a config test for up to the operation timeout.
+func TestPreflightExtendsActionWriteDeadline(t *testing.T) {
+	s := &Server{
+		Backend:          StaticBackend{Backend: &fakeBackend{services: []Service{{Name: "web"}}}},
+		OperationTimeout: time.Minute,
+	}
+	rec := &deadlineResponseRecorder{ResponseRecorder: httptest.NewRecorder()}
+	s.Handler().ServeHTTP(rec, postReq(testServicePath("web", apiSegmentPreflight)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preflight status = %d", rec.Code)
+	}
+	if rec.deadline.IsZero() {
+		t.Fatal("preflight did not extend the action write deadline")
+	}
+}
+
 func TestPanicOperationExtendsActionWriteDeadline(t *testing.T) {
 	s := &Server{
 		Backend:          StaticBackend{Backend: &fakeBackend{}},
@@ -118,6 +134,20 @@ func TestPanicOperationExtendsActionWriteDeadline(t *testing.T) {
 	}
 	if rec.deadline.IsZero() {
 		t.Fatal("panic operation did not extend the action write deadline")
+	}
+}
+
+func TestRecordWebAccessReportsALostRecord(t *testing.T) {
+	log, err := logfile.Open("/dev/full")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	var reported error
+	s := &Server{AccessLog: log, AccessLogError: func(err error) { reported = err }}
+	s.recordWebAccess(httptest.NewRequest(http.MethodPost, testServicePath("web", apiActionRestart), nil), http.StatusOK, "")
+	if reported == nil {
+		t.Fatal("an audit record lost to a full disk was not reported")
 	}
 }
 

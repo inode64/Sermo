@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -71,6 +72,80 @@ func TestResolveSystemdCandidatesNoneResolveFails(t *testing.T) {
 	_, err := r.Resolve(context.Background(), BackendSystemd, []string{"apache2", "httpd.service"}, false)
 	if err == nil {
 		t.Fatal("Resolve() error = nil, want failure listing candidates")
+	}
+}
+
+// A unit runs in the control group of its own name, never in an alias's.
+func TestResolveSystemdNamesTheUnitBehindAnAlias(t *testing.T) {
+	const cat = "systemctl cat -- "
+	for _, tc := range []struct {
+		name       string
+		candidates []string
+		answers    map[string]execx.Result
+		want       string
+	}{
+		{name: "alias", candidates: []string{"sshd"}, want: "ssh.service", answers: map[string]execx.Result{
+			cat + "sshd.service": {Stdout: "# /usr/lib/systemd/system/ssh.service\n[Unit]\n\n# /etc/systemd/system/ssh.service.d/local.conf\n[Service]\n"},
+		}},
+		{name: "own name", candidates: []string{"nginx"}, want: "nginx.service", answers: map[string]execx.Result{
+			cat + "nginx.service": {Stdout: "# /usr/lib/systemd/system/nginx.service\n[Unit]\n"},
+		}},
+		{name: "instance", candidates: []string{"redis@cache"}, want: "redis@cache.service", answers: map[string]execx.Result{
+			cat + "redis@cache.service": {Stdout: "# /usr/lib/systemd/system/redis@.service\n[Unit]\n"},
+		}},
+		{name: "instance of an aliased template", candidates: []string{"autovt@tty1"}, want: "getty@tty1.service", answers: map[string]execx.Result{
+			cat + "autovt@tty1.service": {Stdout: "# /usr/lib/systemd/system/getty@.service\n[Unit]\n"},
+		}},
+		{name: "alias of one instance", candidates: []string{"cache"}, want: "cache.service", answers: map[string]execx.Result{
+			cat + "cache.service": {Stdout: "# /usr/lib/systemd/system/redis@.service\n[Unit]\n"},
+		}},
+		{name: "drop-in only", candidates: []string{"weird"}, want: "weird.service", answers: map[string]execx.Result{
+			cat + "weird.service": {Stdout: "# /etc/systemd/system/weird.service.d/local.conf\n[Service]\n"},
+		}},
+		{name: "masked", candidates: []string{"sshd"}, want: "sshd.service", answers: map[string]execx.Result{
+			cat + "sshd.service": {Stdout: "# Unit sshd.service is masked.\n"},
+		}},
+		{name: "changed on disk", candidates: []string{"sshd"}, want: "ssh.service", answers: map[string]execx.Result{
+			cat + "sshd.service": {Stdout: "# Warning: ssh.service changed on disk, the version systemd has loaded is outdated.\n# /usr/lib/systemd/system/ssh.service\n[Unit]\n"},
+		}},
+		{name: "two names of one unit", candidates: []string{"mysql", "mariadb"}, want: "mariadb.service", answers: map[string]execx.Result{
+			cat + "mysql.service":   {Stdout: "# /usr/lib/systemd/system/mariadb.service\n[Unit]\n"},
+			cat + "mariadb.service": {Stdout: "# /usr/lib/systemd/system/mariadb.service\n[Unit]\n"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := UnitResolver{Runner: &execxtest.Runner{ByLine: tc.answers}, Probe: fakeProbe{}}
+			unit, err := r.Resolve(t.Context(), BackendSystemd, tc.candidates, false)
+			if err != nil || unit != tc.want {
+				t.Fatalf("Resolve(%v) = %q, %v; want %q", tc.candidates, unit, err, tc.want)
+			}
+		})
+	}
+}
+
+// No answer in time is not an answer about the unit: its file, or its
+// template's, decides.
+func TestResolveSystemdWithoutAnswerLooksForTheUnitFile(t *testing.T) {
+	noAnswer := execxResultErr{exit: execx.ExitCodeRunFailure, err: context.DeadlineExceeded}
+	for _, tc := range []struct {
+		name, file, want string
+	}{
+		{name: "packaged", file: "/usr/lib/systemd/system/httpd.service", want: "httpd.service"},
+		{name: "administrator", file: "/etc/systemd/system/httpd.service", want: "httpd.service"},
+		{name: "template", file: "/usr/lib/systemd/system/httpd@.service", want: "httpd@main.service"},
+		{name: "none installed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := resolver(map[string]execxResultErr{
+				"systemctl cat -- apache2.service":    noAnswer,
+				"systemctl cat -- httpd.service":      noAnswer,
+				"systemctl cat -- httpd@main.service": noAnswer,
+			}, map[string]bool{tc.file: true})
+			unit, err := r.Resolve(t.Context(), BackendSystemd, []string{"apache2", "httpd.service", "httpd@main"}, false)
+			if unit != tc.want || (err != nil) != (tc.want == "") {
+				t.Fatalf("Resolve() = %q, %v; want %q", unit, err, tc.want)
+			}
+		})
 	}
 }
 
@@ -193,6 +268,33 @@ func TestBackendPIDsPartialAnswer(t *testing.T) {
 		if strings.Contains(text, "ControlGroup") && !errors.Is(err, os.ErrPermission) {
 			t.Fatalf("lost read error: %v", err)
 		}
+	}
+}
+
+// systemctl prints only the properties a unit's type has. Without them a timer
+// has no process and a socket no main one: neither answer is a partial one.
+func TestBackendPIDsOfAUnitWithoutAMainProcess(t *testing.T) {
+	readFile := func(path string) ([]byte, error) {
+		if path != "/sys/fs/cgroup/system.slice/cockpit.socket/cgroup.procs" {
+			return nil, os.ErrNotExist
+		}
+		return []byte("77\n"), nil
+	}
+	for _, tc := range []struct {
+		unit, answer string
+		want         []int
+	}{
+		{unit: "logrotate.timer"},
+		{unit: "nut-driver.target", answer: "\n"},
+		{unit: "cockpit.socket", answer: "ControlGroup=/system.slice/cockpit.socket\n", want: []int{77}},
+	} {
+		t.Run(tc.unit, func(t *testing.T) {
+			runner := execxtest.Fixed(execx.Result{Stdout: tc.answer}, nil)
+			pids, err := BackendPIDsFuncWithRunner(t.Context(), BackendSystemd, tc.unit, runner, readFile)()
+			if err != nil || !slices.Equal(pids, tc.want) {
+				t.Fatalf("pids = %v, %v; want %v", pids, err, tc.want)
+			}
+		})
 	}
 }
 

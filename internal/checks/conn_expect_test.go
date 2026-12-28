@@ -159,6 +159,15 @@ func TestConnExpectVersionRegexAndMissing(t *testing.T) {
 		t.Fatal("expected a descriptive message for the missing field")
 	}
 
+	// Neither does a version the server refused to report: no operator, not even
+	// !=, may judge it.
+	for _, op := range []string{"=~", "!="} {
+		c = connCheckWithExpect([]jsonAssertion{{path: "version", valueMatcher: newValueMatcher(op, "8")}}, conn.Result{})
+		if r := c.Run(context.Background()); r.OK || !r.Unavailable {
+			t.Fatalf("version %s without a version = %+v, want unavailable", op, r)
+		}
+	}
+
 	// All assertions must hold (AND): one failing fails the check.
 	c = connCheckWithExpect([]jsonAssertion{
 		{path: "version", valueMatcher: newValueMatcher("=~", `^8\.`)},
@@ -296,6 +305,26 @@ func TestConnMaxIncrease(t *testing.T) {
 	now = now.Add(11 * time.Minute)
 	if r := c.Run(context.Background()); !r.OK || r.Data["keys_increase"] != 50 {
 		t.Fatalf("after the window moved on, growth is measured from the previous sample: %+v", r)
+	}
+}
+
+// The cycle that reports a change still samples: the next one would otherwise
+// measure the growth of two intervals against the bound for one.
+func TestConnMaxIncreaseSamplesAChangeCycle(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	sample := func(keys, fingerprint string) conn.Result {
+		return conn.Result{Extra: map[string]string{"keys": keys, conn.ExtraKeyFingerprint: fingerprint}}
+	}
+	c := connCheckWithExpect(nil, conn.Result{})
+	c.probe = probeSeq(sample("0", "a"), sample("8", "a"), sample("16", "b"), sample("24", "b"))
+	c.increases = []fieldIncrease{{field: "keys", limit: 10, state: &counterWindow{}}}
+	c.window, c.clock = 30*time.Second, func() time.Time { return now }
+	c.onChange, c.state = true, &connState{}
+	for cycle, want := range []bool{true, true, false, true} {
+		if r := c.Run(context.Background()); r.OK != want {
+			t.Fatalf("cycle %d = %+v, want OK=%v", cycle, r, want)
+		}
+		now = now.Add(30 * time.Second)
 	}
 }
 

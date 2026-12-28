@@ -2,6 +2,10 @@ name: watchdog-mux
 display_name: Proxmox watchdog multiplexer
 category: high-availability
 description: Proxmox VE hardware watchdog multiplexer.
+# It feeds the watchdog that fences the node, and its own package starts it
+# without restarting it on an upgrade. A replaced binary is alerted, never
+# restarted.
+restart_on_stale_binary: false
 service:
   systemd:
     - watchdog-mux

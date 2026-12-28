@@ -140,7 +140,8 @@ type serviceIncidents struct {
 // Worker.restoreIncidents). A check snapshot or rule window from another
 // configuration is not restored, so the worker started with the episode closed
 // and never sent the recovery: event_notify reminded the incident every
-// repeat_interval although the service was healthy.
+// repeat_interval although the service was healthy. An alert in flight or
+// waiting for the summary counts: its notifier will hold the incident.
 func (n *EventNotifier) openServiceIncidents() map[string]serviceIncidents {
 	if n == nil {
 		return nil
@@ -160,6 +161,11 @@ func (n *EventNotifier) openServiceIncidents() map[string]serviceIncidents {
 	for _, rec := range n.memory {
 		if rec.Active {
 			keys[rec.IncidentKey] = true
+		}
+	}
+	for _, b := range n.bursts {
+		for key := range b.pending {
+			keys[key] = true
 		}
 	}
 	targets, _ := n.deliveryConfig()
@@ -189,13 +195,19 @@ func (n *EventNotifier) openServiceIncidents() map[string]serviceIncidents {
 }
 
 // heldIncident reports whether a configured notifier still holds key open, and
-// the gravest grade any of them heard. A notifier removed from the
+// the gravest grade any of them heard or has queued. A notifier removed from the
 // configuration is not reminded, so its rows do not keep an incident open.
 // Callers hold deliveryMu.
 func (n *EventNotifier) heldIncident(key string, targets []notify.Notifier) (severity.Level, bool) {
 	var held severity.Level
 	active := false
 	for _, target := range targets {
+		if b := n.bursts[target.Name()]; b != nil {
+			if pending := b.pending[key]; pending.opens() {
+				active = true
+				held = severity.Max(held, pending.message.Severity)
+			}
+		}
 		rec, found, err := n.load(key, target.Name())
 		if err != nil {
 			n.logger.Error("load open event notification to restore", "notifier", target.Name(), "error", err)

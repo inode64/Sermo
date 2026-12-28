@@ -26,8 +26,10 @@ os:
     variables:
       user: mongodb
   gentoo:
+    service: mongodb
     variables:
       user: mongodb
+      config: /etc/mongodb.conf
 processes:
   mongod:
     exe: ${mongod_binary}

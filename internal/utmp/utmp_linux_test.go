@@ -65,6 +65,25 @@ func TestSessionsFromFallsBackAndReads(t *testing.T) {
 	}
 }
 
+// A killed sshd leaves its login record. Neither its terminal nor its process
+// exists, so nobody is logged in; a record of a live process still counts.
+func TestDistinctUserCountDropsStaleRecords(t *testing.T) {
+	const absentPID, absentLine = 1 << 30, "pts/99999"
+	path := filepath.Join(t.TempDir(), "utmp")
+	data := append(record(userProcess, absentPID, absentLine, "alice", "192.0.2.10"),
+		record(userProcess, int32(os.Getpid()), absentLine, "bob", "192.0.2.11")...)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	orig := defaultPaths
+	defaultPaths = []string{path}
+	t.Cleanup(func() { defaultPaths = orig })
+
+	if got, err := DistinctUserCount(); err != nil || got != 1 {
+		t.Fatalf("DistinctUserCount() = %d, %v; want only the live login", got, err)
+	}
+}
+
 func TestSessionsReadsDefaultPaths(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "absent")

@@ -34,6 +34,9 @@ func (a App) runDockerDiscovery(ctx context.Context, opts options) int {
 		a.reportError(opts, "Docker discovery: "+err.Error())
 		return exitRuntimeError
 	}
+	if candidates == nil {
+		candidates = []assist.DockerCandidate{} // an empty list is [], not null, for JSON consumers
+	}
 	if err := json.NewEncoder(a.Stdout).Encode(candidates); err != nil {
 		a.reportError(opts, "encode Docker discovery: "+err.Error())
 		return exitRuntimeError

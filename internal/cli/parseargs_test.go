@@ -93,14 +93,15 @@ func TestParseArgsErrors(t *testing.T) {
 		{"--since", "0"},      // would silently become the series default
 		{"--since", "-1h"},    // negative
 		{"--backend", "nope"}, // bad backend
-		{"start", "web", "--if-running"},
-		{"status", "web", "--if-running"},
-		{"daemon", "reload", "--if-running"},
+		{"services", "--notify", ","},
 		{"--bogus"},          // unknown flag
 		{"--limit", "0"},     // explicit zero is not a valid count
 		{"--limit", "-3"},    // negative
 		{"--timeout", "0"},   // would silently become the command default
 		{"--timeout", "-5s"}, // negative
+		{"services", "--notify", ""},
+		{"--config", ""},                        // would silently use the live configuration
+		{"watch", "expand", "data", "--by", ""}, // would grow by the configured size
 	}
 	for _, args := range cases {
 		if _, err := parseArgs(args); err == nil {

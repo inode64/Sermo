@@ -12,6 +12,7 @@ import (
 	"sermo/internal/checks"
 	"sermo/internal/conn"
 	"sermo/internal/mounts"
+	"sermo/internal/netutil"
 	"sermo/internal/process"
 	"sermo/internal/servicemgr"
 	"sermo/internal/severity"
@@ -25,6 +26,7 @@ const portSpecRequiredMessage = `is required (e.g. "80,443,1024-4000")`
 // and/or whether the path is mounted, so at least one of the two must be present.
 func validateStorageFields(prefix string, fields map[string]any, add addFunc) {
 	requireCheckField(prefix, checks.CheckKeyPath, "a storage check", fields, add)
+	validateStringFields(prefix, fields, add, checks.CheckKeyPath)
 	preds := validatePresentThresholds(prefix, fields, checks.StoragePredFields, add)
 	hasMount := validateMountConditions(prefix, fields, add)
 	if preds == 0 && !hasMount {
@@ -122,9 +124,15 @@ func validateOomFields(prefix string, fields map[string]any, add addFunc) {
 // validateCheckGate validates a check's interdependency fields: `requires` is a
 // list of other check names in the same section (a check may not require itself or
 // an unknown check), `skip_when_changed` is a list of file paths and
-// `skip_when_idle` a list of systemd services.
-func validateCheckGate(path, name string, entry, section map[string]any, add addFunc) {
-	if v, present := entry[keyRequires]; present {
+// `skip_when_idle` a list of systemd services. Only the daemon cycle applies the
+// first two, so preflight refuses them rather than ignore them.
+func validateCheckGate(section, name string, entry, entries map[string]any, add addFunc) {
+	const preflightFormat = "%s.%s is not supported on a preflight check: each one runs before every operation; remove it"
+	path := section + "." + name
+	preflight := section == sectionPreflight
+	if v, present := entry[keyRequires]; present && preflight {
+		add(preflightFormat, path, keyRequires)
+	} else if present {
 		reqs, ok := gateStrings(v)
 		if !ok {
 			add("%s.requires must be a check name or a list of check names", path)
@@ -132,12 +140,15 @@ func validateCheckGate(path, name string, entry, section map[string]any, add add
 		for _, dep := range reqs {
 			if dep == name {
 				add("%s.requires cannot reference itself", path)
-			} else if _, ok := section[dep]; !ok {
+			} else if _, ok := entries[dep]; !ok {
 				add("%s.requires references unknown check %q", path, dep)
 			}
 		}
 	}
-	if v, present := entry[checks.CheckKeySkipWhenChanged]; present {
+	// The periodic copy of preflight.config runs in the cycle and does apply this one.
+	if v, present := entry[checks.CheckKeySkipWhenChanged]; present && preflight && name != ServiceMonitorKeyConfig {
+		add(preflightFormat, path, checks.CheckKeySkipWhenChanged)
+	} else if present {
 		if _, ok := gateStrings(v); !ok {
 			add("%s.skip_when_changed must be a file path or a list of file paths", path)
 		}
@@ -263,6 +274,10 @@ func validateHTTPRequest(prefix string, fields map[string]any, add addFunc) {
 			add("%s.body and json are mutually exclusive", prefix)
 		}
 	}
+	validateHeadersField(prefix, fields, add)
+}
+
+func validateHeadersField(prefix string, fields map[string]any, add addFunc) {
 	if v, present := fields[checks.CheckKeyHeaders]; present {
 		if _, ok := v.(map[string]any); !ok {
 			add("%s.headers must be a mapping", prefix)
@@ -338,9 +353,7 @@ func validateVersionMatcherField(prefix string, v any, add addFunc) {
 }
 
 func validateCommandFields(path string, entry map[string]any, validateAnalyzeFields bool, add addFunc) {
-	if !cfgval.IsNonEmptyStringArray(entry[checks.CheckKeyCommand]) {
-		add("%s command must be an array, not a shell string", path)
-	}
+	validateCheckArgv(path, entry[checks.CheckKeyCommand], add)
 	validateCommandUser(path, entry, add)
 	validateCommandExpectations(path, entry, add)
 	if v, present := entry[checks.CheckKeyOnChange]; present {
@@ -358,12 +371,28 @@ func validateCommandFields(path string, entry map[string]any, validateAnalyzeFie
 	validateParsedCommandFields(path, checks.ValidateCommandIfExists(entry), add)
 }
 
-func validateCommandExpectations(path string, entry map[string]any, add addFunc) {
+// validateCheckArgv validates a check's command: a non-empty list of strings.
+func validateCheckArgv(path string, value any, add addFunc) {
+	if cfgval.IsNonEmptyStringArray(value) {
+		return
+	}
+	if argv, ok := value.([]any); ok && len(argv) > 0 {
+		add("%s command entries must be non-empty strings; quote a value YAML reads as a number or boolean", path)
+		return
+	}
+	add("%s command must be an array, not a shell string", path)
+}
+
+func validateExpectExit(path string, entry map[string]any, add addFunc) {
 	if v, present := entry[checks.CheckKeyExpectExit]; present {
 		if _, ok := cfgval.IntList(v); !ok {
 			add("%s expect_exit must be an integer or a non-empty list of integers", path)
 		}
 	}
+}
+
+func validateCommandExpectations(path string, entry map[string]any, add addFunc) {
+	validateExpectExit(path, entry, add)
 	validateOutputExpectation(path, checks.CheckKeyExpectStdout, entry[checks.CheckKeyExpectStdout], add)
 	validateOutputExpectation(path, checks.CheckKeyExpectStderr, entry[checks.CheckKeyExpectStderr], add)
 }
@@ -473,6 +502,7 @@ func validateLoadFields(prefix string, fields map[string]any, add addFunc) {
 // one of the read/cached {op, value} throughput predicates.
 func validateHdparmFields(prefix string, fields map[string]any, add addFunc) {
 	requireCheckField(prefix, checks.CheckKeyDevice, "an hdparm check", fields, add)
+	validateStringFields(prefix, fields, add, checks.CheckKeyDevice)
 	if validatePresentThresholds(prefix, fields, checks.HdparmPredFields, add) == 0 {
 		add("%s requires at least one of %s {op, value}", prefix, strings.Join(checks.HdparmPredFields, "/"))
 	}
@@ -483,6 +513,7 @@ func validateHdparmFields(prefix string, fields map[string]any, add addFunc) {
 // SMART health verdict).
 func validateSmartFields(prefix string, fields map[string]any, add addFunc) {
 	requireCheckField(prefix, checks.CheckKeyDevice, "a smart check", fields, add)
+	validateStringFields(prefix, fields, add, checks.CheckKeyDevice)
 	validatePresentThresholds(prefix, fields, checks.SmartPredFields, add)
 }
 
@@ -500,12 +531,14 @@ func validateConnFields(prefix, protocol string, fields map[string]any, requireU
 }
 
 // connTargetFields names the object each protocol's check reads as a string, an
-// identifier that can be all digits.
+// identifier that can be all digits or a path.
 var connTargetFields = map[string][]string{
-	conn.ProtocolNameMongoDB: {checks.CheckKeyAuthSource},
-	conn.ProtocolNameNUT:     {checks.CheckKeyUPS},
-	conn.ProtocolNameDocker:  {checks.CheckKeyContainer},
-	conn.ProtocolNameLibvirt: {checks.CheckKeyDomain, checks.CheckKeyNetwork},
+	conn.ProtocolNameMongoDB:  {checks.CheckKeyAuthSource},
+	conn.ProtocolNameNUT:      {checks.CheckKeyUPS},
+	conn.ProtocolNameDocker:   {checks.CheckKeyContainer},
+	conn.ProtocolNameLibvirt:  {checks.CheckKeyDomain, checks.CheckKeyNetwork},
+	conn.ProtocolNameDHClient: {checks.CheckKeyLeaseFile},
+	conn.ProtocolNameFPM:      {checks.CheckKeyStatusPath},
 }
 
 // validateConnStrings rejects an account field, or one of the check's own extra
@@ -595,20 +628,36 @@ func validateOptionalTCPPort(prefix string, fields map[string]any, add addFunc) 
 
 // validateConnTLS validates tls against the protocol that consumes it: only
 // postgres understands sslmode names, and every other transport would read one
-// as "TLS on" (so `tls: disable` would enable verified TLS).
+// as "TLS on" (so `tls: disable` would enable verified TLS). A protocol whose
+// probe has no TLS accepts only a value that leaves it off, since it would
+// connect in plaintext whatever the value says.
 func validateConnTLS(prefix, protocol string, fields map[string]any, add addFunc) {
-	if v, present := fields[checks.CheckKeyTLS]; present {
-		switch t := v.(type) {
-		case bool:
-			// fine
-		case string:
-			if !conn.ValidTLSValue(protocol, t) {
-				add("%s.tls %q must be %s", prefix, t, conn.TLSValueSummaryFor(protocol))
-			}
-		default:
-			add("%s.tls must be a boolean or a string (%s)", prefix, conn.TLSScalarSummary)
-		}
+	if !validateTLSValue(prefix, protocol, fields, add) {
+		return
 	}
+	if netutil.NormalizeTLS(cfgval.String(fields[checks.CheckKeyTLS])) != "" && !conn.SupportsTLS(protocol) {
+		add("%s.tls is not supported by a %s check, whose probe never uses TLS; remove it", prefix, protocol)
+	}
+}
+
+// validateTLSValue reports a tls value that protocol, or a check that is not a
+// connection protocol, cannot read. It returns whether the value can be used.
+func validateTLSValue(prefix, protocol string, fields map[string]any, add addFunc) bool {
+	switch t := fields[checks.CheckKeyTLS].(type) {
+	case bool:
+		return true
+	case string:
+		if conn.ValidTLSValue(protocol, t) {
+			return true
+		}
+		add("%s.tls %q must be %s", prefix, t, conn.TLSValueSummaryFor(protocol))
+	default:
+		if _, present := fields[checks.CheckKeyTLS]; !present {
+			return true
+		}
+		add("%s.tls must be a boolean or a string (%s)", prefix, conn.TLSScalarSummary)
+	}
+	return false
 }
 
 func validateConnExpectations(prefix string, fields map[string]any, add addFunc) {
@@ -728,7 +777,7 @@ func validateCheckSection(tree map[string]any, section, locksDir string, add add
 		if v, present := entry[checks.CheckKeyTimeout]; present && !isPositiveDuration(cfgval.String(v)) {
 			add("%s.timeout %q must be a valid positive duration", path, cfgval.String(v))
 		}
-		validateCheckGate(path, name, entry, entries, add)
+		validateCheckGate(section, name, entry, entries, add)
 		typ := cfgval.String(entry[checks.CheckKeyType])
 		if typ == "" {
 			add("%s has no type", path)
@@ -1089,6 +1138,10 @@ func validateSingleShotCheckFields(path, typ string, entry map[string]any, locks
 	// range is checked once here, so a type's own validator only has to say
 	// whether the key is required.
 	validateOptionalTCPPort(path, entry, add)
+	// The same goes for what a check reaches and asks for: it reads a list or a
+	// number there as unset, and would probe its default target instead.
+	validateStringFields(path, entry, add, checks.CheckKeyHost, checks.CheckKeyURL, checks.CheckKeySocket,
+		checks.CheckKeyQuery, checks.CheckKeyResult, checks.CheckKeyOrigin, checks.CheckKeySubprotocol)
 	if !checks.IsSingleShotType(typ) {
 		// A connection-protocol check (mysql, …): the type names a protocol in
 		// the conn registry, validated generically below.
@@ -1103,6 +1156,11 @@ func validateSingleShotCheckFields(path, typ string, entry map[string]any, locks
 					cfgval.AsString(entry[checks.CheckKeyUser]), cfgval.AsString(entry[checks.CheckKeyPassword])), add)
 			case conn.ProtocolNameDHCP:
 				validateParsedCheck(path, conn.ValidateDHCPMAC(cfgval.AsString(entry[checks.CheckKeyMAC])), add)
+			case conn.ProtocolNameOpenVPN:
+				_, err := checks.OpenVPNTransport(entry)
+				validateParsedCheck(path, err, add)
+			case conn.ProtocolNameDBus, conn.ProtocolNameAvahi:
+				rejectConnHostPort(path, "dbus and avahi checks; use socket, or query for a D-Bus address", entry, add)
 			}
 			if proto.Name() == conn.ProtocolNameDocker {
 				validateParsedCheck(path, checks.DockerMemoryFields(entry), add)
@@ -1139,19 +1197,21 @@ func validateSingleShotCheckFields(path, typ string, entry map[string]any, locks
 // protocol would silently ignore socket and probe TCP/UDP instead.
 func validateConnSocketFields(path, typ string, entry map[string]any, add addFunc) {
 	if conn.SocketOnly(typ) {
-		validateSocketOnlyConnFields(path, entry, add)
+		rejectConnHostPort(path, "a socket-only connection check; use socket", entry, add)
 	}
 	if cfgval.String(entry[checks.CheckKeySocket]) != "" && !conn.SupportsSocket(typ) {
 		add("%s.socket is not supported by a %s check; use host and port", path, typ)
 	}
 }
 
-func validateSocketOnlyConnFields(path string, entry map[string]any, add addFunc) {
+// rejectConnHostPort reports host and port on a check whose probe ignores them.
+// target completes the sentence: the checks concerned and the keys they take.
+func rejectConnHostPort(path, target string, entry map[string]any, add addFunc) {
 	if host := cfgval.String(entry[checks.CheckKeyHost]); host != "" {
-		add("%s.host is not supported by a socket-only connection check; use socket", path)
+		add("%s.host is not supported by %s", path, target)
 	}
 	if _, present := entry[checks.CheckKeyPort]; present {
-		add("%s.port is not supported by a socket-only connection check; use socket", path)
+		add("%s.port is not supported by %s", path, target)
 	}
 }
 
@@ -1384,6 +1444,7 @@ func validateFileExistsCheck(path string, entry map[string]any, locksDir string,
 	} else if mounts.PathUnder(filePath, locksDir) {
 		add("%s file_exists must not point under the runtime lock dir %s", path, locksDir)
 	}
+	validateStringFields(path, entry, add, checks.CheckKeyPath)
 }
 
 func validateSingleShotFileCheck(path string, entry map[string]any, _ string, add addFunc) {
@@ -1412,6 +1473,7 @@ func validateRequiredStringField(path string, entry map[string]any, field, check
 	if cfgval.String(entry[field]) == "" {
 		add("%s.%s is required for a %s check", path, field, checkType)
 	}
+	validateStringFields(path, entry, add, field)
 }
 
 func validateRequiredStringListField(path string, entry map[string]any, field, checkType string, add addFunc) {
@@ -1499,8 +1561,10 @@ func validateConfigCheck(path string, entry map[string]any, _ string, add addFun
 	if !hasCommand && !hasPath {
 		add("%s requires a command and/or path", path)
 	}
-	if hasCommand && !cfgval.IsNonEmptyStringArray(entry[checks.CheckKeyCommand]) {
-		add("%s command must be an array, not a shell string", path)
+	if hasCommand {
+		validateCheckArgv(path, entry[checks.CheckKeyCommand], add)
+		validateCommandUser(path, entry, add)
+		validateExpectExit(path, entry, add)
 	}
 	if hasPath && !cfgval.IsNonEmptyStringList(entry[checks.CheckKeyPath]) {
 		add("%s.path must be a string or non-empty list of strings", path)
@@ -1510,9 +1574,7 @@ func validateConfigCheck(path string, entry map[string]any, _ string, add addFun
 			add(validationBooleanFormat, path+"."+checks.CheckKeyOnChange)
 		}
 	}
-	if hasCommand {
-		validateCommandUser(path, entry, add)
-	}
+	validateParsedCheck(path, checks.ValidateCommandIfExists(entry), add)
 }
 
 func validateNetSingleShotCheck(path string, entry map[string]any, _ string, add addFunc) {
@@ -1584,6 +1646,7 @@ func validateSQLiteCheck(path string, entry map[string]any, _ string, add addFun
 	if cfgval.String(entry[checks.CheckKeyPath]) == "" {
 		add("%s.path is required for a sqlite check", path)
 	}
+	validateStringFields(path, entry, add, checks.CheckKeyPath)
 	if v, present := entry[checks.CheckKeyQuick]; present {
 		if _, ok := v.(bool); !ok {
 			add(validationBooleanFormat, path+"."+checks.CheckKeyQuick)
@@ -1646,6 +1709,8 @@ func validateSeatedSessionsFields(prefix string, fields map[string]any, add addF
 // validateWebsocketFields validates a websocket check: a required url with a
 // ws/wss/http/https scheme.
 func validateWebsocketFields(prefix string, fields map[string]any, add addFunc) {
+	validateTLSValue(prefix, checks.CheckTypeWebsocket, fields, add)
+	validateHeadersField(prefix, fields, add)
 	raw := cfgval.String(fields[checks.CheckKeyURL])
 	if raw == "" {
 		add("%s.url is required for a websocket check", prefix)
@@ -1685,20 +1750,21 @@ func validateMongoFields(prefix string, fields map[string]any, add addFunc) {
 		if result == "" {
 			add("%s.result is required with command", prefix)
 		}
-		if !isJSONObject(command) {
-			add("%s.command must be a JSON object", prefix)
-		}
+		validateMongoJSON(prefix, checks.CheckKeyCommand, command, add)
 	case collection != "":
 		requireCheckField(prefix, checks.CheckKeyDatabase, "a collection query", fields, add)
+		filter := cfgval.String(fields[checks.CheckKeyFilter])
+		if filter != "" {
+			validateMongoJSON(prefix, checks.CheckKeyFilter, filter, add)
+		}
 		if pipeline != "" {
+			if filter != "" {
+				add("%s: filter cannot be combined with pipeline; use a $match stage", prefix)
+			}
 			if result == "" {
 				add("%s.result is required with pipeline", prefix)
 			}
-			if !isJSONArray(pipeline) {
-				add("%s.pipeline must be a JSON array", prefix)
-			}
-		} else if f := cfgval.String(fields[checks.CheckKeyFilter]); f != "" && !isJSONObject(f) {
-			add("%s.filter must be a JSON object", prefix)
+			validateMongoJSON(prefix, checks.CheckKeyPipeline, pipeline, add)
 		}
 	default:
 		add("%s requires a collection (+filter), a collection+pipeline, or a command", prefix)
@@ -1751,16 +1817,22 @@ func validateInfluxFields(prefix string, fields map[string]any, add addFunc) {
 	}
 }
 
-// isJSONObject / isJSONArray report whether s is a syntactically valid JSON
-// object / array (extended-JSON for MongoDB is valid JSON syntax).
-func isJSONObject(s string) bool {
-	t := strings.TrimSpace(s)
-	return strings.HasPrefix(t, "{") && json.Valid([]byte(t))
-}
-
-func isJSONArray(s string) bool {
-	t := strings.TrimSpace(s)
-	return strings.HasPrefix(t, "[") && json.Valid([]byte(t))
+// validateMongoJSON validates the extended JSON of a filter, command or
+// pipeline. The driver ignores what follows a complete document, so the JSON
+// syntax is checked apart from the values the driver reads.
+func validateMongoJSON(prefix, key, text string, add addFunc) {
+	kind, open, parse := "object", "{", checks.ValidateMongoDocument
+	if key == checks.CheckKeyPipeline {
+		kind, open, parse = "array", "[", checks.ValidateMongoPipeline
+	}
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, open) || !json.Valid([]byte(text)) {
+		add("%s.%s must be a JSON %s", prefix, key, kind)
+		return
+	}
+	if err := parse(text); err != nil {
+		add("%s.%s: %v", prefix, key, err)
+	}
 }
 
 // validateSQLFields validates a sql check: a known engine, a query, a valid op
@@ -1776,6 +1848,7 @@ func validateSQLFields(prefix string, fields map[string]any, add addFunc) {
 	switch engine {
 	case checks.SQLEngineSQLite:
 		requireCheckField(prefix, checks.CheckKeyPath, "a sqlite sql check", fields, add)
+		validateStringFields(prefix, fields, add, checks.CheckKeyPath)
 	case checks.SQLEngineMySQL, checks.SQLEngineMariaDB:
 		validateMySQLAccount(prefix, "a "+engine+" sql check", fields, add)
 		validateConnTLS(prefix, engine, fields, add)
@@ -1859,6 +1932,7 @@ func validateCertFields(prefix string, fields map[string]any, add addFunc) {
 	case host != "" && path != "":
 		add("%s.host and %s.path are mutually exclusive", prefix, prefix)
 	}
+	validateStringFields(prefix, fields, add, checks.CheckKeyPath)
 	if v, present := fields[checks.CheckKeyServerName]; present {
 		if _, ok := v.(string); !ok {
 			add("%s.server_name must be a string (SNI + hostname to verify)", prefix)
@@ -1900,6 +1974,7 @@ func validateCertOptions(prefix string, fields map[string]any, expiresKey string
 // and at least one rate predicate.
 func validateDiskIOFields(prefix string, fields map[string]any, add addFunc) {
 	requireCheckField(prefix, checks.CheckKeyDevice, "a diskio check (e.g. sda, nvme0n1)", fields, add)
+	validateStringFields(prefix, fields, add, checks.CheckKeyDevice)
 	validateThresholdPreds(prefix, fields, checks.DiskIOPredFields, add)
 }
 

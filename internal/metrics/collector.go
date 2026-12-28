@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -274,11 +275,33 @@ func (c *Collector) sampleService(service string, pids []int, reader processMetr
 	snap[MetricCPUThread] = cpuResult.Reading
 	snap[MetricCPU] = wholeMachineCPU(cpuResult, c.Reader.NumCPU())
 
-	prevIO, havePrevIO := c.prevServiceIO[service]
-	snap[MetricIORead], snap[MetricIOWrite], snap[MetricIO] = serviceIORates(prevIO, curIO, havePrevIO)
-	c.prevServiceIO[service] = curIO
+	snap[MetricIORead], snap[MetricIOWrite], snap[MetricIO] = c.advanceServiceIO(service, curIO)
 
 	return snap
+}
+
+// advanceServiceIO returns the I/O rates since the service's previous sample and
+// makes cur the next baseline. The caller must hold c.mu.
+func (c *Collector) advanceServiceIO(service string, cur procIOSample) (read, write, total Reading) {
+	prev, ok := c.prevServiceIO[service]
+	c.prevServiceIO[service] = cur
+	return serviceIORates(prev, cur, ok)
+}
+
+// SampleServiceIO computes the io_read, io_write and io rates of a service's
+// process tree for the web UI's graph, with the method of SampleService, so the
+// graph and the rules read the same figure. Like SampleServiceCPU it must run on
+// a collector dedicated to live web sampling.
+func (c *Collector) SampleServiceIO(service string, observation *ProcessObservation) (read, write, total Reading) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cur := procIOSample{counters: make(map[int]ioCounters, len(observation.pids)), at: c.Now()}
+	for _, pid := range observation.pids {
+		if rd, wr, ok := observation.ProcessIO(pid); ok {
+			cur.counters[pid] = ioCounters{read: rd, write: wr}
+		}
+	}
+	return c.advanceServiceIO(service, cur)
 }
 
 // maxCoreSample is one cycle's CPU result for a service's process tree: the
@@ -407,6 +430,12 @@ func wholeMachineCPU(sample maxCoreSample, ncpu int) Reading {
 // reason wholeMachineCPU sums per-process CPU. A counter that went backwards (a
 // recycled PID) is skipped, as perProcCPURates does. ok is false on the first
 // observation, which leaves the rates not ready.
+//
+// Unlike CPU ticks, the I/O counters of an exited child join those of the parent
+// that waits for it, lifetime included. What the child had done by the previous
+// sample was counted then, so it is taken off again when the survivors' delta
+// covers it. A child reaped outside the tree gave its counters to nobody here: it
+// can lower that one sample, never below zero.
 func serviceIORates(prev, cur procIOSample, ok bool) (read, write, total Reading) {
 	notReady := Reading{Unit: MetricUnitBytesPerSecond, HasAbsolute: true}
 	wall := cur.at.Sub(prev.at).Seconds()
@@ -426,10 +455,29 @@ func serviceIORates(prev, cur procIOSample, ok bool) (read, write, total Reading
 			dWrite += c.write - p.write
 		}
 	}
+	for _, pid := range exitedPIDs(prev, cur) {
+		if p := prev.counters[pid]; dRead >= p.read && dWrite >= p.write {
+			dRead -= p.read
+			dWrite -= p.write
+		}
+	}
 	rate := func(bytes uint64) Reading {
 		return Reading{Absolute: float64(bytes) / wall, Unit: MetricUnitBytesPerSecond, HasAbsolute: true, Ready: true}
 	}
 	return rate(dRead), rate(dWrite), rate(dRead + dWrite)
+}
+
+// exitedPIDs lists the processes of prev that cur no longer has, in PID order so
+// that equal samples give equal rates.
+func exitedPIDs(prev, cur procIOSample) []int {
+	var exited []int
+	for pid := range prev.counters {
+		if _, alive := cur.counters[pid]; !alive {
+			exited = append(exited, pid)
+		}
+	}
+	slices.Sort(exited)
+	return exited
 }
 
 // SampleSystem computes the machine-scope metrics: total_memory (bytes and %),

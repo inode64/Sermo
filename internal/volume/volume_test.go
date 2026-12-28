@@ -2,6 +2,7 @@ package volume
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sermo/internal/checks"
 	"slices"
@@ -239,19 +240,54 @@ func TestExpandFinishesPendingFilesystemGrowWithoutReextending(t *testing.T) {
 // up space nothing can use.
 func TestExpandDoesNotExtendWhenFilesystemGrowFails(t *testing.T) {
 	r := &execxtest.Runner{
-		ByName: map[string]execx.Result{"vgs": {Stdout: "2147483648"}, "resize2fs": {ExitCode: 1, Stderr: "resize2fs: Device or resource busy"}},
-		Errs:   map[string]error{"resize2fs": fmt.Errorf("exit status 1")},
+		ByName: map[string]execx.Result{"vgs": {Stdout: "2147483648"}, "resize2fs": failedResize2FS},
+		Errs:   map[string]error{"resize2fs": errResize2FS},
 	}
 	e := Expander{Runner: r, FSSize: steadyFSSize}
 	tgt := Target{Mountpoint: "/mnt/backup", FSType: "ext4", VG: "vg0", LV: "data"}
 
-	if _, err := e.Expand(context.Background(), tgt, 1<<30); err == nil || !strings.Contains(err.Error(), "refusing to extend vg0/data") {
+	_, err := e.Expand(context.Background(), tgt, 1<<30)
+	if err == nil || !strings.Contains(err.Error(), "refusing to extend vg0/data") {
 		t.Fatalf("Expand error = %v, want refusal before lvextend", err)
+	}
+	if !strings.HasSuffix(err.Error(), "exit code 1: resize2fs: Device or resource busy") {
+		t.Fatalf("Expand error = %v, want the reason resize2fs gave", err)
 	}
 	for _, call := range r.Lines() {
 		if strings.HasPrefix(call, "lvextend") {
 			t.Fatalf("calls = %v; lvextend must not run while the filesystem cannot grow", r.Lines())
 		}
+	}
+}
+
+// failedResize2FS is a refusal as resize2fs prints it, below its version.
+var (
+	failedResize2FS = execx.Result{ExitCode: 1, Stderr: "resize2fs 1.47.4 (6-Mar-2025)\nresize2fs: Device or resource busy\n"}
+	errResize2FS    = errors.New("run resize2fs: exit code 1")
+)
+
+// growFailsOnceExtended fails the filesystem grow that follows an lvextend, not
+// the one that looks for pending space.
+type growFailsOnceExtended struct{ *execxtest.Runner }
+
+func (r growFailsOnceExtended) Run(ctx context.Context, name string, args ...string) (execx.Result, error) {
+	res, err := r.Runner.Run(ctx, name, args...)
+	if name == cmdResize2FS && slices.ContainsFunc(r.Lines(), func(call string) bool { return strings.HasPrefix(call, cmdLVExtend) }) {
+		return failedResize2FS, errResize2FS
+	}
+	return res, err
+}
+
+// The volume group has already lost the space when the grow after lvextend
+// fails, and an error naming only the filesystem would hide it.
+func TestExpandSaysTheVolumeWasExtendedWhenTheGrowFails(t *testing.T) {
+	r := growFailsOnceExtended{&execxtest.Runner{ByName: map[string]execx.Result{"vgs": {Stdout: "2147483648"}}}}
+	e := Expander{Runner: r, FSSize: steadyFSSize}
+	tgt := Target{Mountpoint: "/mnt/backup", FSType: "ext4", VG: "vg0", LV: "data"}
+
+	_, err := e.Expand(t.Context(), tgt, 1<<30)
+	if err == nil || !strings.Contains(err.Error(), "/dev/vg0/data was already extended by 1 GiB") {
+		t.Fatalf("Expand error = %v, want it to say the volume was extended", err)
 	}
 }
 

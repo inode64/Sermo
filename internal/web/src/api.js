@@ -56,8 +56,6 @@ export const apiQuerySession = "session";
 export const apiQueryUser = "user";
 export const apiQueryWatch = "watch";
 
-const eventRecentLimit = "200";
-export const apiEventsRecentPath = `${apiEventsPath}?${apiQueryLimit}=${eventRecentLimit}`;
 const apiSuffixBlockers = "/blockers";
 const apiSuffixDBQueries = "/db-queries";
 const apiSuffixEvents = "/events";
@@ -157,6 +155,9 @@ export function watchProcessKillAPI(name, pid, startTicks, escalate = false) {
 }
 export function stateCompactAPI(query = "") { return `${apiStateCompactPath}${query}`; }
 export function watchAPI(name, suffix = "") { return apiEntityPath(apiWatchesPath, name, suffix); }
+export function watchEventsAPI(name, limit) {
+  return eventsAPI(new URLSearchParams({ [apiQueryWatch]: name, [apiQueryLimit]: limit }));
+}
 export function watchSLAAPI(name, since, metric = "") {
   const metricQuery = metric ? `&${apiQueryMetric}=${encodeURIComponent(metric)}` : "";
   return watchAPI(name, `${apiSinceSuffix(apiSuffixSLA, since)}${metricQuery}`);

@@ -150,7 +150,7 @@ check: { type: storage, path: /mnt/backup, mounted: true }
 mount:
   stop_policy:
     force_kill: true
-    kill_only_if: { users: [root], exe_any: [/usr/bin/rsync] }
+    kill_only_if: { users: [root], exe_any: [/usr/bin/rsync], "50%done": 1 }
 `,
 	})
 	cfg, err := loadConfig(t, global)
@@ -161,6 +161,7 @@ mount:
 	if !hasIssue(issues, `mount.stop_policy key "force_kill" is not one of kill_only_if`) {
 		t.Fatalf("Validate issues = %v, want mount stop_policy force_kill rejected", issues)
 	}
+	mustHave(t, issues, "mount.stop_policy.kill_only_if.50%done is not supported")
 }
 
 func TestMountBlockRequiresStorageWatch(t *testing.T) {

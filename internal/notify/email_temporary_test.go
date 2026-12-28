@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -74,13 +75,16 @@ func TestSMTPFailureMarksLookupFailureTemporary(t *testing.T) {
 	}
 }
 
-func sendTestEmail(t *testing.T, addr string) error {
+func sendTestEmail(t *testing.T, addr string, to ...string) error {
 	t.Helper()
+	if len(to) == 0 {
+		to = []string{"to@example.com"}
+	}
 	host, port, _ := net.SplitHostPort(addr)
 	dsn := emailDSN{host: host, port: smtpPort(t, port)}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	return smtpSend(ctx, dsn, "from@example.com", []string{"to@example.com"}, Message{Subject: "s", Body: "b"})
+	return smtpSend(ctx, dsn, "from@example.com", to, Message{Subject: "s", Body: "b"})
 }
 
 // serveScriptedSMTP answers one client: greeting replaces the 220 banner,
@@ -126,6 +130,86 @@ func serveScriptedSMTP(ln net.Listener, greeting, rcptReply string, hangUp bool)
 			write("250 ok")
 		}
 	}
+}
+
+// An address the server refuses must not silence the others: each one that is
+// accepted gets the message, and the error names the ones that did not.
+func TestSMTPSendRefusedRecipientDoesNotSilenceTheOthers(t *testing.T) {
+	to := []string{"ops@example.com", "gone@example.com", "oncall@example.com"}
+	for _, tc := range []struct {
+		name          string
+		refuse        map[string]string
+		wantDelivered []string
+		wantPartial   bool
+		wantTemporary bool
+	}{
+		{"one closed mailbox", map[string]string{"gone@example.com": "550 5.1.1 no such user"}, []string{"ops@example.com", "oncall@example.com"}, true, false},
+		{"one busy mailbox", map[string]string{"gone@example.com": "450 4.2.1 mailbox busy"}, []string{"ops@example.com", "oncall@example.com"}, true, false},
+		{"all refused", map[string]string{to[0]: "550 no", to[1]: "550 no", to[2]: "550 no"}, nil, false, false},
+		{"all refused, one busy", map[string]string{to[0]: "550 no", to[1]: "450 later", to[2]: "550 no"}, nil, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			delivered := make(chan []string, 1)
+			go func() { delivered <- serveSelectiveSMTP(ln, tc.refuse) }()
+
+			err = sendTestEmail(t, ln.Addr().String(), to...)
+			if err == nil || errors.Is(err, ErrPartialDelivery) != tc.wantPartial || IsTemporary(err) != tc.wantTemporary {
+				t.Errorf("send = %v, want partial=%t temporary=%t", err, tc.wantPartial, tc.wantTemporary)
+			}
+			if got := <-delivered; !slices.Equal(got, tc.wantDelivered) {
+				t.Errorf("delivered to %q, want %q", got, tc.wantDelivered)
+			}
+			if tc.wantPartial && !strings.Contains(err.Error(), "not gone@example.com") {
+				t.Errorf("error %q does not name the address that got nothing", err)
+			}
+		})
+	}
+}
+
+// serveSelectiveSMTP answers one client, refusing the recipients in refuse with
+// their reply, and returns the recipients whose message it accepted.
+func serveSelectiveSMTP(ln net.Listener, refuse map[string]string) []string {
+	c, err := ln.Accept()
+	if err != nil {
+		return nil
+	}
+	defer c.Close()
+	write := func(text string) { _, _ = fmt.Fprint(c, text+"\r\n") }
+	write("220 local test smtp")
+	var accepted, delivered []string
+	inData := false
+	for lines := bufio.NewScanner(c); lines.Scan(); {
+		line := lines.Text()
+		_, address, _ := strings.Cut(strings.Trim(line, ">"), "<")
+		switch verb, _, _ := strings.Cut(line, " "); {
+		case inData && line != ".":
+		case inData:
+			inData, delivered = false, append(delivered, accepted...)
+			write("250 queued")
+		case verb == "RCPT" && refuse[address] != "":
+			write(refuse[address])
+		case verb == "RCPT":
+			accepted = append(accepted, address)
+			write("250 ok")
+		case verb == "RSET":
+			accepted = nil
+			write("250 ok")
+		case verb == "DATA":
+			inData = true
+			write("354 go ahead")
+		case verb == "QUIT":
+			write("221 bye")
+			return delivered
+		default:
+			write("250 ok")
+		}
+	}
+	return delivered
 }
 
 // serveAcceptingSMTP accepts every message with 250 after DATA and then

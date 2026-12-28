@@ -256,3 +256,26 @@ func TestFileWatchRecoversOnlyAfterEveryPathIsHealthy(t *testing.T) {
 		}
 	}
 }
+
+// A file watch honors the same `emission:` and `sla:` settings as the count
+// watch beside it: a level condition is a verdict over time in both.
+func TestFileWatchHonorsEmissionAndSLA(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dead.letter")
+	writeSize(t, path, 100)
+	const cycles = 3
+	check := map[string]any{"type": "file", "paths": []any{path}, "size": map[string]any{"op": ">", "value": 0}, "sla": true}
+	var events []Event
+	store := &fakeMeasureStore{}
+	watches, warnings := BuildWatches(cfgWithWatches(map[string]any{
+		"dead-letter": map[string]any{"check": check, "emission": map[string]any{"events": "every_cycle"}},
+	}), Deps{SLA: store, Emit: func(e Event) { events = append(events, e) }}, time.Minute)
+	if len(warnings) != 0 || len(watches) != 1 {
+		t.Fatalf("watches = %d, warnings = %v", len(watches), warnings)
+	}
+	for range cycles {
+		watches[0].RunCycle(t.Context())
+	}
+	if firing := countEvents(events, eventKindFiring); firing != cycles || store.sla != cycles {
+		t.Fatalf("firing events = %d, availability samples = %d, want %d of each: %+v", firing, store.sla, cycles, events)
+	}
+}

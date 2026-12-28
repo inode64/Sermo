@@ -72,6 +72,7 @@ const (
 	dpkgStatusFile   = "var/lib/dpkg/status"
 	dpkgInfoDir      = "var/lib/dpkg/info"
 	dpkgListSuffix   = ".list"
+	dpkgDiversions   = "var/lib/dpkg/diversions"
 	pacmanLocalDir   = "var/lib/pacman/local"
 	pacmanFilesName  = "files"
 	apkInstalledFile = "lib/apk/db/installed"
@@ -274,6 +275,9 @@ func (x *Index) detect() (Backend, string, error) {
 				return BackendNone, "", err
 			}
 		}
+		if m.backend == BackendDpkg {
+			marker += x.diversionsStamp()
+		}
 		return m.backend, marker, nil
 	}
 	return BackendNone, "", nil
@@ -306,6 +310,16 @@ func gentooFingerprint(dbDir string, info fs.FileInfo) (string, error) {
 		b.WriteString(mtimeStamp(catInfo))
 	}
 	return b.String(), nil
+}
+
+// diversionsStamp is the part of the dpkg fingerprint that changes when
+// dpkg-divert runs: it rewrites its own file and leaves the status file alone.
+func (x *Index) diversionsStamp() string {
+	info, err := hostfs.Stat(x.join(dpkgDiversions))
+	if err != nil {
+		return "" // no diversions; an unreadable file fails the build that follows
+	}
+	return " " + mtimeStamp(info)
 }
 
 func mtimeStamp(info fs.FileInfo) string {

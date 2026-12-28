@@ -114,7 +114,7 @@ func parseHTTPClientOptions(rawURL string, entry map[string]any) (httpClientOpti
 	if warn != "" {
 		return httpClientOptions{}, warn
 	}
-	opts := httpClientOptions{proxyURL: proxyURL, iface: firstHTTPInterface(entry), http3: cfgval.Bool(entry[CheckKeyHTTP3])}
+	opts := httpClientOptions{proxyURL: proxyURL, iface: firstInterface(entry), http3: cfgval.Bool(entry[CheckKeyHTTP3])}
 	if opts.http3 {
 		u, err := url.Parse(rawURL)
 		if err != nil || u.Scheme != URLSchemeHTTPS {
@@ -155,19 +155,10 @@ func (o httpClientOptions) certTarget(rawURL string) (url.URL, string) {
 	return *target, ""
 }
 
-func firstHTTPInterface(entry map[string]any) string {
-	if ifaces := cfgval.StringList(entry[CheckKeyInterface]); len(ifaces) > 0 {
-		return ifaces[0]
-	}
-	return ""
-}
-
 func http3Client(iface string, tlsConfig *tls.Config) *http.Client {
-	transport := &http3.Transport{TLSClientConfig: tlsConfig}
-	if iface != "" {
-		transport.Dial = conn.BindQUICDialer(iface)
-	}
-	return &http.Client{Transport: transport}
+	// The transport's own dialer keeps its UDP socket until the transport is
+	// closed, which no check does; this one closes it with the connection.
+	return &http.Client{Transport: &http3.Transport{TLSClientConfig: tlsConfig, Dial: conn.BindQUICDialer(iface)}}
 }
 
 func httpClientWithTransport(proxyURL *url.URL, iface string) *http.Client {

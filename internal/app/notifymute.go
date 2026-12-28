@@ -167,17 +167,7 @@ func (n *EventNotifier) unmutedTargets(targets []notify.Notifier) []notify.Notif
 // recordMuted reports whether a reminder's incident belongs to a muted target.
 // The reminder waits: it goes out on the first scan after the mute ends.
 func (n *EventNotifier) recordMuted(rec state.EventNotifyRecord) bool {
-	parts, ok := parseEventNotifyKey(rec.IncidentKey)
-	if !ok || len(parts) < 2 {
-		return false
-	}
-	switch parts[0] {
-	case eventNotifyDimensionService:
-		return n.muted(Event{Service: parts[1]})
-	case eventNotifyDimensionWatch:
-		return n.muted(Event{Watch: parts[1]})
-	}
-	return false
+	return n.muted(recordedEvent(rec))
 }
 
 // NotifyMuteWriter persists notification mutes. Satisfied by *state.Store.

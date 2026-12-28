@@ -80,7 +80,7 @@ func TestMCPFlagsBelongToTheirCommands(t *testing.T) {
 	}{
 		{args: []string{"status", "web", "--sudo"}, euid: 1000, want: "--sudo is only supported by mcp"},
 		{args: []string{"mcp-helper", "--sudo"}, euid: 1000, want: "--sudo is only supported by mcp"},
-		{args: []string{"services", "--client=oncall"}, euid: 1000, want: "--client is only supported by mcp and mcp-helper"},
+		{args: []string{"services", "--client=oncall"}, euid: 1000, want: "--client is only supported by mcp, mcp-helper"},
 		{args: []string{"mcp", "extra"}, euid: 1000, want: "mcp takes no arguments"},
 		{args: []string{"mcp-helper", "services"}, euid: 1000, want: "mcp-helper takes only --client"},
 		{args: []string{"mcp", "--sudo", "--config=/srv/sermo.yml"}, euid: 1000, want: "--config cannot choose the configuration of the root helper"},

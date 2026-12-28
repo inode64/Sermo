@@ -12,6 +12,16 @@ func (d Discoverer) foreignProcess(id Identity) bool {
 	return known && foreign
 }
 
+// recycledPID reports that the process at the PID a pidfile names is not the one
+// that wrote it: the daemon died without removing the file and another unit's
+// process took the number. Another unit's group alone does not prove that: the
+// daemon of a target runs in the group of the service the target pulls in. So
+// the selectors must also name an exact executable, and none may claim the
+// process.
+func (d Discoverer) recycledPID(selectors []Selector, id Identity, resolve UserResolver) bool {
+	return hasExeSelector(selectors) && !d.claimedBy(selectors, id, resolve) && d.foreignProcess(id)
+}
+
 // addDeletedCandidates shares the observation snapshot, preserving selector
 // roles and distinguishing an external candidate from a trusted current daemon.
 // Monitoring discovery stays scoped to the attributed tree; operation/reporting
@@ -35,7 +45,7 @@ func (d Discoverer) addDeletedCandidates(procs []Process, selectors []Selector) 
 			if sel.Delegated || !sel.HasStrictIdentity() || !d.matchesDeletedExe(sel, id, d.resolveUser()) {
 				continue
 			}
-			p := toProcess(id, sel.Name, SelectorCommandMatch)
+			p := ToProcess(id, sel.Name, SelectorCommandMatch)
 			p.External = true
 			p.SignalBlockReason = d.deletedCandidateBlock(id, selectors, idx)
 			procs = append(procs, p)

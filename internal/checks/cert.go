@@ -193,11 +193,16 @@ func (e *certEvaluator) evaluate(s CertSample, opts certOptions, now time.Time) 
 	if opts.verify && s.VerifyError != "" {
 		add("chain: "+s.VerifyError, certGradeProblem)
 	}
+	// A key carries no signature: its own algorithm is the one that can change.
+	algoKind, algo := "signature", s.SignatureAlgorithm
+	if algo == "" {
+		algoKind, algo = "key", s.PublicKeyAlgorithm
+	}
 	if !e.primed {
 		e.primed = true
 	} else {
-		if opts.onAlgoChange && s.SignatureAlgorithm != e.lastAlgo {
-			add("signature algorithm "+e.lastAlgo+" -> "+s.SignatureAlgorithm, certGradeProblem)
+		if opts.onAlgoChange && algo != e.lastAlgo {
+			add(algoKind+" algorithm "+e.lastAlgo+" -> "+algo, certGradeProblem)
 		}
 		if opts.onIssuerChange && s.Issuer != e.lastIssuer {
 			add("issuer changed", certGradeProblem)
@@ -206,7 +211,7 @@ func (e *certEvaluator) evaluate(s CertSample, opts certOptions, now time.Time) 
 			add("certificate changed", certGradeProblem)
 		}
 	}
-	e.lastAlgo, e.lastIssuer, e.lastFP = s.SignatureAlgorithm, s.Issuer, s.Fingerprint
+	e.lastAlgo, e.lastIssuer, e.lastFP = algo, s.Issuer, s.Fingerprint
 	return problems, daysLeft, hasExpiry, grade
 }
 
@@ -221,6 +226,7 @@ type certCheck struct {
 	port       string
 	serverName string
 	path       string
+	iface      string // egress interface of the default sampler
 	certOptions
 	sampler CertSamplerFunc
 
@@ -261,7 +267,7 @@ func (c *certCheck) Run(ctx context.Context) Result {
 	} else {
 		sampler := c.sampler
 		if sampler == nil {
-			sampler = defaultCertSampler
+			sampler = c.dialSample
 		}
 		sampled, err := sampler(ctx, c.host, c.port, c.serverName, c.verify)
 		if err != nil {
@@ -451,6 +457,10 @@ func certMaterialPEMBlock(data []byte) *pem.Block {
 		if block.Type == certPEMTypeCertificate {
 			return block
 		}
+		// openssl ecparam -genkey writes the curve before the key it belongs to.
+		if strings.HasSuffix(first.Type, " PARAMETERS") {
+			first = block
+		}
 	}
 	return first
 }
@@ -632,13 +642,13 @@ func inspectionTLSConfig(serverName string, minVersion uint16, verification *cer
 	}
 }
 
-// defaultCertSampler dials host:port over TLS (without failing on an invalid
+// dialSample dials host:port over TLS (without failing on an invalid
 // certificate, so it can be inspected) and reads the leaf certificate, optionally
 // verifying the chain and hostname against the system roots.
-func defaultCertSampler(ctx context.Context, host, port, serverName string, verify bool) (CertSample, error) {
+func (c *certCheck) dialSample(ctx context.Context, host, port, serverName string, verify bool) (CertSample, error) {
 	verification := newCertVerification(verify, serverName)
 	cfg := inspectionTLSConfig(serverName, 0, verification)
-	nc, err := (&tls.Dialer{Config: cfg}).DialContext(ctx, conn.TransportTCP, net.JoinHostPort(host, port))
+	nc, err := (&tls.Dialer{NetDialer: conn.BindDialer(c.iface), Config: cfg}).DialContext(ctx, conn.TransportTCP, net.JoinHostPort(host, port))
 	if err != nil {
 		return CertSample{}, fmt.Errorf("dial TLS endpoint %s: %w", net.JoinHostPort(host, port), err)
 	}

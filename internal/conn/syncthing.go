@@ -2,14 +2,18 @@ package conn
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 const (
 	syncthingHealthEndpoint  = "/rest/noauth/health"
 	syncthingHealthOK        = "OK"
 	syncthingVersionEndpoint = "/rest/system/version"
+	// syncthingRedirectLimit is net/http's own limit, which a CheckRedirect replaces.
+	syncthingRedirectLimit = 10
 )
 
 // syncthingProtocol probes a Syncthing instance via its REST API. It GETs the
@@ -25,6 +29,7 @@ func (syncthingProtocol) RequiresUser() bool { return false }
 
 func (syncthingProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	client, base := httpProbeBase(cfg, defaultPortSyncthing)
+	client.CheckRedirect = syncthingRedirect
 
 	// 1. Unauthenticated health check — proves the daemon is up.
 	var health struct {
@@ -61,6 +66,19 @@ func (syncthingProtocol) Probe(ctx context.Context, cfg Config) (Result, error) 
 		return Result{Version: ver.Version, Extra: extra}, nil
 	}
 	return Result{Extra: extra}, nil
+}
+
+// syncthingRedirect follows a redirect, such as the GUI's from http to https,
+// but keeps the API key on its host: net/http drops Authorization and cookies
+// for another host, never a custom header.
+func syncthingRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= syncthingRedirectLimit {
+		return errors.New("too many redirects")
+	}
+	if req.Header.Get(httpHeaderSyncthingAuth) != "" && !strings.EqualFold(req.URL.Hostname(), via[0].URL.Hostname()) {
+		return fmt.Errorf("%s redirects to %s; refused to send it the API key", via[0].URL.Hostname(), req.URL.Hostname())
+	}
+	return nil
 }
 
 // syncthingGet performs a GET, optionally with an X-API-Key header, and decodes

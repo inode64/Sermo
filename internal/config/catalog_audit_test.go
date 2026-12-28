@@ -231,12 +231,103 @@ func TestCatalogNamedDBusServicesRequireOwner(t *testing.T) {
 	})
 }
 
-func TestCatalogMachinedDefersDBusProbeWhileIdle(t *testing.T) {
-	const service = "systemd-machined"
-	doc := catalogDocByName(t, repoRoot(t), "services", service)
-	check := catalogWatchCheck(t, doc, "dbus")
-	if got := cfgval.String(check[checks.CheckKeySkipWhenIdle]); got != service {
-		t.Fatalf("machined D-Bus probe skip_when_idle = %q, want %q", got, service)
+// systemd listens on the socket these probes connect to while the daemon is
+// idle, so a probe that runs anyway starts it. dmeventd's check looks for the
+// process its socket has not needed to start yet.
+func TestCatalogProbesOfSocketActivatedDaemonsWaitWhileIdle(t *testing.T) {
+	for _, tc := range []struct{ service, watch, unit string }{
+		{"systemd-machined", "dbus", "systemd-machined"},
+		{"cockpit", "port", "cockpit"},
+		{"docker", "engine", "docker"},
+		{"clamd", "clamd", "clamav-daemon"},
+		{"dmeventd", "process", "dm-event"},
+	} {
+		doc := catalogDocByName(t, repoRoot(t), "services", tc.service)
+		check := catalogWatchCheck(t, doc, tc.watch)
+		if got := cfgval.String(check[checks.CheckKeySkipWhenIdle]); got != tc.unit {
+			t.Errorf("%s %s probe skip_when_idle = %q, want %q", tc.service, tc.watch, got, tc.unit)
+		}
+	}
+}
+
+// A monitor binds the cluster address, so a healthy one refuses the loopback
+// probes. optional: true keeps that out of its health, not out of a rule.
+func TestCephMonCatalogLoopbackProbesAreOptIn(t *testing.T) {
+	tree := resolveCatalogService(t, "ceph-mon", backendSystemd).Tree
+	for _, name := range []string{"tcp", "restart-if-messenger-failed"} {
+		if _, ok := nested(t, tree, "checks")[name]; ok {
+			t.Errorf("ceph-mon runs the loopback probe %s by default", name)
+		}
+		if _, ok := nested(t, tree, rules.SectionRules)[name]; ok {
+			t.Errorf("ceph-mon carries the rule %s by default", name)
+		}
+	}
+	nested(t, tree, rules.SectionRules, "restart-if-status-failed")
+}
+
+// Stopping lvm deactivates the volumes nobody has open, and nothing resident
+// runs the tools an upgrade replaces.
+func TestLVMCatalogNeverRestartsOnItsOwn(t *testing.T) {
+	tree := resolveCatalogService(t, "lvm", backendOpenRC).Tree
+	generated, _ := tree[rules.SectionRules].(map[string]any)
+	for name := range generated {
+		rule := nested(t, tree, rules.SectionRules, name)
+		if slices.Contains(ruleActionTypes(t, rule), string(rules.ActionRestart)) {
+			t.Errorf("lvm rule %s restarts the volume activation", name)
+		}
+	}
+}
+
+// The account each package runs the daemon under: Galera's garb.service and
+// Gentoo's garbd script use nobody, and fetchmail's unit and script fetchmail.
+func TestCatalogProcessChecksNameThePackagedAccount(t *testing.T) {
+	for service, want := range map[string]string{"garbd": "nobody", "fetchmail": "fetchmail"} {
+		tree := resolveCatalogService(t, service, backendOpenRC).Tree
+		if got := cfgval.String(nested(t, tree, "checks", "process")["user"]); got != want {
+			t.Errorf("%s process check user = %q, want %q", service, got, want)
+		}
+	}
+	// fetchmail refuses an rc file that its caller does not own.
+	preflight := nested(t, resolveCatalogService(t, "fetchmail", backendOpenRC).Tree, "preflight", "config")
+	if got := cfgval.String(preflight["user"]); got != "fetchmail" {
+		t.Errorf("fetchmail config preflight user = %q, want the daemon's own", got)
+	}
+}
+
+// The kernel reports the account clamd.conf names, not the root it started as,
+// and an identity that never matches blocks every start and restart.
+func TestClamdCatalogReadsTheAccountFromItsConfig(t *testing.T) {
+	for body, want := range map[string]string{"# User clamav\nUser clamscan\n": "clamscan", "# User clamav\n": "root"} {
+		file := filepath.Join(t.TempDir(), "clamd.conf")
+		writeFile(t, filepath.Dir(file), filepath.Base(file), body)
+		tree := resolveCatalogService(t, "clamd", backendOpenRC, "variables: {config: "+file+"}\n").Tree
+		if got := cfgval.String(nested(t, tree, process.SectionProcesses, process.RoleMain)["user"]); got != want {
+			t.Errorf("clamd user for %q = %q, want %q", body, got, want)
+		}
+	}
+}
+
+// Only main and main-<variant> selectors prove the service's own process, so an
+// alternative account under another name reads as an unverified daemon.
+func TestLibvirtDBusCatalogTrustsBothAccounts(t *testing.T) {
+	selectors, warnings := process.ParseSelectors(resolveCatalogService(t, "libvirt-dbus", backendSystemd).Tree)
+	if len(warnings) != 0 || len(selectors) != 2 {
+		t.Fatalf("selectors = %v, warnings = %v, want the two accounts", selectors, warnings)
+	}
+	for _, sel := range selectors {
+		if !process.IsMainRole(sel.Name) {
+			t.Errorf("selector %s (user %s) does not identify the daemon", sel.Name, sel.User)
+		}
+	}
+}
+
+func TestMongoDBCatalogUsesGentooNames(t *testing.T) {
+	gentoo := nested(t, catalogDocByName(t, repoRoot(t), "services", "mongod"), "os", "gentoo")
+	if got := cfgval.String(gentoo["service"]); got != "mongodb" {
+		t.Errorf("Gentoo MongoDB service = %q, want mongodb", got)
+	}
+	if got := cfgval.String(nested(t, gentoo, "variables")["config"]); got != "/etc/mongodb.conf" {
+		t.Errorf("Gentoo MongoDB config = %q, want /etc/mongodb.conf", got)
 	}
 }
 
@@ -803,7 +894,7 @@ func TestShippedServiceConfigExamplesValidate(t *testing.T) {
 			service:   "mariadb-backup-guard",
 			check:     "mariadb-backup",
 			preflight: "mariadb-backup-binary",
-			binaries:  []string{"/usr/bin/mariadb-backup", "/usr/bin/mariadbbackup"},
+			binaries:  []string{"/usr/bin/mariadb-backup", "/usr/bin/mariabackup"},
 		},
 		{
 			service:   "mysql-wal-g-backup-guard",
@@ -1618,6 +1709,10 @@ func TestCatalogInfluxDBRequiresConfigFile(t *testing.T) {
 		!cfgval.Bool(file[checks.CheckKeyNonEmpty]) || cfgval.Bool(file[checks.CheckKeyOptional]) {
 		t.Fatalf("InfluxDB must require its non-empty config file before a restart, got %v", file)
 	}
+	// The InfluxData packages write this path.
+	if paths := cfgval.StringList(nested(t, doc, "variables")["config"]); !slices.Contains(paths, "/etc/influxdb/config.toml") {
+		t.Fatalf("InfluxDB config candidates = %v, want the packaged /etc/influxdb/config.toml", paths)
+	}
 }
 
 func TestCatalogNamedDNSCheckIsHostOverrideFriendly(t *testing.T) {
@@ -2042,6 +2137,67 @@ func TestCatalogOpenVPNSystemdInstancesAreSystemdOnly(t *testing.T) {
 	}
 	if got := cfgval.StringList(service["openrc"]); !slices.Equal(got, []string{"openvpn.${instance}"}) {
 		t.Fatalf("openvpn%%s%%i service.openrc = %v, want OpenRC legacy candidate", got)
+	}
+}
+
+// Only a server answers the handshake probe: a client never does, so the check
+// would keep every client tunnel in warning.
+func TestCatalogOpenVPNProbesServersOnly(t *testing.T) {
+	root := repoRoot(t)
+	for name, want := range map[string]bool{"openvpn-client-%i": false, "openvpn-server-%i": true} {
+		probed := false
+		for _, raw := range nested(t, catalogDocByName(t, root, "services", name), "watches") {
+			watch, _ := raw.(map[string]any)
+			check, _ := watch["check"].(map[string]any)
+			probed = probed || cfgval.String(check["type"]) == "openvpn"
+		}
+		if probed != want {
+			t.Errorf("%s has an openvpn probe = %v, want %v", name, probed, want)
+		}
+	}
+}
+
+// nmbd opens UDP sockets only, so a TCP connection cannot prove it runs.
+func TestCatalogNMBDStartIsVerifiedByItsProcess(t *testing.T) {
+	check := nested(t, catalogDocByName(t, repoRoot(t), "services", "nmbd"), "watches", "netbios", "check")
+	if got := cfgval.String(check["type"]); got != "process" || !cfgval.Bool(check["verify"]) {
+		t.Fatalf("nmbd netbios check = %v, want a verifying process check", check)
+	}
+}
+
+// A Type=forking unit whose PIDFile= the profile does not name fails the
+// service while it runs.
+func TestCatalogNginxPidfileCoversPackagedUnits(t *testing.T) {
+	got := cfgval.StringList(resolveCatalogService(t, "nginx", backendSystemd).Tree["pidfile"])
+	if want := []string{"/run/nginx/nginx.pid", "/run/nginx.pid"}; !slices.Equal(got, want) {
+		t.Fatalf("nginx pidfile candidates = %v, want %v", got, want)
+	}
+}
+
+// systemd has no unit of its own to restart: the engine blocks the request, and
+// the alert would announce a restart that never comes.
+func TestCatalogSystemdUpgradeAnnouncesNoRestart(t *testing.T) {
+	parsed, errs := rules.ParseRules(resolveCatalogService(t, "systemd", backendSystemd).Tree)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	for _, rule := range parsed {
+		if op, found := rule.Operation(); found && strings.HasPrefix(rule.Name, "restart-on-change-") {
+			t.Errorf("rule %s requests %s of a unit that does not exist", rule.Name, op.Type)
+		}
+	}
+}
+
+// MariaDB installs mariabackup beside mariadb-backup, and alone in releases
+// before the rename.
+func TestCatalogMariaDBBackupBinaryNames(t *testing.T) {
+	got := cfgval.StringList(nested(t, catalogDocByName(t, repoRoot(t), "apps", "mariadb-backup"), "variables")["binary"])
+	if want := []string{"${bindir}/mariadb-backup", "${bindir}/mariabackup"}; !slices.Equal(got, want) {
+		t.Fatalf("mariadb-backup binaries = %v, want %v", got, want)
+	}
+	guarded := cfgval.StringList(nested(t, catalogDocByName(t, repoRoot(t), "services", "mariadb"), "watches", "backup", "check")["exe_any"])
+	if want := "/usr/bin/mariabackup"; !slices.Contains(guarded, want) {
+		t.Fatalf("mariadb backup guard programs = %v, want %s among them", guarded, want)
 	}
 }
 

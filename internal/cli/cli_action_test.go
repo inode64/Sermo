@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -584,6 +585,73 @@ checks:
 	}
 }
 
+// `enabled: false` keeps a cascade off a service, as the dashboard's does, even
+// though sermoctl still operates that service when its name is given.
+func TestCascadeRefusesADisabledTarget(t *testing.T) {
+	global := writeCascadeConfig(t)
+	mustWrite(t, filepath.Join(filepath.Dir(global), "services", "db.yml"), "name: db\nservice: db\nenabled: false\n")
+	var stderr bytes.Buffer
+	app := actionApp(t, operation.Result{}, nil, nil, &stderr)
+	var operated []string
+	app.Operate = func(ctx context.Context, opts options, cfg *config.Config, resolved config.Resolved, service, action string) (operation.Result, error) {
+		operated = append(operated, service)
+		return okOperate(ctx, opts, cfg, resolved, service, action)
+	}
+
+	if code := app.Run(t.Context(), []string{"--config", global, "restart", "web"}); code != exitRuntimeError {
+		t.Errorf("restart web exit = %d, want %d for a disabled cascade target", code, exitRuntimeError)
+	}
+	if want := "cascade db: service db is disabled in configuration"; !strings.Contains(stderr.String(), want) {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+	if code := app.Run(t.Context(), []string{"--config", global, "restart", "db"}); code != exitSuccess {
+		t.Errorf("restart db exit = %d, want %d", code, exitSuccess)
+	}
+	if got := strings.Join(operated, " "); got != "web db" {
+		t.Errorf("operated %q, want the primary and then the service named on the command line", got)
+	}
+}
+
+const envStopWithoutReader = "SERMO_TEST_STOP_WITHOUT_READER"
+
+// The first line of a cascade is written before its last service is operated: a
+// reader that has left by then (`| head -1`) must not end the stop half way.
+func TestStopFinishesWithoutItsReader(t *testing.T) {
+	if os.Getenv(envStopWithoutReader) != "" {
+		dir, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := actionApp(t, operation.Result{}, nil, nil, nil)
+		app.Stdout, app.Stderr = os.Stdout, os.Stderr
+		app.Operate = func(ctx context.Context, opts options, cfg *config.Config, resolved config.Resolved, service, action string) (operation.Result, error) {
+			mustWrite(t, filepath.Join(dir, service+".stopped"), "")
+			return okOperate(ctx, opts, cfg, resolved, service, action)
+		}
+		os.Exit(app.Run(context.Background(), []string{"--config", filepath.Join(dir, "sermo.yml"), "stop", "web"}))
+	}
+
+	global := writeCascadeConfig(t)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = reader.Close()
+	defer writer.Close()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestStopFinishesWithoutItsReader$")
+	cmd.Dir = filepath.Dir(global)
+	cmd.Env = append(os.Environ(), envStopWithoutReader+"=1")
+	cmd.Stdout = writer
+	if err := cmd.Run(); err != nil {
+		t.Errorf("stop with a closed standard output: %v", err)
+	}
+	for _, service := range []string{"db", "web"} {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(global), service+".stopped")); err != nil {
+			t.Errorf("%s was not stopped: %v", service, err)
+		}
+	}
+}
+
 func TestRepairDoesNotCascadeAlsoApply(t *testing.T) {
 	global := writeCascadeConfig(t)
 	app := actionApp(t, operation.Result{}, nil, nil, nil)
@@ -718,9 +786,13 @@ func TestReloadPreconditionDoesNotOperate(t *testing.T) {
 				t.Fatal("reload precondition failure called the operation engine")
 			}
 			got := stderr.String()
+			event := lastEvent(t, filepath.Join(filepath.Dir(global), "state"))
 			for _, want := range tc.wantStderr {
 				if !strings.Contains(got, want) {
 					t.Fatalf("stderr = %q, want %q", got, want)
+				}
+				if event.Service != "web" || event.Action != "reload" || event.Status != string(operation.ResultFailed) || !strings.Contains(event.Message, want) {
+					t.Fatalf("event = %+v, want the failed reload with %q", event, want)
 				}
 			}
 		})
@@ -1030,6 +1102,50 @@ func TestExplicitActionTimeoutBoundsEngineBudget(t *testing.T) {
 			t.Fatalf("event = %+v; want timeout outcome", events[0])
 		}
 	})
+}
+
+// deadlineDetector records the time the command leaves its backend detection.
+type deadlineDetector struct {
+	fakeBackendDetector
+	left *time.Duration
+}
+
+func (d deadlineDetector) Detect(ctx context.Context, backend servicemgr.Backend) (servicemgr.Backend, error) {
+	*d.left = timeLeft(ctx)
+	return d.fakeBackendDetector.Detect(ctx, backend)
+}
+
+func timeLeft(ctx context.Context) time.Duration {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 0
+	}
+	return time.Until(deadline)
+}
+
+// An explicit --timeout covers a whole query, the read of the daemon's view
+// included, however long the check budget is.
+func TestExplicitTimeoutBoundsTheWholeQuery(t *testing.T) {
+	const timeout = 3 * time.Second
+	global := writeActionConfig(t)
+	for _, args := range [][]string{{"status", "web"}, {"--json", "is-active", "web"}, {"preflight", "web"}} {
+		var detection, daemonRead time.Duration
+		app := configuredServicesTestApp(t, testConfigLoader(t), &bytes.Buffer{}, &bytes.Buffer{}, nil)
+		app.Detector = deadlineDetector{fakeBackendDetector{detection: servicemgr.BackendSystemd}, &detection}
+		app.FetchDaemonServiceState = func(ctx context.Context, _ *config.Config, _ string) (DaemonServiceState, bool) {
+			daemonRead = timeLeft(ctx)
+			return DaemonServiceState{}, false
+		}
+		if code := app.Run(t.Context(), append([]string{"--config", global, "--timeout", timeout.String()}, args...)); code != exitSuccess {
+			t.Fatalf("%v exit = %d", args, code)
+		}
+		if detection <= 0 || detection > timeout {
+			t.Errorf("%v: backend detection had %s, want at most %s", args, detection, timeout)
+		}
+		if args[0] != "preflight" && (daemonRead <= 0 || daemonRead > timeout) {
+			t.Errorf("%v: the daemon read had %s, want at most %s", args, daemonRead, timeout)
+		}
+	}
 }
 
 func TestWithDefaultsLeavesProductionOperationToSession(t *testing.T) {

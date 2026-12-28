@@ -46,6 +46,7 @@ func TestParseReload(t *testing.T) {
 	}{
 		{name: "absent", tree: map[string]any{}},
 		{name: "signal", tree: map[string]any{"reload": map[string]any{"signal": "HUP"}}, configured: true, hasSignal: true, signal: syscall.SIGHUP},
+		{name: "signal over a cleared command", tree: map[string]any{"reload": map[string]any{"signal": "HUP", "command": nil}}, configured: true, hasSignal: true, signal: syscall.SIGHUP},
 		{name: "command always", tree: map[string]any{"reload": map[string]any{"command": []any{"nginx", "-s", "reload"}, "when": "always"}}, configured: true, command: []string{"nginx", "-s", "reload"}, always: true},
 	}
 	for _, tc := range tests {

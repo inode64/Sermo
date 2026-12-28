@@ -231,6 +231,15 @@ func TestValidateRuleGrammarRejectsWhatTheEvaluatorIgnores(t *testing.T) {
 		{name: "command probe", cond: "{ failed: { command: { command: [/bin/true], timeout: 2s, expect_exti: 3 } } }", want: "rules.r.if.failed.command.expect_exti is not supported"},
 		{name: "metric probe", cond: `{ active: { metric: { scpe: system, name: total_cpu, op: ">", value: 90% } } }`, want: "rules.r.if.active.metric.scpe is not supported"},
 		{name: "process probe", cond: "{ active: { process: { exe: /usr/bin/x, usr: root } } }", want: "rules.r.if.active.process.usr is not supported"},
+		{name: "file pattern", cond: "{ file: { path: /run/backup/*.lock } }", want: `rules.r.if.file.path "/run/backup/*.lock" must be one literal path`},
+		{name: "file list", cond: "{ file: { path: [/run/a, /run/b] } }", want: "rules.r.if.file requires a path"},
+		{name: "changed pattern", cond: "{ changed: { path: /etc/app/*.conf } }", want: `rules.r.if.changed.path "/etc/app/*.conf" must be one literal path`},
+		{name: "inline counter", cond: `{ active: { swap: { metric: io, delta: { op: ">", value: 100 } } } }`, want: "rules.r.if.active.swap compares with an earlier sample"},
+		{name: "inline growth", cond: `{ active: { count: { path: /var/spool/x, delta: { op: ">", value: 10 }, within: 5m } } }`, want: "rules.r.if.active.count compares with an earlier sample"},
+		{name: "inline event", cond: "{ not: { active: { oom: {} } } }", want: "rules.r.if.not.active.oom compares with an earlier sample"},
+		{name: "inline change option", cond: "{ failed: { ssh: { port: 22, on_change: true } } }", want: "rules.r.if.failed.ssh.on_change compares with an earlier sample"},
+		{name: "inline certificate change", cond: "{ failed: { cert: { path: /etc/ssl/x.pem, on_issuer_change: true } } }", want: "rules.r.if.failed.cert.on_issuer_change compares with an earlier sample"},
+		{name: "inline increase", cond: "{ failed: { redis: { max_increase: { evicted_keys: 5 }, within: 5m } } }", want: "rules.r.if.failed.redis.max_increase compares with an earlier sample"},
 		{name: "action list item key", then: "{ actions: [ { type: alert, mesage: x, message: y } ] }", want: "rules.r.then.actions[0].mesage is not supported"},
 		{name: "action list item without type", then: "{ actions: [ { type: alert, message: y }, { action: restart } ] }", want: `then.action "" is not one of`},
 		{name: "action list item scalar", then: "{ actions: [ { type: alert, message: y }, restart ] }", want: "rules.r.then.actions[1] must be a mapping"},
@@ -250,7 +259,10 @@ func TestValidateRuleGrammarRejectsWhatTheEvaluatorIgnores(t *testing.T) {
         - { command: { command: [/bin/true], timeout: 2s, skip_when_idle: virtqemud, summary: "exit ${value}" } }
         - { failed: { command: { command: [/bin/true], expect_stdout: ok, severity: warning, summary: "${value}" } } }
         - { active: { metric: { name: memory, op: ">", value: 1000, timeout: 2s } } }
-        - { failed: { tcp: { host: 127.0.0.1, port: 80 } } }`},
+        - { failed: { tcp: { host: 127.0.0.1, port: 80 } } }
+        - { failed: { ssh: { port: 22, on_change: false } } }
+        - { active: { size: { path: /var/log/app, max: 5G } } }
+        - { active: { net: { interface: eth0, metric: state, expect: down } } }`},
 		{name: "single action", then: "{ action: alert, message: y }"},
 		{name: "action list", then: "{ actions: [ { type: alert, message: y } ] }"},
 	}
@@ -276,34 +288,66 @@ rules:
 	}
 }
 
-// An operation builds its checks anew, so a guard only ever sees the sample
-// that sets a counter's baseline and would deny every action.
-func TestValidateGuardRejectsACounterCheck(t *testing.T) {
+// An operation builds its checks anew, so a guard only ever sees the sample that
+// sets the baseline of a check that measures a change.
+func TestValidateGuardRejectsACheckThatComparesSamples(t *testing.T) {
 	issues := validateService(t, `
 name: svc
 service: x
 checks:
   disk: { type: diskio, device: sda, util_pct: { op: ">", value: 90 } }
   nic: { type: net, interface: eth0, metric: errors, delta: { op: ">", value: 0 } }
-  link: { type: net, interface: eth0, metric: state, expect: up }
   paging: { type: swap, metric: io, delta: { op: ">", value: 100 } }
+  spool: { type: count, path: /var/spool/x, delta: { op: ">", value: 10 }, within: 5m }
+  growth: { type: size, path: /var/log/app, grow_by: 1G, within: 1h, max: "" }
+  errors: { type: log, path: /var/log/app.log, regex: error, count: { op: ">", value: 3 }, within: 5m }
+  kills: { type: oom }
+  dumps: { type: coredump }
+  carrier: { type: net, interface: eth0, metric: state, on: change }
+  speed: { type: net, interface: eth0, metric: speed, on: change }
+  peer: { type: icmp, host: 192.0.2.1, metric: state, on: change }
+  jitter: { type: icmp, host: 192.0.2.1, metric: latency, change: { delta: 20 } }
+  leaking: { type: strays, max_increase: 5, within: 1h }
+
+  link: { type: net, interface: eth0, metric: state, expect: up, on: change }
   swapped: { type: swap, metric: usage, used_pct: { op: ">", value: 80 } }
+  queued: { type: count, path: /var/spool/x, count: { op: ">", value: 10 } }
+  full: { type: size, path: /var/log/app, grow_by: 1G, within: 1h, max: 20G }
+  distant: { type: icmp, host: 192.0.2.1, metric: latency, threshold: { op: ">", value: 100 } }
+  strays: { type: strays, max: 10, max_increase: 5, within: 1h }
 rules:
-  guard-disk: { type: guard, blocks: [restart], if: { active: { check: disk } }, then: { action: block, message: m } }
-  guard-nic:
+  guard-samples:
     type: guard
     blocks: [restart]
-    if: { or: [{ active: { check: swapped } }, { not: { failed: { check: nic } } }] }
+    if:
+      or:
+        - { active: { check: disk } }
+        - { not: { failed: { check: nic } } }
+        - { active: { check: paging } }
+        - { active: { check: spool } }
+        - { active: { check: growth } }
+        - { active: { check: errors } }
+        - { active: { check: kills } }
+        - { active: { check: dumps } }
+        - { active: { check: carrier } }
+        - { active: { check: speed } }
+        - { active: { check: peer } }
+        - { active: { check: jitter } }
+        - { failed: { check: leaking } }
     then: { action: block, message: m }
-  guard-inline:
-    type: guard
-    blocks: [restart]
-    if: { active: { swap: { metric: io, delta: { op: ">", value: 100 } } } }
-    then: { action: block, message: m }
+  guard-app: { type: guard, blocks: [restart], if: { changed: { app: containerd } }, then: { action: block, message: m } }
   guard-level:
     type: guard
     blocks: [restart]
-    if: { and: [{ failed: { check: link } }, { active: { check: swapped } }] }
+    if:
+      or:
+        - { failed: { check: link } }
+        - { active: { check: swapped } }
+        - { active: { check: queued } }
+        - { active: { check: full } }
+        - { active: { check: distant } }
+        - { failed: { check: strays } }
+        - { changed: { path: /etc/app.conf } }
     then: { action: block, message: m }
   guard-disabled: { type: guard, enabled: false, blocks: [restart], if: { active: { check: disk } }, then: { action: block, message: m } }
   alert-paging: { type: alert, if: { active: { check: paging } }, then: { action: alert, message: m } }
@@ -312,12 +356,38 @@ watches:
     check: { type: diskio, device: sda, util_pct: { op: ">", value: 90 } }
     then: { action: block, blocks: [restart], message: m }
 `)
-	const reason = ", which measures the change since its previous sample: an operation takes only the first one, so this guard would deny every action"
-	mustHave(t, issues, `rules.guard-disk reads check "disk"`+reason)
-	mustHave(t, issues, `rules.guard-nic reads check "nic"`+reason)
-	mustHave(t, issues, "rules.guard-inline reads an inline swap probe"+reason)
+	const reason = ", which measures the change since its previous sample: an operation takes only the first one, so this guard cannot tell when to block"
+	for _, check := range []string{"disk", "nic", "paging", "spool", "growth", "errors", "kills", "dumps", "carrier", "speed", "peer", "jitter", "leaking"} {
+		mustHave(t, issues, `rules.guard-samples reads check "`+check+`"`+reason)
+	}
 	mustHave(t, issues, `rules.watch-disk reads check "watch-disk"`+reason)
+	mustHave(t, issues, `rules.guard-app waits for a new version of app "containerd"`)
 	mustNotHave(t, issues, "guard-level")
 	mustNotHave(t, issues, "guard-disabled")
 	mustNotHave(t, issues, "alert-paging")
+}
+
+// A disabled check never runs, so a rule that reads it has no verdict; a rule
+// that is disabled with it reads nothing.
+func TestValidateRuleOverADisabledCheck(t *testing.T) {
+	issues := validateService(t, `
+name: svc
+service: x
+checks:
+  backup: { type: process, exe: /usr/bin/pg_dump, enabled: false }
+  containerd-version: { type: command, command: [/usr/bin/containerd, --version], enabled: false }
+rules:
+  guard-on: { type: guard, blocks: [restart], if: { active: { check: backup } }, then: { action: block, message: m } }
+  alert-on: { type: alert, if: { not: { failed: { check: backup } } }, then: { action: alert, message: m } }
+  guard-off: { type: guard, enabled: false, blocks: [restart], if: { active: { check: backup } }, then: { action: block, message: m } }
+  dangling-off: { type: guard, enabled: false, blocks: [restart], if: { active: { check: gone } }, then: { action: block, message: m } }
+  misspelt-off: { type: guard, enabled: false, bloks: [restart] }
+  upgraded: { type: alert, if: { changed: { app: containerd } }, then: { action: alert, message: m } }
+`)
+	mustHave(t, issues, `rules.guard-on reads check "backup", which is disabled`)
+	mustHave(t, issues, `rules.alert-on reads check "backup", which is disabled`)
+	mustNotHave(t, issues, "guard-off")
+	mustNotHave(t, issues, "dangling-off")
+	mustHave(t, issues, "rules.misspelt-off.bloks is not supported")
+	mustNotHave(t, issues, "rules.upgraded")
 }

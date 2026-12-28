@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"sermo/internal/app"
+	"sermo/internal/cfgval"
 	"sermo/internal/config"
 	"sermo/internal/operation"
 	"sermo/internal/state"
@@ -26,6 +30,8 @@ func (a App) runAction(ctx context.Context, opts options, action string) int {
 	if cfg == nil {
 		return a.fail(opts, "service command resolved without configuration")
 	}
+	restoreSIGPIPE := a.finishWithoutReader()
+	defer restoreSIGPIPE()
 	if action == actionReload {
 		if issues := config.Validate(cfg); len(issues) > 0 {
 			a.printIssues(opts, issues)
@@ -48,13 +54,12 @@ func (a App) runAction(ctx context.Context, opts options, action string) int {
 	}
 	// Keep the audit store on the caller context so an operation deadline does
 	// not prevent recording its outcome. Store queries retain their own bounds.
-	if opts.timeoutSet {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, opts.timeout)
-		defer cancel()
-	}
+	ctx, cancel := withExplicitTimeout(ctx, opts)
+	defer cancel()
 	runner, closeRunner, err := a.prepareManualOperationRunner(ctx, opts, cfg, resolved, service, action, actionStore)
 	if err != nil {
+		a.recordRefusedAction(ctx, actionStore, service, action, err)
+		a.recordAccess(cfg, action, service, accessStatusError, err.Error())
 		return a.fail(opts, err.Error())
 	}
 	defer closeRunner()
@@ -77,6 +82,34 @@ func (a App) runAction(ctx context.Context, opts options, action string) int {
 		a.printOperation(result)
 	}
 	return operationExit(result.Status)
+}
+
+// recordRefusedAction records the event of a service action that failed before
+// it reached the engine, which records the outcome of every action it takes. The
+// action already failed, so a record that cannot be written only warns.
+func (a App) recordRefusedAction(ctx context.Context, store *state.Store, service, action string, err error) {
+	if store == nil {
+		return
+	}
+	refused := operation.Result{Service: service, Action: action, Status: operation.ResultFailed, Message: err.Error()}
+	if recordErr := recordManualActionEvent(ctx, store, app.OperationEventRecord(refused)); recordErr != nil {
+		fmt.Fprintf(a.Stderr, cliWarningFormat, recordErr.Error())
+	}
+}
+
+// finishWithoutReader lets an operation end when the reader of its output has
+// left (`| head -1`): the write to the closed pipe fails, instead of a SIGPIPE
+// that ends sermoctl between two targets of a cascade or before the outcome is
+// recorded. The signal is caught because an ignored one would stay ignored in
+// the commands the operation runs; only a write to the process's own output
+// raises it. The caller defers the returned function.
+func (a App) finishWithoutReader() func() {
+	if a.Stdout != os.Stdout {
+		return func() {}
+	}
+	closed := make(chan os.Signal, 1)
+	signal.Notify(closed, syscall.SIGPIPE)
+	return func() { signal.Stop(closed) }
 }
 
 // actionJSON is the --json output of a service action: the primary result's
@@ -154,6 +187,9 @@ func (a App) operateWithCascade(ctx context.Context, opts options, cfg *config.C
 			res, err := resolve(svc)
 			if err != nil {
 				return operation.Result{}, err
+			}
+			if svc != service && cfgval.Disabled(res.Tree) {
+				return operation.Result{}, fmt.Errorf("service %s is disabled in configuration", svc)
 			}
 			return a.operateWithManualState(ctx, cfg, res, svc, action, actionStore, runner)
 		},

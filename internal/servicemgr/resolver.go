@@ -3,6 +3,8 @@ package servicemgr
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,8 +58,8 @@ func (r UnitResolver) Resolve(ctx context.Context, backend Backend, candidates [
 		}
 		seenUnits[unit] = struct{}{}
 		tried = append(tried, unit)
-		if r.knows(ctx, backend, unit, path, runner, probe) {
-			known = append(known, unit)
+		if name, ok := r.knows(ctx, backend, unit, path, runner, probe); ok && !slices.Contains(known, name) {
+			known = append(known, name)
 		}
 	}
 	if active := r.activeKnownUnit(ctx, known); active != "" {
@@ -76,18 +78,73 @@ func (r UnitResolver) Resolve(ctx context.Context, backend Backend, candidates [
 	return "", fmt.Errorf("no unit resolved on %s; tried: %s", backend, strings.Join(tried, ", "))
 }
 
-// knows reports whether the backend recognizes a candidate: systemd via
-// `systemctl cat`, OpenRC via the presence of the init script.
-func (r UnitResolver) knows(ctx context.Context, backend Backend, unit, path string, runner execx.Runner, probe Probe) bool {
+// knows reports whether the backend recognizes a candidate, and the name it
+// gives that unit: systemd via `systemctl cat`, OpenRC via the presence of the
+// init script.
+func (r UnitResolver) knows(ctx context.Context, backend Backend, unit, path string, runner execx.Runner, probe Probe) (string, bool) {
 	switch backend {
 	case BackendSystemd:
 		res, err := execx.Run(ctx, runner, r.timeout(), cmdSystemctl, systemctlCmdCat, commandArgTerminator, unit)
-		return err == nil && res.ExitCode == execx.ExitCodeSuccess
+		if res.ExitCode == execx.ExitCodeRunFailure {
+			// A PID 1 busy with a daemon-reload or a boot does not answer in
+			// time, which says nothing about the unit. Read as "unknown", it
+			// would leave the service on its first candidate until a reload.
+			return unit, systemdUnitFileExists(probe, unit)
+		}
+		return systemdUnitID(res.Stdout, unit), err == nil && res.ExitCode == execx.ExitCodeSuccess
 	case BackendOpenRC:
-		return probe.PathExists(path)
+		return unit, probe.PathExists(path)
 	default:
-		return false
+		return unit, false
 	}
+}
+
+// systemdUnitID returns the name systemd runs unit under, from what `systemctl
+// cat` printed for it. An alias (Debian's sshd.service is ssh.service) names no
+// control group, so a service kept under it would disown its own processes.
+// systemd takes the name from the file it loads, whose path heads the output,
+// and puts the instance back when that file is a template.
+func systemdUnitID(out, unit string) string {
+	for line := range strings.Lines(out) {
+		file, ok := strings.CutPrefix(strings.TrimSpace(line), "# /")
+		if !ok {
+			continue
+		}
+		name, suffix := filepath.Base(file), filepath.Ext(unit)
+		if filepath.Ext(name) != suffix {
+			return unit // only drop-ins: the unit has no file of its own
+		}
+		template, instantiated := strings.CutSuffix(name, "@"+suffix)
+		if !instantiated {
+			return name
+		}
+		_, instance, ok := strings.Cut(unit, "@")
+		if !ok {
+			return unit // an alias of one instance: the file does not say which
+		}
+		return template + "@" + instance
+	}
+	return unit
+}
+
+// systemdUnitFileExists looks for the file of a unit, or of its template when it
+// is an instance, where packages, administrators and generators leave them.
+func systemdUnitFileExists(probe Probe, unit string) bool {
+	files := []string{unit}
+	if name, _, ok := strings.Cut(unit, "@"); ok {
+		files = append(files, name+"@"+filepath.Ext(unit))
+	}
+	for _, dir := range []string{
+		"/etc/systemd/system", systemdRuntimeDir, "/run/systemd/generator",
+		"/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system",
+	} {
+		for _, file := range files {
+			if probe.PathExists(filepath.Join(dir, file)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // activeKnownUnit breaks a tie between known candidates. A lone known unit is

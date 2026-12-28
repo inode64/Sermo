@@ -133,7 +133,8 @@ func (s *Store) SetRemediationState(service string, rec RemediationRecord) error
 }
 
 // RuleWindowStates returns the persisted for/within progress for a service's
-// rules, keyed by rule name.
+// rules, keyed by rule name. A row that cannot be decoded is skipped: the map
+// holds the others and the error names it. A failed read returns a nil map.
 func (s *Store) RuleWindowStates(service string) (map[string]RuleWindowRecord, error) {
 	rows, err := s.reader.QueryContext(s.sqlCtx(),
 		`SELECT rule_name, consecutive, history, true_since, timed_history,
@@ -148,6 +149,7 @@ func (s *Store) RuleWindowStates(service string) (map[string]RuleWindowRecord, e
 
 	now := s.now()
 	out := map[string]RuleWindowRecord{}
+	var skipped []error
 	for rows.Next() {
 		var (
 			name             string
@@ -164,30 +166,18 @@ func (s *Store) RuleWindowStates(service string) (map[string]RuleWindowRecord, e
 		)
 		if err := rows.Scan(&name, &consecutive, &rawHistory, &trueSince, &rawTimed, &firing, &clearSince, &clearConsecutive,
 			&level, &notified, &rawRungs); err != nil {
-			return nil, fmt.Errorf("scan rule window state for %s: %w", service, err)
+			skipped = append(skipped, fmt.Errorf("scan rule window state for %s/%s: %w", service, name, err))
+			continue
 		}
-		var history []bool
-		if err := json.Unmarshal([]byte(rawHistory), &history); err != nil {
-			return nil, fmt.Errorf("decode rule window history for %s/%s: %w", service, name, err)
-		}
-		timed, err := decodeRuleWindowSamples(rawTimed)
+		window, err := decodeWindowColumns(rawHistory, rawTimed, rawRungs)
 		if err != nil {
-			return nil, err
+			skipped = append(skipped, fmt.Errorf("decode rule window state for %s/%s: %w", service, name, err))
+			continue
 		}
-		rungs, err := decodeSeverityWindows(rawRungs)
-		if err != nil {
-			return nil, err
-		}
+		window.Consecutive, window.TrueSince = consecutive, unixNanoTime(trueSince)
+		window.ClearConsecutive, window.ClearSince = clearConsecutive, unixNanoTime(clearSince)
 		out[name] = RuleWindowRecord{
-			WindowRecord: WindowRecord{
-				Rungs:            rungs,
-				Consecutive:      consecutive,
-				History:          history,
-				TrueSince:        unixNanoTime(trueSince),
-				TimedHistory:     timed,
-				ClearSince:       unixNanoTime(clearSince),
-				ClearConsecutive: clearConsecutive,
-			}.withoutFuture(now),
+			WindowRecord:     window.withoutFuture(now),
 			Severity:         level,
 			NotifiedSeverity: notified,
 			Firing:           firing != 0,
@@ -196,7 +186,23 @@ func (s *Store) RuleWindowStates(service string) (map[string]RuleWindowRecord, e
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate rule window states for %s: %w", service, err)
 	}
-	return out, nil
+	return out, errors.Join(skipped...)
+}
+
+// decodeWindowColumns decodes the JSON columns of one stored window.
+func decodeWindowColumns(history, timed, rungs string) (WindowRecord, error) {
+	var rec WindowRecord
+	err := json.Unmarshal([]byte(history), &rec.History)
+	if err != nil {
+		return WindowRecord{}, fmt.Errorf("decode history: %w", err)
+	}
+	if rec.TimedHistory, err = decodeRuleWindowSamples(timed); err != nil {
+		return WindowRecord{}, err
+	}
+	if rec.Rungs, err = decodeSeverityWindows(rungs); err != nil {
+		return WindowRecord{}, err
+	}
+	return rec, nil
 }
 
 // SetRuleWindowStates replaces the persisted rule-window state for a service.
@@ -243,8 +249,8 @@ func (s *Store) RetainRuleStates(keep func(service string) bool) error {
 
 // distinctKeys returns the single text column a key-listing query selects;
 // what names the keys in its errors.
-func (s *Store) distinctKeys(what, query string) ([]string, error) {
-	rows, err := s.reader.QueryContext(s.sqlCtx(), query)
+func (s *Store) distinctKeys(what, query string, args ...any) ([]string, error) {
+	rows, err := s.reader.QueryContext(s.sqlCtx(), query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", what, err)
 	}

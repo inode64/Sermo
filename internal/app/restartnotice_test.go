@@ -213,6 +213,40 @@ func TestWorkerServiceRestartNoticePanicAndStoreFailure(t *testing.T) {
 	}
 }
 
+// unwritableRestartNoticeStore reads but cannot write.
+type unwritableRestartNoticeStore struct {
+	*fakeStore
+	err error
+}
+
+func (s unwritableRestartNoticeStore) SetServiceRestartNotice(string, state.ServiceRestartNoticeRecord) error {
+	return s.err
+}
+
+// A store that works again and fails later with the same message is a second
+// outage, not the first one repeated.
+func TestWorkerServiceRestartNoticeReportsEachStoreOutage(t *testing.T) {
+	full := errors.New("disk full")
+	for name, broken := range map[string]ServiceRestartNoticeStore{
+		"read":  failingRestartNoticeStore{err: full},
+		"write": unwritableRestartNoticeStore{fakeStore: newFakeStore(), err: full},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &workerHarness{}
+			w := h.worker(nil, rules.Policy{}, nil)
+			w.RestartNotice = restartNoticeConfig()
+			w.PrimaryProcess = recentPrimaryProcess
+			for _, store := range []ServiceRestartNoticeStore{broken, broken, newFakeStore(), broken} {
+				w.ServiceRestartNotice = store
+				w.RunCycle(t.Context())
+			}
+			if got := h.countEvents(eventKindError); got != 2 {
+				t.Fatalf("error events = %d, want one per outage: %+v", got, h.events)
+			}
+		})
+	}
+}
+
 func TestSelectPrimaryProcess(t *testing.T) {
 	tests := []struct {
 		name  string

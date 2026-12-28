@@ -297,6 +297,37 @@ func TestDBQueryWatchHoldsTheKillUntilItsStoredPacingIsRead(t *testing.T) {
 	}
 }
 
+// A kill whose pacing could not be written still paces the next one after a
+// reload, which has only the previous watcher to learn it from.
+func TestDBQueryWatchKeepsUnwrittenKillPacingAcrossAReload(t *testing.T) {
+	store := &failingWatchStateStore{Store: openRuleStateStore(t), writeErr: errors.New("database or disk is full")}
+	build := func() (*Watch, *dbQueryWatcher) {
+		watch, warn := buildDBQueriesWatch("db:long", map[string]any{}, map[string]any{
+			checks.CheckKeyType: checks.CheckTypeDBQueries, "engine": checks.SQLEngineMySQL, "min_duration": "5m",
+		}, Deps{WatchState: store, Emit: func(Event) {}, watchConfigID: "same"}, time.Minute)
+		if warn != "" {
+			t.Fatal(warn)
+		}
+		w, ok := watch.edges.(*dbQueryWatcher)
+		if !ok {
+			t.Fatal("the watch hands nothing over on a reload")
+		}
+		return watch, w
+	}
+	killedAt := time.Unix(1_700_000_000, 0)
+	watch, old := build()
+	old.loadRecord()
+	old.policyState.LastActionAt = killedAt
+	old.persistRecord()
+
+	nextWatch, next := build()
+	applyWatchState([]*Watch{nextWatch}, captureWatchState([]*Watch{watch}))
+	next.loadRecord()
+	if !next.recordDirty || !next.policyState.LastActionAt.Equal(killedAt) {
+		t.Fatalf("after the reload: dirty = %v, last kill = %v, want the unwritten pacing at %v", next.recordDirty, next.policyState.LastActionAt, killedAt)
+	}
+}
+
 func TestDBQueryWatchSkipsAStoppedService(t *testing.T) {
 	f := newDBQueryFixture(t)
 	f.w.status = func(context.Context) (servicemgr.Status, error) { return servicemgr.StatusInactive, nil }
@@ -490,6 +521,15 @@ func TestWebBackendListsDBQueriesFromSnapshots(t *testing.T) {
 			t.Fatalf("known failure hid incomplete data: %+v", partial)
 		}
 	}
+	// A reload that points the watch at another server must not show the
+	// statements of the previous one as its own.
+	b.watches["mariadb:long-queries"].configID = "another server"
+	var retargeted web.SessionInventory
+	b.appendDBQueries(&retargeted)
+	if len(retargeted.Database) != 0 || retargeted.Sources[0].State != web.SessionSourceCollecting {
+		t.Fatalf("inventory of the previous target = %+v", retargeted)
+	}
+	b.watches["mariadb:long-queries"].configID = ""
 	// An expired sample must not keep a statement or its metadata in the UI.
 	now = now.Add(4 * time.Minute)
 	var expired web.SessionInventory
@@ -677,6 +717,55 @@ func TestDBQueryWatchRunsTheHookOnRecovery(t *testing.T) {
 	f.cycle()
 	if len(envs) != 2 || envs[1][sermoEnvChange] != dbQueryChangeEnded {
 		t.Fatalf("hook runs = %+v", envs)
+	}
+}
+
+// A muted alert reached no one, so its end is not notified either; the hook runs
+// on both.
+func TestDBQueryWatchMutedAlertRecoversQuietly(t *testing.T) {
+	f := newDBQueryFixture(t)
+	n := &fakeNotifier{name: "ops"}
+	hooks := 0
+	f.w.notifiers = []notify.Notifier{n}
+	f.w.hook = HookSpec{Command: []string{"/usr/local/bin/slowq"}}
+	f.w.runner = HookRunnerFunc(func(context.Context, []string, map[string]string, time.Duration) error { hooks++; return nil })
+	mutes := fakeMuteStore{rows: map[string]state.NotificationMuteRecord{"db": {Until: f.now.Add(time.Hour)}}}
+	f.queries = []checks.DBQuery{mariaQuery(8, 80, 600, "app")}
+	f.w.runCycle(withNotifyMute(t.Context(), notifyMuteGate(mutes, f.w.now, "db")))
+	f.queries = nil
+	got := f.cycle()
+	if len(n.msgs) != 0 || hooks != 2 || !hasEventKind(got, eventKindRecovered) {
+		t.Fatalf("messages = %+v hooks = %d events = %v, want the hook on both edges and no message", n.msgs, hooks, kinds(got))
+	}
+}
+
+// An alert whose delivery a reload or a restart cut goes out from the daemon that
+// takes over; if the statement ended meanwhile, its incident still closes.
+func TestDBQueryWatchRepeatsAnAlertAReloadCut(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		f := newDBQueryFixture(t)
+		ctx, reload := context.WithCancel(t.Context())
+		ops := &cutNotifier{name: "ops", reload: reload}
+		f.w.notifiers = []notify.Notifier{ops}
+		f.queries = []checks.DBQuery{mariaQuery(8, 80, 600, "app"), mariaQuery(9, 90, 600, "app")}
+		f.w.runCycle(ctx)
+		published := f.results[len(f.results)-1].Data[checks.DataKeyDBQueryIncidents].([]checks.DBQuery)
+
+		next := newDBQueryFixture(t)
+		next.w.notifiers = []notify.Notifier{ops}
+		next.w.restore = func() []checks.DBQuery { return published }
+		if !ended {
+			next.queries = f.queries
+		}
+		next.cycle()
+		next.cycle()
+		if want := map[bool]int{false: 2}[ended]; len(ops.msgs) != want {
+			t.Errorf("ended=%t: alerts delivered = %d, want %d", ended, len(ops.msgs), want)
+		}
+		opened := countEvents(f.events, eventKindFiring)
+		if closed := countEvents(next.events, eventKindRecovered); opened != 1 || ended && closed != opened {
+			t.Errorf("ended=%t: %d alerts recorded before the reload and %d closed after it", ended, opened, closed)
+		}
 	}
 }
 

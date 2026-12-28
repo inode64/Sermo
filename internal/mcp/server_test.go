@@ -86,18 +86,26 @@ func checkGrantedTools(t *testing.T, version string) {
 func TestServerCallsTheHelper(t *testing.T) {
 	var got Request
 	exit := 0
-	client := connect(t, []string{toolServiceStatus}, func(_ context.Context, request Request) (Reply, error) {
+	client := connect(t, []string{toolServiceStatus, toolServiceAction}, func(_ context.Context, request Request) (Reply, error) {
 		got = request
 		return Reply{Result: &Result{Command: "sermoctl --json status web", ExitCode: exit, Data: map[string]any{"state": "inactive"}}}, nil
 	})
+	status := &sdk.CallToolParams{Name: toolServiceStatus, Arguments: map[string]any{"service": "web"}}
+	restart := &sdk.CallToolParams{Name: toolServiceAction, Arguments: map[string]any{"action": "restart", "service": "web"}}
 	for _, tc := range []struct {
+		call    *sdk.CallToolParams
 		exit    int
 		isError bool
-	}{{exit: 0}, {exit: 1}, {exit: 75, isError: true}, {exit: 2, isError: true}} {
+	}{
+		{call: restart, exit: 0},
+		{call: restart, exit: 1, isError: true},
+		{call: status, exit: 0}, {call: status, exit: 1},
+		{call: status, exit: 75, isError: true}, {call: status, exit: 2, isError: true},
+	} {
 		exit = tc.exit
-		result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: toolServiceStatus, Arguments: map[string]any{"service": "web"}})
+		result, err := client.CallTool(t.Context(), tc.call)
 		if err != nil || result.IsError != tc.isError || result.StructuredContent == nil {
-			t.Fatalf("exit %d: call = %+v, %v", tc.exit, result, err)
+			t.Fatalf("%s exit %d: call = %+v, %v", tc.call.Name, tc.exit, result, err)
 		}
 		text := result.Content[0].(*sdk.TextContent).Text
 		var decoded Result

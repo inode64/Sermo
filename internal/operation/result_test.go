@@ -8,21 +8,23 @@ import (
 
 func TestRecordsRemediation(t *testing.T) {
 	cases := []struct {
-		status ResultStatus
-		want   bool
+		status  ResultStatus
+		refused bool
+		want    bool
 	}{
-		{ResultOK, true},
-		{ResultFailed, true},
-		{ResultPostflightFailed, true},
-		{ResultOrphanProcesses, true},
-		{ResultBlocked, false},
-		{ResultSkipped, false},
-		{ResultPreflightFailed, false},
+		{status: ResultOK, want: true},
+		{status: ResultFailed, want: true},
+		{status: ResultFailed, refused: true},
+		{status: ResultPostflightFailed, want: true},
+		{status: ResultOrphanProcesses, want: true},
+		{status: ResultBlocked},
+		{status: ResultSkipped},
+		{status: ResultPreflightFailed},
 	}
 	for _, tc := range cases {
-		r := Result{Status: tc.status}
+		r := Result{Status: tc.status, Refused: tc.refused}
 		if got := r.RecordsRemediation(); got != tc.want {
-			t.Errorf("status %q: RecordsRemediation() = %v, want %v", tc.status, got, tc.want)
+			t.Errorf("status %q, refused %v: RecordsRemediation() = %v, want %v", tc.status, tc.refused, got, tc.want)
 		}
 	}
 }

@@ -127,7 +127,7 @@ func ApplyEngineConfig(deps *Deps, cfg *config.Config, wrap func(process.OSReade
 	// One shared /proc snapshot for discovery: concurrent workers and web
 	// queries within a cycle reuse a single walk instead of each scanning every
 	// PID. A reload rebuilds it so lookup policy and freshness follow config.
-	procReader := cached(process.OSReader{LookupUserName: deps.UserLookup.Username})
+	procReader := cached(process.OSReader{LookupUserName: deps.UserLookup.Username, LookupGroupName: deps.UserLookup.GroupName})
 	deps.ProcReader = procReader
 	deps.ZombieSampler = checks.NewZombieSampler(procReader)
 	terminalReader := cached(process.OSReader{

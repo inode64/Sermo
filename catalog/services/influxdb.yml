@@ -19,7 +19,10 @@ restart_on_change:
 variables:
   host: 127.0.0.1
   port: 8086
-  config: /etc/influxdb2/config.toml
+  # The InfluxData deb and rpm packages write /etc/influxdb/config.toml.
+  config:
+    - /etc/influxdb2/config.toml
+    - /etc/influxdb/config.toml
   user: influxdb
 processes:
   influxd:

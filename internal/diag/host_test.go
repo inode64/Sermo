@@ -1,19 +1,42 @@
 package diag
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestOSHostPathExists(t *testing.T) {
-	h := OSHost{}
+	h := NewOSHost(time.Minute)
 	present := filepath.Join(t.TempDir(), "f")
 	if err := os.WriteFile(present, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if !h.PathExists(present) || h.PathExists(present+".missing") {
 		t.Fatal("PathExists misreports")
+	}
+}
+
+// Only the kernel saying so makes a path missing.
+func TestOSHostPathThatCannotBeLookedUpIsNotMissing(t *testing.T) {
+	h := NewOSHost(time.Minute)
+	if !h.PathExists(filepath.Join(t.TempDir(), strings.Repeat("n", 4096))) {
+		t.Error("a path whose lookup failed was reported missing")
+	}
+
+	// A stat blocked under a dead mount: the first caller gave up on it.
+	hung := filepath.Join(t.TempDir(), "hung")
+	release := make(chan struct{})
+	defer close(release)
+	_, _ = h.stats.Do(hung, time.Millisecond, func() (os.FileInfo, error) {
+		<-release
+		return nil, fs.ErrNotExist
+	})
+	if !h.PathExists(hung) {
+		t.Error("a path whose lookup is blocked was reported missing")
 	}
 }
 

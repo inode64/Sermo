@@ -117,12 +117,11 @@ func buildWatchEntry(name string, entry map[string]any, deps Deps, defaultInterv
 
 // sustainableCycles reports how many consecutive cycles a delta-only check's condition,
 // or a growth bound's, can stay true after one event, or 0 for checks whose condition
-// never runs out.
+// never runs out. For net, icmp and swap it reads the entry of one metric.
 //
 // This is the distinction that matters for windows, and it is not "is it a delta":
 // swap io and net errors are deltas too, but they are *rates* that stay true while the
-// pressure lasts, so a window is legitimate hysteresis for them. Those also live in
-// per-metric sub-entries (buildMetricWatches), not in the entry-level check this reads.
+// pressure lasts, so a window is legitimate hysteresis for them.
 func sustainableCycles(checkEntry map[string]any, interval time.Duration) int {
 	if _, bounded := checkEntry[checks.CheckKeyMaxIncrease]; bounded {
 		// A growth bound (a protocol or command check's max_increase) fails while
@@ -148,6 +147,16 @@ func sustainableCycles(checkEntry map[string]any, interval time.Duration) int {
 		// A log check counts the lines appended within its own `within` span, so
 		// its condition is delta-only by nature and holds for that many cycles.
 		return cyclesWithin(checkEntry, interval)
+	case checks.CheckTypeSize:
+		// Growth is measured over the check's own `within`; an absolute limit
+		// next to it holds for as long as the path stays over it.
+		if checks.GrowthOnlySize(checkEntry) {
+			return cyclesWithin(checkEntry, interval)
+		}
+	case checks.CheckTypeNet, checks.CheckTypeICMP:
+		if checks.FiresOnChange(checkEntry) {
+			return 1
+		}
 	}
 	return 0
 }
@@ -427,6 +436,10 @@ func buildMetricWatches(name string, entry, checkEntry map[string]any, deps Deps
 		level := watchSeverityFor(cfgval.AsString(checkEntry[checks.CheckKeyType]), entry, checkEntry, mEntry)
 		ce = withSeverity(ce, checks.DeclaredSeverity(entry, checkEntry, mEntry))
 
+		if w := warnEventCounterWindow(name+".metrics."+key, mEntry, ce, interval); w != "" {
+			warns = append(warns, w)
+		}
+
 		check, err := checks.BuildInline(name, ce, watchInlineDeps(deps))
 		if err != nil {
 			warns = append(warns, watchSubjectPrefix+name+".metrics."+key+": "+err.Error())
@@ -454,7 +467,7 @@ func buildMetricWatches(name string, entry, checkEntry map[string]any, deps Deps
 			dryRun:    config.DryRun(entry),
 			severity:  level,
 			interval:  interval,
-			stateSlot: checks.DataKeyMetric + ":" + key,
+			stateSlot: metricStateSlotPrefix + key,
 		}, deps))
 	}
 	return out, warns
@@ -616,6 +629,9 @@ func buildFileWatch(name string, entry, checkEntry map[string]any, deps Deps, in
 	watch := newStatefulWatch(name, checks.CheckTypeFile, entry, deps, interval, fw.runCycle)
 	watch.FireOnFail = true
 	watch.Publish = fw.publish
+	watch.Emission = emission.Merge(entry[emission.Section], deps.GlobalEmission)
+	watch.ForceSLA = slaForced(checkEntry)
+	watch.RecordAvailability = watchAvailabilityRecorder(deps, name)
 	watch.edges = fw
 	fw.observe = watch.observeResult
 	return watch, ""
@@ -1126,7 +1142,7 @@ func resolveNotifiers(names []string, reg map[string]notify.Notifier) []notify.N
 			out = append(out, nt)
 		}
 	}
-	return notify.PreferWall(out)
+	return out
 }
 
 // serviceMonitorWatches synthesizes the per-service version/config monitors from

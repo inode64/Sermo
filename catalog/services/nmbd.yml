@@ -34,12 +34,16 @@ watches:
     check:
       type: service
       expect: active
+  # nmbd serves NetBIOS over UDP only, so no TCP connection can prove it runs.
   netbios:
     check:
-      type: tcp
-      port: 137
-      timeout: 3s
+      type: process
+      exe: ${nmbd_binary}
+      user: root
+      state: running
       optional: true
+      requires:
+        - service
       verify: true
   smb:
     check:

@@ -75,6 +75,53 @@ func TestResidualSudoSessionUsesVerifiedEvidence(t *testing.T) {
 	}
 }
 
+// The evidence of a residual sudo session is the pair, so nothing verifies the
+// process that outlives the other. It is waited for like the pair, and it gets
+// no SIGKILL.
+func TestResidualSudoSessionSurvivorIsNotEscalated(t *testing.T) {
+	const frontend, monitor = 96, 97
+	for _, tc := range []struct {
+		name        string
+		survivor    int
+		exits       bool
+		wantMessage string
+	}{
+		{name: "frontend exits later", survivor: frontend, exits: true, wantMessage: "ok"},
+		{name: "monitor exits later", survivor: monitor, exits: true, wantMessage: "ok"},
+		{name: "frontend stays", survivor: frontend, wantMessage: "sudo pid 96 outlived the other process of its session"},
+		{name: "monitor stays", survivor: monitor, wantMessage: "sudo pid 97 outlived the other process of its session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := defaultHarness()
+			e := h.engine()
+			signaler := &recordingSignaler{}
+			e.SessionSignaler = signaler
+			e.KillPolicy.TermTimeout = time.Second
+			polls := 0
+			e.Sleep = func(time.Duration) { polls++ }
+			alone := func() bool { return len(signaler.calls) >= 2 }
+			e.SessionVerifier = func(context.Context, SessionTarget) (SessionBoundary, error) {
+				if alone() {
+					return SessionBoundary{}, errors.New("SSH session is no longer active; refresh and try again")
+				}
+				return SessionBoundary{Residual: true, MonitorPID: monitor, MonitorStartTicks: 1235, Exe: "/usr/bin/sudo", UID: 81}, nil
+			}
+			e.SessionExited = func(pid int, _ uint64) (bool, error) {
+				return alone() && (pid != tc.survivor || tc.exits && polls > 0), nil
+			}
+
+			res := e.CloseSession(t.Context(), SessionTarget{PID: frontend, StartTicks: 1234, Terminal: "pts/1"})
+
+			if res.OK() != tc.exits || !strings.Contains(res.Message, tc.wantMessage) {
+				t.Fatalf("result = %+v, want ok = %v and %q", res, tc.exits, tc.wantMessage)
+			}
+			if len(signaler.calls) != 2 || strings.Contains(strings.Join(signaler.calls, " "), "killed") {
+				t.Fatalf("signals = %v, want one SIGTERM each", signaler.calls)
+			}
+		})
+	}
+}
+
 func TestConnectedSessionSurvivalIsNotSuccess(t *testing.T) {
 	h := defaultHarness()
 	e := h.engine()

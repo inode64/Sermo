@@ -137,13 +137,28 @@ type dbQueryWatcher struct {
 
 	// state is nil until loadState restored the previous daemon's statements.
 	state map[string]*dbQueryState
-	// unavailable and policyState share one runtime record. A failed read or
-	// write of it is repeated on the next cycle; until it is read it is not
-	// written, which would erase the stored kill pacing, and nothing is killed.
+	dbQueryRecord
+}
+
+// dbQueryRecord is the outage and the kill pacing, which share one runtime
+// record. A failed read or write of it is repeated on the next cycle; until it is
+// read it is not written, which would erase the stored kill pacing, and nothing is
+// killed.
+type dbQueryRecord struct {
 	unavailable  bool
 	policyState  rules.RemediationState
 	recordLoaded bool
 	recordDirty  bool
+}
+
+func (w *dbQueryWatcher) edgeMemory() any { return w.dbQueryRecord }
+
+// adoptEdgeMemory takes over what the store may lack because its last write
+// failed. The statements come back from the published snapshot (loadState).
+func (w *dbQueryWatcher) adoptEdgeMemory(memory any) {
+	if previous, ok := memory.(dbQueryRecord); ok {
+		w.dbQueryRecord = previous
+	}
 }
 
 // buildDBQueriesWatch builds a db_queries watch. kill is only reachable from a
@@ -201,7 +216,9 @@ func buildDBQueriesWatch(name string, entry, checkEntry map[string]any, deps Dep
 	if deps.WatchCheckDeps != nil {
 		w.status = deps.WatchCheckDeps.Status
 	}
-	return newStatefulWatch(name, checks.CheckTypeDBQueries, entry, deps, interval, w.runCycle), ""
+	watch := newStatefulWatch(name, checks.CheckTypeDBQueries, entry, deps, interval, w.runCycle)
+	watch.edges = w
+	return watch, ""
 }
 
 // parseKillQuery reads then.kill_query through the shared parser the config
@@ -278,9 +295,9 @@ func (w *dbQueryWatcher) runCycle(ctx context.Context) {
 			unknownCount++
 		}
 	}
-	if !observe {
+	if !observe && ctx.Err() == nil {
 		for key, st := range w.state {
-			if !seen[key] {
+			if !seen[key] && ctx.Err() == nil {
 				if !sample.Complete && st.query.Alerted && !connections[st.query.ID] {
 					// Absence alone proves nothing, but a different statement on
 					// the same connection confirms that this one ended.
@@ -312,6 +329,8 @@ func (w *dbQueryWatcher) serviceStopped(ctx context.Context) (servicemgr.Status,
 // may refresh its readings but cannot announce, recover or discard an incident.
 // It returns whether the configured predicates have a decisive reading.
 func (w *dbQueryWatcher) updateStatement(ctx context.Context, q *checks.DBQuery, now time.Time, local, observe bool) bool {
+	// What a reload or a stop leaves undone is the next generation's to report.
+	observe = observe || ctx.Err() != nil
 	key := q.ItemKey()
 	st := w.state[key]
 	replaced := st != nil && !st.query.SameStatement(*q)
@@ -330,17 +349,17 @@ func (w *dbQueryWatcher) updateStatement(ctx context.Context, q *checks.DBQuery,
 	if local {
 		w.measure(st, q, now)
 	}
-	q.Alerted, q.Announced = st.query.Alerted, st.query.Announced
+	q.Alerted, q.Announced, q.AlertOwed = st.query.Alerted, st.query.Announced, st.query.AlertOwed
 	matched, ready := w.cfg.QueryMatches(*q)
 	q.Matched, q.Long = matched, matched && !w.cfg.HasResourceThresholds()
 	if !observe {
-		if !q.Alerted && matched {
+		if matched && (!q.Alerted || q.AlertOwed) {
 			q.Alerted = true
-			q.Announced = w.fire(ctx, key, *q)
+			q.Announced, q.AlertOwed = w.fire(ctx, key, *q)
 		} else if q.Alerted && !matched && ready {
 			st.query = *q
 			w.recover(ctx, key, st, dbQueryChangeCleared)
-			q.Alerted, q.Announced = false, false
+			q.Alerted, q.Announced, q.AlertOwed = false, false, false
 		}
 	}
 	if !observe {
@@ -421,7 +440,8 @@ func (w *dbQueryWatcher) loadState() {
 	}
 }
 
-func (w *dbQueryWatcher) fire(ctx context.Context, key string, q checks.DBQuery) bool {
+// fire alerts one statement (see dispatch for what it reports).
+func (w *dbQueryWatcher) fire(ctx context.Context, key string, q checks.DBQuery) (announced, owed bool) {
 	message := dbQueryFireMessage(q)
 	change := dbQueryChangeLong
 	if w.cfg.HasResourceThresholds() {
@@ -432,7 +452,7 @@ func (w *dbQueryWatcher) fire(ctx context.Context, key string, q checks.DBQuery)
 	check := dbQueryEventCheck(key)
 	observeWatchAlarm(ctx, check, state.WatchAlarmSlot{Active: true, Severity: w.severity.Resolved().String()})
 	w.emitEvent(Event{Watch: w.name, Kind: eventKindFiring, Severity: w.severity, Check: check, Message: message})
-	return w.dispatch(ctx, check, message, w.env(q, change, message))
+	return w.dispatch(ctx, check, message, w.env(q, change, message), w.notifiers)
 }
 
 func (w *dbQueryWatcher) recover(ctx context.Context, key string, st *dbQueryState, change string) {
@@ -446,33 +466,39 @@ func (w *dbQueryWatcher) recover(ctx context.Context, key string, st *dbQuerySta
 	check := dbQueryEventCheck(key)
 	observeWatchAlarm(ctx, check, state.WatchAlarmSlot{})
 	w.emitEvent(Event{Watch: w.name, Kind: eventKindRecovered, Severity: w.severity, Check: check, Message: message})
+	// The notifiers hear the end only of an alert they heard; the hook runs on
+	// every recovery, like a check watch's recover hook.
+	var heard []notify.Notifier
 	if st.query.Announced {
-		env := w.env(st.query, change, message)
-		env[sermoEnvEvent] = eventKindRecovered
-		w.dispatch(ctx, check, recoveredMessagePrefix+message, env)
+		heard = w.notifiers
 	}
+	env := w.env(st.query, change, message)
+	env[sermoEnvEvent] = eventKindRecovered
+	w.dispatch(ctx, check, recoveredMessagePrefix+message, env, heard)
 }
 
-// dispatch runs the watch's hook and notifiers for one statement, reporting
-// whether they acted live (not dry-run, not panic) — so the recovery reaches
-// the same hook or notifiers. A watch without either relies on event_notify,
-// fed by the firing/recovered events.
-func (w *dbQueryWatcher) dispatch(ctx context.Context, check, message string, env map[string]string) bool {
-	if len(w.hook.Command) == 0 && len(w.notifiers) == 0 {
-		return false
+// dispatch runs the watch's hook and these notifiers for one statement. It
+// reports whether the notifiers were told live, and whether a reload or a stop
+// cut something that is still owed. A watch without either relies on
+// event_notify, fed by the firing/recovered events.
+func (w *dbQueryWatcher) dispatch(ctx context.Context, check, message string, env map[string]string, notifiers []notify.Notifier) (announced, owed bool) {
+	if len(w.hook.Command) == 0 && len(notifiers) == 0 {
+		return false, false
 	}
-	return dispatchWatchFire(ctx, watchFireSpec{
+	complete := dispatchWatchFire(ctx, watchFireSpec{
 		name:        w.name,
 		hook:        w.hook,
 		runner:      w.runner,
-		notifiers:   w.notifiers,
+		notifiers:   notifiers,
 		inPanic:     w.inPanic,
 		dryRun:      w.dryRun,
 		emit:        func(e Event) { e.Check = check; w.emitEvent(e) },
-		dryRunLabel: watchDryRunMessage(w.hook, w.notifiers),
+		dryRunLabel: watchDryRunMessage(w.hook, notifiers),
 		panicLabel:  "panic mode: hook/notify suppressed",
+		announced:   func() { announced = true },
 		severity:    w.severity,
 	}, message, env)
+	return announced, !complete
 }
 
 // dbQueryEventCheck is a statement's own event_notify incident identity.

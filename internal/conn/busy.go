@@ -129,6 +129,15 @@ func MySQLStatementRefused(err error) bool {
 	return !busy
 }
 
+// MySQLSyntaxRefused reports that a live MySQL or MariaDB server does not know
+// the statement, so another spelling of it may be the one this version reads.
+func MySQLSyntaxRefused(err error) bool {
+	mysqlErr, answered := errors.AsType[*mysql.MySQLError](err)
+	return answered && mysqlErr.Number == mysqlErrParse
+}
+
+const mysqlErrParse uint16 = 1064 // ER_PARSE_ERROR
+
 // MySQL and MariaDB error numbers a live server answers when it cannot take
 // one more client. 1129 (host blocked) belongs here too: the server is alive
 // and the fix is FLUSH HOSTS, not a restart. 1045 (access denied) and 1130

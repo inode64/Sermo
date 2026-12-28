@@ -2,6 +2,7 @@ package app
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"time"
 
@@ -27,14 +28,16 @@ type watchSnapshot struct {
 	firing          bool
 	unavailable     bool
 	lastNotifyAt    time.Time
+	notifyOwed      bool
 	legacyNotified  bool
 	transitionHeard severity.Level
 	settled         bool
 	stateLoaded     bool
 	stateRestored   bool
+	stateDirty      bool
 	persistedState  state.WatchRuntimeRecord
 	edges           any
-	edgesConfigID   string
+	configID        string
 
 	// The outage not yet announced goes on through a reload. everAvailable does
 	// not: a rebuilt rate check has no baseline again.
@@ -54,13 +57,16 @@ func captureWatchState(watches []*Watch) map[watchStateKey]watchSnapshot {
 			firing:          w.firing,
 			unavailable:     w.unavailable,
 			lastNotifyAt:    w.lastNotifyAt,
+			notifyOwed:      w.notifyOwed,
 			legacyNotified:  w.legacyNotified,
 			transitionHeard: w.transitionHeard,
 			settled:         w.settled,
 			stateLoaded:     w.stateLoaded,
 			stateRestored:   w.stateRestored,
+			stateDirty:      w.stateDirty,
 			persistedState:  w.persistedState,
 			policyState:     *cloneRemediationState(&w.policyState),
+			configID:        w.configID,
 
 			unavailableStreak: w.unavailableStreak,
 			unavailableSince:  w.unavailableSince,
@@ -69,7 +75,7 @@ func captureWatchState(watches []*Watch) map[watchStateKey]watchSnapshot {
 			snap.state = *cloned
 		}
 		if w.edges != nil {
-			snap.edges, snap.edgesConfigID = w.edges.edgeMemory(), w.configID
+			snap.edges = w.edges.edgeMemory()
 		}
 		out[watchStateKey{name: w.runtimeStateName(), slot: w.runtimeStateSlot()}] = snap
 	}
@@ -88,16 +94,18 @@ func applyWatchState(watches []*Watch, saved map[watchStateKey]watchSnapshot) {
 		w.unavailable = snap.unavailable
 		w.unavailableStreak = snap.unavailableStreak
 		w.unavailableSince = snap.unavailableSince
-		w.lastNotifyAt = snap.lastNotifyAt
+		w.lastNotifyAt, w.notifyOwed = snap.lastNotifyAt, snap.notifyOwed
 		w.legacyNotified = snap.legacyNotified
 		w.transitionHeard = snap.transitionHeard
 		w.settled = snap.settled
 		w.stateLoaded = snap.stateLoaded
-		w.stateRestored = snap.stateRestored
+		w.stateRestored, w.stateDirty = snap.stateRestored, snap.stateDirty
 		w.persistedState = snap.persistedState
 		w.policyState = snap.policyState
-		// Edges a changed check established describe other processes.
-		if w.edges != nil && snapshotConfigMatches(w.configID, snap.edgesConfigID) {
+		// The matches and the edges of a changed check describe something else.
+		if !snapshotConfigMatches(w.configID, snap.configID) {
+			forgetMatches(&w.state)
+		} else if w.edges != nil {
 			w.edges.adoptEdgeMemory(snap.edges)
 		}
 	}
@@ -117,12 +125,73 @@ type workerSnapshot struct {
 	// episode an undecided cycle ended never sends its recovery.
 	refusedRemediations map[string]remediationRefusal
 	restoredRules       map[string]heldRecovery
+	// conditions tells which windows still count what they counted.
+	conditions map[string]ruleCondition
+	// windowsUnread marks windows of a generation that never read the stored
+	// ones: they hold only what it observed itself.
+	windowsUnread bool
+}
+
+// ruleCondition is what a rule's window counts: its condition and the definition
+// of each check the condition reads.
+type ruleCondition struct {
+	when   map[string]any
+	checks map[string]any
+}
+
+func (c ruleCondition) equal(old ruleCondition) bool {
+	return reflect.DeepEqual(c.when, old.when) && reflect.DeepEqual(c.checks, old.checks)
+}
+
+func (w *Worker) ruleConditions() map[string]ruleCondition {
+	out := make(map[string]ruleCondition, len(w.Rules))
+	for _, r := range w.Rules {
+		var read []ruleCheckCandidate
+		collectRuleCheckCandidates(r.If, &read)
+		condition := ruleCondition{when: r.If, checks: make(map[string]any, len(read))}
+		for _, c := range read {
+			if c.ref != "" { // an inline metric is part of the condition
+				condition.checks[c.ref] = w.MetricChecks[c.ref]
+			}
+		}
+		out[r.Name] = condition
+	}
+	return out
+}
+
+// adoptWindows takes over the old generation's windows. A window counts matches
+// of one condition, so a rule whose condition changed starts counting again.
+func (w *Worker) adoptWindows(snap workerSnapshot) {
+	windows := keepRuleState(w.Rules, snap.windows)
+	for name, condition := range w.ruleConditions() {
+		if window := windows[name]; window != nil && !condition.equal(snap.conditions[name]) {
+			forgetMatches(window)
+		}
+	}
+	switch {
+	case !snap.windowsUnread:
+		w.windowStore = nil
+	case w.windowStore == nil:
+		// This generation read the stored windows the old one could not.
+		windows = overlayOpenWindows(w.windows, windows)
+	}
+	w.windows = windows
+}
+
+// forgetMatches drops the matches a window counted for another condition. Only
+// an observation may close an open episode, so that one stays.
+func forgetMatches(window *rules.WindowState) {
+	if window.Firing() {
+		window.Unobserved()
+		return
+	}
+	*window = rules.WindowState{}
 }
 
 func captureWorkerState(workers []*Worker) map[string]workerSnapshot {
 	out := make(map[string]workerSnapshot, len(workers))
 	for _, w := range workers {
-		snap := workerSnapshot{cycle: w.cycle}
+		snap := workerSnapshot{cycle: w.cycle, conditions: w.ruleConditions(), windowsUnread: w.windowStore != nil}
 		if w.renewal != nil {
 			snap.pendingSupervisors = maps.Clone(w.renewal.pending)
 		}
@@ -135,9 +204,7 @@ func captureWorkerState(workers []*Worker) map[string]workerSnapshot {
 		// The `changed:` baseline carries both file fingerprints and app
 		// versions, so a pending library or app upgrade survives the reload.
 		snap.libBaseline = w.libBaseline.snapshot()
-		if len(w.checkEpisodes) > 0 {
-			snap.checkEpisodes = maps.Clone(w.checkEpisodes)
-		}
+		snap.checkEpisodes = maps.Clone(w.checkEpisodes)
 		// A reload during the residuals' drain must not leave the service down
 		// for the cooldown.
 		snap.owedStart = w.owedStart
@@ -160,18 +227,16 @@ func applyWorkerState(workers []*Worker, saved map[string]workerSnapshot) {
 		if snap.remediation != nil {
 			w.State = snap.remediation
 		}
-		if snap.windows != nil {
-			w.windows = snap.windows
-		}
+		w.adoptWindows(snap)
 		if snap.libBaseline != nil {
 			if w.libBaseline == nil {
 				w.libBaseline = NewArtifactBaseline()
 			}
 			w.libBaseline.restore(*snap.libBaseline)
 		}
-		if snap.checkEpisodes != nil {
-			w.checkEpisodes = snap.checkEpisodes
-		}
+		// None is an answer too: a snapshot of an observe-only cycle holds a
+		// failure nobody has announced yet.
+		w.checkEpisodes = snap.checkEpisodes
 		w.owedStart = snap.owedStart
 		w.refusedRemediations = keepRuleState(w.Rules, snap.refusedRemediations)
 		w.restoredRules = keepRuleState(w.Rules, snap.restoredRules)
@@ -194,18 +259,21 @@ func keepRuleState[T any](current []rules.Rule, saved map[string]T) map[string]T
 }
 
 // resetRemovedServiceMetrics drops the in-memory metric state of services the
-// new generation no longer runs. The collector and the sampler both outlive
-// every reload, and each only trims a service when it records it again, so a
-// removed or renamed service would otherwise stay in memory for good.
-func resetRemovedServiceMetrics(collector *metrics.Collector, sampler *ServiceMetricSampler, oldWorkers, newWorkers []*Worker) {
+// new generation no longer runs. The two collectors, the rules' and the live
+// view's, and the sampler outlive every reload, and each only trims a service
+// when it records it again, so a removed or renamed service would otherwise stay
+// in memory for good.
+func resetRemovedServiceMetrics(collector, live *metrics.Collector, sampler *ServiceMetricSampler, oldWorkers, newWorkers []*Worker) {
 	oldNames := workerServiceNames(oldWorkers)
 	newNames := workerServiceNames(newWorkers)
 	for name := range oldNames {
 		if newNames[name] {
 			continue
 		}
-		if collector != nil {
-			collector.ForgetService(name)
+		for _, c := range []*metrics.Collector{collector, live} {
+			if c != nil {
+				c.ForgetService(name)
+			}
 		}
 		sampler.Forget(name)
 	}

@@ -86,6 +86,23 @@ func TestCommandRefusesUnsafeOrInvalidArguments(t *testing.T) {
 	}
 }
 
+// Exit code 1 is the answer of a tool that looks and the failure of one that acts.
+func TestExitOneIsAFailureOnlyForAToolThatActs(t *testing.T) {
+	looks := func(definition Definition, args map[string]string) bool {
+		return definition.Level < mcpaccess.Write || definition.Name == toolPreflight ||
+			definition.Name == toolWatchControl && args[paramAction] == wordProbe
+	}
+	for _, tc := range mcptest.Cases() {
+		definition, _ := Lookup(tc.Tool)
+		if got, want := definition.failed(tc.Args, exitFinding), !looks(definition, tc.Args); got != want {
+			t.Errorf("%s %v: exit 1 is a failure = %v, want %v", tc.Tool, tc.Args, got, want)
+		}
+		if definition.failed(tc.Args, 0) || !definition.failed(tc.Args, 2) || !definition.failed(tc.Args, 75) {
+			t.Errorf("%s %v misreads exit 0, 2 or 75", tc.Tool, tc.Args)
+		}
+	}
+}
+
 func TestGrantedFollowsTheLevels(t *testing.T) {
 	if got := granted(mcpaccess.None); len(got) != 0 {
 		t.Fatalf("granted(none) = %v", got)

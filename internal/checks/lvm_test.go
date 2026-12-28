@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +50,30 @@ func TestLVMDeviceState(t *testing.T) {
 		{name: "mirror created without initial sync", in: lvmRow{LVAttr: "Mwi-a-m---", CopyPercent: "100.00"}},
 		{name: "nosync raid resyncing", in: lvmRow{LVAttr: "Rwi-a-r---", RaidSyncAction: "resync", SyncPercent: "40"}, wantState: DeviceStateRecovering, wantPct: 40, wantActive: true},
 	})
+}
+
+func TestLVMReasons(t *testing.T) {
+	tests := []struct{ name, attr, health, want string }{
+		{name: "healthy", attr: "-wi-ao----"},
+		{name: "partial in both fields", attr: "-wi-ao--p-", health: "partial", want: "partial"},
+		{name: "suspended", attr: "-wi-s-----", want: "suspended"},
+		{name: "overflowed snapshot", attr: "swi-I-s---", want: "invalid snapshot"},
+		{name: "overflowed and suspended snapshot", attr: "swi-S-s---", want: "invalid snapshot,suspended"},
+		{name: "snapshot that failed to merge", attr: "Swi-m-s---", want: "snapshot merge failed"},
+		{name: "suspended snapshot that failed to merge", attr: "Swi-M-s---", want: "snapshot merge failed,suspended"},
+		{name: "suspended pool that needs a check", attr: "twi-C-tz--", want: "suspended"},
+		{name: "thin volume of a failed pool", attr: "Vwi-aotzF-", want: "failed"},
+		{name: "failed pool", attr: "twi-aotzF-", health: "failed", want: "failed"},
+		{name: "RAID1 leg set to serve reads last", attr: "iwi-aor-w-", health: "writemostly"},
+		{name: "RAID leg to refresh", attr: "iwi-aor-r-", health: "refresh needed", want: "refresh needed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := strings.Join(lvmReasons(lvmRow{LVAttr: tt.attr, LVHealth: tt.health}), ","); got != tt.want {
+				t.Fatalf("reasons = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }
 
 func TestLVMCheckCapacityPredicate(t *testing.T) {

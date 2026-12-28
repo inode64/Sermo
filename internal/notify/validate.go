@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"strings"
 
+	gomail "github.com/wneessen/go-mail"
+
 	"sermo/internal/cfgval"
 	"sermo/internal/severity"
+	"sermo/internal/strutil"
 	"sermo/internal/telegramapi"
 )
 
@@ -57,11 +60,20 @@ func validateEmailConfig(entry map[string]any) []ValidationIssue {
 			issues = append(issues, ValidationIssue{Field: KeyDSN, Suffix: ": " + err.Error()})
 		}
 	}
-	if cfgval.String(entry[KeyFrom]) == "" {
+	// The addresses go through the parser that builds each message: one it cannot
+	// read would otherwise fail with the first alert.
+	if from := cfgval.String(entry[KeyFrom]); from == "" {
 		issues = append(issues, ValidationIssue{Field: KeyFrom, Suffix: " is required for an email notifier"})
+	} else if err := gomail.NewMsg().From(from); err != nil {
+		issues = append(issues, ValidationIssue{Field: KeyFrom, Suffix: ": " + err.Error()})
 	}
 	if !cfgval.IsNonEmptyStringList(entry[KeyTo]) {
 		issues = append(issues, ValidationIssue{Field: KeyTo, Suffix: " must list at least one address"})
+	}
+	for _, to := range cfgval.StringList(entry[KeyTo]) {
+		if err := gomail.NewMsg().To(to); err != nil {
+			issues = append(issues, ValidationIssue{Field: KeyTo, Suffix: ": " + err.Error()})
+		}
 	}
 	return issues
 }
@@ -131,10 +143,19 @@ func validateWebhookConfig(typ string) func(map[string]any) []ValidationIssue {
 }
 
 func validateTTYConfig(entry map[string]any) []ValidationIssue {
-	if users, present := entry[KeyUsers]; present && !cfgval.IsStringOrStringList(users) {
+	users, present := entry[KeyUsers]
+	switch {
+	case !present:
+		return nil
+	case !cfgval.IsStringOrStringList(users):
 		return []ValidationIssue{{Field: KeyUsers, Suffix: " must be a string or list of strings"}}
+	case len(strutil.Set(cfgval.StringList(users))) == 0:
+		// No names means every user: an unset variable would write the alerts of
+		// one operator to all the terminals of the host.
+		return []ValidationIssue{{Field: KeyUsers, Suffix: " must name at least one user; omit it to reach every terminal"}}
+	default:
+		return nil
 	}
-	return nil
 }
 
 func validateWallConfig(entry map[string]any) []ValidationIssue {

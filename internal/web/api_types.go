@@ -418,8 +418,9 @@ type DaemonInfo struct {
 	Interval          string        `json:"interval"`
 	MaxParallelChecks int           `json:"max_parallel_checks"`
 	// ActiveUsers is the number of distinct users with an active login session,
-	// retained for API consumers that need a de-duplicated account count.
-	ActiveUsers      int             `json:"active_users"`
+	// retained for API consumers that need a de-duplicated account count. It is
+	// omitted when the login records cannot be read.
+	ActiveUsers      *int            `json:"active_users,omitempty"`
 	Sessions         *SessionSummary `json:"sessions,omitempty"`
 	DefaultTimeout   string          `json:"default_timeout"`
 	OperationTimeout string          `json:"operation_timeout"`
@@ -901,21 +902,23 @@ type Backend interface {
 	// AlertMountUsers sends a console alert to users blocking a mount unit.
 	AlertMountUsers(ctx context.Context, name string) MountAlertResult
 	// WatchMetrics returns one numeric series a host watch's check publishes; ok
-	// is false for an unknown or disabled watch and for an unpublished metric.
-	WatchMetrics(ctx context.Context, name, metric string, since time.Duration) (MetricSeries, bool)
+	// is false for an unknown or disabled watch and for an unpublished metric. Its
+	// error, like that of the three history readers below, is a history that could
+	// not be read, which is not an empty one.
+	WatchMetrics(ctx context.Context, name, metric string, since time.Duration) (MetricSeries, bool, error)
 	// Detail returns one service's checks and SLA; ok is false for unknown names.
 	Detail(ctx context.Context, name string) (Detail, bool)
 	// Series returns a service's availability history over since, or
 	// one of its checks' when check is non-empty; ok is false for unknown names
 	// and for a check the service does not define.
-	Series(ctx context.Context, name, check, metric string, since time.Duration) ([]SeriesPoint, bool)
+	Series(ctx context.Context, name, check, metric string, since time.Duration) ([]SeriesPoint, bool, error)
 	// WatchSeries returns a host watch's availability history over
 	// since; ok is false for an unknown watch and for one whose check asserts no
 	// availability, which therefore has no uptime to serve.
-	WatchSeries(ctx context.Context, name, metric string, since time.Duration) ([]SeriesPoint, bool)
+	WatchSeries(ctx context.Context, name, metric string, since time.Duration) ([]SeriesPoint, bool, error)
 	// Metrics returns a check's latency summary and history over since;
 	// ok is false for unknown service names.
-	Metrics(ctx context.Context, name, check, metric string, since time.Duration) (MetricSeries, bool)
+	Metrics(ctx context.Context, name, check, metric string, since time.Duration) (MetricSeries, bool, error)
 	// ServiceRuntime returns process-tree CPU, memory and IO history for one
 	// service over since; ok is false for unknown service names.
 	ServiceRuntime(ctx context.Context, name string, since time.Duration) (ServiceRuntimeMetrics, bool)

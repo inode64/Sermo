@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -236,6 +237,32 @@ func TestListInstalledCatalogServicesKeepsProfilesSharingAUnit(t *testing.T) {
 	assertStringsEqual(t, names, []string{"mariadb", "mysql"})
 }
 
+// A failed detection is not a host without services.
+func TestWizardServiceReportsFailedDetection(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		detector fakeBackendDetector
+		want     string
+	}{
+		{"init system", fakeBackendDetector{err: errors.New("no init system detected")}, "no init system detected"},
+		{"active units", fakeBackendDetector{detection: servicemgr.BackendSystemd}, "list active systemd units: systemctl exited with code 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			app := hermeticApp(t, App{
+				Stdin:    strings.NewReader("\n"),
+				Stderr:   &stderr,
+				Detector: tc.detector,
+				Runner:   execxtest.Fixed(execx.Result{ExitCode: 1}, errors.New("systemctl exited with code 1")),
+			})
+			code := app.Run(t.Context(), []string{"--config", writeServiceConfig(t, servicesDirGlobal, nil), "wizard", "service"})
+			if code != exitRuntimeError || !strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("exit = %d, stderr = %q; want %q", code, stderr.String(), tc.want)
+			}
+		})
+	}
+}
+
 // parseCephMonAddrs picks one endpoint out of a mon_addrs list: v2 wins over v1
 // when both are advertised, and a bracketed IPv6 literal must come back
 // unbracketed.
@@ -337,6 +364,25 @@ func wizardCatalogConfig(t *testing.T) *config.Config {
 		t.Fatal(err)
 	}
 	return cfg
+}
+
+// The assistants name a target themselves, so they must know the targets that
+// another name already covers.
+func TestConfiguredServiceTargets(t *testing.T) {
+	catalog := t.TempDir()
+	mustWrite(t, filepath.Join(catalog, "services", "apache.yml"), "name: apache\ncategory: web\nservice:\n  systemd: [ apache2, httpd ]\n")
+	cfg, err := loadTestConfig(t, writeServiceConfig(t, servicesDirGlobal, map[string]string{
+		"services/www.yml":    "name: www\nuses: apache\n",
+		"services/shop.yml":   "name: shop\ncontrol: { type: docker, container: web }\n",
+		"services/guest.yml":  "name: guest\ncontrol: { type: libvirt, domain: web01 }\n",
+		"services/remote.yml": "name: remote\ncontrol: { type: docker, host: 192.0.2.4, container: db }\n",
+	}), config.WithCatalogDirs(catalog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, units := configuredServiceTargets(cfg, servicemgr.BackendSystemd)
+	assertStringsEqual(t, slices.Sorted(maps.Keys(names)), []string{"docker-web", "guest", "remote", "shop", "vm-web01", "www"})
+	assertStringsEqual(t, slices.Sorted(maps.Keys(units)), []string{"apache2", "apache2.service", "httpd", "httpd.service"})
 }
 
 func TestServiceFileTargetControlledServices(t *testing.T) {

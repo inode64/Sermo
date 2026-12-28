@@ -60,6 +60,9 @@ func (c *httpCheck) Run(ctx context.Context) Result {
 	if c.certHost != "" {
 		client = c.certClient
 	}
+	// The HTTP/3 transport has no keep-alive switch: without this the QUIC
+	// session outlives the probe and hides a target that stopped accepting.
+	defer client.CloseIdleConnections()
 
 	var body io.Reader
 	if len(c.body) > 0 {
@@ -89,23 +92,37 @@ func (c *httpCheck) Run(ctx context.Context) Result {
 	verifyError := c.consumeCertificateVerification(resp)
 
 	if !c.expect.matches(resp.StatusCode) {
-		return c.result(false, fmt.Sprintf("status %d (want %s)", resp.StatusCode, c.expect), start)
+		return c.failure(resp, elapsed, fmt.Sprintf("status %d (want %s)", resp.StatusCode, c.expect), start)
 	}
 	if msg := c.latencyFailure(resp.StatusCode, elapsed); msg != "" {
-		return c.result(false, msg, start)
+		return c.failure(resp, elapsed, msg, start)
 	}
 	if c.bodyAssertion.op == "" && len(c.expectJSON) == 0 {
 		return c.success(resp, elapsed, verifyError, start)
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
 	if err != nil {
 		return c.unavailableResult(fmt.Sprintf("read response body: %v", err), start)
 	}
-	if msg := c.payloadFailure(resp.StatusCode, data); msg != "" {
-		return c.result(false, msg, start)
+	if msg := c.bodyFailure(resp.StatusCode, data[:min(len(data), maxHTTPBody)]); msg != "" {
+		return c.failure(resp, elapsed, msg, start)
+	}
+	if len(c.expectJSON) > 0 && len(data) > maxHTTPBody {
+		return c.unavailableResult(fmt.Sprintf("status %d; read JSON response: larger than %s", resp.StatusCode, HumanizeSignedBytes(maxHTTPBody)), start)
+	}
+	if msg := c.jsonFailure(resp.StatusCode, data); msg != "" {
+		return c.failure(resp, elapsed, msg, start)
 	}
 	return c.success(resp, elapsed, verifyError, start)
+}
+
+// failure builds the result of an answer that broke an assertion, with the
+// fields a summary may name.
+func (c *httpCheck) failure(resp *http.Response, elapsed time.Duration, msg string, start time.Time) Result {
+	res := c.result(false, msg, start)
+	res.Data = map[string]any{DataKeyStatus: resp.StatusCode, DataKeyLatencyMS: elapsed.Milliseconds(), DataKeyProtocol: resp.Proto}
+	return res
 }
 
 // latencyFailure reports why the optional latency assertion failed.
@@ -124,17 +141,23 @@ func (c *httpCheck) latencyFailure(status int, elapsed time.Duration) string {
 	return ""
 }
 
-// payloadFailure reports why an optional body or JSON assertion failed.
-func (c *httpCheck) payloadFailure(status int, data []byte) string {
-	if c.bodyAssertion.op != "" {
-		ok, err := c.bodyAssertion.compare(strings.TrimSpace(string(data)))
-		if err != nil {
-			return fmt.Sprintf("status %d; body: %v", status, err)
-		}
-		if !ok {
-			return fmt.Sprintf("status %d; body %s %q not satisfied", status, c.bodyAssertion.op, c.bodyAssertion.value)
-		}
+// bodyFailure reports why the optional body assertion failed.
+func (c *httpCheck) bodyFailure(status int, data []byte) string {
+	if c.bodyAssertion.op == "" {
+		return ""
 	}
+	ok, err := c.bodyAssertion.compare(strings.TrimSpace(string(data)))
+	if err != nil {
+		return fmt.Sprintf("status %d; body: %v", status, err)
+	}
+	if !ok {
+		return fmt.Sprintf("status %d; body %s %q not satisfied", status, c.bodyAssertion.op, c.bodyAssertion.value)
+	}
+	return ""
+}
+
+// jsonFailure reports why an optional JSON assertion failed.
+func (c *httpCheck) jsonFailure(status int, data []byte) string {
 	if len(c.expectJSON) == 0 {
 		return ""
 	}
@@ -169,7 +192,7 @@ func (c *httpCheck) consumeCertificateVerification(resp *http.Response) string {
 func (c *httpCheck) success(resp *http.Response, elapsed time.Duration, verifyError string, start time.Time) Result {
 	statusMsg := fmt.Sprintf("status %d", resp.StatusCode)
 	if c.certHost != "" && (resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0) {
-		return c.result(false, statusMsg+"; certificate inspection requires a TLS response", start)
+		return c.failure(resp, elapsed, statusMsg+"; certificate inspection requires a TLS response", start)
 	}
 	if c.certHost == "" {
 		res := c.result(true, statusMsg, start)

@@ -188,6 +188,14 @@ func buildWebsocketCheck(b base, entry map[string]any) (Check, string) {
 	if port == websocketDefaultPort(secure) {
 		hostHeader = strings.TrimSuffix(hostHeader, ":"+port)
 	}
+	// A configured Host replaces the URL's: servers refuse a request with two.
+	headers := cfgval.StringMap(entry[CheckKeyHeaders])
+	for name, value := range headers {
+		if strings.EqualFold(name, wsHeaderHost) {
+			hostHeader = value
+			delete(headers, name)
+		}
+	}
 	wsAll, iwarn := parseInterfaceMatch(entry)
 	if iwarn != "" {
 		return nil, "websocket check: " + iwarn
@@ -205,7 +213,7 @@ func buildWebsocketCheck(b base, entry map[string]any) (Check, string) {
 		tls:         tlsString(entry[CheckKeyTLS]),
 		origin:      cfgval.AsString(entry[CheckKeyOrigin]),
 		subprotocol: cfgval.AsString(entry[CheckKeySubprotocol]),
-		headers:     cfgval.StringMap(entry[CheckKeyHeaders]),
+		headers:     headers,
 	}, ""
 }
 

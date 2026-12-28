@@ -703,6 +703,25 @@ func TestClockFailureCodeBelongsToTheReportedSample(t *testing.T) {
 			wantServer: "far.example",
 			wantCode:   ClockFailureOffset,
 		},
+		{
+			// The offset of a source declared too distant is no correction.
+			name:    "an offset breach on a source that is also too distant",
+			servers: []string{"far.example"},
+			results: map[string]conn.Result{
+				"far.example": testClockResult("5.000000", "9", "10.000"),
+			},
+			wantServer: "far.example",
+			wantCode:   ClockFailureStratum,
+		},
+		{
+			name:    "an offset breach on a source that is also too dispersed",
+			servers: []string{"far.example"},
+			results: map[string]conn.Result{
+				"far.example": testClockResult("5.000000", "2", "900.000"),
+			},
+			wantServer: "far.example",
+			wantCode:   ClockFailureRootDispersion,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

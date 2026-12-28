@@ -100,6 +100,7 @@ const (
 	wordMonitor      = "monitor"
 	wordUnmonitor    = "unmonitor"
 	wordRefresh      = "refresh"
+	wordProbe        = "probe"
 	wordApps         = "apps"
 	wordLibs         = "libs"
 	wordMount        = "mount"
@@ -158,11 +159,24 @@ type Param struct {
 
 // Definition is one tool: the level it needs and the command line it builds.
 type Definition struct {
-	build       func(args map[string]string) ([]string, error)
+	build func(args map[string]string) ([]string, error)
+	// observes reports whether a call of a write or admin tool only looks, as a
+	// probe does, so that exit code 1 is what it found and not a failure. Nil
+	// when the tool always acts, and for the read and backup tools, which never do.
+	observes    func(args map[string]string) bool
 	Name        string
 	Description string
 	Params      []Param
 	Level       mcpaccess.Level
+}
+
+// failed reports whether a command that ended with exit is an error for the
+// client.
+func (d Definition) failed(args map[string]string, exit int) bool {
+	if exit != exitFinding {
+		return exit != 0
+	}
+	return d.Level >= mcpaccess.Write && (d.observes == nil || !d.observes(args))
 }
 
 func nameParam(param, description string, required bool, reserved ...string) Param {
@@ -311,11 +325,12 @@ func writeDefinitions() []Definition {
 			Name: toolWatchControl, Level: mcpaccess.Write,
 			Description: "Pause, resume, mute, unmute or silence a watch, take one probe sample, or refresh watches now (every one without watch).",
 			Params: []Param{
-				choiceParam(paramAction, "The control.", wordMonitor, wordUnmonitor, wordMute, wordUnmute, "silence", "probe", wordRefresh),
+				choiceParam(paramAction, "The control.", wordMonitor, wordUnmonitor, wordMute, wordUnmute, "silence", wordProbe, wordRefresh),
 				nameParam(paramWatch, "The watch; optional only for refresh.", false),
 				forParam(),
 			},
-			build: buildWatchControl,
+			build:    buildWatchControl,
+			observes: func(a map[string]string) bool { return a[paramAction] == wordProbe },
 		},
 		{
 			Name: toolNotifierControl, Level: mcpaccess.Write,
@@ -340,6 +355,7 @@ func writeDefinitions() []Definition {
 			Description: "Run a service's preflight checks, its configured commands included, without starting or stopping it.",
 			Params:      []Param{serviceParam()},
 			build:       func(a map[string]string) ([]string, error) { return []string{"preflight", a[paramService]}, nil },
+			observes:    func(map[string]string) bool { return true },
 		},
 		{
 			Name: toolMountAlert, Level: mcpaccess.Write,

@@ -251,6 +251,9 @@ func TestEventNotifyExclusionValidation(t *testing.T) {
 		invalid  bool
 	}{
 		{"qualified subjects", []any{"watch:ping-*", "service:web", "app:preview-?"}, false},
+		{"wildcard before the name", []any{"*", "*:web", "w*", "[sw]*:web", "daemon:"}, false},
+		{"unqualified name", []any{"ping-lab-*"}, true},
+		{"unknown kind", []any{"host:web"}, true},
 		{"empty list", []any{}, false},
 		{"scalar", "watch:ping-*", true},
 		{"number", []any{1}, true},

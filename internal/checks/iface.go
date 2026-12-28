@@ -22,6 +22,15 @@ func parseInterfaceMatch(entry map[string]any) (all bool, warn string) {
 	}
 }
 
+// firstInterface is the egress interface of a check that keeps one connection
+// target for the whole run and so honors a single `interface`, the first listed.
+func firstInterface(entry map[string]any) string {
+	if ifaces := cfgval.StringList(entry[CheckKeyInterface]); len(ifaces) > 0 {
+		return ifaces[0]
+	}
+	return ""
+}
+
 // tryInterfaces runs op once per interface, aggregating per matchAll: with
 // matchAll=false (any) it succeeds on the first interface whose op returns nil;
 // with matchAll=true (all) it fails on the first op error. With no interfaces it

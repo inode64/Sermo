@@ -93,7 +93,7 @@ func TestInotifyCheckRun(t *testing.T) {
 			wantMsg: "inotify instances 1024/1024 uid 0, watches 3803/524288 uid 0; top dbus-daemon (1005)",
 			wantData: map[string]any{
 				DataKeyInstances: uint64(1024), DataKeyInstancesMax: uint64(1024),
-				DataKeyInstancesUID: uint32(0), DataKeyDimension: inotifyDimInstances,
+				DataKeyInstancesUID: 0, DataKeyDimension: inotifyDimInstances,
 				DataKeyHolders: "dbus-daemon (1005)", DataKeyUsers: uint64(2),
 			},
 		},
@@ -111,6 +111,8 @@ func TestInotifyCheckRun(t *testing.T) {
 			},
 			wantOK:  true,
 			wantMsg: "inotify instances 1000/1024 uid 0, watches 8000/8192 uid 1000",
+			// An int, the type a stored sample comes back as: the readings take no other.
+			wantData: map[string]any{DataKeyInstancesUID: 0, DataKeyWatchesUID: 1000},
 		},
 		{
 			name:   "healthy host stays quiet",

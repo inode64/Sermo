@@ -19,6 +19,8 @@ import (
 type WatchAlarmStore interface {
 	WatchAlarmState(name string) (state.WatchAlarmRecord, error)
 	SetWatchAlarmState(name string, record state.WatchAlarmRecord) error
+	// RetainWatchAlarmStates deletes the record of every watch keep rejects.
+	RetainWatchAlarmStates(keep func(name string) bool) error
 }
 
 type watchAlarmEntry struct {
@@ -109,6 +111,24 @@ func (a *WatchAlarms) Observe(name, slot, configID string, observed state.WatchA
 	if err != nil && a.report != nil {
 		a.report(err)
 	}
+}
+
+// retain drops the acknowledgements of the watches keep rejects. The rows go
+// first: a page still open on a removed watch could load one of them again.
+func (a *WatchAlarms) retain(keep func(name string) bool) error {
+	if a == nil {
+		return nil
+	}
+	var err error
+	if a.store != nil {
+		if err = a.store.RetainWatchAlarmStates(keep); err != nil {
+			err = fmt.Errorf("delete their records: %w", err)
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	maps.DeleteFunc(a.entries, func(name string, _ *watchAlarmEntry) bool { return !keep(name) })
+	return err
 }
 
 type watchAlarmStatus struct {

@@ -14,22 +14,14 @@ service:
     - openvpn-client@${instance}
 variables:
   config: /etc/openvpn/client/${instance}.conf
-  port:
-    from_file: ${config}
-    directive: port
-    default: 1194
 config_files:
   - ${config}
+# No openvpn probe: a client answers no handshake, only a server does.
 watches:
   service:
     check:
       type: service
       expect: active
-  port:
-    check:
-      type: openvpn
-      optional: true
-      port: ${port}
   alert-if-memory-high:
     check:
       type: metric

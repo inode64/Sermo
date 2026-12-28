@@ -141,8 +141,10 @@ const (
 	watchReadingLabelSeatedSessions           = "Seated sessions"
 	watchReadingLabelInstances                = "Instances"
 	watchReadingLabelInstancesMax             = "Instances limit"
+	watchReadingLabelInstancesUser            = "Instances user"
 	watchReadingLabelWatches                  = "Watches"
 	watchReadingLabelWatchesMax               = "Watches limit"
+	watchReadingLabelWatchesUser              = "Watches user"
 	watchReadingLabelHolders                  = "Top holders"
 	watchReadingLabelServer                   = "Server"
 	watchReadingLabelSize                     = "Size"
@@ -750,7 +752,7 @@ func raidCheckReadings(data map[string]any) []web.WatchReading {
 		addMetric(checks.DataKeyRaidProgressPct, "Rebuild progress", watchReadingProgressDecimals, metrics.MetricUnitPercent).
 		addString(checks.DataKeyRaidMismatchCount, "Mismatch count")
 	if size, ok := cfgval.Uint(data[checks.DataKeyTotalBytes]); ok && size > 0 {
-		rb.add(checks.DataKeyTotalBytes, watchReadingLabelSize, checks.HumanizeSignedBytes(uintToInt64(size)))
+		rb.addBytes(checks.DataKeyTotalBytes, watchReadingLabelSize)
 	}
 	for _, detail := range checks.DecodeDataSlice[checks.RaidArrayStatus](data[checks.DataKeyRaidMembers]) {
 		rb.add(watchReadingFieldRAIDArrayPrefix+detail.Name, detail.Name, raidArrayReading(detail))
@@ -819,14 +821,16 @@ func countCheckReadings(data map[string]any) []web.WatchReading {
 // inotifyCheckReadings shows each limit with the uid that is closest to it, plus
 // the processes holding the instances: on the host this check was written for,
 // "dbus-daemon (1005)" is the whole diagnosis. Both limits are charged per user,
-// so the uid is part of the reading, not decoration.
+// so the uid is part of the reading, not decoration, and the two can differ.
 func inotifyCheckReadings(data map[string]any) []web.WatchReading {
-	return readingsFrom(data).
+	instances := readingsFrom(data).
 		addInt(checks.DataKeyInstances, watchReadingLabelInstances).
 		addInt(checks.DataKeyInstancesMax, watchReadingLabelInstancesMax).
-		addInt(checks.DataKeyInstancesUID, watchReadingLabelUser).
+		addInt(checks.DataKeyInstancesUID, watchReadingLabelInstancesUser)
+	return instances.
 		addInt(checks.DataKeyWatches, watchReadingLabelWatches).
 		addInt(checks.DataKeyWatchesMax, watchReadingLabelWatchesMax).
+		addInt(checks.DataKeyWatchesUID, watchReadingLabelWatchesUser).
 		addString(checks.DataKeyHolders, watchReadingLabelHolders).
 		readings()
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -255,19 +254,12 @@ func terminalSessionInputs(reader process.Reader, sessions func() ([]utmp.Sessio
 	return liveTerminalSessions(loggedIn, snapshot, terminal, hostfs.ReadFile), snapshot, nil
 }
 
-// A forced exit can leave USER_PROCESS records in utmp. Drop one only when
-// both the terminal and its recorded process are proven absent, never merely
-// because a procfs snapshot omitted an unreadable identity.
+// liveTerminalSessions drops the stale login records. A process the snapshot
+// holds needs no other proof that it is there.
 func liveTerminalSessions(sessions []utmp.Session, snapshot map[int]process.Identity, terminal func(string) (utmp.Terminal, error), readFile func(string) ([]byte, error)) []utmp.Session {
 	return slices.DeleteFunc(sessions, func(session utmp.Session) bool {
-		if _, present := snapshot[session.PID]; present || session.PID <= 1 {
-			return false
-		}
-		if _, err := terminal(session.Line); !errors.Is(err, os.ErrNotExist) {
-			return false
-		}
-		_, err := readFile(process.PIDPath(session.PID, process.ProcFileStat))
-		return errors.Is(err, os.ErrNotExist)
+		_, present := snapshot[session.PID]
+		return !present && session.Stale(terminal, readFile)
 	})
 }
 

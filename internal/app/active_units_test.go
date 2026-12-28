@@ -4,20 +4,25 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/execx"
+	"sermo/internal/rules"
 	"sermo/internal/servicemgr"
+	"sermo/internal/web"
 )
 
-// listingRunner answers the systemd active-unit listing with active and counts
-// it; every other init query is procInfoRunner's.
+// listingRunner answers the systemd active-unit listing with active after delay
+// and counts it; every other init query is procInfoRunner's.
 type listingRunner struct {
 	procInfoRunner
 	active   []string
+	delay    time.Duration
 	mu       sync.Mutex
 	listings int
 }
@@ -27,6 +32,7 @@ func (r *listingRunner) Run(ctx context.Context, name string, args ...string) (e
 		r.mu.Lock()
 		r.listings++
 		r.mu.Unlock()
+		time.Sleep(r.delay)
 		var out strings.Builder
 		for _, unit := range r.active {
 			out.WriteString(unit + " loaded active running " + unit + "\n")
@@ -115,6 +121,52 @@ func TestCycleServiceCheckReadsSharedActiveUnits(t *testing.T) {
 	before := manager.count(slow.Unit)
 	if slow.backendInactive(t.Context()) || manager.count(slow.Unit) != before+1 {
 		t.Fatal("observe-only gate must query the backend live")
+	}
+}
+
+// A listing taken before a stop still names the unit, and a status taken from
+// it would stay cached for minutes. Services stopped together, from the web or
+// by sermoctl, cost the dashboard one new listing.
+func TestWebBackendRefreshesTheUnitListingAStopOutdated(t *testing.T) {
+	cfg := writeParallelServicesConfig(t, 2)
+	for name, stop := range map[string]func(context.Context, *WebBackend, string){
+		"web": func(ctx context.Context, b *WebBackend, service string) {
+			b.Operate(ctx, service, string(rules.ActionStop), web.OperateOpts{})
+		},
+		"sermoctl": func(_ context.Context, b *WebBackend, service string) {
+			b.events.Add(Event{Service: service, Kind: eventKindAction, Action: string(rules.ActionStop), Status: eventStatusOK})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				stopped := false
+				runner := &listingRunner{active: []string{"svc-00.service", "svc-01.service"}, delay: time.Millisecond}
+				deps, _ := parallelStartupDeps(t, runner)
+				deps.Manager, deps.Events, deps.Interval = fakeManager{stopped: &stopped}, NewEventLog(8), 30*time.Second
+				b, warnings := NewWebBackend(t.Context(), cfg, deps.WithGenerationCaches())
+				if len(warnings) != 0 {
+					t.Fatalf("warnings = %v, want none", warnings)
+				}
+				checkStatuses := func(want string, listings int) {
+					t.Helper()
+					var got []string
+					for _, svc := range b.Services(t.Context()) {
+						got = append(got, svc.Status)
+					}
+					if !slices.Equal(got, []string{want, want}) || runner.listings != listings {
+						t.Fatalf("statuses = %v after %d listings, want both %s after %d", got, runner.listings, want, listings)
+					}
+				}
+				checkStatuses(string(servicemgr.StatusActive), 1)
+				time.Sleep(3 * time.Second)
+				runner.active, stopped = nil, true
+				for _, service := range b.order {
+					stop(t.Context(), b, service)
+				}
+				time.Sleep(3 * time.Second)
+				checkStatuses(string(servicemgr.StatusInactive), 2)
+			})
+		})
 	}
 }
 

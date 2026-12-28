@@ -1,15 +1,13 @@
 name: virtlockd
 display_name: libvirt Lock Daemon
 category: virtualization
+# The daemon holds the disk locks of every running guest, and a restart drops
+# them. A replaced binary is alerted, never restarted; `sermoctl reload`
+# re-executes the daemon in place and keeps the locks.
+restart_on_stale_binary: false
 service: virtlockd
 apps:
   - virtlockd
-restart_on_change:
-  apps:
-    - virtlockd
-  messages:
-    app: >-
-      ${display_name} will restart after version change of ${change.app}: ${change.old_version} -> ${change.new_version}
 policy:
   cooldown: 15m
   max_actions: 2

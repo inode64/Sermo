@@ -419,7 +419,7 @@ processes:
 	}
 }
 
-func TestEnableIfInitValidation(t *testing.T) {
+func TestEnableIfValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		spec    string
@@ -427,6 +427,8 @@ func TestEnableIfInitValidation(t *testing.T) {
 	}{
 		{name: "unknown backend", spec: `{ init: launchd }`, wantSub: "init must be systemd or openrc"},
 		{name: "file predicate stays complete beside init", spec: `{ init: openrc, file: /etc/conf.d/x, equals: "" }`, wantSub: "key is required"},
+		{name: "variable in the predicate", spec: `{ file: /etc/conf.d/x, key: k, equals: "${name}" }`, wantSub: `enable_if.equals "${name}" uses a variable`},
+		{name: "variable in the file", spec: `{ file: "/etc/${name}.conf", key: k, equals: "" }`, wantSub: `enable_if.file "/etc/${name}.conf" uses a variable`},
 		{name: "bad backend beside a file predicate", spec: `{ init: launchd, file: /etc/conf.d/x, key: k, equals: "" }`, wantSub: "init must be systemd or openrc"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -30,6 +30,10 @@ type eventNotifyBurst struct {
 	summaryAt time.Time
 	pending   map[string]eventNotifyPending
 	overflow  uint64
+	// unreachable is set while the last send failed for a reason that may pass.
+	// Messages then wait for the summary and its one attempt a minute: retrying
+	// each of them would hold back every other notifier in the queue.
+	unreachable bool
 }
 
 type eventNotifyPending struct {
@@ -38,6 +42,9 @@ type eventNotifyPending struct {
 	notice      bool
 	occurrences uint64
 }
+
+// opens reports whether delivering p leaves an incident open at its notifier.
+func (p eventNotifyPending) opens() bool { return p.record.Active && !p.notice }
 
 func (n *EventNotifier) burst(target string) *eventNotifyBurst {
 	b := n.bursts[target]
@@ -90,6 +97,7 @@ func (n *EventNotifier) dispatchPending(ctx context.Context, target notify.Notif
 	}
 	allowed := false
 	switch {
+	case b.unreachable:
 	case b.ordinary < eventNotifyBurstLimit:
 		b.ordinary++
 		allowed = true
@@ -97,19 +105,34 @@ func (n *EventNotifier) dispatchPending(ctx context.Context, target notify.Notif
 		b.priority++
 		allowed = true
 	}
-	if allowed && n.send(ctx, target, pending.message, func() bool { return n.allowsAlarmRecord(pending.record) }) {
-		delete(b.pending, key)
-		return true
+	// Queued before the send, which releases deliveryMu: a reload meanwhile finds
+	// the message here, and drops it if its incident left the configuration.
+	b.pending[key] = pending
+	if allowed && n.send(ctx, target, pending.message, pending.record) {
+		_, queued := n.takePending(target.Name(), key)
+		return queued
 	}
 	// A failed delivery waits like one over budget: the summary retries it at
 	// most once a minute, and a recovery that never left would strand its
 	// incident open.
-	if !found && len(b.pending) >= eventNotifyPendingLimit {
+	if !found && len(b.pending) > eventNotifyPendingLimit {
+		delete(b.pending, key)
 		b.overflow++
-		return false
 	}
-	b.pending[key] = pending
 	return false
+}
+
+// takePending removes a delivered message from target's queue. It reports false
+// when a reload during the send dropped it: its incident or its notifier left
+// the configuration, and a receipt would keep open what nothing can close.
+func (n *EventNotifier) takePending(target, key string) (eventNotifyPending, bool) {
+	b := n.bursts[target]
+	if b == nil {
+		return eventNotifyPending{}, false
+	}
+	pending, queued := b.pending[key]
+	delete(b.pending, key)
+	return pending, queued
 }
 
 // A deferred opening that clears before delivery needs no orphan recovery.
@@ -120,7 +143,9 @@ func (n *EventNotifier) reconcilePending(target, key string, e Event, rec state.
 		return
 	}
 	pending, exists := b.pending[key]
-	if !exists {
+	// A notice opens no incident: it tells of something done, which the recovery
+	// of its rule confirms instead of undoing.
+	if !exists || pending.notice {
 		return
 	}
 	if (e.Kind == eventKindRecovered && (!found || !rec.Active)) ||
@@ -140,24 +165,18 @@ func (n *EventNotifier) flushSummaries(ctx context.Context, targets []notify.Not
 		if len(keys) == 0 {
 			continue
 		}
-		msg := n.summaryMessage(b, keys)
-		if !n.send(ctx, target, msg, func() bool {
-			for _, key := range keys {
-				if !n.allowsAlarmRecord(b.pending[key].record) {
-					return false
-				}
-			}
-			return true
-		}) {
+		records := make([]state.EventNotifyRecord, len(keys))
+		for i, key := range keys {
+			records[i] = b.pending[key].record
+		}
+		if !n.send(ctx, target, n.summaryMessage(b, keys), records...) {
 			continue
 		}
 		for _, key := range keys {
-			pending := b.pending[key]
-			if !pending.notice {
+			if pending, queued := n.takePending(target.Name(), key); queued && !pending.notice {
 				pending.record.LastSentAt = n.now()
 				n.save(pending.record)
 			}
-			delete(b.pending, key)
 		}
 		b.overflow = 0
 	}
@@ -231,5 +250,7 @@ func (n *EventNotifier) summaryMessage(b *eventNotifyBurst, keys []string) notif
 	return notify.Message{
 		Subject: subjectPrefix(level) + " " + n.host + ": notification summary",
 		Body:    body.String(), Severity: level,
+		// It tells of many targets, so its grade is the only field it can carry.
+		Fields: map[string]string{sermoEnvSeverity: level.String()},
 	}
 }

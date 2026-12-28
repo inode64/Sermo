@@ -273,6 +273,20 @@ type smartReport struct {
 	ModelName       string `json:"model_name"`
 	SerialNumber    string `json:"serial_number"`
 	FirmwareVersion string `json:"firmware_version"`
+	// A SCSI (SAS) drive has these under names of their own, and smartctl 7.3 and
+	// 7.4 leave its model_name out too.
+	SCSIModelName    string   `json:"scsi_model_name"`
+	SCSIRevision     string   `json:"scsi_revision"`
+	LogicalUnitID    string   `json:"logical_unit_id"`
+	SCSIGrownDefects *float64 `json:"scsi_grown_defect_list"`
+	SCSISelfTest     struct {
+		Result struct {
+			String string `json:"string"`
+		} `json:"result"`
+		PowerOnTime struct {
+			Hours *float64 `json:"hours"`
+		} `json:"power_on_time"`
+	} `json:"scsi_self_test_0"`
 	// RotationRate is the drive's own answer in rpm, with 0 meaning solid
 	// state. NVMe drives omit the field entirely rather than reporting 0.
 	RotationRate *int `json:"rotation_rate"`
@@ -334,7 +348,8 @@ type smartReport struct {
 			Value  *int   `json:"value"`
 			String string `json:"string"`
 		} `json:"current_self_test_operation"`
-		Table []smartNVMeSelfTestEntry `json:"table"`
+		CompletedPercent *float64                 `json:"current_self_test_completion_percent"`
+		Table            []smartNVMeSelfTestEntry `json:"table"`
 	} `json:"nvme_self_test_log"`
 }
 
@@ -392,10 +407,10 @@ func parseSmart(out string) (smartData, error) {
 // is absent.
 func (j smartReport) identity() BlockDeviceIdentity {
 	id := BlockDeviceIdentity{
-		Model:    j.ModelName,
+		Model:    cmp.Or(j.ModelName, j.SCSIModelName),
 		Serial:   j.SerialNumber,
-		Firmware: j.FirmwareVersion,
-		WWN:      j.wwn(),
+		Firmware: cmp.Or(j.FirmwareVersion, j.SCSIRevision),
+		WWN:      cmp.Or(j.wwn(), j.LogicalUnitID),
 		Rotation: j.rotation(),
 	}
 	if bytes := cmp.Or(j.UserCapacity.Bytes, j.NVMeTotalCapacity); bytes != nil && *bytes > 0 {
@@ -434,8 +449,8 @@ func (j smartReport) wwn() string {
 }
 
 // readInto collects every numeric reading the report carries. The ATA attribute
-// table and the NVMe health log are alternative sources for the same concepts:
-// a drive answers one of them, never both, so no precedence is needed.
+// table, the NVMe health log and the SCSI counters are alternative sources for
+// the same concepts: a drive answers one of them, so no precedence is needed.
 func (j smartReport) readInto(values map[string]float64) {
 	for _, reading := range [...]struct {
 		field string
@@ -446,6 +461,7 @@ func (j smartReport) readInto(values map[string]float64) {
 		{fieldPowerCycles, j.PowerCycleCount},
 		{fieldWear, cmp.Or(j.EnduranceUsed.CurrentPercent, j.NVMe.PercentageUsed)},
 		{fieldMediaErrors, j.NVMe.MediaErrors},
+		{fieldReallocated, j.SCSIGrownDefects},
 	} {
 		if reading.value != nil {
 			values[reading.field] = *reading.value
@@ -481,6 +497,9 @@ func (j smartReport) selfTestResult() string {
 		last := j.NVMeSelfTestLog.Table[0]
 		return smartSelfTestSummary(last.SelfTestResult.String, last.PowerOnHours)
 	}
+	if last := j.SCSISelfTest; last.Result.String != "" {
+		return smartSelfTestSummary(last.Result.String, last.PowerOnTime.Hours)
+	}
 	return j.AtaSmartData.SelfTest.Status.String
 }
 
@@ -498,13 +517,20 @@ func smartSelfTestSummary(status string, hours *float64) string {
 // numeric forms keep the result reliable when a smartctl version localises its
 // text, and the NVMe form is the only one an NVMe drive publishes at all.
 func (j smartReport) selfTestProgress() (bool, float64) {
-	status := j.AtaSmartData.SelfTest.Status
-	running := smartSelfTestRunning(status.Value, status.String) ||
-		(j.NVMeSelfTestLog.Current.Value != nil && *j.NVMeSelfTestLog.Current.Value != 0)
-	if !running || status.RemainingPercent == nil {
-		return running, 0
+	ata, nvme := j.AtaSmartData.SelfTest.Status, j.NVMeSelfTestLog
+	running := smartSelfTestRunning(ata.Value, ata.String) ||
+		smartSelfTestRunning(nil, j.SCSISelfTest.Result.String) ||
+		(nvme.Current.Value != nil && *nvme.Current.Value != 0)
+	switch {
+	case !running:
+		return false, 0
+	case ata.RemainingPercent != nil:
+		return true, percentScale - *ata.RemainingPercent
+	case nvme.CompletedPercent != nil:
+		return true, *nvme.CompletedPercent
+	default:
+		return true, 0
 	}
-	return running, percentScale - *status.RemainingPercent
 }
 
 // smartSelfTestRunning reads the ATA self-test status, numerically first.

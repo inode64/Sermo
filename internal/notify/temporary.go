@@ -2,6 +2,11 @@ package notify
 
 import "errors"
 
+// ErrPartialDelivery marks a message that some of a notifier's recipients (its
+// mailboxes, its terminals) received and others did not. Sending it again would
+// repeat it to the ones that have it.
+var ErrPartialDelivery = errors.New("reached some of its recipients")
+
 // temporaryError marks a delivery failure that may succeed if tried again: a
 // network or name-resolution failure, a rate limit, a server-side error. A
 // rejected request (a wrong webhook, a bad token) is not one.

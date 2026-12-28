@@ -3,6 +3,8 @@ package checks
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -16,6 +18,50 @@ func TestParseInterfaceMatch(t *testing.T) {
 	if _, warn := parseInterfaceMatch(map[string]any{"interface_match": "both"}); warn == "" {
 		t.Fatal("invalid interface_match must warn")
 	}
+}
+
+// A check with one connection target binds it to the first listed interface, so
+// a missing interface fails the dial instead of leaving by the default route.
+func TestSingleInterfaceChecksBindTheirDialer(t *testing.T) {
+	const missing = `interface "nosuch0" is not a known name, IP or MAC`
+	target := func(fields map[string]any) map[string]any {
+		fields[CheckKeyHost], fields[CheckKeyPort] = "127.0.0.1", 1
+		fields[CheckKeyInterface] = []any{"nosuch0", "lo"}
+		return fields
+	}
+	for name, entry := range map[string]map[string]any{
+		"cert":           {"type": "cert"},
+		"sql mysql":      {"type": "sql", "engine": "mysql", "user": "u", "query": "SELECT 1", "op": "==", "value": 1},
+		"sql postgres":   {"type": "sql", "engine": "postgres", "user": "u", "query": "SELECT 1", "op": "==", "value": 1},
+		"replication":    {"type": "replication", "user": "u"},
+		"mongodb-query":  {"type": "mongodb-query", "command": `{"ping":1}`, "result": "ok", "op": "==", "value": 1},
+		"influxdb-query": {"type": "influxdb-query", "database": "d", "query": "SELECT 1", "op": "==", "value": 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			built, warns := Build(map[string]any{"c": target(entry)}, Deps{DefaultTimeout: time.Second})
+			if len(warns) != 0 || len(built) != 1 {
+				t.Fatalf("built %d checks, warnings %v", len(built), warns)
+			}
+			if r := built[0].Check.Run(t.Context()); !strings.Contains(r.Message, missing) {
+				t.Fatalf("the check did not bind its interface: %s", r.Message)
+			}
+		})
+	}
+	t.Run("db_queries", func(t *testing.T) {
+		cfg, err := ParseDBQueryConfig(target(map[string]any{"engine": "mysql", "user": "u", "min_duration": "5m"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := SampleDBQueries(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), missing) {
+			t.Fatalf("the watch did not bind its interface: %v", err)
+		}
+	})
+	t.Run("replication source", func(t *testing.T) {
+		sample := sourceBinlogSampler(filepath.Join(t.TempDir(), "absent.cnf"), "nosuch0")
+		if _, err := sample(t.Context(), "127.0.0.1", 1); err == nil || !strings.Contains(err.Error(), missing) {
+			t.Fatalf("the source connection did not bind its interface: %v", err)
+		}
+	})
 }
 
 func TestTryInterfacesSharesTheDeadline(t *testing.T) {

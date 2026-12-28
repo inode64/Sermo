@@ -11,8 +11,9 @@ variables:
   schema: /usr/share/openvswitch/vswitch.ovsschema
 # vswitchd loses its connection to the configuration database on restart and can
 # flap or drop bridge config, so a replaced binary is alerted and notified but
-# never restarted automatically. This governs that trigger only — a manual
-# restart and remediation for a real failure are unaffected.
+# never restarted automatically. An upgrade also changes the version, so no
+# restart_on_change names the app either. A manual restart and remediation for a
+# real failure are unaffected.
 restart_on_stale_binary: false
 service:
   systemd:
@@ -22,12 +23,6 @@ service:
 apps:
   - ovsdb-server
   - ovsdb-tool
-restart_on_change:
-  apps:
-    - ovsdb-server
-  messages:
-    app: >-
-      ${display_name} will restart after version change of ${change.app}: ${change.old_version} -> ${change.new_version}
 processes:
   main:
     exe: ${ovsdb_server_binary}

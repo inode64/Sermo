@@ -1104,7 +1104,10 @@ func (p *ssaCLIParser) parseStatus(value string) {
 	} else if volume := p.currentVolume(); volume != nil {
 		volume.State = value
 	}
-	if progress, ok := hardwareRAIDPercentage(value); ok && strings.Contains(strings.ToLower(value), "rebuild") {
+	// A logical drive under rebuild reads "Recovering, 54.28% complete".
+	lower := strings.ToLower(value)
+	rebuilding := strings.Contains(lower, "rebuild") || strings.Contains(lower, "recover")
+	if progress, ok := hardwareRAIDPercentage(value); ok && rebuilding {
 		if drive := p.currentDrive(); drive != nil {
 			drive.Operation, drive.ProgressPct, drive.HasProgress = hardwareRAIDOperationRebuild, progress, true
 			p.observation.noteOperation(hardwareRAIDOperationRebuild, progress, true)

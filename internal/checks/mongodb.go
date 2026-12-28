@@ -121,6 +121,8 @@ func mongoRawScalar(rv bson.RawValue) (string, bool) {
 		return strconv.FormatInt(rv.Int64(), numericBaseDecimal), true
 	case bson.TypeDouble:
 		return strconv.FormatFloat(rv.Double(), floatFormatFixed, floatPrecisionAuto, numericBits64), true
+	case bson.TypeDecimal128:
+		return rv.Decimal128().String(), true
 	case bson.TypeBoolean:
 		return strconv.FormatBool(rv.Boolean()), true
 	default:
@@ -135,56 +137,73 @@ func buildMongoCheck(b base, entry map[string]any) (Check, string) {
 		return nil, msg
 	}
 
-	collection := cfgval.AsString(entry[CheckKeyCollection])
-	command := cfgval.AsString(entry[CheckKeyCommand])
+	c := mongoCheck{base: b, cfg: mongoConnConfig(entry), database: cfgval.AsString(entry[CheckKeyDatabase]), collection: cfgval.AsString(entry[CheckKeyCollection]), valueMatcher: newValueMatcher(op, value)}
 	pipeline := cfgval.AsString(entry[CheckKeyPipeline])
-	resultPath := cfgval.AsString(entry[CheckKeyResult])
-
-	c := mongoCheck{base: b, cfg: mongoConnConfig(entry), database: cfgval.AsString(entry[CheckKeyDatabase]), collection: collection, valueMatcher: newValueMatcher(op, value)}
-
 	switch {
-	case command != "":
-		if collection != "" || pipeline != "" {
-			return nil, "mongodb-query check: command cannot be combined with collection/pipeline"
-		}
-		if resultPath == "" {
-			return nil, "mongodb-query check: command requires a result path"
-		}
-		doc, err := parseMongoDoc(command)
-		if err != nil {
-			return nil, "mongodb-query check: invalid command JSON: " + err.Error()
-		}
-		if c.database == "" {
-			c.database = "admin"
-		}
-		c.mode, c.command, c.resultPath = mongoModeCommand, doc, strings.Split(resultPath, ".")
-	case collection != "":
-		if c.database == "" {
-			return nil, "mongodb-query check: a collection query requires a database"
-		}
-		if pipeline != "" {
-			if resultPath == "" {
-				return nil, "mongodb-query check: pipeline requires a result path"
-			}
-			pl, err := parseMongoPipeline(pipeline)
-			if err != nil {
-				return nil, "mongodb-query check: invalid pipeline JSON: " + err.Error()
-			}
-			c.mode, c.pipeline, c.resultPath = mongoModeAggregate, pl, strings.Split(resultPath, ".")
-		} else {
-			filter := bson.D{}
-			if f := cfgval.AsString(entry[CheckKeyFilter]); f != "" {
-				d, err := parseMongoDoc(f)
-				if err != nil {
-					return nil, "mongodb-query check: invalid filter JSON: " + err.Error()
-				}
-				filter = d
-			}
-			c.mode, c.filter = mongoModeCount, filter
-		}
-	default:
+	case cfgval.AsString(entry[CheckKeyCommand]) != "":
+		c, msg = c.withCommand(entry)
+	case c.collection == "":
 		return nil, "mongodb-query check requires a collection (+filter), a collection+pipeline, or a command"
+	case c.database == "":
+		return nil, "mongodb-query check: a collection query requires a database"
+	case pipeline != "":
+		c, msg = c.withPipeline(entry, pipeline)
+	default:
+		c, msg = c.withCount(entry)
 	}
+	if msg != "" {
+		return nil, "mongodb-query check: " + msg
+	}
+	return c, ""
+}
+
+// withCommand returns c set to run the database command of entry. Like its
+// siblings, it also returns why the entry cannot be used, or "".
+func (c mongoCheck) withCommand(entry map[string]any) (mongoCheck, string) {
+	resultPath := cfgval.AsString(entry[CheckKeyResult])
+	if c.collection != "" || cfgval.AsString(entry[CheckKeyPipeline]) != "" {
+		return c, "command cannot be combined with collection/pipeline"
+	}
+	if resultPath == "" {
+		return c, "command requires a result path"
+	}
+	doc, err := parseMongoDoc(cfgval.AsString(entry[CheckKeyCommand]))
+	if err != nil {
+		return c, "invalid command JSON: " + err.Error()
+	}
+	if c.database == "" {
+		c.database = "admin"
+	}
+	c.mode, c.command, c.resultPath = mongoModeCommand, doc, strings.Split(resultPath, ".")
+	return c, ""
+}
+
+func (c mongoCheck) withPipeline(entry map[string]any, text string) (mongoCheck, string) {
+	resultPath := cfgval.AsString(entry[CheckKeyResult])
+	if cfgval.AsString(entry[CheckKeyFilter]) != "" {
+		return c, "filter cannot be combined with pipeline; use a $match stage"
+	}
+	if resultPath == "" {
+		return c, "pipeline requires a result path"
+	}
+	pipeline, err := parseMongoPipeline(text)
+	if err != nil {
+		return c, "invalid pipeline JSON: " + err.Error()
+	}
+	c.mode, c.pipeline, c.resultPath = mongoModeAggregate, pipeline, strings.Split(resultPath, ".")
+	return c, ""
+}
+
+func (c mongoCheck) withCount(entry map[string]any) (mongoCheck, string) {
+	filter := bson.D{}
+	if text := cfgval.AsString(entry[CheckKeyFilter]); text != "" {
+		doc, err := parseMongoDoc(text)
+		if err != nil {
+			return c, "invalid filter JSON: " + err.Error()
+		}
+		filter = doc
+	}
+	c.mode, c.filter = mongoModeCount, filter
 	return c, ""
 }
 
@@ -197,6 +216,20 @@ func mongoConnConfig(entry map[string]any) conn.Config {
 		cfg.Params = map[string]string{conn.ParamKeyAuthSource: as}
 	}
 	return preparedConnectionConfig(conn.ProtocolNameMongoDB, cfg, entry)
+}
+
+// ValidateMongoDocument reports why the driver cannot read s, a filter or a
+// command, as an extended JSON document.
+func ValidateMongoDocument(s string) error {
+	_, err := parseMongoDoc(s)
+	return err
+}
+
+// ValidateMongoPipeline reports why the driver cannot read s as an extended
+// JSON aggregation pipeline.
+func ValidateMongoPipeline(s string) error {
+	_, err := parseMongoPipeline(s)
+	return err
 }
 
 // parseMongoDoc parses an (extended) JSON object into a BSON document.

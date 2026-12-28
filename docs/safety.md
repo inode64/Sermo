@@ -128,7 +128,9 @@ and discovery errors refuse the action; an active target still follows every
 protection below. See [CLI conditional operations](cli.md#exit-codes).
 
 1. Acquire the internal operation lock (`<runtime>/ops/<service>.lock`); a live
-   holder fails fast with exit `75` ("operation in progress").
+   holder fails fast with exit `75` ("operation in progress"). With an
+   `operation_group`, a busy group lock is refused the same way and the message
+   names the group.
 2. Block on any active named runtime lock.
 3. Run required preflight (start/restart/reload/resume/repair).
 4. Block if any guard blocks the action.
@@ -144,9 +146,9 @@ protection below. See [CLI conditional operations](cli.md#exit-codes).
    - Stable `inactive`/`failed` with surviving processes that are neither
      delegated nor kept triggers cleanup under `stop_policy`. Unmatched
      survivors block start.
-   - OpenRC `crashed` with no survivor is cleared with `zap` first: OpenRC still
-     counts the service as started, so `rc-service start` would exit 0 and do
-     nothing. systemd starts a `failed` unit on its own.
+   - OpenRC `crashed` or `unsupervised` with no survivor is cleared with `zap`
+     first: OpenRC still counts the service as started, so `rc-service start`
+     would exit 0 and do nothing. systemd starts a `failed` unit on its own.
    - `active` with a proven-absent resident daemon triggers reconciliation.
      OpenRC uses `zap`; systemd uses stop and clears a failed marker with
      `reset-failed`. An already inactive systemd unit needs no reset: systemd
@@ -236,6 +238,7 @@ backend reports inactive, before the normal guarded start and postflight. A
 repair never starts a second instance beside a survivor. It must still report
 `active` at the end of postflight, including for services without resident
 processes; `inactive` or `unknown` cannot count as a successful repair.
+The result names every pidfile the repair removed, also when a later step fails.
 
 Stop-artifact cleanup (`clean_on_stop`, pidfiles and `files_absent` with
 `clean_after_stop`) rejects symlinked ancestors at deletion time. Each parent
@@ -294,10 +297,14 @@ configuration: the authority is the verified session evidence itself, never a
 The session verifier re-checks the whole boundary, cgroup included, before the
 first signal and again before escalating, and each delivery revalidates the
 process through a pidfd: generation, executable and real UID. Sermo sends
-`SIGTERM`, waits up to the
-service's `stop_policy.term_timeout`, verifies the survivors again, sends
-`SIGKILL` to what is left of the pair and waits for exit. A stopped child can
-keep sudo alive after TERM, so successful signal delivery alone is not success.
+`SIGTERM` to both processes and waits up to the service's
+`stop_policy.term_timeout` for both to exit. If both are still alive and the
+boundary still verifies, it sends them `SIGKILL` and waits for exit. The boundary
+is the pair, so it can no longer be proven for a process that outlives the other:
+that one gets no further signal, and the close fails and names its PID. A pair
+whose boundary changed or cannot be read is not escalated either. The close
+succeeds once both processes have exited. A stopped child can keep sudo alive
+after TERM, so successful signal delivery alone is not success.
 No other session, listener, workload PID or entire cgroup is directly signalled.
 A replaced workload binary does not invalidate the verified sudo boundary, but
 a replaced sudo binary does. Missing cgroup evidence fails closed. No automatic
@@ -370,7 +377,9 @@ then lets it propagate. Result statuses: `ok`, `skipped`, `blocked`,
 cancels an in-flight operation, so the engine's bounded waits report
 `operation cancelled during <phase>` instead of a timeout: an interrupted action
 must not read as a slow service, and every configuration deployment reloads the
-daemon. The engine does not
+daemon. An automatic `start` or `restart` that a reload interrupts is followed by
+one start under the new configuration (see [Rate limiting](#rate-limiting)). The
+engine does not
 implement cooldown itself — that gates the *decision* to act and runs in the
 daemon's rule evaluation before the engine is called, which is how manual and
 automatic actions share one engine while only automatic remediation is rate
@@ -458,8 +467,9 @@ The automatic-remediation rate-limit state is stored in `engine.state`, so a
 automatic remediation runs.
 
 One exception keeps a service from staying down for a whole cooldown: an
-automatic start or restart that ends in `orphan_processes` owes one start, made
-once those exact residual generations have exited and still within
+automatic start or restart that ends in `orphan_processes`, or that a
+configuration reload interrupts, owes one start, made
+once any exact residual generations it reported have exited and still within
 `max_actions`, guards, locks and preflight (see
 [rules.md](rules.md#remediation-policy)). Unlike the cooldown, it is held in
 memory: a `sermod` restart during the wait drops it.
@@ -728,7 +738,8 @@ daemon-cycle remediation. They still use the same safety posture:
   another path is refused.
 - With `mount.refcount: true` (the default), `mount` increments a runtime counter and
   `umount` decrements it; the real unmount is attempted only when the counter
-  reaches zero.
+  reaches zero. A `mount` that leaves nothing mounted at the path fails and does
+  not count, whatever its exit code.
 - The root filesystem (`/`) is never unmounted by Sermo. CLI and Web/API
   `umount`, blocker alerts and blocker signalling for `/` are rejected before any
   `umount`, process discovery or signal is attempted.
@@ -755,7 +766,8 @@ daemon-cycle remediation. They still use the same safety posture:
   process is reported and never signalled.
 - Forced and lazy unmount are per-action choices: `--force` / Web `force`
   permits `umount -f`, and `--lazy` / Web `lazy` permits `umount -l` as the last
-  fallback.
+  fallback. They apply to the topmost filesystem of the path; one mounted below
+  it is reported as a failure and left alone.
 - Every `mount`/`umount` invocation has its own timeout. A Web/API action is
   bounded as a whole by the sum of its escalation steps (each command timeout
   plus `umount.term_timeout` and `umount.kill_timeout`), so a hung first

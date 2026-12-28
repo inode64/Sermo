@@ -16,10 +16,15 @@ restart_on_change:
     app: >-
       ${display_name} will restart after version change of ${change.app}: ${change.old_version} -> ${change.new_version}
 variables:
-  user: root
   config:
     - /etc/clamav/clamd.conf
     - /etc/clamd.conf
+  # clamd starts as root and drops to the account its User directive names, which
+  # Gentoo and Debian set to clamav. Without the directive it stays root.
+  user:
+    from_file: ${config}
+    pattern: (?m)^\s*User\s+(\S+)
+    default: root
   # clamd's LocalSocket path is deployment-specific (Gentoo ships clamd.sock,
   # Debian clamd.ctl): read the daemon's own config instead of guessing, with
   # the Debian convention as the last-resort default.
@@ -43,8 +48,11 @@ watches:
     # Optional: the socket path varies by config (LocalSocket), so a mismatch
     # must not flip an active clamd to failed; service + pidfile are authoritative.
     check:
+      # clamav-daemon.socket keeps listening after the daemon stops: connecting
+      # to it would start clamd again.
       type: clamd
       socket: ${clamd_socket}
+      skip_when_idle: clamav-daemon
       timeout: 3s
       optional: true
   alert-if-memory-high:

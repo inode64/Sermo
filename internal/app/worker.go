@@ -68,10 +68,12 @@ type Worker struct {
 	// the cache because of a per-check interval). Requires gates consult only deps
 	// present here so a stale cached failure cannot skip a dependent check.
 	cycleRan map[string]bool
-	// refreshChecks runs every check this cycle, whatever its interval: the
-	// cycle that observes a finished operation must not leave the next rule
-	// cycle a reading taken before it. A stale_libraries result from just
-	// before a manual restart otherwise restarted the database a second time.
+	// refreshChecks runs every check in the next cycle that runs any, whatever
+	// its interval. The cycle that observes a finished operation must not leave
+	// the next rule cycle a reading taken before it: a stale_libraries result
+	// from just before a manual restart otherwise restarted the database a second
+	// time. A cycle that ran no checks (paused, unit inactive) may have been the
+	// one that observed the operation, so the readings before it are due as well.
 	refreshChecks bool
 
 	// cycleFailOutput is this cycle's concatenated failing-check command output,
@@ -98,9 +100,9 @@ type Worker struct {
 
 	// restoredRules holds the rules whose incident is still open although
 	// their window is closed: an event_notify incident whose window did not
-	// survive into this generation (see restoreIncidents), or a remediation
-	// episode an undecided cycle ended. Each recovers at the next observed
-	// false.
+	// survive into this generation (see restoreIncidents), a remediation
+	// episode an undecided cycle ended, or one whose message a reload cut (see
+	// announceAgain). Each recovers at the next observed false.
 	restoredRules map[string]heldRecovery
 
 	// Checks produces this cycle's named-check cache.
@@ -184,7 +186,8 @@ type Worker struct {
 	// checks that actually executed (cycleRan). Nil disables publishing.
 	Publish func(cache map[string]checks.Result, ran map[string]bool)
 	// PersistState stores remediation policy state and rule-window progress after
-	// an observed cycle. Nil keeps state in memory for this process only.
+	// an observed cycle; nil windows are stored ones not read yet. Nil keeps state
+	// in memory for this process only.
 	PersistState func(*rules.RemediationState, map[string]*rules.WindowState)
 	Now          func() time.Time
 	Emit         func(Event)
@@ -209,6 +212,8 @@ type Worker struct {
 
 	// windows holds per-rule for/within state across cycles.
 	windows map[string]*rules.WindowState
+	// windowStore is set while the stored windows are still unread.
+	windowStore RuleStateStore
 
 	// evalErrs holds the last emitted evaluation error per rule condition so a
 	// persistent failure — a version probe whose binary cannot run, for example —
@@ -231,7 +236,7 @@ type Worker struct {
 	artifactSamples *ArtifactSamples
 	renewal         *serviceRenewal
 	// owedStart is the start an automatic operation that left the service
-	// stopped beside residual processes still owes it (see runOwedStart).
+	// stopped still owes it (see runOwedStart).
 	owedStart *owedStart
 	// generationExited proves a residual gone; nil reads /proc.
 	generationExited func(pid int, ticks uint64) (bool, error)
@@ -279,9 +284,10 @@ func (w *Worker) RunCycle(ctx context.Context) {
 	now := clockOrNow(w.Now)
 	mode, skip := w.prepareCycle(ctx, settleKey, now)
 	if skip {
+		w.refreshChecks = true
 		return
 	}
-	w.refreshChecks = mode.operation
+	w.refreshChecks = w.refreshChecks || mode.operation
 
 	w.observeServiceRestart(ctx, mode)
 	var observationStart time.Time
@@ -292,6 +298,7 @@ func (w *Worker) RunCycle(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+	w.refreshChecks = false
 	w.renewal.observe(w.Service, cache, w.cycleRan, observationStart)
 	if !mode.observeOnly && w.operationSinceChecksBegan(now()) {
 		w.owedStart = nil
@@ -315,6 +322,7 @@ func (w *Worker) RunCycle(ctx context.Context) {
 	ev := &rules.Evaluator{Cache: maps.Clone(cache), ResolveRef: resolveRef, Deps: deps, Changed: w.changed, ChangedVersion: w.changedAppVersion}
 	evals := w.ruleEvalCache()
 
+	w.readUnreadWindows()
 	w.runRemediation(ctx, ev, now, at, evals)
 	w.runAlerts(ctx, ev, at, evals)
 	w.publishRuleWindows(ctx, ev, at, evals)
@@ -450,9 +458,10 @@ func (w *Worker) reportCheckHealthChanges(cache map[string]checks.Result) {
 			// A verdictless check (reports: state or value) only opens an
 			// episode when it cannot run; the next sample it takes proves it
 			// runs again, so it is the recovery. Without it the incident of a
-			// starved state sensor stayed open and was reminded every day.
+			// starved state sensor stayed open and was reminded every day. A check
+			// made optional while it failed closes its episode the same way.
 			if episode, open := w.checkEpisodes[name]; open && !w.reportedChecks[name] &&
-				(w.cycleRan == nil || w.cycleRan[name]) && result.Observation() == checks.ObservationNeutral {
+				(w.cycleRan == nil || w.cycleRan[name]) && provesRecovery(result) {
 				w.advanceEpisode(name, result, episode, open, false)
 			}
 			continue
@@ -505,6 +514,12 @@ const busyWithheldSuffix = "; automatic remediation withheld (the server answere
 // filter".
 func (w *Worker) freshObservation(name string, result checks.Result) bool {
 	return (w.cycleRan == nil || w.cycleRan[name]) && !result.Optional && result.Observation().AffectsHealth()
+}
+
+// provesRecovery reports whether a result that asserts no health still closes an
+// open episode.
+func provesRecovery(result checks.Result) bool {
+	return result.Observation() == checks.ObservationNeutral || result.Optional && result.Observation().Healthy()
 }
 
 // advanceEpisode moves name's health episode with this cycle's result. A
@@ -954,8 +969,41 @@ func (w *Worker) runRemediation(ctx context.Context, ev *rules.Evaluator, now fu
 
 	for i := range firing {
 		if w.runFiringRemediation(ctx, ev, now, firing[i]) {
+			w.withholdRemediations(ctx, ev, now, firing[i+1:], "rule "+firing[i].Name+" acted in this cycle")
 			return
 		}
+	}
+}
+
+// withholdRemediations records why the firing rules behind the one that acted did
+// nothing: their readings are from before its operation. Without it a rule whose
+// episode opened in this cycle would recover later without ever being announced.
+func (w *Worker) withholdRemediations(ctx context.Context, ev *rules.Evaluator, now func() time.Time, behind []firingRule, reason string) {
+	for i := range behind {
+		firing := behind[i]
+		op, _ := firing.Rule.Operation()
+		switch {
+		case !firing.holds:
+			// Its episode only outlives the condition.
+		case firing.advisory:
+			// It alerts and never acts, whatever ran before it.
+			w.runFiringRemediation(ctx, ev, now, firing)
+		case w.ruleDryRun(firing.Rule):
+			w.emitDryRunRemediation(ctx, ev, firing, string(op.Type), reason)
+		default:
+			w.withholdRemediation(ctx, ev, firing, string(op.Type), reason)
+		}
+	}
+}
+
+// withholdRemediation records why a firing rule's action is held back. A graver
+// incident is still news: the rule's alert announces the escalation.
+func (w *Worker) withholdRemediation(ctx context.Context, ev *rules.Evaluator, firing firingRule, action, reason string) {
+	if w.shouldEmitRuleEvent(firing.Rule, firing.announce()) {
+		w.emit(Event{Kind: eventKindSuppressed, Severity: firing.severity, Rule: firing.Name, Action: action, Message: reason})
+	}
+	if firing.escalated {
+		w.emitAlerts(ctx, ev, firing.Rule, true, firing.change, firing.severity)
 	}
 }
 
@@ -991,14 +1039,7 @@ func (w *Worker) runFiringRemediation(ctx context.Context, ev *rules.Evaluator, 
 		return false
 	}
 	if suppress != "" {
-		if w.shouldEmitRuleEvent(firing.Rule, firing.announce()) {
-			w.emit(Event{Kind: eventKindSuppressed, Severity: firing.severity, Rule: firing.Name, Action: action, Message: suppress})
-		}
-		// The action is held back, but a graver incident is still news: the
-		// rule's alert announces the escalation.
-		if firing.escalated {
-			w.emitAlerts(ctx, ev, firing.Rule, true, firing.change, firing.severity)
-		}
+		w.withholdRemediation(ctx, ev, firing, action, suppress)
 		return false
 	}
 	if w.InPanic != nil && w.InPanic() {
@@ -1133,7 +1174,8 @@ func (w *Worker) executeRemediation(ctx context.Context, now func() time.Time, f
 	if result.RecordsRemediation() {
 		w.State.Record(now(), w.Policy)
 		delete(w.refusedRemediations, firing.Name)
-	} else {
+	} else if ctx.Err() == nil {
+		// A reload that cuts the preflight refuses nothing: the next cycle retries.
 		w.recordEngineRefusal(firing.Name, result, now())
 	}
 	if result.OK() {
@@ -1151,8 +1193,8 @@ func (w *Worker) executeRemediation(ctx context.Context, now func() time.Time, f
 		event.Notice, event.Severity = true, severity.Info
 	}
 	event.Message = result.AuditMessageWith(w.expandRuntime(result.Message, event))
-	if mayOweStart && w.noteOwedStart(firing, action, result) {
-		event.Message += owedStartPending
+	if mayOweStart {
+		event.Message += w.noteOwedStart(ctx, firing, action, result)
 	}
 	w.emitLiteral(event)
 	if recovered != nil {
@@ -1298,6 +1340,9 @@ func (w *Worker) emitRuleRecovered(ctx context.Context, ev *rules.Evaluator, rul
 	msg := alertMessage(w.Service, rule.Name, recoveredMessagePrefix+message, "", evaluation.notified)
 	msg.Fields[sermoEnvEvent] = eventKindRecovered
 	w.deliverRuleMessage(ctx, rule, msg, dryRunFilter(w.ruleDryRun(rule)))
+	if ctx.Err() != nil {
+		w.holdRecovery(rule.Name, heldRecovery{severity: evaluation.severity, notified: evaluation.notified, cut: true})
+	}
 }
 
 // ruleDryRun reports whether r only rehearses: a rule may do so alone, but it
@@ -1375,13 +1420,30 @@ func (w *Worker) emitAlertsWithOutput(ctx context.Context, r rules.Rule, announc
 		if !emitNotify {
 			continue
 		}
+		w.deliverRuleMessage(ctx, r, alertMessage(w.Service, r.Name, msg, failOutput, level), allow)
 		// Only a live delivery defines who the recovery must reach: a muted
 		// alert reached no one, so its recovery must not either.
-		if muted, _ := notifyMutedFrom(ctx); !dryRun && !muted && !notice {
-			w.windowState(r.Name).MarkNotified(level)
+		if muted, _ := notifyMutedFrom(ctx); dryRun || muted || notice {
+			continue
 		}
-		w.deliverRuleMessage(ctx, r, alertMessage(w.Service, r.Name, msg, failOutput, level), allow)
+		if ctx.Err() != nil {
+			w.announceAgain(r.Name)
+			return
+		}
+		w.windowState(r.Name).MarkNotified(level)
 	}
+}
+
+// announceAgain leaves the rule's open episode as not announced. A reload cancels
+// the deliveries under way instead of waiting for a dead notifier, and a repeated
+// message is better than a lost one.
+func (w *Worker) announceAgain(rule string) {
+	window := w.windowState(rule)
+	held := heldRecovery{severity: window.Severity(), notified: window.Notified(), cut: true}
+	// Stored closed, the episode opens again after a restart too, which keeps
+	// no held recovery.
+	window.EndEpisode()
+	w.holdRecovery(rule, held)
 }
 
 // deliverRuleMessage sends one rule notification to the notifiers the rule
@@ -1444,7 +1506,7 @@ type firingRule struct {
 func (f firingRule) announce() bool { return f.rising || f.escalated }
 
 // fires evaluates a rule's condition this cycle and advances its window state.
-// An evaluation error counts as a false cycle.
+// An evaluation error counts as a false cycle, except for an open alert.
 func (w *Worker) fires(ctx context.Context, ev *rules.Evaluator, r rules.Rule, at time.Time, evals map[string]ruleEvalResult) ruleFiringState {
 	// Defense-in-depth for docs/safety.md "System metrics": a system-scoped metric must
 	// never trigger anything but an alert. ParseRules already drops such
@@ -1489,9 +1551,10 @@ func (w *Worker) fires(ctx context.Context, ev *rules.Evaluator, r rules.Rule, a
 	// window as already elapsed, which made rising unobservable (alerts were
 	// silently never emitted while recovered fired on every episode end).
 	wasFiring, notified := window.Firing(), window.Notified()
-	if _, hasOperation := r.Operation(); ev.Unknown && wasFiring && !hasOperation {
+	if _, hasOperation := r.Operation(); undecided && wasFiring && !hasOperation {
 		// An open alert cannot be observed this cycle (its check is busy,
-		// unavailable or skipped): only a real observation may recover it, so a
+		// unavailable or skipped, or its condition failed to evaluate): only a
+		// real observation may recover it, so a
 		// saturated server that also refuses the monitor never reads as healed.
 		// An operation rule is not held: its unknown cycle reads as false.
 		window.InterruptClear()
@@ -1509,9 +1572,9 @@ func (w *Worker) fires(ctx context.Context, ev *rules.Evaluator, r rules.Rule, a
 			snapshot.NotifiedSeverity = severity.Max(window.Notified(), held.notified)
 			*window = *rules.WindowStateFromSnapshot(snapshot)
 			closing = snapshot.Severity
-			if held.notified.Valid() {
+			if held.cut || held.notified.Valid() {
 				wasFiring = true
-				step.Raised = step.Severity.Rank() > held.severity.Rank()
+				step.Raised = held.cut || step.Severity.Rank() > held.severity.Rank()
 			}
 			delete(w.restoredRules, r.Name)
 		case observedClear:
@@ -1544,6 +1607,9 @@ func (w *Worker) fires(ctx context.Context, ev *rules.Evaluator, r rules.Rule, a
 // the grade it holds and the gravest level it notified anyone at.
 type heldRecovery struct {
 	severity, notified severity.Level
+	// cut reports that a reload cancelled the incident's last message, so it is
+	// announced again if the condition still holds.
+	cut bool
 }
 
 func (w *Worker) holdRecovery(rule string, held heldRecovery) {
@@ -1554,9 +1620,10 @@ func (w *Worker) holdRecovery(rule string, held heldRecovery) {
 }
 
 // restoreIncidents adopts the open event_notify incidents this generation
-// would otherwise never close. A check snapshot or rule window from another
-// configuration is not restored, so the episode started closed and its first
-// healthy observation sent no recovery. A check gets the restored episode a
+// would otherwise never close. A check snapshot from another configuration is not
+// restored, nor is the window of a rule an earlier generation did not have, so
+// the episode started closed and its first healthy observation sent no recovery.
+// A check gets the restored episode a
 // matching snapshot would have given it; a rule sends its recovery the first
 // time its condition is observed not to hold. Each one that is failing again
 // continues the incident without announcing it twice. It must run before the
@@ -1865,9 +1932,16 @@ func (w *Worker) publishRuleWindows(ctx context.Context, ev *rules.Evaluator, at
 }
 
 func (w *Worker) persistRuleState() {
-	if w.PersistState != nil {
-		w.PersistState(w.State, w.windows)
+	if w.PersistState == nil {
+		return
 	}
+	windows := w.windows
+	if w.windowStore != nil {
+		windows = nil
+	} else if windows == nil {
+		windows = map[string]*rules.WindowState{} // read, and none left
+	}
+	w.PersistState(w.State, windows)
 }
 
 func (w *Worker) emit(e Event) {

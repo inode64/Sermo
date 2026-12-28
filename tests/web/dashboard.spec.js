@@ -750,6 +750,20 @@ test("an attention line shows its target whatever the panel was filtered to", as
   await expect(page.locator('#watch-filters [data-filter="failed"]')).toHaveAttribute("aria-pressed", "true");
 });
 
+// The daemon encodes an empty list as null.
+test("the last lock, mount and notifier leave the page when the daemon lists none", async ({ page }) => {
+  let lists = { locks: [{ service: "web", name: "backup", reason: "backup", state: "active", owner_status: "live", blocked_actions: ["restart"] }] };
+  await page.route("**/api/dashboard**", (route) => route.fulfill({ json: { ...dashboard, ...lists } }));
+  await refreshDashboard(page);
+  await expect(page.locator("#locks-rows")).toContainText("backup");
+  await expect(page.locator("#attention")).toContainText("1 active lock");
+
+  lists = { locks: null, mounts: null, notifiers: null };
+  await refreshDashboard(page);
+  for (const section of ["locks", "mounts", "notifiers"]) await expect(page.locator(`#${section}-section`)).toBeHidden();
+  await expect(page.locator("#attention")).not.toContainText("active lock");
+});
+
 test("session filters count rows and distinguish source notices from sessions", async ({ page }) => {
   await expect(page.locator("#sessions-count")).toHaveText("7 · 2 notices");
   await expect(page.locator('#overview [data-open-view="sessions"] .t-value')).toHaveText("7");
@@ -798,6 +812,23 @@ test("overview host tiles share percentage, capacity and severity rendering", as
   await expect(load).toContainText("2 CPUs · 162.5%");
   await expect(load).toHaveClass(/t-crit/);
   await expect(page.locator("#tile-cpu-gauge, #tile-mem-gauge, #tile-swap-gauge, #tile-load-gauge")).toHaveCount(4);
+});
+
+test("the section tiles count the current refresh and name what is not active", async ({ page }) => {
+  let state = "ok";
+  await page.route("**/api/watches", (route) => route.fulfill({ json: [{ ...watches[0], state }] }));
+  await page.route("**/api/dashboard**", (route) => route.fulfill({ json: { ...dashboard, services: [
+    { ...services[0], state: "monitored" }, { ...services[1], status: "inactive", state: "stopped", monitored: false },
+  ] } }));
+  await page.reload();
+  const tile = (view) => page.locator(`#overview [data-open-view="${view}"]`);
+  await expect(tile("services")).toContainText("1 / 2");
+  await expect(tile("services")).toContainText("1 not active");
+  await expect(tile("watches")).toContainText("quiet");
+
+  state = "failed";
+  await refreshDashboard(page);
+  await expect(tile("watches")).toContainText("1 firing");
 });
 
 // The API drops a zero from the payload, and a rate has no value until its
@@ -915,6 +946,24 @@ test("inventory panels group by their meaningful type", async ({ page }) => {
   await page.locator('#watch-rows [data-group-name="Network"]').click();
   await expect(page.locator("#wat-row-icmp-gateway")).toBeHidden();
   await expect(page.locator("#wat-row-firewall-paused")).toBeHidden();
+});
+
+test("a search neither ungroups a panel nor reopens its groups", async ({ page }) => {
+  const mountGroups = page.locator("#mount-rows .group-row");
+  await page.locator("#mount-group-toggle").click();
+  await expect(mountGroups).toHaveCount(2);
+  await page.locator("#mount-search").fill("backup");
+  await expect(mountGroups).toHaveCount(1);
+  await page.locator("#mount-search").fill("");
+  await expect(mountGroups).toHaveCount(2);
+
+  const network = page.locator('#watch-rows [data-group-name="Network"]');
+  await network.click();
+  await expect(network).toHaveAttribute("aria-expanded", "false");
+  await page.locator("#watch-search").fill("raid");
+  await expect(network).toHaveCount(0);
+  await page.locator("#watch-search").fill("");
+  await expect(network).toHaveAttribute("aria-expanded", "false");
 });
 
 test("inventories keep category grouping without redundant columns", async ({ page }) => {
@@ -1406,6 +1455,16 @@ test("a check whose program misses a library is a warning that names it", async 
   await expect(row.locator('[data-col="name"] .svc-state-note')).toHaveText("check program missing a library");
 });
 
+test("a warning says whether a check fails or no process was found", async ({ page }) => {
+  const warning = { state: "warning", observability_missing: ["service processes"] };
+  await page.route("**/api/dashboard**", (route) => route.fulfill({ json: { ...dashboard, services: [
+    { ...services[0], ...warning, check_health: "warning" }, { ...services[1], ...warning, check_health: "ok" },
+  ] } }));
+  await refreshDashboard(page);
+  await expect(page.locator("#svc-row-web .svc-state-note")).toHaveText("advisory check failing");
+  await expect(page.locator("#svc-row-db .svc-state-note")).toHaveText("no process attributed");
+});
+
 test("service warning reason sits below the service instead of widening State", async ({ page }) => {
   await page.route("**/api/dashboard**", async (route) => {
     const body = JSON.parse(JSON.stringify(dashboard));
@@ -1525,7 +1584,7 @@ test("a watch shows the last check once as an age and the next as a date and cou
   await expect(detail).toContainText(new Date(now + (86400 + 30) * 1000).toISOString().slice(0, 10));
   const countdown = detail.locator("[data-clock-until]");
   await expect(countdown).toHaveText(/^in 1d ([1-9]|[12]\d|30)s$/);
-  await expect(detail.locator("[data-clock-since]")).toHaveText("2h");
+  await expect(detail.locator(".activity-time[data-clock-since]")).toHaveText("2h");
   const shown = await countdown.textContent();
   await expect(countdown).not.toHaveText(shown || "");
 });
@@ -2187,6 +2246,25 @@ test("confirmation preflight keeps the reviewed generation", async ({ page }) =>
   await page.keyboard.press("Escape");
 });
 
+test("a confirmation closed during its preflight offers it again", async ({ page }) => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route("**/api/services/web/preflight", async (route) => {
+    await held;
+    await route.fulfill({ json: { ok: true, checks: [] } });
+  });
+  const preflight = page.locator("#confirm-preflight-btn");
+  await page.locator('#svc-row-web [data-service-action="restart"]').click();
+  await preflight.click();
+  await expect(preflight).toHaveText("running…");
+  await page.keyboard.press("Escape");
+  await page.locator('#svc-row-db [data-service-action="restart"]').click();
+  await expect(preflight).toBeEnabled();
+  await expect(preflight).toHaveText("run preflight");
+  release();
+  await page.keyboard.press("Escape");
+});
+
 test("a failed confirmation context cannot authorize an action", async ({ page }) => {
   await page.route("**/api/services/web", (route) => route.fulfill({
     headers: { "X-Sermo-Generation": "8" }, json: serviceDetail("web"),
@@ -2332,6 +2410,29 @@ test("the fds watch table names its column Allocated", async ({ page }) => {
   await expect(page.locator('th[data-watch-type-sort-type="fds"][data-watch-type-sort="value"]')).toHaveCount(0);
 });
 
+test("the net, fds and nfs tables show and sort their own reading", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "wide desktop layout only");
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const watch = (name, checkType, extra) => ({ name, check_type: checkType, enabled: true, monitored: true, state: "ok", ...extra });
+  const net = (name, link, state) => watch(name, "net", { state, readings: [{ field: "state", label: "State", value: link }] });
+  await page.route("**/api/watches", (route) => route.fulfill({ json: [
+    net("eth0", "up", "failed"), net("eth1", "down", "ok"),
+    // With a ceiling the count is on the meter, not in the readings.
+    watch("handles", "fds", { meter: { kind: "fds", count: 12000, max: 3200000, used_pct: 0.375 } }),
+    watch("export", "nfs", { readings: [{ field: "latency_ms", label: "Latency", value: "3 ms", number: 3 }] }),
+  ] }));
+  await refreshDashboard(page);
+  await expect(page.locator('#wat-row-handles [data-watch-type-column="allocated"]')).toHaveText("12,000");
+  await expect(page.locator('#wat-row-export [data-watch-type-column="latency_ms"]')).toHaveText("3 ms");
+
+  const link = page.locator("th[data-watch-type-sort-type=net]", { hasText: "Link" });
+  await link.click();
+  await expect(link).toHaveAttribute("aria-sort", "ascending");
+  await expect(page.locator("th[data-watch-type-sort-type=net]", { hasText: "State" })).toHaveAttribute("aria-sort", "none");
+  const order = () => page.locator('tr[id^="wat-row-eth"]').evaluateAll((rows) => rows.map((row) => row.id));
+  await expect.poll(order).toEqual(["wat-row-eth1", "wat-row-eth0"]);
+});
+
 // A byte column sorts by the reading's number, not its text: sorted as text,
 // "1.2 GiB" would read as 1.2 and land below "900 B". Below 1420px the typed
 // table hides its middle columns, so the header is clicked on a wide desktop.
@@ -2458,8 +2559,11 @@ test("a service operator button confirms and posts its route", async ({ page }) 
   const commands = page.locator("#svc-row-web + .svc-commands-row");
   await commands.getByRole("button", { name: /Flush queue/ }).click();
   await expect(page.locator("#simple-confirm-message")).toContainText("Flush queue");
+  const refreshed = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/dashboard", { timeout: 5000 });
   await page.locator("#simple-confirm-ok").click();
   await expect.poll(() => buttonURL && buttonURL.pathname).toBe("/api/services/web/button/flush-queue");
+  // The command may have changed the service: the page reads it back at once.
+  await refreshed;
 });
 
 // The manual replication start is the DBA's repair executed by Sermo: the
@@ -2613,6 +2717,21 @@ test("a metric below zero is drawn inside its chart", async ({ page }) => {
   ]);
   expect(Math.max(...heights)).toBeLessThan(height);
   expect(heights[0]).toBeGreaterThan(heights[1]);
+
+  // The chart shrinks to a phone's width and its labels with it.
+  await page.setViewportSize({ width: 412, height: 915 });
+  const label = await chart.locator("text").first().evaluate((text) => {
+    const svg = text.ownerSVGElement;
+    const muted = document.createElement("span");
+    muted.style.color = "var(--text-2)";
+    document.body.append(muted);
+    const token = getComputedStyle(muted).color;
+    muted.remove();
+    const style = getComputedStyle(text);
+    return { muted: style.fill === token, size: Number.parseFloat(style.fontSize) * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width };
+  });
+  expect(label.muted).toBe(true);
+  expect(label.size).toBeGreaterThanOrEqual(9);
 });
 
 // An application and a host watch draw availability with the service's own
@@ -3427,6 +3546,53 @@ test("service table re-renders preserve hydrated detail without more requests", 
   expect(detailRequests).toBe(hydratedRequests);
 });
 
+test("a watch detail reads its own activity and says when it could not", async ({ page }) => {
+  // The log's recent page belongs to a busier watch; only its own filter
+  // reaches the older event of the open one.
+  await page.route("**/api/events?**", (route) => {
+    const own = new URL(route.request().url()).searchParams.get("watch") === "net-wan";
+    return route.fulfill({ json: { events: [own
+      ? { id: 1, time: "2026-07-10T09:00:00Z", watch: "net-wan", kind: "firing", severity: "critical", message: "link down" }
+      : { id: 9, time: "2026-07-10T12:00:00Z", watch: "disk-root", kind: "firing", severity: "critical", message: "/ used 99.5%" }], has_more: true } });
+  });
+  const toggle = page.locator("#wat-row-net-wan .row-toggle");
+  const detail = page.locator('[id="exp-wat:net-wan"]');
+  await toggle.click();
+  await expect(detail).toContainText("link down");
+  await toggle.click();
+
+  await page.route("**/api/events?**", (route) => route.fulfill({ status: 500, json: { ok: false, message: "store busy" } }));
+  await toggle.click();
+  await expect(detail).toContainText("Recent activity could not be loaded.");
+});
+
+test("a service detail closed while it loads is complete when it opens again", async ({ page }) => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route("**/api/services/web", async (route) => {
+    await held;
+    await route.fulfill({ json: serviceDetail("web") });
+  });
+  const toggle = page.locator("#svc-row-web .row-toggle");
+  const answered = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/services/web");
+  await toggle.click();
+  await toggle.click();
+  release();
+  await (await answered).finished();
+  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+  await toggle.click();
+  await expect(page.locator('[data-service-detail="web"] [data-service-metric-check="users"] svg')).toBeVisible();
+});
+
+test("a service detail open from the start shows the graphs of its own watches", async ({ page }) => {
+  const scoped = { name: "web:queue", display_name: "Queue", category: "watch", scope: "service", enabled: true, monitored: true,
+    state: "ok", check_type: "count", metrics: [{ name: "value", unit: "", value: 12 }] };
+  await page.route("**/api/watches", (route) => route.fulfill({ json: [...watches, scoped] }));
+  await page.goto("/#svc:web");
+  await page.reload();
+  await expect(page.locator('[data-service-detail="web"] [data-service-watch-metric="web:queue"]').first()).toBeVisible();
+});
+
 test("notifier test asks for confirmation and posts one named notifier", async ({ page }) => {
   const button = page.locator('[data-notifier-test="ops"]');
   await expect(button).toBeVisible();
@@ -3635,6 +3801,20 @@ for (const scenario of [
   });
 }
 
+test("a phone keeps the predicate values and why a process is unowned", async ({ page }) => {
+  await page.route("**/api/watches", (route) => route.fulfill({ json: watches.map((watch) => (
+    watch.name === "unowned-procs" ? { ...watch, conditions: [{ field: "violation_count", op: ">", value: "0" }] } : watch
+  )) }));
+  await page.setViewportSize({ width: 412, height: 915 });
+  await refreshDashboard(page);
+  const { detail, table } = await openUnownedProcesses(page);
+  const predicates = detail.getByRole("table", { name: "Check predicates" });
+  await expect(predicates.locator("th:visible")).toHaveText(["Field", "Op", "Value"]);
+  await expect(table.locator("th:visible")).toHaveText(["PID", "CMD", "Reason", "Action"]);
+  expect(await splitWordsIn(page, ".watch-process-table")).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+});
+
 test("declining the process kill confirmation signals nothing", async ({ page }) => {
   let posted = 0;
   page.on("request", (req) => {
@@ -3794,6 +3974,17 @@ test("a failing services list alone does not dim the dashboard as disconnected",
   await expect(page.locator("#err")).not.toContainText("keeping the last known list");
 });
 
+test("a partial refresh leaves the result of the action that asked for it", async ({ page }) => {
+  await page.route("**/api/libraries", (route) => route.fulfill({ status: 500, json: { message: "boom" } }));
+  await page.route("**/api/notifiers/ops/test", (route) => route.fulfill({ json: { ok: true, message: "test notification sent" } }));
+  await page.locator('[data-notifier-test="ops"]').click();
+  const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/libraries");
+  await page.locator('[data-simple-result="true"]').click();
+  await (await refreshed).finished();
+  await page.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 200); }));
+  await expect(page.locator("#err")).toHaveText("test notification sent");
+});
+
 test("daemon metrics use decimal byte rates and grouped counts", async ({ page }) => {
   // Sizes stay IEC binary (KiB, 1024); rates are SI decimal (KB/s, 1000).
   await expect(page.locator("#daemon-io-live")).toHaveText("2.05 KB/s");
@@ -3832,6 +4023,10 @@ test("a late daemon metrics answer never fills another window's charts", async (
 });
 
 test("the dashboard dims as disconnected when every endpoint fails", async ({ page }) => {
+  await page.route("**/api/dashboard**", (route) => route.fulfill({ json: { ...dashboard, ready: { ...dashboard.ready, panic: true } } }));
+  await refreshDashboard(page);
+  await expect(page.locator("#panic-banner")).toBeVisible();
+
   const error = { status: 500, contentType: "application/json", body: JSON.stringify({ message: "down" }) };
   await page.route("**/api/**", (route) => route.fulfill(error));
   await page.route("**/readyz**", (route) => route.fulfill(error));
@@ -3843,6 +4038,8 @@ test("the dashboard dims as disconnected when every endpoint fails", async ({ pa
   // The header still names the host that went away.
   await expect(page.locator("#host-name")).toHaveText("fixture");
   await expect(page.locator("#host-status .stat-uptime")).toHaveText("up 24h");
+  // An unanswered poll does not end panic mode.
+  await expect(page.locator("#panic-banner")).toBeVisible();
 });
 
 test("graph selections remain isolated per service", async ({ page }) => {
@@ -3921,6 +4118,18 @@ test("an admin logged in on the form can log out", async ({ page }) => {
   await logout.click();
   await page.waitForURL(/\/login$/, { timeout: 15000 });
   expect(logoutPosted).toBe(true);
+});
+
+test("a session that ends where guests may read takes its controls away", async ({ page }) => {
+  let session = true;
+  await page.route("**/api/whoami", (route) => route.fulfill({ json: { can_act: session, role: session ? "admin" : "guest", auth: true, session } }));
+  await page.reload();
+  await expect(page.locator("#svc-row-web [data-service-action]").first()).toBeVisible();
+  session = false;
+  await refreshDashboard(page);
+  await expect(page.locator("#me")).toContainText("log in");
+  await expect(page.locator("#svc-row-web [data-service-action]")).toHaveCount(0);
+  await expect(page.locator("[data-logout]")).toHaveCount(0);
 });
 
 // A row expansion spans every column of an auto-layout table, so its content's
@@ -4100,6 +4309,27 @@ test("an empty event log names a narrowed view and stays quiet otherwise", async
   await expect(body).toHaveText("No events yet.");
 });
 
+test("the event filters reach any start date and every action a watch takes", async ({ page }) => {
+  await page.locator("#event-more-controls > summary").click();
+  const eventQuery = async (change) => {
+    const request = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/events");
+    await change();
+    return new URL((await request).url()).searchParams;
+  };
+  for (const kind of ["remount-failed", "drain_output-skipped"]) {
+    expect((await eventQuery(() => page.locator("#event-kind").selectOption(kind))).get("kind")).toBe(kind);
+  }
+  expect((await eventQuery(() => page.locator("#event-status").selectOption("skipped"))).get("status")).toBe("skipped");
+
+  // A start before the window on the left goes back past it.
+  const start = await page.evaluate(() => {
+    const day = 24 * 60 * 60 * 1000;
+    return new Date(Date.now() - 4 * day - new Date().getTimezoneOffset() * 60 * 1000).toISOString().slice(0, 16);
+  });
+  const since = (await eventQuery(() => page.locator("#event-from").fill(start))).get("since");
+  expect(Number.parseInt(since, 10)).toBeGreaterThanOrEqual(4 * 24 * 60 * 60);
+});
+
 test("a slow answer to an earlier event filter does not replace the current one", async ({ page }) => {
   const event = (id, message) => ({ id, time: "2026-07-12T12:00:00Z", watch: "disk", kind: "action", action: "refresh", status: "ok", message });
   let release;
@@ -4172,6 +4402,74 @@ test("a refresh keeps the older event pages until the filter changes", async ({ 
   await expect(body).not.toContainText("event-17");
   await expect(body).toContainText("event-20");
 });
+
+test("clearing the event log also drops the older pages already loaded", async ({ page }) => {
+  let ids = [4, 3, 2, 1];
+  await page.route("**/api/events?**", (route) => {
+    const cursor = Number(new URL(route.request().url()).searchParams.get("before_id")) || Infinity;
+    const left = ids.filter((id) => id < cursor);
+    const events = left.slice(0, 2).map((id) => ({ id, time: new Date().toISOString(), watch: `w${id}`, kind: "action", action: `a${id}`, status: "ok", message: `event-${id}` }));
+    return route.fulfill({ json: { events, has_more: left.length > 2, next_before_id: left[1] || 0 } });
+  });
+  await page.route("**/api/events/clear**", (route) => {
+    ids = [4, 3, 2];
+    return route.fulfill({ json: { ok: true, pruned: 1 } });
+  });
+  const body = page.locator("#events");
+  await refreshDashboard(page);
+  await page.locator("#event-more").click();
+  await expect(body).toContainText("event-1");
+  await page.locator("#event-more-controls > summary").click();
+  await page.locator("#event-clear").click();
+  await page.locator('[data-simple-result="true"]').click();
+  await expect(page.locator("#err")).toContainText("cleared 1 event");
+  await expect(body).not.toContainText("event-1");
+  await expect(body).toContainText("event-3");
+});
+
+for (const notify of [true, false]) {
+  test(`a hidden tab ${notify ? "keeps refreshing to send browser notifications" : "without browser notifications stays quiet"}`, async ({ page }) => {
+    await page.addInitScript((enabled) => {
+      window.notes = [];
+      window.Notification = class extends EventTarget {
+        static permission = "granted";
+
+        constructor(title, options) {
+          super();
+          window.notes.push(`${title}: ${options.body}`);
+        }
+      };
+      let hidden = false;
+      Object.defineProperty(Document.prototype, "hidden", { configurable: true, get: () => hidden });
+      window.hideTab = () => {
+        hidden = true;
+        document.dispatchEvent(new Event("visibilitychange"));
+      };
+      localStorage.setItem("sermo-browser-notify", enabled ? "1" : "0");
+      localStorage.setItem("sermo-refresh", "300");
+    }, notify);
+    let failing = false;
+    let polls = 0;
+    await page.route("**/api/dashboard**", (route) => {
+      polls++;
+      return route.fulfill({ json: { ...dashboard, services: services.map((service) => (failing && service.name === "db" ? { ...service, state: "failed" } : service)) } });
+    });
+    await page.reload();
+    await expect(page.locator("#library-row-openssl")).toBeVisible();
+    await page.evaluate(() => window.hideTab());
+    failing = true;
+    if (notify) {
+      await expect.poll(() => page.evaluate(() => window.notes)).toEqual(["Sermo: 1 target failing: db"]);
+      return;
+    }
+    // A poll already on its way when the tab was hidden may still land.
+    await delay(500);
+    polls = 0;
+    await delay(1000);
+    expect(polls).toBe(0);
+    expect(await page.evaluate(() => window.notes)).toEqual([]);
+  });
+}
 
 test("the change stream reconnects after an HTTP error closed it", async ({ page }) => {
   let connections = 0;

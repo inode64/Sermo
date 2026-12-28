@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 )
 
@@ -89,7 +90,44 @@ func TestHTTP3CertificateVerificationRunsOnce(t *testing.T) {
 	}
 }
 
+// Each probe takes its own QUIC session and leaves none behind, so it goes
+// through the target's accept path and sees the certificate it serves now.
+func TestHTTP3CheckClosesItsConnectionAfterEachRun(t *testing.T) {
+	sessions := make(chan *quic.Conn, 2)
+	serverURL := startHTTP3TestServerWith(t, func(ctx context.Context, session *quic.Conn) context.Context {
+		sessions <- session
+		return ctx
+	})
+	built, warns := Build(map[string]any{
+		"h3": map[string]any{"type": "http", "url": serverURL, "http3": true, "cert_verify": false},
+	}, Deps{DefaultTimeout: 5 * time.Second})
+	if len(warns) != 0 || len(built) != 1 {
+		t.Fatalf("Build() = %d checks, warnings %v", len(built), warns)
+	}
+	for i := range 2 {
+		if result := built[0].Check.Run(t.Context()); !result.OK {
+			t.Fatalf("run %d = %+v", i, result)
+		}
+		select {
+		case session := <-sessions:
+			select {
+			case <-session.Context().Done():
+			case <-time.After(5 * time.Second):
+				t.Fatalf("run %d left its QUIC session open", i)
+			}
+		default:
+			t.Fatalf("run %d reused the session of the previous one", i)
+		}
+	}
+}
+
 func startHTTP3TestServer(t *testing.T) string {
+	t.Helper()
+	return startHTTP3TestServerWith(t, nil)
+}
+
+// startHTTP3TestServerWith also hands every accepted session to connContext.
+func startHTTP3TestServerWith(t *testing.T, connContext func(context.Context, *quic.Conn) context.Context) string {
 	t.Helper()
 	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
 	if err != nil {
@@ -98,7 +136,8 @@ func startHTTP3TestServer(t *testing.T) string {
 	t.Cleanup(func() { _ = udp.Close() })
 
 	srv := &http3.Server{
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{selfSignedTLS(t)}, MinVersion: tls.VersionTLS13},
+		ConnContext: connContext,
+		TLSConfig:   &tls.Config{Certificates: []tls.Certificate{selfSignedTLS(t)}, MinVersion: tls.VersionTLS13},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("ok"))

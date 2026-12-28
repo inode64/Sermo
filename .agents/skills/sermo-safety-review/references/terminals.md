@@ -30,8 +30,10 @@ same executable, both in the sshd listener's cgroup. Before each signalling
 round the session verifier re-derives the whole boundary (utmp, sudo
 executables, UID, listener cgroup) and it must match; the pidfd revalidates
 generation, executable and real UID at delivery. SIGTERM, then SIGKILL after
-the service's `stop_policy.term_timeout` to survivors, then verified exit.
-Missing evidence fails closed.
+the service's `stop_policy.term_timeout` while both processes survive, then
+verified exit. The evidence is the pair: once one of them has exited nothing
+verifies the other, which is waited for and never escalated. Missing evidence
+fails closed.
 
 Whole-session tmux/screen close belongs only on the session row, with its
 effects on windows, programs and attached clients explicit in confirmation.

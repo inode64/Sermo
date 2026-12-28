@@ -16,6 +16,7 @@ import (
 	"sermo/internal/config"
 	"sermo/internal/execx"
 	"sermo/internal/mountctl"
+	"sermo/internal/notify"
 	"sermo/internal/process"
 	"sermo/internal/state"
 	"sermo/internal/web"
@@ -661,6 +662,62 @@ func TestWebBackendAlertMountUsers(t *testing.T) {
 				t.Fatalf("AlertMountUsers = %+v called=%v scans=%d", res, alerter.called, scans)
 			}
 		})
+	}
+}
+
+// userTerminal is the targeted notifier of one user, with the outcome its
+// terminals give.
+type userTerminal struct {
+	typedNotifier
+	err error
+}
+
+func (n userTerminal) Send(context.Context, notify.Message) error { return n.err }
+
+// Only the users whose terminal took the message were alerted: a daemon account
+// that holds the mount has none.
+func TestWebBackendMountAlertNamesTheUsersItReached(t *testing.T) {
+	outcomes := map[string]error{
+		"alice":    nil,
+		"bob":      fmt.Errorf("tty notifier %w: delivered to 1 terminal(s), failed on 1", notify.ErrPartialDelivery),
+		"www-data": errors.New("tty notifier found no active terminal sessions"),
+	}
+	for _, tc := range []struct {
+		users  []string
+		wantOK bool
+		want   string
+	}{
+		{[]string{"alice", "bob", "www-data"}, true, "alert sent to alice, bob; not reached: www-data"},
+		{[]string{"www-data"}, false, "found no active terminal sessions"},
+	} {
+		b, warns := NewWebBackend(t.Context(), mountTestConfig(t), Deps{
+			MountSampler: func() ([]checks.Mount, error) {
+				return []checks.Mount{{MountPoint: "/mnt/backup", Device: "/dev/sdb1"}}, nil
+			},
+			MountDiscoverUsers: func(string) ([]process.Process, error) {
+				var blockers []process.Process
+				for i, user := range tc.users {
+					blockers = append(blockers, process.Process{PID: 100 + i, User: user, UID: 1000})
+				}
+				return blockers, nil
+			},
+			MountUserAlerter: ttyMountUserAlerter{notifier: func(_ string, users []string) (notify.Notifier, error) {
+				var errs []error
+				for _, user := range users {
+					if outcomes[user] == nil {
+						return userTerminal{}, nil
+					}
+					errs = append(errs, outcomes[user])
+				}
+				return userTerminal{err: errors.Join(errs...)}, nil
+			}},
+		})
+		if len(warns) != 0 {
+			t.Fatalf("unexpected warnings: %v", warns)
+		}
+		if res := b.AlertMountUsers(t.Context(), "mount-backup"); res.OK != tc.wantOK || !strings.Contains(res.Message, tc.want) {
+			t.Errorf("alert to %v = %+v, want OK %v and %q", tc.users, res, tc.wantOK, tc.want)
+		}
 	}
 }
 

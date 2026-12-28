@@ -54,13 +54,13 @@ func (c summaryCheck) resultMetadata() Result { return checkResultMetadata(c.Che
 // as ${result.<field>}. Unknown references remain visible in the message so a
 // configuration mistake is not silently hidden.
 //
-// An unavailable result keeps its own message. A summary describes a reading,
-// and an unavailable result has none: the probe reports why it could not
+// An unavailable, busy or skipped result keeps its own message. A summary
+// describes a reading, and these have none: the check reports why it could not
 // observe, and that diagnostic is the only thing worth showing. Rendering the
 // template over it both hides the cause and — since the observation produced no
 // data — leaves ${value} standing in the operator's face.
 func ApplySummary(template string, entry map[string]any, result Result) Result {
-	if template == "" || result.Unavailable {
+	if template == "" || result.Unavailable || result.Busy || result.Skipped {
 		return result
 	}
 	if _, ok := result.Data[DataKeySummary]; ok {
@@ -237,6 +237,9 @@ func formatSummaryNumber(number float64) string {
 	}
 	raw := strconv.FormatFloat(number, 'f', summaryNumberPrecision, 64)
 	raw = strings.TrimRight(strings.TrimRight(raw, "0"), ".")
+	if raw == "-0" {
+		raw = "0"
+	}
 	return formatSummaryDecimal(raw)
 }
 

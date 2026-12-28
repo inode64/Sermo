@@ -910,7 +910,7 @@ watches:
       port: "${port}"
       timeout: 3s
       interface: [eth0, 192.168.1.10]  # bind the probe to an egress NIC: name | IP | MAC
-      interface_match: any  # any | all (tcp/ports/icmp/websocket/protocol checks; http binds the first)
+      interface_match: any  # any | all (tcp/ports/icmp/websocket/protocol checks; the others bind the first)
   tcp-connections:
     # Local transport sockets on this listening port, not authenticated users.
     # Useful as a guard condition before restart/stop; see rules.md.

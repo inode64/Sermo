@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -376,6 +378,123 @@ func TestRetainRecoversWatchIncidentsTheirWatchesClosed(t *testing.T) {
 	router.deliver(t.Context(), eventNotification{Watch: "disk", Kind: eventKindFiring, Message: "used 96%"})
 	if len(ops.msgs) != sent+1 {
 		t.Fatal("the next failure of a reconciled watch was not announced")
+	}
+}
+
+// reloadingNotifier runs reload while its first message is in flight.
+type reloadingNotifier struct {
+	fakeNotifier
+	reload func()
+}
+
+func (n *reloadingNotifier) Send(ctx context.Context, msg notify.Message) error {
+	if len(n.msgs) == 0 {
+		n.reload()
+	}
+	return n.fakeNotifier.Send(ctx, msg)
+}
+
+// A reload does not wait for a notifier that is slow to answer. An incident it
+// keeps is handed over to the new workers as open while its message is in
+// flight; one it drops leaves no receipt, because nothing could close it.
+func TestReloadDuringASend(t *testing.T) {
+	down := Event{Service: "web", Check: "http", Kind: eventKindFiring, Severity: severity.Warning}
+	key, _, _ := eventNotifyIdentity(down)
+	sends := map[string]func(*EventNotifier, *time.Time){
+		"alert": func(router *EventNotifier, _ *time.Time) {
+			router.deliver(t.Context(), eventNotification{Event: down})
+		},
+		"summary": func(router *EventNotifier, _ *time.Time) {
+			for _, name := range []string{"slow", "ops"} {
+				router.burst(name).ordinary = eventNotifyBurstLimit
+			}
+			router.deliver(t.Context(), eventNotification{Event: down})
+			router.remind(t.Context())
+		},
+		"reminder": func(router *EventNotifier, now *time.Time) {
+			removed, _, _ := eventNotifyIdentity(Event{Watch: "removed", Kind: eventKindFiring})
+			for _, rec := range []state.EventNotifyRecord{{IncidentKey: key, Notifier: "slow"}, {IncidentKey: removed, Notifier: "slow"}, {IncidentKey: key, Notifier: "ops"}} {
+				rec.Phase, rec.Active, rec.Severity, rec.LastSentAt = eventKindFiring, true, down.Severity.String(), *now
+				router.save(rec)
+			}
+			*now = now.Add(24 * time.Hour)
+			router.remind(t.Context())
+		},
+	}
+	kept := eventNotifyScope{services: map[string]eventNotifyServiceScope{"web": {checks: map[string]bool{"http": true}}}}
+	for name, send := range sends {
+		for _, keeps := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s keeps=%t", name, keeps), func(t *testing.T) {
+				store := openEventNotifyStore(t)
+				now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
+				slow, ops := &reloadingNotifier{name: "slow"}, &fakeNotifier{name: "ops"}
+				router := newRestoreRouter(store, &now, slow, ops)
+				var scope eventNotifyScope
+				var handedOver, wantOpen map[string]serviceIncidents
+				wantKeys, wantMessages := []string{}, 0
+				if keeps {
+					scope, wantKeys, wantMessages = kept, []string{key}, 1
+					wantOpen = map[string]serviceIncidents{"web": {checks: map[string]severity.Level{"http": severity.Warning}}}
+				}
+				slow.reload = func() {
+					if !router.deliveryMu.TryLock() {
+						t.Fatal("a reload would wait until the notifier answers")
+					}
+					router.deliveryMu.Unlock()
+					router.Retain(scope)
+					handedOver = router.openServiceIncidents()
+				}
+				send(router, &now)
+				if len(handedOver) != len(wantOpen) || keeps && !reflect.DeepEqual(handedOver, wantOpen) {
+					t.Errorf("incidents handed to the new generation = %+v, want %+v", handedOver, wantOpen)
+				}
+				if open, err := store.ActiveEventNotifyIncidents(); err != nil || !slices.Equal(open, wantKeys) {
+					t.Errorf("open incidents after the send = %q (%v), want %q", open, err, wantKeys)
+				}
+				// The reminder of the next notifier waits for the next scan.
+				if keeps && name == "reminder" {
+					router.remind(t.Context())
+				}
+				if len(ops.msgs) != wantMessages {
+					t.Errorf("the next notifier heard %q, want %d messages", subjects(ops.msgs), wantMessages)
+				}
+			})
+		}
+	}
+}
+
+// The new generation's watch does not hold the incident open, so the alert still
+// in flight gets the recovery that watch will never send.
+// A watch whose stored episode cannot be read may still be failing: its open
+// incident must not be announced as recovered.
+func TestRetainKeepsIncidentsOfAnUnreadWatch(t *testing.T) {
+	store := &failingWatchStateStore{Store: openEventNotifyStore(t), readErr: errors.New("database is locked")}
+	router, _, _ := outageRouter(t, store.Store, 0)
+	router.deliver(t.Context(), eventNotification{Watch: "disk", Kind: eventKindFiring})
+	router.Retain(eventNotifyScopeOf(nil, []*Watch{{Name: "disk", StateStore: store, Emit: func(Event) {}}}))
+	if len(router.queue) != 0 {
+		t.Fatalf("queued %+v for a watch in an unknown state", <-router.queue)
+	}
+}
+
+func TestRetainRecoversAWatchAlertInFlight(t *testing.T) {
+	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
+	ops := &reloadingNotifier{name: "ops"}
+	router := newRestoreRouter(openEventNotifyStore(t), &now, ops)
+	ops.reload = func() {
+		if !router.deliveryMu.TryLock() {
+			t.Fatal("a reload would wait until the notifier answers")
+		}
+		router.deliveryMu.Unlock()
+		router.Retain(eventNotifyScopeOf(nil, []*Watch{{Name: "disk"}}))
+	}
+	router.deliver(t.Context(), eventNotification{Watch: "disk", Kind: eventKindFiring})
+	if len(router.queue) != 1 {
+		t.Fatalf("queued recoveries = %d, want 1", len(router.queue))
+	}
+	router.deliver(t.Context(), <-router.queue)
+	if got, want := subjects(ops.msgs), []string{"[sermo] host-a disk: firing", "[sermo] host-a disk: recovered"}; !slices.Equal(got, want) {
+		t.Fatalf("messages = %q, want %q", got, want)
 	}
 }
 

@@ -131,7 +131,7 @@ func (l *EventLog) exportEvent(e LoggedEvent) {
 		return
 	}
 	rec := eventRecordFromLogged(e)
-	_ = w.Write(map[string]any{
+	l.reportStoreError(w.Write(map[string]any{
 		eventFieldTime:     rec.At.UTC().Format(time.RFC3339),
 		eventFieldService:  rec.Service,
 		eventFieldWatch:    rec.Watch,
@@ -143,7 +143,7 @@ func (l *EventLog) exportEvent(e LoggedEvent) {
 		eventFieldMessage:  rec.Message,
 		eventFieldOutput:   rec.Output,
 		eventFieldSeverity: rec.Severity,
-	})
+	}))
 }
 
 // Recent returns up to limit events, newest first. A non-empty service filters to

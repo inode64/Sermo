@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -268,6 +269,7 @@ type options struct {
 	config     string
 	command    string
 	args       []string
+	given      []string // the flags on the command line, as "--name"
 	// lock command flags
 	name        string
 	reason      string
@@ -494,17 +496,12 @@ func (a App) prepareOptions(args []string) (options, int, bool) {
 }
 
 // misplaced describes a flag, or a command after `--`, given to a command that
-// would ignore it; it is empty when there is none.
+// would ignore it; it is empty when there is none. The help of a command decides
+// which flags it takes; the cases before it name the subcommand that does.
 func (o options) misplaced() string {
 	switch {
-	case o.command != commandUmount && (o.force || o.lazy || o.kill):
-		return "--force, --lazy and --kill-blockers are only supported by umount"
 	case o.command != commandLock && o.inactive:
 		return "--inactive is only supported by " + commandLock + " " + commandLockRelease
-	case o.command != commandMCP && o.sudo:
-		return "--sudo is only supported by " + commandMCP
-	case o.command != commandMCP && o.command != commandMCPHelper && o.mcpClient != "":
-		return "--client is only supported by " + commandMCP + " and " + commandMCPHelper
 	case o.command != commandSessions && o.connection:
 		return "--connection is only supported by " + commandSessions + " kill"
 	case o.command != commandWatch && o.escalate:
@@ -513,8 +510,18 @@ func (o options) misplaced() string {
 		return "--by is only supported by " + commandWatch + " " + commandWatchExpand
 	case o.since != 0 && (o.command != commandSLA || !o.series):
 		return "--since is only supported by " + commandSLA + " --series"
+	case o.muteForSet && o.service() != commandMute && (o.command == commandWatch || o.command == commandNotifier):
+		return "--for is only supported by " + o.command + " " + commandMute
 	case len(o.commandArgs) > 0 && !o.wrapsCommand():
 		return "a command after -- is only supported by " + commandLock + " SERVICE"
+	}
+	for _, flag := range o.given {
+		if slices.Contains(globalFlags(), flag) {
+			continue
+		}
+		if commands := commandsWithFlag(flag); !slices.Contains(commands, o.command) {
+			return flag + " is only supported by " + strings.Join(commands, ", ")
+		}
 	}
 	return ""
 }
@@ -681,6 +688,20 @@ func parseArgs(args []string) (options, error) {
 		}
 		opts.config = abs
 	}
+	var empty string
+	var given []string
+	fs.Visit(func(flag *pflag.Flag) {
+		given = append(given, "--"+flag.Name)
+		if flag.Value.Type() == "string" && flag.Value.String() == "" {
+			empty = flag.Name
+		}
+	})
+	// An empty value, often an unset variable of a script, reads as an absent flag:
+	// the command would run with its default, --config with the live configuration.
+	if empty != "" {
+		return opts, fmt.Errorf("--%s needs a value that is not empty", empty)
+	}
+	opts.given = given
 	opts.timeoutSet = fs.Changed(cliFlagTimeout)
 	opts.muteForSet = fs.Changed(cliFlagFor)
 	// An explicit 0 or negative timeout would silently become the command's
@@ -708,13 +729,13 @@ func parseArgs(args []string) (options, error) {
 	for _, value := range notifyValues {
 		opts.notifyNames = append(opts.notifyNames, splitFlagList(value)...)
 	}
+	if len(notifyValues) > 0 && len(opts.notifyNames) == 0 {
+		return opts, errors.New("--notify needs a notifier name, or all")
+	}
 	rest := fs.Args()
 	if len(rest) > 0 {
 		opts.command = rest[0]
 		opts.args = append(opts.args, rest[1:]...)
-	}
-	if opts.ifRunning && opts.command != commandStop && opts.command != commandRestart && opts.command != commandReload {
-		return opts, errors.New("--if-running is only available for stop, restart and reload")
 	}
 	return opts, nil
 }

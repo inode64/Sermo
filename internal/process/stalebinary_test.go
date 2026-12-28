@@ -3,6 +3,8 @@ package process
 import (
 	"slices"
 	"testing"
+
+	"sermo/internal/servicemgr"
 )
 
 // staleSelector is the shape a catalog service declares: processes.<name>.exe
@@ -117,6 +119,34 @@ func TestStaleBinariesBackendAttributionExcludesForeignDeletedSelectorMatch(t *t
 	selectors := []Selector{staleSelector("pinger", "/usr/libexec/squid/pinger", "squid")}
 	if stale := d.StaleBinaries(selectors); len(stale) != 0 {
 		t.Fatalf("foreign deleted selector match must not override backend attribution, got %v", stale)
+	}
+}
+
+// Two instances share one binary. The stopped one has nothing to restart: the
+// replaced process sits in the group of the other. Without a group to read
+// (OpenRC without cgroups) the executable is the only evidence and stands.
+func TestStaleBinariesLeavesAnotherUnitsProcess(t *testing.T) {
+	for _, tc := range []struct {
+		name, cgroup string
+		want         int
+	}{
+		{name: "another instance", cgroup: "0::/system.slice/redis-b.service"},
+		{name: "own unit", cgroup: "0::/system.slice/redis-a.service", want: 1},
+		{name: "no control group", want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Discoverer{
+				Reader: fakeReader{ids: map[int]Identity{
+					20: {PID: 20, UID: 0, ExePrev: "/usr/bin/redis-server", Cgroup: tc.cgroup},
+				}},
+				ResolveUser:      fakeUsers(map[string]uint32{"root": 0}),
+				ProcessOwnership: func(id Identity) (bool, bool) { return servicemgr.CgroupOwnership(id.Cgroup, "redis-a.service") },
+			}
+			stale := d.StaleBinaries([]Selector{staleSelector("main", "/usr/bin/redis-server", "root")})
+			if len(stale) != tc.want {
+				t.Fatalf("stale binaries = %v, want %d", stale, tc.want)
+			}
+		})
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"sermo/internal/checks"
 	"sermo/internal/config"
 	"sermo/internal/servicemgr"
 	"sermo/internal/web"
@@ -124,6 +125,45 @@ func dashboardSnapshotBackend(service, notifier string) *WebBackend {
 
 // pinnedBackend returns the holder's active backend the way the web server
 // reads it, failing the test when none is installed.
+// A manual probe outlives the generation that started it: the next one shows it
+// and refuses a second one beside it.
+func TestWebBackendHolderReloadKeepsTheRunningProbe(t *testing.T) {
+	cfg := cfgWithWatches(map[string]any{"disk-speed": map[string]any{
+		"check": map[string]any{"type": checks.CheckTypeHdparm, "device": "/dev/sda", "read": map[string]any{"op": "<", "value": 50}},
+	}})
+	runner := &blockingProbeRunner{started: make(chan struct{}, 2), release: make(chan struct{})}
+	deps := Deps{ExecxRunner: runner, WatchSnapshots: NewWatchSnapshots(), DefaultTimeout: 5 * time.Second}
+	holder, warnings := NewWebBackendHolder(t.Context(), cfg, deps)
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v, want none", warnings)
+	}
+	first := pinnedBackend(t, holder)
+	finished := make(chan web.ActionResult, 1)
+	go func() { finished <- first.ProbeWatch(t.Context(), "disk-speed") }()
+	<-runner.started
+
+	holder.Reload(t.Context(), cfg, deps)
+	next := pinnedBackend(t, holder)
+	if next.Watches(t.Context())[0].Probe == nil {
+		t.Error("the running probe left the listing on reload")
+	}
+	second := make(chan web.ActionResult, 1)
+	go func() { second <- next.ProbeWatch(t.Context(), "disk-speed") }()
+	select {
+	case <-runner.started:
+		t.Error("a second probe started while the first one still ran")
+	case res := <-second:
+		if res.OK || !strings.Contains(res.Message, "already") {
+			t.Errorf("second probe = %+v, want refused as already running", res)
+		}
+	}
+	close(runner.release)
+	<-finished
+	if next.Watches(t.Context())[0].Probe != nil {
+		t.Error("the finished probe stayed in the listing")
+	}
+}
+
 func pinnedBackend(t *testing.T, holder *WebBackendHolder) web.Backend {
 	t.Helper()
 	backend, _ := holder.BeginBackendRead()

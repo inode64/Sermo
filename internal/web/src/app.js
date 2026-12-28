@@ -2,7 +2,7 @@ import { html as tpl, render as litRender, nothing, svg } from "./vendor/lit-htm
 import watchPanelDescriptors from "./watch-panels.json";
 import {
   apiActionSuffix, apiActivityPath, apiApplicationsPath, apiDaemonPath, apiHeaderGeneration,
-  apiEventsRecentPath, apiHostPath, apiLibrariesPath, apiLocksPath,
+  apiHostPath, apiLibrariesPath, apiLocksPath,
   apiHeaderConfirm, apiMountsPath, apiNotifiersPath,
   apiQueryBefore, apiQueryBeforeID, apiQueryBy,
   apiQueryFor, apiQueryForce, apiQueryKill, apiQueryKind, apiQueryLazy, apiQueryLimit, apiQueryName, apiQueryNoCascade,
@@ -14,7 +14,7 @@ import {
   liveVerbosePath, lockReleaseAPI, mountAPI, mountBlockersAPI, panicAPI,
   readyVerbosePath, refreshAPI, serviceAPI, serviceButtonAPI, serviceEventsAPI, serviceMetricsAPI,
   servicePreflightAPI, serviceRuntimeAPI, serviceSLAAPI, smbSessionCloseAPI, sshSessionCloseAPI, terminalSessionCloseAPI, stateCompactAPI, watchAPI,
-  watchMetricsAPI, watchProcessKillAPI, watchSLAAPI,
+  watchEventsAPI, watchMetricsAPI, watchProcessKillAPI, watchSLAAPI,
 } from "./api.js";
 import {
   fmtAge, fmtBytes, fmtBytesPerSecond, fmtCountdown, fmtDuration, fmtElapsedTime, fmtMetricValue, fmtNum, fmtPct, fmtRemain,
@@ -666,6 +666,9 @@ async function performLoad() {
     daemonMetricsResult, locksResult, activityResult, readyResult, liveResult,
     hostMetricsResult, generation, generationMismatch: mixedGenerations,
     daemonReachable } = await loadPrimaryDashboard();
+  // Where guests may read, the data keeps coming after the session ends: only
+  // the identity tells that the controls no longer work.
+  if (me.session) await loadMe();
   if (!sameLoad()) return;
   if (mixedGenerations) {
     load();
@@ -674,13 +677,15 @@ async function performLoad() {
   dashboardGeneration = generation;
   const services = servicesResult.data;
   const sessions = sessionsResult.data;
-  const mounts = mountsResult.data;
-  const notifiers = notifiersResult.data;
   const daemon = daemonResult.data;
   const daemonMetrics = daemonMetricsResult.data;
-  const locks = locksResult.data;
+  // The API sends an empty list as null, so whether a list was read is its
+  // result's ok, never its data.
+  const locks = locksResult.ok ? locksResult.data || [] : latestLocks;
   const activity = activityResult.data;
-  const ready = readyResult.data;
+  // Panic mode stays on until the daemon says otherwise: a poll it did not
+  // answer must not take the banner down.
+  const ready = readyResult.ok ? readyResult.data : { panic: !!(latestReady && latestReady.panic) };
   const live = liveResult.data;
   const hostMetrics = hostMetricsResult.data;
   if (servicesResult.ok) {
@@ -708,13 +713,13 @@ async function performLoad() {
     refreshFailures++;
     showDisconnected();
   }
-  if (mounts) draw("mounts", () => renderMounts(mounts));
+  if (mountsResult.ok) draw("mounts", () => renderMounts(mountsResult.data || []));
   if (sessionsResult.ok) draw("sessions", () => renderSessions(sessions));
-  if (notifiers) draw("notifiers", () => renderNotifiers(notifiers));
+  if (notifiersResult.ok) draw("notifiers", () => renderNotifiers(notifiersResult.data));
   if (daemon) draw("daemon", () => renderDaemon(daemon));
   // A window picked meanwhile has a request of its own.
   if (daemonMetrics && metricWindow === daemonMetricWindow) draw("daemon metrics", () => renderDaemonMetrics(daemonMetrics));
-  if (locks) draw("locks", () => renderLocks(locks));
+  if (locksResult.ok) draw("locks", () => renderLocks(locks));
   if (activity) draw("activity", () => renderActivity(activity));
 
   // Status/readyz updates every refresh even when api/services fails, so the
@@ -722,7 +727,7 @@ async function performLoad() {
   renderStatus({
     ready,
     live,
-    locks: locks || latestLocks,
+    locks,
     daemon: daemon || latestDaemon,
     // The failure fallback for host metrics is [] (truthy), so keeping the
     // last known readings needs the result's ok flag, not || on the data.
@@ -754,19 +759,20 @@ async function performLoad() {
   if (librariesResult.ok) draw("libraries", () => renderLibraries(librariesResult.data));
   if (!connOK) return;
 
-  // First complete snapshot: watches and apps have now loaded, so render the
-  // alert-count tile and the attention banner for real (they were held neutral
-  // until here). Later polls already carry this data into phase one, so this
-  // one-time reveal runs only on the initial load.
-  if (!firstSnapshotDone) {
-    firstSnapshotDone = true;
-    draw("overview", () => renderOverview({ ready, live, daemon: daemon || latestDaemon, locks: locks || latestLocks, hostMetrics: hostMetricsResult.ok ? hostMetrics : latestHostMetrics }));
-    refreshChrome();
-  }
+  // Phase one drew the tiles with the watches and applications of the previous
+  // refresh, and held the alert tile and the attention banner neutral when
+  // there was none.
+  const firstSnapshot = !firstSnapshotDone;
+  firstSnapshotDone = true;
+  draw("overview", () => renderOverview({ ready, live, daemon: daemon || latestDaemon, locks, hostMetrics: hostMetricsResult.ok ? hostMetrics : latestHostMetrics }));
+  if (firstSnapshot) refreshChrome();
 
   const [expandedWatchesOK, expandedApplicationsOK] = await Promise.all([
     watchesResult.ok ? refreshExpandedWatches(generation) : Promise.resolve(false),
     appsResult.ok ? refreshExpandedApplications(generation) : Promise.resolve(false),
+    // A service detail open from the start was drawn before its own watches
+    // were known, without their graphs.
+    firstSnapshot && refreshExpandedServices({ generation }),
   ]);
   if (!sameLoad()) return;
 
@@ -989,14 +995,13 @@ async function loadEvents(seq = 0, append = false, generation = dashboardGenerat
     // "all" is the explicit any-time choice and sends no window at all.
     const range = ($("#event-range") || {}).value || "";
     if (range && range !== eventRangeAll) params.set(apiQuerySince, range);
-    // An absolute "from" narrows the server fetch too: the API's since only
-    // takes durations, so send now-from and let the exact bounds filter
-    // client-side in renderGlobalEvents.
+    // An absolute "from" takes the place of the window, which would cut off
+    // what is older than it. The API's since only takes durations, so send
+    // now-from and let the exact bounds filter client-side in
+    // renderGlobalEvents.
     const { fromMs } = eventDateBounds();
-    if (fromMs && !params.has(apiQuerySince)) {
-      const sinceMs = Date.now() - fromMs;
-      if (sinceMs > 0) params.set(apiQuerySince, `${Math.ceil(sinceMs / millisecondsPerSecond)}s`);
-    }
+    const sinceMs = fromMs ? Date.now() - fromMs : 0;
+    if (sinceMs > 0) params.set(apiQuerySince, `${Math.ceil(sinceMs / millisecondsPerSecond)}s`);
     if ($("#event-errors") && $("#event-errors").checked) params.set(apiQueryOnlyErrors, queryBoolOne);
     if (append && eventNextBeforeID > 0) params.set(apiQueryBeforeID, String(eventNextBeforeID));
     const { stale, res } = await fetchPinned(eventsAPI(params), generation, { reload: !seq });
@@ -1148,6 +1153,9 @@ async function clearEventLog() {
     button: $("#event-clear"),
     request: () => fetch(eventsClearAPI(beforeQuery(before)), csrfPostOptions()),
     ok: (body) => {
+      // The refresh keeps the older pages already loaded, and would keep the
+      // cleared events in them.
+      eventOlderLoaded = false;
       const n = Number(body.pruned) || 0;
       return n ? `cleared ${n} event${n === 1 ? "" : "s"}` : "no events to clear";
     },
@@ -1940,8 +1948,9 @@ function renderListPanel(p) {
   if (column) sortedBy(list, p.sort, { [column.key]: column.sort, name: nameSort }, "name");
   if (p.order) p.order(list, !!column);
   const visibleGroups = sortedGroupValues(list, p.groupOf);
-  p.collapsedGroups.forEach((group) => { if (!visibleGroups.includes(group)) p.collapsedGroups.delete(group); });
-  if (visibleGroups.length < 2 && !p.alwaysGrouped) p.grouped = false;
+  // Only a group that is gone loses its state: one a filter hides comes back.
+  p.collapsedGroups.forEach((group) => { if (!groups.has(group)) p.collapsedGroups.delete(group); });
+  if (groups.size < 2 && !p.alwaysGrouped) p.grouped = false;
   p.dom.section.classList.toggle("panel-grouped", p.grouped);
   const counts = p.counts ? p.counts(source) : stateCounts(source, p.stateOf, p.states);
   renderPanelToolbar(p, { counts, groups, visibleGroups, shown: list.length, total: source.length });
@@ -2223,7 +2232,7 @@ function serviceStateParts(s) {
   const configurationWarning = st === targetStateWarning && s && s.state_reason === stateReasonConfigurationWarning;
   const failedUnitLiveProcess = st === targetStateWarning && s && s.state_reason === stateReasonFailedUnitLiveProcess;
   const checkLibraryMissing = st === targetStateWarning && s && s.state_reason === stateReasonCheckLibraryMissing;
-  const blind = (st === targetStateWarning && indicators && !failedUnitLiveProcess)
+  const blind = (st === targetStateWarning && indicators && !failedUnitLiveProcess && s.check_health !== healthStatusWarning)
     ? `The unit is active and its checks pass, but the daemon attributes no process to it, so ${indicators} stay unavailable`
     : "";
   const degraded = failedUnitLiveProcess
@@ -2283,6 +2292,9 @@ function serviceStateReason(s) {
   }
   if (s && s.state_reason === stateReasonCheckLibraryMissing) {
     return "check program missing a library";
+  }
+  if (s && s.check_health === healthStatusWarning) {
+    return "advisory check failing";
   }
   return "no process attributed";
 }
@@ -2513,6 +2525,11 @@ function setBrowserNotifyEnabled(enabled) {
   syncNotifyToggle();
 }
 
+// browserNotifyActive reports whether this tab sends browser notifications.
+function browserNotifyActive() {
+  return notificationAPIName in window && browserNotifyEnabled() && Notification.permission === notifyPermissionGranted;
+}
+
 function syncNotifyToggle() {
   const btn = $("#notify-toggle");
   if (!btn) return;
@@ -2520,8 +2537,7 @@ function syncNotifyToggle() {
     btn.hidden = true;
     return;
   }
-  const on = browserNotifyEnabled() && Notification.permission === notifyPermissionGranted;
-  btn.setAttribute("aria-pressed", on ? domBoolTrue : domBoolFalse);
+  btn.setAttribute("aria-pressed", browserNotifyActive() ? domBoolTrue : domBoolFalse);
 }
 
 const notificationAPIName = "Notification";
@@ -2545,7 +2561,7 @@ function maybeNotifyAttention(failingSvcs, firingWatches, failedApps) {
   const previous = notifiedAttention;
   notifiedAttention = current;
   if (previous === null) return;
-  if (!browserNotifyEnabled() || Notification.permission !== notifyPermissionGranted || !document.hidden) return;
+  if (!browserNotifyActive() || !document.hidden) return;
   const fresh = [...current.keys()].filter((key) => !previous.has(key));
   if (!fresh.length) return;
   const names = fresh.map((key) => current.get(key));
@@ -3098,7 +3114,7 @@ async function pressServiceButton(name, button) {
   const s = (allServices || []).find((item) => item && item.name === name) || {};
   const meta = (s.buttons || []).find((b) => b && b.name === button) || {};
   const label = meta.label || button;
-  const done = await runAction({
+  await runAction({
     confirm: () => promptConfirm({
       title: `${label}?`,
       message: `Run the configured "${label}" command for ${displayName(s) || name} now?`,
@@ -3108,9 +3124,7 @@ async function pressServiceButton(name, button) {
     request: () => fetch(serviceButtonAPI(name, button), targetPostOptions({}, generation)),
     ok: (body) => body.message || `${label}: ok`,
     fail: label,
-    then: null,
   });
-  if (done !== null) scheduleRefresh();
 }
 
 // serviceActionButton renders one service action button. opts.displayAction
@@ -3332,6 +3346,7 @@ function dropExpansion(key) {
   expCache.delete(key);
   expDetailCache.delete(key);
   expCellCache.delete(key);
+  watchExpansionEvents.delete(key);
 }
 
 // forgetGoneServiceExpansions closes the expansions of services the daemon no
@@ -3427,24 +3442,13 @@ async function refreshExpandedServices(opts = {}) {
   return results.every(Boolean);
 }
 
-// refreshExpandedWatches refetches recent events once per dashboard refresh and
-// re-renders every open watch expansion from that single response, instead of
-// one events download per expanded watch per render.
+// refreshExpandedWatches refetches the activity of every open watch expansion
+// once per dashboard refresh and re-renders it.
 async function refreshExpandedWatches(generation = dashboardGeneration) {
   if (document.hidden) return true;
   const keys = [...expanded].filter(isWatchExpansionKey);
-  if (!keys.length) return true;
-  try {
-    const { stale, res } = await fetchPinned(apiEventsRecentPath, generation);
-    if (stale) return false;
-    if (!res.ok) return false;
-    const page = await res.json();
-    const events = eventPageEvents(page);
-    keys.forEach((k) => renderWatchExpansionInto(k, events));
-    return true;
-  } catch (_) {
-    return false; // keep the last content on a transient error
-  }
+  const results = await Promise.all(keys.map((key) => loadExpansionFor(key, generation)));
+  return results.every(Boolean);
 }
 
 // applyHash opens the target named in a #svc:|#wat:|#app:|#lib: URL fragment
@@ -3498,18 +3502,16 @@ function expansionCell(key) {
   return tr ? tr.querySelector(":scope > td > .exp-body") : null;
 }
 
-// renderWatchExpansionInto renders one watch expansion cell from an
-// already-fetched events response, shared by the first-open fetch and the
-// per-poll refresh so expanded watches never each download their own copy.
-// watchExpansionEvents keeps the events each open watch expansion was last
-// drawn with, so an in-place re-render (a kill badge) needs no new download.
+// watchExpansionEvents keeps the events each open watch expansion last loaded,
+// so an in-place re-render (a kill badge) needs no new download. A watch whose
+// events were never answered has no entry.
 const watchExpansionEvents = new Map();
 
-function renderWatchExpansionInto(key, events) {
+// renderWatchExpansionInto renders one watch expansion cell from the current
+// watch list and the events it last loaded.
+function renderWatchExpansionInto(key) {
   const name = expansionName(key, expansionPrefixWatch);
-  watchExpansionEvents.set(key, events || []);
-  const html = renderWatchExpansion((allWatches || []).find((x) => x.name === name),
-    (events || []).filter((e) => e.watch === name));
+  const html = renderWatchExpansion((allWatches || []).find((x) => x.name === name), watchExpansionEvents.get(key));
   expCache.set(key, html);
   const target = expansionCell(key);
   if (target) {
@@ -3520,12 +3522,10 @@ function renderWatchExpansionInto(key, events) {
   }
 }
 
-// rerenderWatchExpansion redraws one open watch expansion from the current
-// watch list and the events it last showed.
+// rerenderWatchExpansion redraws one watch expansion if it is open.
 function rerenderWatchExpansion(name) {
   const key = expansionKey(expansionPrefixWatch, name);
-  if (!expanded.has(key)) return;
-  renderWatchExpansionInto(key, watchExpansionEvents.get(key) || []);
+  if (expanded.has(key)) renderWatchExpansionInto(key);
 }
 
 // sharedLoad deduplicates concurrent loads of one resource: while a load for
@@ -3551,6 +3551,9 @@ function loadExpansionFor(key, generation = dashboardGeneration) {
       if (stale) return false;
       if (!res.ok) return false;
       const detailData = await res.json();
+      // Closed meanwhile: cached content would stand for a loaded detail when
+      // it opens again, and its events and graphs would never be asked for.
+      if (!expanded.has(key)) return true;
       expDetailCache.set(key, detailData);
       const html = renderServiceDetail(detailData);
       expCache.set(key, html);
@@ -3558,11 +3561,12 @@ function loadExpansionFor(key, generation = dashboardGeneration) {
       if (target) litRender(html, target);
       return hydrateServiceDetail(detailData, generation);
     } else if (isWatchExpansionKey(key)) {
-      const { stale, res } = await fetchPinned(apiEventsRecentPath, generation);
+      const { stale, res } = await fetchPinned(watchEventsAPI(expansionName(key, expansionPrefixWatch), eventDetailLimit), generation);
       if (stale) return false;
-      const page = res.ok ? await res.json() : {};
-      const events = eventPageEvents(page);
-      renderWatchExpansionInto(key, events);
+      const events = res.ok ? eventPageEvents(await res.json()) : null;
+      if (!expanded.has(key)) return true;
+      if (events) watchExpansionEvents.set(key, events);
+      renderWatchExpansionInto(key);
       return res.ok;
     }
     return true;
@@ -5057,7 +5061,7 @@ function serviceProcessDetail(d) {
   const procWarns = procWarnings.map((w) => tpl`<div class="bad detail-warn">discovery warning: ${w}</div>`);
   const procRows = processRows(procs);
   const procTable = procs.length
-    ? tpl`<table class="detail-compact-table">
+    ? tpl`<table class="detail-compact-table service-process-table">
         <caption class="visually-hidden">Service processes</caption>
         <thead><tr><th scope="col">PID</th><th scope="col">CMD</th><th scope="col">User</th><th scope="col">Role</th><th scope="col" title="CPU used by this process, normalized to one core">CPU</th><th scope="col" title="The most a single core was used by this process: its busiest thread. Each cell's own tooltip says whether that figure was measured per thread or bounded by the process rate.">Max core</th><th scope="col">Mem</th><th scope="col">IO r/w</th><th scope="col">FDs</th><th scope="col">Threads</th></tr></thead>
         <tbody>${procRows.map((row) => { const p = row.p; return tpl`<tr>
@@ -5965,6 +5969,14 @@ const meterUsageColumns = [
   meterColumn("used_pct", "Usage", fmtPct),
 ];
 
+// fdsAllocatedColumn reads the handles in use from the meter, which takes the
+// place of the readings while the host reports a ceiling.
+const fdsAllocatedColumn = {
+  key: "allocated", label: "Allocated",
+  cell: (w) => (w.meter ? meterUsageColumns[0].cell(w) : readingValue(w, "allocated")),
+  sort: (w) => (w.meter ? meterUsageColumns[0].sort(w) : readingSortValue(w, "allocated")),
+};
+
 function swapColumn(key, label, format) {
   return {
     key, label,
@@ -6020,7 +6032,8 @@ const watchTypeProfiles = {
       textReadingColumn("driver", "Driver"),
       numericReadingColumn("speed", "Speed"),
       textReadingColumn("addresses", "IP"),
-      textReadingColumn("state", "Link"),
+      // Its own key: "state" is the health column every watch table ends with.
+      { ...textReadingColumn("state", "Link"), key: "link" },
       numericReadingColumn("errors", "Errors"),
     ],
   },
@@ -6132,7 +6145,7 @@ const watchTypeProfiles = {
   },
   fds: {
     label: "File descriptors",
-    columns: [numericReadingColumn("allocated", "Allocated")],
+    columns: [fdsAllocatedColumn],
   },
   firewall_rules: {
     label: "Firewall rules",
@@ -6165,7 +6178,7 @@ const watchTypeProfiles = {
   },
   nfs: {
     label: "NFS",
-    columns: [textReadingColumn("result", "Result")],
+    columns: [numericReadingColumn("latency_ms", "Latency")],
   },
   oom: {
     label: "OOM",
@@ -6571,8 +6584,9 @@ function renderWatchExpansion(w, events) {
   </div>`;
   const live = tpl`${renderStorageWatch(w.storage)}${renderMeterWatch(w.meter)}${renderWatchReadings(w.readings)}${renderWatchProcessesSection(w)}${renderCountHoldersSection(w)}${renderWatchMetricsSection(w)}${w.keeps_sla ? renderSLASection(watchSLAKey(w.name)) : nothing}`;
   const conditions = renderConditionRows(w.conditions || []);
-  if (!events || !events.length) return tpl`${cfg}${live}${conditions}<div class="muted">No recent activity.</div>`;
-  const rows = eventRows(events.slice(0, 50), false, { prefix: `watch:${w.name}` });
+  if (!events) return tpl`${cfg}${live}${conditions}<div class="muted">Recent activity could not be loaded.</div>`;
+  if (!events.length) return tpl`${cfg}${live}${conditions}<div class="muted">No recent activity.</div>`;
+  const rows = eventRows(events, false, { prefix: `watch:${w.name}` });
   return tpl`${cfg}${live}${conditions}<table class="events events-compact-table">
     <caption class="visually-hidden">Recent watch activity</caption>
     <thead><tr><th scope="col">Time</th><th scope="col" class="event-kind">Event</th><th scope="col">Message</th></tr></thead>
@@ -7055,6 +7069,7 @@ function servicesTile(data) {
       [warningSvcs.length, `${warningSvcs.length} need attention`],
       [restartRequiredSvcs.length, `${restartRequiredSvcs.length} restart required`],
       [enabled.length === 0, "none enabled"],
+      [activeSvcs.length < enabled.length, `${enabled.length - activeSvcs.length} not active`],
       [plannedRestartSvcs.length, `${plannedRestartSvcs.length} restart planned`],
     ], "all active"),
     view: viewServices,
@@ -8181,6 +8196,7 @@ function syncConfirmPreflightButton(action, state = {}) {
   const reason = confirmPreflightDisabledReason(action, state);
   const disabled = !!reason;
   btn.disabled = disabled;
+  btn.textContent = state.running ? "running…" : "run preflight";
   if (hint) {
     hint.textContent = reason;
     if (reason) {
@@ -8362,7 +8378,6 @@ async function runConfirmPreflight() {
   const ctx = confirmCtx;
   if (!ctx) return;
   syncConfirmPreflightButton(ctx.action, { running: true });
-  $("#confirm-preflight-btn").textContent = "running…";
   try {
     const res = await fetch(servicePreflightAPI(ctx.name), targetPostOptions({}, ctx.generation));
     if (!res.ok) throw new Error("HTTP " + res.status);
@@ -8374,7 +8389,6 @@ async function runConfirmPreflight() {
   // nulls confirmCtx; a stale result must not touch the closed dialog.
   if (confirmCtx !== ctx) return;
   renderActionConfirm();
-  $("#confirm-preflight-btn").textContent = "run preflight";
   syncConfirmPreflightButton(ctx.action);
 }
 
@@ -8637,10 +8651,10 @@ function drawMetricChart(points, unit, win, label) {
   const axis = `
     <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${H - pad}" stroke="#8886"></line>
     <line x1="${pad}" y1="${zero}" x2="${W - pad}" y2="${zero}" stroke="#8886"></line>
-    <text x="2" y="${pad + 4}" font-size="10" fill="#888">${esc(fmtMetricValue(maxV, unit))}</text>
-    <text x="2" y="${H - pad}" font-size="10" fill="#888">${minV ? esc(fmtMetricValue(minV, unit)) : "0"}</text>
-    <text x="${pad}" y="${H - 6}" font-size="10" fill="#888">${esc(fmtTime(new Date(startMs).toISOString()))}</text>
-    <text x="${W - pad}" y="${H - 6}" font-size="10" fill="#888" text-anchor="end">now</text>`;
+    <text class="chart-label" x="2" y="${pad - 6}">${esc(fmtMetricValue(maxV, unit))}</text>
+    <text class="chart-label" x="2" y="${H - pad}">${minV ? esc(fmtMetricValue(minV, unit)) : "0"}</text>
+    <text class="chart-label" x="${pad}" y="${H - 6}">${esc(fmtTime(new Date(startMs).toISOString()))}</text>
+    <text class="chart-label" x="${W - pad}" y="${H - 6}" text-anchor="end">now</text>`;
   // Transparent per-bucket strips carry a native <title> tooltip (value + time).
   const bw = (W - 2 * pad) / cols;
   const hover = pts.map((o) => {
@@ -8997,7 +9011,10 @@ loadMe().then(() => { load(); });
 // auto-refresh is set to a long interval or stopped.
 let lastRefresh = 0;
 function refreshNow() { load().finally(scheduleRefresh); }
+// Like clearStatusAfterRefresh, it leaves the result of an action readable
+// across the reload the action itself triggered.
 function showPartialRefresh(failures) {
+  if (Date.now() < statusStickyUntil) return;
   const age = lastRefresh ? ` (last full update ${fmtSince(Date.now() - lastRefresh)} ago)` : "";
   setStatus(`Partial refresh — stale: ${failures.join(", ")}${age}`, feedbackStatusWarn, false);
 }
@@ -9055,6 +9072,13 @@ function refreshInterval() {
   return Math.min(refreshDelay * 2 ** refreshFailures, Math.max(refreshDelay, refreshBackoffMaxMs));
 }
 
+// pausedWhileHidden reports that nobody follows this tab: hidden, it catches up
+// when it is shown again. One that sends browser notifications keeps polling,
+// because the failures it announces are found by the poll.
+function pausedWhileHidden() {
+  return document.hidden && !browserNotifyActive();
+}
+
 // The change stream (SSE) makes the dashboard push-driven on top of the poll:
 // the daemon signals every emitted event and the client refetches through the
 // normal API within a debounce window. It never slows the scheduled poll down,
@@ -9071,8 +9095,7 @@ let streamLoadTimer = null;
     if (streamLoadTimer) clearTimeout(streamLoadTimer);
     streamLoadTimer = setTimeout(() => {
       streamLoadTimer = null;
-      // A hidden tab catches up via the visibilitychange reload instead.
-      if (document.hidden) return;
+      if (pausedWhileHidden()) return;
       // Auto-refresh "stop" means the view is frozen on purpose — the operator
       // is reading a row or copying a value. Never repaint underneath them;
       // offer the update instead.
@@ -9099,7 +9122,7 @@ function setRefreshPending(pending) {
 function scheduleRefresh() {
   if (refreshTimer) clearTimeout(refreshTimer);
   refreshTimer = null;
-  if (refreshDelay <= 0 || document.hidden) return;
+  if (refreshDelay <= 0 || pausedWhileHidden()) return;
   refreshTimer = setTimeout(async () => {
     refreshTimer = null;
     await load();
@@ -9112,8 +9135,7 @@ function applyRefresh(ms) {
 }
 document.addEventListener(domEventVisibilityChange, () => {
   if (document.hidden) {
-    if (refreshTimer) clearTimeout(refreshTimer);
-    refreshTimer = null;
+    scheduleRefresh();
     return;
   }
   // Same rule as the change stream: with auto-refresh stopped, coming back to

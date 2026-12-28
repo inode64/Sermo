@@ -47,7 +47,7 @@ func Diagnose(cfg *config.Config, host Host) Result {
 	for _, name := range cfg.SortedServiceNames() {
 		diagService(b, cfg, name, gi, host)
 	}
-	diagWatches(b, cfg, gi, host)
+	diagWatches(b, cfg, host)
 
 	b.sort()
 	return Result{Findings: b.findings}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"sermo/internal/app"
 	"sermo/internal/checks"
 )
 
@@ -16,6 +15,8 @@ func (a App) runPreflight(ctx context.Context, opts options) int {
 		return code
 	}
 
+	ctx, cancel := withExplicitTimeout(ctx, opts)
+	defer cancel()
 	session, err := a.newOperationSession(ctx, opts, cfg, nil)
 	if err != nil {
 		return a.fail(opts, err.Error())
@@ -25,9 +26,9 @@ func (a App) runPreflight(ctx context.Context, opts options) int {
 		return a.fail(opts, fmt.Sprintf("control target failed: %v", err))
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, app.PreflightDeadline(prepared.runtime.CheckDeps.DefaultTimeout))
-	defer cancel()
-	outcome := prepared.runtime.Engine.Preflight(ctx)
+	checksCtx, cancelChecks := context.WithTimeout(ctx, prepared.runtime.Engine.OperationTimeout)
+	defer cancelChecks()
+	outcome := prepared.runtime.Engine.Preflight(checksCtx)
 
 	if opts.json {
 		writeJSON(a.Stdout, map[string]any{cliJSONKeyService: service, cliJSONKeyOK: outcome.OK, cliJSONKeyChecks: outcome.Results})

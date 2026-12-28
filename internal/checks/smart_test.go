@@ -323,6 +323,75 @@ func TestParseSmartReadsNVMeIdentityAndCounters(t *testing.T) {
 	}
 }
 
+// smartSASFull is what smartctl 7.4 prints for a SAS drive.
+const smartSASFull = `{
+  "device": { "type": "scsi", "protocol": "SCSI" },
+  "scsi_model_name": "SEAGATE ST600MM0026",
+  "scsi_revision": "0001",
+  "logical_unit_id": "0x5000c50012345678",
+  "serial_number": "S0M0ABCD",
+  "user_capacity": { "bytes": 600127266816 },
+  "rotation_rate": 10000,
+  "smart_status": { "passed": true },
+  "temperature": { "current": 31, "drive_trip": 65 },
+  "power_on_time": { "hours": 41000, "minutes": 5 },
+  "scsi_grown_defect_list": 12,
+  "scsi_self_test_0": {
+    "code": { "value": 1, "string": "Background short" },
+    "result": { "value": 0, "string": "Completed" },
+    "power_on_time": { "hours": 40990, "aka": "accumulated_power_on_hours" }
+  }
+}`
+
+func TestParseSmartReadsSASIdentityAndCounters(t *testing.T) {
+	d, err := parseSmart(smartSASFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := BlockDeviceIdentity{
+		Model:         "SEAGATE ST600MM0026",
+		Serial:        "S0M0ABCD",
+		Firmware:      "0001",
+		WWN:           "0x5000c50012345678",
+		Rotation:      "10000 rpm",
+		CapacityBytes: 600127266816,
+	}
+	if d.identity != want {
+		t.Errorf("identity = %+v, want %+v", d.identity, want)
+	}
+	if got := d.selfTest; got != "Completed at 40990 h" {
+		t.Errorf("self-test = %q, want the verdict and the drive hour it ran at", got)
+	}
+	if got := d.values[fieldReallocated]; got != 12 {
+		t.Errorf("reallocated = %v, want the 12 grown defects", got)
+	}
+	if res := smartWith(smartSASFull, levelPred{fieldReallocated, ">", 0}).Run(t.Context()); !res.OK {
+		t.Error("a SAS drive with grown defects must fire the reallocated predicate")
+	}
+}
+
+func TestParseSmartReadsSelfTestProgress(t *testing.T) {
+	tests := []struct {
+		name, report string
+		want         float64
+	}{
+		{name: "ATA", want: 10, report: `{"ata_smart_data": {"self_test": {"status": {"value": 249, "remaining_percent": 90}}}}`},
+		{name: "NVMe", want: 35, report: `{"nvme_self_test_log": {"current_self_test_operation": {"value": 1}, "current_self_test_completion_percent": 35}}`},
+		{name: "SAS", report: `{"scsi_self_test_0": {"result": {"value": 15, "string": "Self test in progress ..."}, "self_test_in_progress": true}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, err := parseSmart(tt.report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !d.selfTestRunning || d.selfTestProgressPct != tt.want {
+				t.Fatalf("running = %v at %v%%, want a running test at %v%%", d.selfTestRunning, d.selfTestProgressPct, tt.want)
+			}
+		})
+	}
+}
+
 func TestSmartCheckPublishesDriveIdentity(t *testing.T) {
 	res := smartWith(smartATAFull).Run(context.Background())
 	for key, want := range map[string]any{

@@ -443,6 +443,7 @@ func writePersistentStoreState(t *testing.T, store *Store, at time.Time) {
 		Firing:       true,
 		Unavailable:  true,
 		LastNotifyAt: at.Add(-time.Minute),
+		NotifyOwed:   true,
 		Window: WindowRecord{
 			Consecutive: 2,
 			History:     []bool{true, false, true},
@@ -518,7 +519,7 @@ func assertPersistedWatchRuntimeState(t *testing.T, store *Store, at time.Time) 
 	if err != nil || !found {
 		t.Fatalf("WatchRuntimeState after reopen: found=%v err=%v", found, err)
 	}
-	if !watch.Firing || !watch.Unavailable || !watch.LastNotifyAt.Equal(at.Add(-time.Minute)) ||
+	if !watch.Firing || !watch.Unavailable || !watch.LastNotifyAt.Equal(at.Add(-time.Minute)) || !watch.NotifyOwed ||
 		watch.Window.Consecutive != 2 || len(watch.Window.History) != 3 ||
 		!watch.Window.TrueSince.Equal(at.Add(-5*time.Minute)) ||
 		len(watch.Window.TimedHistory) != 1 ||
@@ -547,6 +548,35 @@ func assertPersistedServiceRestartNotice(t *testing.T, store *Store, at time.Tim
 	}
 	if record.PID != 4242 || !record.StartedAt.Equal(at.Add(-time.Minute)) {
 		t.Fatalf("service restart notice = %+v", record)
+	}
+}
+
+// A rule window that cannot be decoded is reported and skipped, so it neither
+// hides the others nor reads as a failed load; the next write replaces it.
+func TestStoreSkipsUndecodableRuleWindow(t *testing.T) {
+	for column, broken := range map[string]string{"history": "{", "timed_history": "{", "severity_windows": "{", "consecutive": "many"} {
+		t.Run(column, func(t *testing.T) {
+			s := openTemp(t)
+			if err := s.SetRuleWindowStates("web", map[string]RuleWindowRecord{"broken": {Consecutive: 1}, "warn-down": {Consecutive: 2, Firing: true}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(t.Context(), `UPDATE rule_window_state SET `+column+` = ? WHERE rule_name = 'broken';`, broken); err != nil {
+				t.Fatalf("corrupt the row: %v", err)
+			}
+			windows, err := s.RuleWindowStates("web")
+			if err == nil || !strings.Contains(err.Error(), "web/broken") {
+				t.Fatalf("error = %v, want the skipped rule named", err)
+			}
+			if len(windows) != 1 || windows["warn-down"].Consecutive != 2 || !windows["warn-down"].Firing {
+				t.Fatalf("windows = %+v, want only the decodable one", windows)
+			}
+			if err := s.SetRuleWindowStates("web", windows); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.RuleWindowStates("web"); err != nil {
+				t.Fatalf("read after the next write: %v", err)
+			}
+		})
 	}
 }
 
@@ -693,14 +723,18 @@ func TestSetRemediationStatePersistsPartialRecords(t *testing.T) {
 	}
 }
 
-func TestOpenCreatesParentDir(t *testing.T) {
-	// Open must create a missing parent directory for the DB path.
-	path := filepath.Join(t.TempDir(), "nested", "deeper", Filename)
+func TestOpenCreatesTheDatabaseAtItsPath(t *testing.T) {
+	// Open must create a missing parent directory, and read no character of the
+	// path as part of SQLite's URI.
+	path := filepath.Join(t.TempDir(), "nested", "a?b#c%41", Filename)
 	s, err := OpenContextWith(context.Background(), path, Options{})
 	if err != nil {
 		t.Fatalf("Open must create the parent dir, got: %v", err)
 	}
 	s.Close()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the database is not at its path: %v", err)
+	}
 }
 
 // TestCompactReturnsSpaceToTheFilesystem asserts that compaction hands freed pages

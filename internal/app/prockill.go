@@ -63,6 +63,9 @@ type killOutcome struct {
 type pendingKill struct {
 	target  killTarget
 	outcome killOutcome
+	// cut records that a reload or a stop ended the kill before it was done: the
+	// watch that fired it still owes it.
+	cut bool
 }
 
 // forWatch names the watch whose events a kill records.
@@ -93,10 +96,37 @@ func (k pidKiller) kill(ctx context.Context, t killTarget) killOutcome {
 // is owed: the signal reached the process, escalate was declared, the signal
 // was short of SIGKILL and the target can be re-verified.
 func (k pidKiller) signal(ctx context.Context, t killTarget) (pendingKill, bool) {
-	first := k.reaper().Signal(ctx, []process.Process{t.signalProcess(t.info)}, t.spec.selector, t.spec.signal)
-	message, ok := k.emitSignalResult(t.msg, t.spec, t.spec.signal, first)
-	pending := pendingKill{target: t, outcome: killOutcome{signalled: ok, message: message}}
+	message, ok := k.deliver(ctx, t, t.info, t.spec.signal)
+	pending := pendingKill{target: t, outcome: killOutcome{signalled: ok, message: message}, cut: !ok && ctx.Err() != nil}
 	return pending, ok && t.spec.escalate && t.spec.signal != syscall.SIGKILL && t.resample != nil
+}
+
+// signalQueued delivers one finding's first signal and queues the escalation it
+// is owed, for the watch to finish with the rest of its cycle. It reports false
+// when a reload or a stop cut the delivery.
+func (k pidKiller) signalQueued(ctx context.Context, t killTarget, queue *[]*pendingKill) bool {
+	pending, owed := k.signal(ctx, t)
+	if owed {
+		*queue = append(*queue, &pending)
+	}
+	return !pending.cut
+}
+
+// deliver sends one signal to the target's current sample and records the result.
+func (k pidKiller) deliver(ctx context.Context, t killTarget, info ProcInfo, sig syscall.Signal) (string, bool) {
+	result := k.reaper().Signal(ctx, []process.Process{t.signalProcess(info)}, t.spec.selector, sig)
+	if err := ctx.Err(); err != nil && len(result.Signalled) == 0 && len(result.Failed) == 0 {
+		// The reaper tried nothing, which says nothing about the selector.
+		result.Failed = []process.SignalFailure{{PID: info.PID, Err: err}}
+	}
+	return k.emitSignalResult(t.msg, t.spec, sig, result)
+}
+
+// markCut records that a reload or a stop ended these kills before their end.
+func markCut(pending []*pendingKill) {
+	for _, p := range pending {
+		p.cut = true
+	}
 }
 
 // escalate finishes every pending kill together: one grace wait for all of
@@ -111,6 +141,7 @@ func (k pidKiller) escalate(ctx context.Context, pending []*pendingKill) {
 	// belongs to the watch before escalating — over the wait it may have exited
 	// and the number been reused by an unrelated process.
 	if err := process.Wait(ctx, k.sleep, longestGrace(pending, func(s killSpec) time.Duration { return s.termTimeout })); err != nil {
+		markCut(pending)
 		return
 	}
 	var killed []*pendingKill
@@ -123,9 +154,8 @@ func (k pidKiller) escalate(ctx context.Context, pending []*pendingKill) {
 			// apart, and escalating on a namesake would SIGKILL an innocent process.
 			continue
 		}
-		kill := k.reaper().Signal(ctx, []process.Process{t.signalProcess(current)}, t.spec.selector, syscall.SIGKILL)
-		message, ok := k.emitSignalResult(t.msg, t.spec, syscall.SIGKILL, kill)
-		p.outcome.message = message
+		message, ok := k.deliver(ctx, t, current, syscall.SIGKILL)
+		p.outcome.message, p.cut = message, !ok && ctx.Err() != nil
 		if ok {
 			killed = append(killed, p)
 		}
@@ -137,6 +167,7 @@ func (k pidKiller) escalate(ctx context.Context, pending []*pendingKill) {
 	// uninterruptible sleep, or a zombie whose parent has not reaped it) —
 	// surface it rather than claim success, mirroring the reaper's final rediscover.
 	if err := process.Wait(ctx, k.sleep, longestGrace(killed, func(s killSpec) time.Duration { return s.killTimeout })); err != nil {
+		markCut(killed)
 		return
 	}
 	for _, p := range killed {

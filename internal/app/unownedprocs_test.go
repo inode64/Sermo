@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,7 +64,7 @@ func unownedProc(pid int, exe, cgroup string) ProcInfo {
 		PID: pid, PPID: 1, UID: 0, User: "root",
 		Exe: exe, ExeOK: true, Cgroup: cgroup, StartTicks: uint64(pid) * 10,
 		Cmdline:   []string{exe, "--secret=never-publish"},
-		StartTime: testUnownedClock.Add(-time.Hour), CPUTicks: 100, RSS: 4096,
+		StartTime: testUnownedClock.Add(-time.Hour), CPUTicks: 100, HasCPU: true, RSS: 4096, HasRSS: true,
 	}
 }
 
@@ -460,7 +461,7 @@ func TestUnownedWatcherReportsUnresolvedUsers(t *testing.T) {
 	h2 := &unownedHarness{}
 	w2 := h2.watcher(t, fixedSampler{infos: []ProcInfo{stray}, ok: true}, map[string]any{checks.CheckKeyUsers: []any{"wwwdata", "nobody2"}}, systemdFixture().runtime())
 	w2.runCycle(context.Background())
-	if h2.snapshot.OK || len(rowsOf(h2.snapshot)) != 0 || h2.snapshot.Data[checks.DataKeyScanned] != 0 {
+	if h2.snapshot.Observation() != checks.ObservationUnavailable || len(rowsOf(h2.snapshot)) != 0 || h2.snapshot.Data[checks.DataKeyScanned] != 0 {
 		t.Fatalf("unresolved: snapshot = %+v", h2.snapshot)
 	}
 	if !strings.Contains(h2.snapshot.Message, unownedCaveatUnresolved+"wwwdata, nobody2)") {
@@ -600,7 +601,7 @@ func TestUnownedWatcherSampleFailurePublishesFailure(t *testing.T) {
 	h := &unownedHarness{}
 	w := h.watcher(t, fixedSampler{ok: false}, map[string]any{}, systemdFixture().runtime())
 	w.runCycle(context.Background())
-	if h.snapshot.OK || !strings.Contains(h.snapshot.Message, "sample unavailable") || len(h.events) != 0 {
+	if h.snapshot.Observation() != checks.ObservationUnavailable || !strings.Contains(h.snapshot.Message, "sample unavailable") || len(h.events) != 0 {
 		t.Fatalf("snapshot = %+v events = %+v", h.snapshot, h.events)
 	}
 }
@@ -629,6 +630,65 @@ func TestUnownedWatcherKillsOnlyAuthorizedFindings(t *testing.T) {
 	w.runCycle(context.Background())
 	if len(h.signaler.sent) != 1 {
 		t.Fatalf("re-signalled a steady PID: %v", h.signaler.sent)
+	}
+}
+
+// A reload or a restart in the middle of a cycle owes every finding it did not
+// finish: each is signalled and notified by the daemon that goes on, and the one
+// finished before is not repeated.
+func TestUnownedWatcherFinishesACycleAReloadOrRestartCut(t *testing.T) {
+	const exe = "/opt/sermo-test/sleep"
+	for _, tc := range []struct {
+		name     string
+		restart  bool
+		cutGrace bool
+		want     map[int]int // signals per PID
+	}{
+		{name: "reload", want: map[int]int{42: 1, 43: 2, 44: 1}},
+		{name: "restart", restart: true, want: map[int]int{42: 1, 43: 2, 44: 1}},
+		{name: "reload in the grace", cutGrace: true, want: map[int]int{42: 3, 43: 3, 44: 3}},
+		{name: "restart in the grace", restart: true, cutGrace: true, want: map[int]int{42: 3, 43: 3, 44: 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openRuleStateStore(t)
+			ops := &cutNotifier{name: "ops"}
+			ctx, stop := context.WithCancel(t.Context())
+			signals := map[int]int{}
+			build := func() *unownedWatcher {
+				h := &unownedHarness{}
+				infos := []ProcInfo{unownedProc(42, exe, "0::/"), unownedProc(43, exe, "0::/"), unownedProc(44, exe, "0::/")}
+				w := h.watcher(t, fixedSampler{infos: infos, ok: true}, map[string]any{}, systemdFixture().runtime())
+				w.kill = unownedKillSpec([]string{"root"}, []string{exe}, tc.cutGrace)
+				w.killer.signaler = signalerFunc(func(p process.Process, _ syscall.Signal) {
+					signals[p.PID]++
+					if !tc.cutGrace && p.PID == 43 && signals[43] == 1 {
+						ops.reload = stop // while the second finding is being notified
+					}
+				})
+				w.incidents.stateStore, w.incidents.bootID = store, func() string { return "boot-a" }
+				w.notifiers = []notify.Notifier{ops}
+				return w
+			}
+			old := build()
+			if tc.cutGrace {
+				old.killer.sleep = func(time.Duration) { stop() }
+			}
+			old.runCycle(ctx)
+
+			next := build()
+			if !tc.restart {
+				next.adoptEdgeMemory(old.edgeMemory())
+			}
+			for range 3 {
+				next.runCycle(t.Context())
+			}
+			if !maps.Equal(signals, tc.want) {
+				t.Errorf("signals per PID = %v, want %v", signals, tc.want)
+			}
+			if want := map[bool]int{false: 3, true: 6}[tc.cutGrace]; len(ops.msgs) != want {
+				t.Errorf("notifications delivered = %d, want %d", len(ops.msgs), want)
+			}
+		})
 	}
 }
 

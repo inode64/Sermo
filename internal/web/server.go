@@ -371,6 +371,9 @@ type Server struct {
 	// AccessLog appends operator POST audit records when engine.access is set.
 	AccessLog *logfile.Writer
 
+	// AccessLogError, if set, hears of each audit record AccessLog did not take.
+	AccessLogError func(error)
+
 	// Changes, if set, enables GET /api/stream: a Server-Sent Events channel
 	// that pushes a payload-free "change" signal whenever the daemon emits an
 	// event, so connected dashboards refetch immediately instead of waiting
@@ -666,8 +669,9 @@ func (s *Server) mutationBackend(w http.ResponseWriter, r *http.Request) (Backen
 }
 
 // readJSON collects a read response from one backend generation and labels the
-// encoded result with that same generation. Reads always answer 200: a backend
-// read cannot fail, only observe the current snapshot.
+// encoded result with that same generation. These reads always answer 200: they
+// observe the current snapshot and cannot fail, unlike the stored history the
+// series handlers read.
 func (s *Server) readJSON(w http.ResponseWriter, r *http.Request, read func(context.Context, Backend) any) {
 	backend, generation, ok := s.backendRead(w)
 	if !ok {

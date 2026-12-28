@@ -90,7 +90,8 @@ service: web
 `,
 	})
 
-	var called, hadDeadline bool
+	var called bool
+	var allowed time.Duration
 	var stdout bytes.Buffer
 	cliApp := hermeticApp(t, App{
 		Detector: fakeBackendDetector{detection: servicemgr.BackendSystemd},
@@ -100,9 +101,11 @@ service: web
 		Runner: statusUnitRunner{known: "web.service"},
 		buildServiceRuntime: func(context.Context, appcore.ServiceRuntimeConfig) appcore.ServiceRuntime {
 			return appcore.ServiceRuntime{
-				Engine: operation.Engine{Preflight: func(ctx context.Context) checks.Outcome {
+				Engine: operation.Engine{OperationTimeout: time.Hour, Preflight: func(ctx context.Context) checks.Outcome {
 					called = true
-					_, hadDeadline = ctx.Deadline()
+					if deadline, ok := ctx.Deadline(); ok {
+						allowed = time.Until(deadline)
+					}
 					return checks.Outcome{OK: true, Results: []checks.Result{{Check: "load", OK: true, Message: "sampled"}}}
 				}},
 				CheckDeps: checks.Deps{DefaultTimeout: time.Second},
@@ -120,8 +123,8 @@ service: web
 	if !called {
 		t.Fatal("prepared engine Preflight was not called")
 	}
-	if !hadDeadline {
-		t.Fatal("prepared engine Preflight context has no deadline")
+	if allowed <= time.Minute || allowed > time.Hour {
+		t.Fatalf("prepared engine Preflight has %s, want the engine's operation timeout", allowed)
 	}
 	if got := stdout.String(); !strings.Contains(got, "OK   load: sampled") {
 		t.Fatalf("stdout = %q, want prepared engine result", got)

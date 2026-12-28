@@ -120,7 +120,7 @@ func watchSnapshotReadings(checkType string, level severity.Level, snap CheckSna
 	if len(readings) == 0 && snap.Message != "" && !gauged {
 		readings = []web.WatchReading{{Field: watchReadingFieldResult, Label: watchReadingLabelResult, Value: snap.Message}}
 	}
-	if !snap.healthy() && snap.Message != "" && !readingsCarryVerdict(checkType) {
+	if !snap.healthy() && snap.Message != "" && (snap.Unavailable || !readingsCarryVerdict(checkType)) {
 		// An advisory reports through Warning, never Error: a non-empty Error is
 		// precisely what paints the row red.
 		bad := web.WatchReading{Field: watchReadingFieldError, Label: watchReadingLabelError, Error: snap.Message}
@@ -134,7 +134,8 @@ func watchSnapshotReadings(checkType string, level severity.Level, snap CheckSna
 
 // readingsCarryVerdict names the types whose readings already grade the
 // sample (a counted finding shown as a warning) and whose findings are their
-// own table, so the result message must not be repeated above them.
+// own table, so the result message must not be repeated above them. Only a
+// sample that could not be taken has no such rows.
 func readingsCarryVerdict(checkType string) bool {
 	return checkType == checks.CheckTypeUnownedProcesses
 }

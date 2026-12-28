@@ -152,6 +152,7 @@ func (s *operationSession) recordLockReclaim(ctx context.Context, r app.LockRecl
 func (s *operationSession) operate(ctx context.Context, resolved config.Resolved, service, action string) (operation.Result, error) {
 	prepared, err := s.prepare(ctx, service, resolved)
 	if err != nil {
+		s.app.recordRefusedAction(ctx, s.eventStore, service, action, err)
 		return operation.Result{}, err
 	}
 	var eventErr error

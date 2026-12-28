@@ -82,6 +82,7 @@ type Env struct {
 	DockerContainers func() ([]DockerCandidate, error)  // Docker containers detected on the host
 	VMs              func() ([]VMCandidate, error)      // libvirt/QEMU domains detected on the host
 	ServiceNames     map[string]struct{}                // already-configured service names (collision check)
+	ServiceUnits     map[string]struct{}                // init units the configured services already watch
 }
 
 // Result is what an assistant produced: watch entries that the CLI renders as

@@ -30,14 +30,15 @@ func newLogFixture(t *testing.T, pattern string, op string, value float64, windo
 	f.path = filepath.Join(f.dir, "worker_err.log")
 	f.write("boot line\n")
 	f.check = logCheck{
-		name:   "l",
-		path:   pattern,
-		regex:  regexp.MustCompile(`cURL error 28`),
-		op:     op,
-		value:  value,
-		window: window,
-		clock:  func() time.Time { return f.now },
-		state:  newLogState(),
+		name:      "l",
+		condition: true,
+		path:      pattern,
+		regex:     regexp.MustCompile(`cURL error 28`),
+		op:        op,
+		value:     value,
+		window:    window,
+		clock:     func() time.Time { return f.now },
+		state:     newLogState(),
 	}
 	if pattern == "" {
 		f.check.path = f.path
@@ -218,6 +219,25 @@ func TestLogRotationKeepsUnreadLines(t *testing.T) {
 	}
 }
 
+// logrotate's compress frees the inode of the rotated log, and the next file
+// created in that directory may get it: its lines are not the log's.
+func TestLogRotationIgnoresAFileThatReusedTheInode(t *testing.T) {
+	f := newLogFixture(t, "", ">", 0, 5*time.Minute)
+	f.append(strings.Repeat("old line\n", 50))
+	f.run()
+	other := filepath.Join(f.dir, "other.log")
+	if err := os.Rename(f.path, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte(logTestMatch), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.write("boot line\n")
+	if res := f.run(); f.count(res) != 0 || res.Data[DataKeyTruncated] != true {
+		t.Fatalf("count = %d truncated = %v, want 0 from the other file and the gap reported", f.count(res), res.Data[DataKeyTruncated])
+	}
+}
+
 func TestLogTruncationReadsFromZero(t *testing.T) {
 	f := newLogFixture(t, "", ">", 0, 5*time.Minute)
 	f.append(logTestMatch + logTestMatch + logTestMatch)
@@ -314,6 +334,82 @@ func TestLogMissingFileUnavailable(t *testing.T) {
 	if res.OK || !res.Unavailable {
 		t.Fatalf("missing file = %+v, want unavailable", res)
 	}
+}
+
+func TestLogCreatedAfterTheFirstCycleIsReadFromItsStart(t *testing.T) {
+	for _, pattern := range []string{"worker_err.log", "*_err.log"} {
+		t.Run(pattern, func(t *testing.T) {
+			f := newLogFixture(t, "", ">", 0, time.Hour)
+			f.check.path = filepath.Join(f.dir, pattern)
+			if err := os.Remove(f.path); err != nil {
+				t.Fatal(err)
+			}
+			if res := f.run(); !res.Unavailable {
+				t.Fatalf("absent log = %+v, want unavailable", res)
+			}
+			f.write(logTestMatch + logTestMatch)
+			if res := f.run(); f.count(res) != 2 {
+				t.Fatalf("log created since = %+v, want its 2 lines", res)
+			}
+		})
+	}
+}
+
+// A missing directory may be a filesystem that is not mounted yet, so what the
+// log holds when it appears is history.
+func TestLogInADirectoryThatAppearsBaselinesAtEOF(t *testing.T) {
+	f := newLogFixture(t, "", ">", 0, time.Hour)
+	dir := filepath.Join(f.dir, "volume")
+	f.path = filepath.Join(dir, "worker_err.log")
+	f.check.path = f.path
+	if res := f.run(); !res.Unavailable {
+		t.Fatalf("absent directory = %+v, want unavailable", res)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.write(logTestMatch)
+	if res := f.run(); f.count(res) != 0 {
+		t.Fatalf("log of a directory that appeared = %+v, want its lines taken as history", res)
+	}
+}
+
+// Silence is a finding only once the whole window was followed: the line a
+// heartbeat expects may have been written just before the daemon started.
+func TestLogSilenceNeedsTheWholeWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		condition bool
+		op        string
+	}{
+		{"condition", true, "<"},
+		{"health", false, ">="},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLogFixture(t, "", tc.op, 1, time.Hour)
+			f.check.condition = tc.condition
+			for range 2 {
+				if res := f.run(); !res.Skipped || res.OK || f.count(res) != 0 {
+					t.Fatalf("silence before the window was followed = %+v, want no verdict", res)
+				}
+				f.now = f.now.Add(30 * time.Minute)
+			}
+			if res := f.run(); res.Observation() != ObservationFailing {
+				t.Fatalf("silence through the whole window = %+v, want a finding", res)
+			}
+			f.append(logTestMatch)
+			if res := f.run(); res.Observation() != ObservationHealthy {
+				t.Fatalf("the expected line = %+v, want no finding", res)
+			}
+		})
+	}
+	t.Run("silence that is healthy", func(t *testing.T) {
+		f := newLogFixture(t, "", "==", 0, time.Hour)
+		f.check.condition = false
+		if res := f.run(); !res.OK || res.Skipped {
+			t.Fatalf("first cycle = %+v, want healthy at once", res)
+		}
+	})
 }
 
 func TestBuildLogCheck(t *testing.T) {

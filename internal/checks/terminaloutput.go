@@ -132,7 +132,9 @@ func (c *terminalOutputCheck) Run(ctx context.Context) Result {
 	}
 	c.since = current
 	res := c.result(len(targets) == 0, fmt.Sprintf("%d terminal output wait cycle(s), %d stable for %s", len(targets), len(ready), c.stableFor), run.start)
-	res.ActionBlocked = len(ready) == 0
+	// Without a target there is nothing to act on: the clear result must run the
+	// recover hook and close the rule episode like any other.
+	res.ActionBlocked = len(targets) > 0 && len(ready) == 0
 	res.Data = maps.Clone(res.Data)
 	if res.Data == nil {
 		res.Data = map[string]any{}

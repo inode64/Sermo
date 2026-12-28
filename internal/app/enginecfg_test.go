@@ -46,3 +46,30 @@ defaults:
 		t.Fatal("terminal reader and SSH samplers not wired")
 	}
 }
+
+// The shared process reader names groups through engine.user_lookup, like users:
+// the C library's lookup would query the directory server that `numeric` avoids.
+func TestApplyEngineConfigReadsGroupsThroughTheConfiguredLookup(t *testing.T) {
+	dir := t.TempDir()
+	global := filepath.Join(dir, "sermo.yml")
+	if err := os.WriteFile(global, fmt.Appendf(nil, "engine:\n  runtime: %q\n  user_lookup: numeric\n", filepath.Join(dir, "run")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var readers []process.OSReader
+	deps := Deps{CheckLimiter: checks.NewLimiter(1), ExecxRunner: &execxtest.Runner{}}
+	ApplyEngineConfig(&deps, loadTestConfig(t, global), func(r process.OSReader) process.Reader {
+		readers = append(readers, r)
+		return r
+	})
+	for _, reader := range readers {
+		if reader.LookupUserName == nil {
+			continue // a reader that resolves no names
+		}
+		if reader.LookupGroupName == nil {
+			t.Fatal("a process reader names users through engine.user_lookup and groups past it")
+		}
+		if name := reader.LookupGroupName(0); name != "" {
+			t.Fatalf("group 0 = %q, want no name in numeric mode", name)
+		}
+	}
+}

@@ -39,6 +39,17 @@ func NewPanicGate(store panicReader) *PanicGate {
 	return &PanicGate{store: store, ttl: defaultPanicGateTTL, now: time.Now, cached: true}
 }
 
+// Expire makes the next Active read the store. A change this process persists
+// must not be answered for up to a ttl with the value it replaced. Nil-safe.
+func (g *PanicGate) Expire() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.at = time.Time{}
+}
+
 // Active reports whether panic mode is currently on, refreshing from the store
 // at most once per ttl. It is safe for concurrent use and nil-safe.
 func (g *PanicGate) Active() bool {

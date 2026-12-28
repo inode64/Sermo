@@ -815,6 +815,28 @@ func TestRestartGuardErrorFailsSafe(t *testing.T) {
 	}
 }
 
+// A restart whose authority the engine could not read never touched the service:
+// it is no attempt that arms the cooldown or carries a cascade.
+func TestRestartTheEngineCannotAuthorizeIsNoAttempt(t *testing.T) {
+	unreadable := errors.New("input/output error")
+	for name, breakEngine := range map[string]func(*harness, *Engine){
+		"configuration": func(_ *harness, e *Engine) { e.ConfigError = unreadable },
+		"lock":          func(h *harness, _ *Engine) { h.lockErr = unreadable },
+		"named locks":   func(_ *harness, e *Engine) { e.NamedLocks = func() ([]locks.Lock, error) { return nil, unreadable } },
+		"guard":         func(h *harness, _ *Engine) { h.guardErr = unreadable },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := defaultHarness()
+			e := h.engine()
+			breakEngine(h, &e)
+			res := e.Do(t.Context(), "restart")
+			if res.Status != ResultFailed || res.RecordsRemediation() {
+				t.Fatalf("result = %+v, records remediation = %v; want a failure that is no attempt", res, res.RecordsRemediation())
+			}
+		})
+	}
+}
+
 // Repair ends in a start, so a guard that forbids starting the service (e.g.
 // during a volume migration) must also deny repair.
 func TestRepairBlockedByStartGuard(t *testing.T) {

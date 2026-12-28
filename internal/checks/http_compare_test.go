@@ -113,6 +113,33 @@ func TestHTTPBodyOperators(t *testing.T) {
 	}
 }
 
+// A failing answer still has a status and a latency for the summary to name.
+func TestHTTPFailureKeepsTheSummaryFields(t *testing.T) {
+	srv := httpCompareServer(t)
+	defer srv.Close()
+
+	for name, tc := range map[string]struct {
+		entry map[string]any
+		want  string
+	}{
+		"status":  {map[string]any{"url": srv.URL + "/teapot"}, "answers 418 over HTTP/1.1"},
+		"latency": {map[string]any{"url": srv.URL + "/text", "expect_latency": map[string]any{"op": "<", "value": 0}}, "answers 200 over HTTP/1.1"},
+		"body":    {map[string]any{"url": srv.URL + "/num", "expect_body": map[string]any{"op": ">", "value": 100}}, "answers 200 over HTTP/1.1"},
+		"json":    {map[string]any{"url": srv.URL + "/json", "expect_json": map[string]any{"count": 8}}, "answers 200 over HTTP/1.1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.entry["summary"] = "answers ${status} over ${protocol}"
+			res := runHTTP(t, srv, tc.entry)
+			if res.OK || res.Unavailable || res.Message != tc.want {
+				t.Fatalf("result = %+v, want a failure that reads %q", res, tc.want)
+			}
+			if _, ok := res.Data[DataKeyLatencyMS]; !ok {
+				t.Fatalf("data = %v, want the latency", res.Data)
+			}
+		})
+	}
+}
+
 func TestHTTPBodyStringExpectationRejected(t *testing.T) {
 	srv := httpCompareServer(t)
 	defer srv.Close()

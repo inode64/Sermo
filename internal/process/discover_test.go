@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sermo/internal/servicemgr"
 )
 
 type fakeReader struct {
@@ -457,6 +459,48 @@ func TestDiscoverPidfileDeadPIDWarns(t *testing.T) {
 	}
 	if len(warns) != 1 {
 		t.Fatalf("expected 1 warning, got %v", warns)
+	}
+}
+
+// A daemon that died leaves its pidfile, and the kernel gives the number to
+// another unit's process: the pidfile then names no process of the service and
+// must not hide the daemon that runs. Another unit's group alone is no such
+// proof while a selector claims the process, or none names an executable.
+func TestDiscoverPidfileOfARecycledPID(t *testing.T) {
+	const own, other = "0::/system.slice/svc.service", "0::/system.slice/other.service"
+	pidfile := filepath.Join(t.TempDir(), "svc.pid")
+	if err := os.WriteFile(pidfile, []byte("500\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exact := Selector{Name: RoleMain, Type: SelectorCommandMatch, Exe: "/usr/sbin/svc", User: "root"}
+	byCmd := Selector{Name: RoleMain, Type: SelectorCommandMatch, Cmd: "svc"}
+	for _, tc := range []struct {
+		name, exe, cgroup string
+		selector          Selector
+		want              []int
+	}{
+		{name: "another unit's process", exe: "/usr/sbin/other", cgroup: other, selector: exact, want: []int{900}},
+		{name: "claimed in another unit", exe: "/usr/sbin/svc", cgroup: other, selector: exact, want: []int{500, 501}},
+		{name: "no executable to judge by", exe: "/usr/sbin/other", cgroup: other, selector: byCmd, want: []int{500, 501}},
+		{name: "own unit", exe: "/usr/sbin/other", cgroup: own, selector: exact, want: []int{500, 501}},
+		{name: "no control group", exe: "/usr/sbin/other", selector: exact, want: []int{500, 501}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Discoverer{
+				Reader: fakeReader{ids: map[int]Identity{
+					500: {PID: 500, PPID: 1, Exe: tc.exe, ExeOK: true, Cgroup: tc.cgroup},
+					501: {PID: 501, PPID: 500, Exe: tc.exe, ExeOK: true, Cgroup: tc.cgroup},
+					900: {PID: 900, PPID: 1, Exe: "/usr/sbin/svc", ExeOK: true, Cgroup: own},
+				}},
+				ResolveUser:      fakeUsers(map[string]uint32{"root": 0}),
+				ProcessOwnership: func(id Identity) (bool, bool) { return servicemgr.CgroupOwnership(id.Cgroup, "svc.service") },
+			}
+			procs, warnings := d.Discover([]Selector{{Name: SelectorPidfile, Type: SelectorPidfile, Paths: []string{pidfile}}, tc.selector})
+			got := pidsOf(procs)
+			if !slices.Equal(got, tc.want) || len(UncertainWarnings(warnings)) != 0 {
+				t.Fatalf("pids = %v, warnings %v; want %v", got, warnings, tc.want)
+			}
+		})
 	}
 }
 

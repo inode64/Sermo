@@ -194,7 +194,7 @@ func TestWebBackendBackendStatusCacheTTL(t *testing.T) {
 	if _, observedAt := e.backendStatusSnapshot(context.Background(), refreshedAt); !observedAt.Equal(refreshedAt) {
 		t.Fatalf("refreshed status observed at %v, want %v", observedAt, refreshedAt)
 	}
-	e.invalidateStatusCache()
+	e.invalidateStatusCache(refreshedAt)
 	if got := cachedBackendStatus(e, context.Background(), now.Add(serviceStatusCacheTTL)); got != "active" || calls.Load() != 3 {
 		t.Fatalf("after invalidate = %q calls=%d", got, calls.Load())
 	}

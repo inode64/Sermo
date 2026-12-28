@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,29 +102,35 @@ func TestWebBackendDetailLocks(t *testing.T) {
 }
 
 func TestWebBackendDetailLockWarnings(t *testing.T) {
-	root := t.TempDir()
-	runtime := filepath.Join(root, "run")
-	locksDir := locks.RuntimeLocksDir(runtime)
-	if err := os.MkdirAll(locksDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(locksDir, "mysql.lock"), []byte("{bad"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	for name, write := range map[string]func(locksDir string) error{
+		"damaged lock": func(locksDir string) error {
+			return errors.Join(os.MkdirAll(locksDir, 0o755), os.WriteFile(filepath.Join(locksDir, "mysql.lock"), []byte("{bad"), 0o644))
+		},
+		"unreadable directory": func(locksDir string) error {
+			return errors.Join(os.MkdirAll(filepath.Dir(locksDir), 0o755), os.WriteFile(locksDir, nil, 0o644))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runtime := filepath.Join(t.TempDir(), "run")
+			if err := write(locks.RuntimeLocksDir(runtime)); err != nil {
+				t.Fatal(err)
+			}
 
-	cfg := &config.Config{Global: config.Global{Runtime: runtime}}
-	b := &WebBackend{
-		order:   []string{"mysql"},
-		entries: map[string]*webEntry{"mysql": {}},
-		cfg:     cfg,
-	}
+			cfg := &config.Config{Global: config.Global{Runtime: runtime}}
+			b := &WebBackend{
+				order:   []string{"mysql"},
+				entries: map[string]*webEntry{"mysql": {}},
+				cfg:     cfg,
+			}
 
-	detail, ok := b.Detail(context.Background(), "mysql")
-	if !ok {
-		t.Fatal("detail not found")
-	}
-	if len(detail.LockWarnings) != 1 {
-		t.Fatalf("LockWarnings = %+v, want 1 warning", detail.LockWarnings)
+			detail, ok := b.Detail(context.Background(), "mysql")
+			if !ok {
+				t.Fatal("detail not found")
+			}
+			if len(detail.LockWarnings) != 1 {
+				t.Fatalf("LockWarnings = %+v, want 1 warning", detail.LockWarnings)
+			}
+		})
 	}
 }
 

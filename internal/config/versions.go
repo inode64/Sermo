@@ -115,7 +115,8 @@ func tokensFor(name string) []tmplToken {
 // active-slot value when the marker-less app binary exists (e.g. `php%v` ->
 // `php`), and any template can declare `versions.current_from` to materialize
 // that active-slot entry explicitly. The template itself is dropped; if nothing
-// is installed and no active slot is declared it yields nothing. A catalog service
+// is installed, no active slot is declared and no document names an instance it
+// yields nothing. A catalog service
 // template may `uses` a base catalog service (e.g. php-fpm%v uses php-fpm) to inherit its
 // checks, rules and processes.
 func (c *Config) materializeVersionTemplates(ctx context.Context) {
@@ -184,14 +185,14 @@ func (c *Config) recordMaterializedNameCollision(kind string, tmpl, inst, existi
 // a composite name, so versions.from and optional-token edge cases cannot drift.
 func (c *Config) materializeTemplate(ctx context.Context, tmpl *Document, body map[string]any, toks []tmplToken, kind string) []*Document {
 	source := c.templateDiscoverySource(ctx, body, toks, kind)
-	demanded := c.configuredServiceTemplateMatches(tmpl.Name, body, toks, kind)
-	if len(source.paths) == 0 && len(source.matches) == 0 && len(demanded) == 0 && len(versionsCurrentFromCandidates(body)) == 0 {
+	named := c.namedTemplateMatches(tmpl.Name, body, toks, kind)
+	if len(source.paths) == 0 && len(source.matches) == 0 && len(named) == 0 && len(versionsCurrentFromCandidates(body)) == 0 {
 		return nil
 	}
 	require := versionsRequire(body)
 	var out []*Document
 	matches := source.templateMatches(toks)
-	matches = append(matches, demanded...)
+	matches = append(matches, named...)
 	matches = dedupeTemplateMatches(matches, toks)
 	if kind != kindService {
 		matches = dedupeSameBinaryMatches(matches, toks)
@@ -199,12 +200,19 @@ func (c *Config) materializeTemplate(ctx context.Context, tmpl *Document, body m
 	sortTemplateMatches(matches)
 	matches = c.withCurrentMatches(matches, tmpl.Name, toks, kind)
 	for _, match := range matches {
-		if !requireSatisfied(require, match.values, toks) {
+		// An instance the operator names stays without its files, so that its own
+		// preflight and checks report what is missing.
+		if !requireSatisfied(require, match.values, toks) && !containsTuple(named, match, toks) {
 			continue
 		}
 		out = append(out, instantiateMulti(body, tmpl.Name, match, toks, tmpl.Path, kind))
 	}
 	return out
+}
+
+func containsTuple(matches []templateMatch, match templateMatch, toks []tmplToken) bool {
+	key := tupleKey(toks, match.values)
+	return slices.ContainsFunc(matches, func(m templateMatch) bool { return tupleKey(toks, m.values) == key })
 }
 
 // versionsRequire returns the optional `versions.require` candidate paths. When
@@ -390,14 +398,21 @@ func materializedServiceUnitMatches(patterns, units []string, toks []tmplToken) 
 	return out
 }
 
-// configuredServiceTemplateMatches materializes catalog service templates that
-// are explicitly referenced by a deployed service. This keeps a configured
-// instance resolvable after its init unit stops or fails, so the daemon can
-// report that state instead of rejecting its whole configuration. Active-unit
-// discovery remains responsible for finding new catalog instances.
-func (c *Config) configuredServiceTemplateMatches(templateName string, body map[string]any, toks []tmplToken, kind string) []templateMatch {
-	if c == nil || kind != kindService || len(toks) == 0 {
+// namedTemplateMatches materializes the template instances that other documents
+// name: a deployed service its catalog service, and any document its apps. This
+// keeps a configured instance resolvable after its init unit stops or its package
+// is removed, so the daemon can report that state instead of rejecting its whole
+// configuration. Discovery remains responsible for finding new instances.
+func (c *Config) namedTemplateMatches(templateName string, body map[string]any, toks []tmplToken, kind string) []templateMatch {
+	if c == nil || len(toks) == 0 {
 		return nil
+	}
+	var names []string
+	switch kind {
+	case kindService:
+		names = c.usedCatalogServices()
+	case kindApp:
+		names = c.linkedApps()
 	}
 	backend := effectiveBackend(c)
 	if service, backendSpecific := body[ServiceKeyService].(map[string]any); backendSpecific &&
@@ -415,26 +430,41 @@ func (c *Config) configuredServiceTemplateMatches(templateName string, body map[
 		return nil
 	}
 
-	matches := make([]templateMatch, 0)
-	for _, serviceName := range c.ServiceNames {
-		doc := c.Services[serviceName]
-		if doc == nil {
-			continue
-		}
-		uses := cfgval.String(doc.Body[ServiceKeyUses])
-		sub := re.FindStringSubmatch(uses)
-		if sub == nil {
+	registry := c.catalogRegistry(catalogCategoryForKind(kind))
+	matches := make([]templateMatch, 0, len(names))
+	for _, name := range names {
+		sub := re.FindStringSubmatch(name)
+		// A document of that name is what the service asks for, even when a
+		// template (`nebula-%i`) could also produce it (`nebula-agent`).
+		if sub == nil || registry[name] != nil {
 			continue
 		}
 		values := capturedTokenValues(sub, order, toks)
 		normalizeOptionalTupleValues(values)
-		matches = append(matches, templateMatch{
-			values:      values,
-			matchedPath: uses,
-			realPath:    uses,
-		})
+		matches = append(matches, templateMatch{values: values})
 	}
 	return matches
+}
+
+// usedCatalogServices lists the names in the `uses:` of the configured services.
+func (c *Config) usedCatalogServices() []string {
+	names := make([]string, 0, len(c.ServiceNames))
+	for _, serviceName := range c.ServiceNames {
+		if doc := c.Services[serviceName]; doc != nil {
+			names = append(names, cfgval.String(doc.Body[ServiceKeyUses]))
+		}
+	}
+	return names
+}
+
+// linkedApps lists the apps that any document links. Services are materialized
+// before apps, so the list holds those of every instance.
+func (c *Config) linkedApps() []string {
+	names := make([]string, 0, len(c.docs))
+	for _, doc := range c.docs {
+		names = append(names, cfgval.StringList(doc.Body[keyApps])...)
+	}
+	return names
 }
 
 func linkedAppTemplateNameMulti(name string, toks []tmplToken) string {
@@ -1068,7 +1098,7 @@ func (c *Config) templateBody(tmpl *Document, kind string) map[string]any {
 	body := withoutMeta(tmpl.Body)
 	if base := cfgval.String(tmpl.Body[ServiceKeyUses]); base != "" {
 		if src, ok := c.CatalogServices[base]; ok {
-			body = mergeMaps(withoutMeta(src.Body), body)
+			body = mergeDocument(withoutMeta(src.Body), body)
 		}
 	}
 	body[keyKind] = kind

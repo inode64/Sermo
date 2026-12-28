@@ -215,7 +215,12 @@ func (t *pidIncidents) announce() {
 	}
 }
 
-func (t *pidIncidents) shouldRemind(state pidIncidentState, now time.Time) bool {
+// shouldRemind reports whether a reminder is due. One that falls due during a mute
+// waits for it to end when the incident was announced.
+func (t *pidIncidents) shouldRemind(ctx context.Context, state pidIncidentState, now time.Time) bool {
+	if muted, _ := notifyMutedFrom(ctx); muted && t.announced {
+		return false
+	}
 	return t.notifyInterval > 0 && now.Sub(state.lastNotify) >= t.notifyInterval
 }
 
@@ -224,25 +229,47 @@ func (t *pidIncidents) shouldRemind(state pidIncidentState, now time.Time) bool 
 // one already fired is only reminded when notify_interval elapsed. fire's
 // notifyNow says whether this firing also notifies; remind always notifies.
 // Offenders missing from keys are forgotten, which re-arms a reused PID.
-func (t *pidIncidents) cycle(now time.Time, keys []pidIncidentKey, fire func(i int, notifyNow bool), remind func(i int)) {
+//
+// Both report false when a reload or a stop cut them short. What was cut, and
+// what the cycle no longer reached, stays as it was: the next generation or
+// daemon adopts this memory and would never report an offender recorded here.
+func (t *pidIncidents) cycle(ctx context.Context, now time.Time, keys []pidIncidentKey, fire func(i int, notifyNow bool) bool, remind func(i int) bool) {
 	next := make(map[pidIncidentKey]pidIncidentState, len(keys))
 	for i, key := range keys {
 		state, fired := t.state[key]
-		if key.startTicks != 0 && fired {
-			if t.shouldRemind(state, now) {
-				remind(i)
-				state.lastNotify = now
-			}
-			next[key] = state
-			continue
+		notifyNow := !fired || t.shouldRemind(ctx, state, now)
+		done := ctx.Err() == nil
+		switch {
+		case !done:
+		case key.startTicks == 0 || !fired:
+			done = fire(i, notifyNow)
+		case notifyNow:
+			done = remind(i)
 		}
-		notifyNow := !fired || t.shouldRemind(state, now)
-		fire(i, notifyNow)
-		if notifyNow {
+		if done && notifyNow {
 			state.lastNotify = now
 		}
-		next[key] = state
+		if done || fired {
+			next[key] = state
+		}
 	}
+	t.replace(next)
+}
+
+// forgetCut drops the offenders whose kill was cut after they fired, so that they
+// fire again.
+func (t *pidIncidents) forgetCut(kills []*pendingKill) {
+	next := maps.Clone(t.state)
+	for _, kill := range kills {
+		if kill.cut {
+			delete(next, kill.target.info.incidentKey())
+		}
+	}
+	t.replace(next)
+}
+
+// replace adopts next and persists it when it changed.
+func (t *pidIncidents) replace(next map[pidIncidentKey]pidIncidentState) {
 	changed := !maps.Equal(t.state, next)
 	t.state = next
 	if changed {
@@ -351,13 +378,9 @@ func (s *setProcessWatch) publishResult(result checks.Result) {
 	s.publish(s.name, s.checkType, checks.ApplySummary(s.summary, s.check, result))
 }
 
-// publishUnavailable records a cycle whose process list could not be read,
-// and shows it on the alarm once it is confirmed.
-func (s *setProcessWatch) publishUnavailable(ctx context.Context, subject string, data map[string]any) {
-	s.publishResult(checks.Result{OK: false, Message: subject + ": sample unavailable", Data: data})
-	if confirmUnread(&s.unreadCycles) && !observeOnlyCycle(ctx) {
-		observeWatchAlarm(ctx, s.checkType, persistedstate.WatchAlarmSlot{Active: true, Unavailable: true, Severity: s.severity.Resolved().String()})
-	}
+// publishUnavailable records a cycle that could not see the processes it judges.
+func (s *setProcessWatch) publishUnavailable(ctx context.Context, message string, data map[string]any) {
+	reportUnread(ctx, &s.unreadCycles, s.publish, s.checkType, s.severity, checks.Result{Check: s.name, Message: message, Data: data})
 }
 
 // observeAlarm keeps the watch's alarm active while findings remain, so an
@@ -369,12 +392,22 @@ func (s *setProcessWatch) observeAlarm(ctx context.Context, findings int) {
 	observeWatchAlarm(ctx, s.checkType, persistedstate.WatchAlarmSlot{Active: findings > 0, Severity: s.severity.Resolved().String()})
 }
 
-// confirmUnread counts one more cycle a process list could not be read and
-// reports whether the failure is confirmed: a single failed read (a transient
-// /proc error) is not news, as for a check watch's unavailable cycle.
-func confirmUnread(cycles *int) bool {
+// sampleUnavailable ends the message of a process list that could not be read.
+const sampleUnavailable = ": sample unavailable"
+
+// reportUnread publishes a cycle that could not see a watch's processes as
+// unavailable, never as a host without findings, and counts it. The alarm shows
+// the failure once it is confirmed: a single failed read (a transient /proc
+// error) is not news, as for a check watch's unavailable cycle.
+func reportUnread(ctx context.Context, cycles *int, publish func(string, string, checks.Result), checkType string, level severity.Level, result checks.Result) {
+	result.Unavailable = true
+	if publish != nil {
+		publish(result.Check, checkType, result)
+	}
 	*cycles++
-	return *cycles >= minUnavailableCycles
+	if *cycles >= minUnavailableCycles && !observeOnlyCycle(ctx) {
+		observeWatchAlarm(ctx, checkType, persistedstate.WatchAlarmSlot{Active: true, Unavailable: true, Severity: level.Resolved().String()})
+	}
 }
 
 // env is the notification environment every finding carries; extra adds the
@@ -387,12 +420,13 @@ func (s *setProcessWatch) env(message string, extra map[string]string) map[strin
 
 // notify delivers one message through the shared dispatcher (dry run and
 // panic mode suppress it) and records a live delivery on the open incident,
-// which is what decides whether its recovery is announced later.
-func (s *setProcessWatch) notify(ctx context.Context, message string, env map[string]string) {
+// which is what decides whether its recovery is announced later. It reports false
+// when a reload or a stop cut the delivery.
+func (s *setProcessWatch) notify(ctx context.Context, message string, env map[string]string) bool {
 	if len(s.notifiers) == 0 {
-		return
+		return true
 	}
-	dispatchWatchFire(ctx, watchFireSpec{
+	return dispatchWatchFire(ctx, watchFireSpec{
 		name:        s.name,
 		notifiers:   s.notifiers,
 		inPanic:     s.inPanic,

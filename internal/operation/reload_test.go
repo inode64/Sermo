@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"sermo/internal/servicemgr"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"sermo/internal/checks"
 	"sermo/internal/config"
@@ -155,6 +157,22 @@ func TestReloadClosureCommandDidNotStartWithoutRunnerError(t *testing.T) {
 	}
 }
 
+// The runner reports a non-zero exit as an error that only repeats the code.
+func TestReloadClosureCommandFailureSaysWhy(t *testing.T) {
+	runner := &execxtest.Runner{
+		ByName: map[string]execx.Result{"nginx": {ExitCode: 1, Stderr: "nginx: [emerg] unknown directive \"foo\" in /etc/nginx/nginx.conf:3\n"}},
+		Errs:   map[string]error{"nginx": errors.New("run nginx: exit code 1")},
+	}
+	tree := map[string]any{"reload": map[string]any{"command": []any{"nginx", "-s", "reload"}, "when": "always"}}
+
+	err := reloadClosureForTest(tree, depsWith(runner), &fakeManager{}, "nginx")(t.Context())
+
+	const want = `reload command exited 1: nginx: [emerg] unknown directive "foo" in /etc/nginx/nginx.conf:3`
+	if err == nil || err.Error() != want {
+		t.Fatalf("reload err = %v, want %q", err, want)
+	}
+}
+
 func TestReloadClosureCommandStartErrorUsesOperatorMessage(t *testing.T) {
 	mgr := &fakeManager{canReload: false}
 	runner := &execxtest.Runner{
@@ -175,7 +193,7 @@ func TestReloadClosureSignalSentToMainPID(t *testing.T) {
 	runner := &execxtest.Runner{ByName: map[string]execx.Result{"systemctl": {Stdout: strconv.Itoa(pid) + "\n"}}}
 	signaler := &pidSignaler{}
 	discoverer := reloadDiscoverer(map[int]process.Identity{pid: {PID: pid, StartTicks: 42, StartTicksOK: true, UID: 1001, Exe: "/usr/sbin/svc", ExeOK: true, Cgroup: "0::/system.slice/myd.service"}})
-	reload := nativeSignalReloadFunc(syscall.SIGUSR1, runner, "systemd", "myd", "", discoverer, nil, signaler)
+	reload := nativeSignalReloadFunc(syscall.SIGUSR1, runner, "systemd", "myd", nil, discoverer, nil, signaler)
 	if err := reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -216,12 +234,32 @@ func TestReloadClosureSignalUsesPidfileWhenNoMainPID(t *testing.T) {
 	}
 	discoverer := reloadDiscoverer(map[int]process.Identity{pid: {PID: pid, StartTicks: 42, StartTicksOK: true, UID: 1001, Exe: "/usr/sbin/svc", ExeOK: true}})
 	signaler := &pidSignaler{}
-	reload := nativeSignalReloadFunc(syscall.SIGUSR2, &execxtest.Runner{}, "openrc", "svc", pidfile, discoverer, selectors, signaler)
+	reload := nativeSignalReloadFunc(syscall.SIGUSR2, &execxtest.Runner{}, "openrc", "svc", []string{pidfile}, discoverer, selectors, signaler)
 	if err := reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(signaler.calls) != 1 || signaler.calls[0].pid != pid || signaler.calls[0].sig != syscall.SIGUSR2 {
 		t.Fatalf("signals: %v", signaler.calls)
+	}
+}
+
+// A profile lists one pidfile per distribution: the signal goes to the principal
+// whichever of them names it, past one that is absent or left behind.
+func TestReloadClosureSignalUsesThePidfileOfARunningPrincipal(t *testing.T) {
+	const pid = 4242
+	dir := t.TempDir()
+	absent, stale, live := filepath.Join(dir, "absent.pid"), filepath.Join(dir, "stale.pid"), filepath.Join(dir, "live.pid")
+	for path, content := range map[string]string{stale: "999999\n", live: strconv.Itoa(pid) + "\n"} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	selectors := []process.Selector{{Name: "main", Type: process.SelectorCommandMatch, Exe: "/usr/sbin/svc", User: "svcuser"}}
+	discoverer := reloadDiscoverer(map[int]process.Identity{pid: {PID: pid, StartTicks: 42, StartTicksOK: true, UID: 1001, Exe: "/usr/sbin/svc", ExeOK: true}})
+	signaler := &pidSignaler{}
+	reload := nativeSignalReloadFunc(syscall.SIGUSR2, &execxtest.Runner{}, "openrc", "svc", []string{absent, stale, live}, discoverer, selectors, signaler)
+	if err := reload(t.Context()); err != nil || len(signaler.calls) != 1 || signaler.calls[0].pid != pid {
+		t.Fatalf("reload = %v, signals %v; want pid %d signalled", err, signaler.calls, pid)
 	}
 }
 
@@ -239,7 +277,7 @@ func TestReloadClosureSignalMainPIDMustBelongToTheUnit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			signaler := &pidSignaler{}
 			discoverer := reloadDiscoverer(map[int]process.Identity{pid: {PID: pid, StartTicks: 42, StartTicksOK: true, UID: 0, Exe: "/usr/bin/other", ExeOK: true, Cgroup: cgroup}})
-			reload := nativeSignalReloadFunc(syscall.SIGHUP, runner, "systemd", "myd", "", discoverer, nil, signaler)
+			reload := nativeSignalReloadFunc(syscall.SIGHUP, runner, "systemd", "myd", nil, discoverer, nil, signaler)
 			if err := reload(context.Background()); err == nil || !strings.Contains(err.Error(), "control group") || len(signaler.calls) != 0 {
 				t.Fatalf("reload err = %v, signals %v; want a refusal and no signal", err, signaler.calls)
 			}
@@ -252,7 +290,7 @@ func TestReloadClosureSignalMainPIDMustBelongToTheUnit(t *testing.T) {
 func TestReloadClosureSignalReportsAFailedMainPIDQuery(t *testing.T) {
 	runner := execxtest.Fixed(execx.Result{ExitCode: -1}, context.DeadlineExceeded)
 	signaler := &pidSignaler{}
-	reload := nativeSignalReloadFunc(syscall.SIGHUP, runner, "systemd", "myd", "", reloadDiscoverer(nil), nil, signaler)
+	reload := nativeSignalReloadFunc(syscall.SIGHUP, runner, "systemd", "myd", nil, reloadDiscoverer(nil), nil, signaler)
 	err := reload(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "MainPID") || strings.Contains(err.Error(), "OpenRC") || len(signaler.calls) != 0 {
 		t.Fatalf("reload err = %v, signals %v; want the MainPID query error and no signal", err, signaler.calls)
@@ -271,7 +309,7 @@ func TestReloadClosureSignalNeverReachesDelegatedProcess(t *testing.T) {
 	}
 	discoverer := reloadDiscoverer(map[int]process.Identity{pid: {PID: pid, StartTicks: 42, StartTicksOK: true, UID: 1001, Exe: "/usr/sbin/svc", ExeOK: true}})
 	signaler := &pidSignaler{}
-	reload := nativeSignalReloadFunc(syscall.SIGUSR2, &execxtest.Runner{}, "openrc", "svc", pidfile, discoverer, selectors, signaler)
+	reload := nativeSignalReloadFunc(syscall.SIGUSR2, &execxtest.Runner{}, "openrc", "svc", []string{pidfile}, discoverer, selectors, signaler)
 
 	if err := reload(context.Background()); err == nil {
 		t.Fatal("reload signalled a process only a delegated selector names")
@@ -340,6 +378,25 @@ func TestReloadWaitsForInstalledCode(t *testing.T) {
 		if result.OK() == cancelDrain || result.Relaunched == cancelDrain || !h.mgr.did("reload mysqld") || h.mgr.did("stop mysqld") {
 			t.Fatalf("cancelDrain=%v result=%+v calls=%v", cancelDrain, result, h.mgr.calls)
 		}
+	}
+}
+
+// The deadline ends the wait for a worker that does not drain. It also cuts the
+// last check short, whose error must not replace what the wait was for.
+func TestReloadTimeoutNamesWhatItWaitedFor(t *testing.T) {
+	h := defaultHarness()
+	e := h.engine()
+	e.OperationTimeout = 5 * time.Millisecond
+	e.verifyReloaded = func(ctx context.Context) error {
+		if ctx.Err() != nil {
+			return errors.New("inspect upgraded libraries: cut short")
+		}
+		return errors.New("process 4242 still runs replaced executable /usr/bin/php-fpm8.3")
+	}
+	result := e.Do(t.Context(), actionReload)
+	const want = "operation timed out during reload: process 4242 still runs replaced executable /usr/bin/php-fpm8.3"
+	if result.OK() || result.Message != want {
+		t.Fatalf("result = %s %q, want %q", result.Status, result.Message, want)
 	}
 }
 

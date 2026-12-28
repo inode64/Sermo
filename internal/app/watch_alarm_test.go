@@ -250,7 +250,7 @@ func TestProcessWatchAlarmKeepsSilenceUntilUnreadListConfirmed(t *testing.T) {
 	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
 	h := &procHarness{}
 	pw := h.watcher(procCond{memOp: ">", memValue: 1}, &fakeProcSampler{
-		cycles:     [][]ProcInfo{{}, {}, {{PID: 1, RSS: 10}}, {}, {}},
+		cycles:     [][]ProcInfo{{}, {}, {{PID: 1, RSS: 10, HasRSS: true}}, {}, {}},
 		failCycles: []bool{false, true, false, true, true},
 	})
 	w := &Watch{Name: pw.name, Alarms: alarms, Cycle: pw.runCycle}
@@ -275,7 +275,7 @@ func TestProcessWatchSilenceKeepsHooksAndIgnoresPIDChanges(t *testing.T) {
 	alarms := NewWatchAlarms(openEventNotifyStore(t), nil)
 	h := &procHarness{}
 	pw := h.watcher(procCond{memOp: ">", memValue: 1}, &fakeProcSampler{cycles: [][]ProcInfo{
-		{{PID: 1, RSS: 10}}, {{PID: 2, RSS: 10}}, {},
+		{{PID: 1, RSS: 10, HasRSS: true}}, {{PID: 2, RSS: 10, HasRSS: true}}, {},
 	}})
 	target := &fakeNotifier{name: "ops"}
 	pw.notifiers = []notify.Notifier{target}

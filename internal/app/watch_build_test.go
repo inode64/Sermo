@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -258,16 +259,6 @@ func TestBuildWatchesStorageExpandNotifyNoneSuppressesDefault(t *testing.T) {
 	}
 	if len(watches[0].Notifiers) != 0 {
 		t.Fatalf("notify none must suppress global default, got %v", watches[0].Notifiers)
-	}
-}
-
-func TestResolveNotifiersWallSuppressesTTY(t *testing.T) {
-	got := resolveNotifiers([]string{"tty", "wall"}, map[string]notify.Notifier{
-		"tty":  typedNotifier{name: "tty", typ: "tty"},
-		"wall": typedNotifier{name: "wall", typ: "wall"},
-	})
-	if len(got) != 1 || got[0].Name() != "wall" {
-		t.Fatalf("resolveNotifiers = %v, want wall only", got)
 	}
 }
 
@@ -1072,6 +1063,19 @@ func TestBuildWatchesWarnsCountDeltaBeyondItsOwnWindow(t *testing.T) {
 			wantWarn: true,
 		},
 		{
+			name:     "size growth outlasted by the window",
+			check:    map[string]any{"type": "size", "path": "/var/spool", "grow_by": "1G", "within": "2m"},
+			window:   map[string]any{"cycles": 10},
+			wantWarn: true,
+		},
+		{
+			// An absolute limit next to the growth holds while the path stays over it.
+			name:     "size with an absolute limit",
+			check:    map[string]any{"type": "size", "path": "/var/spool", "grow_by": "1G", "within": "2m", "max": "20G"},
+			window:   map[string]any{"cycles": 10},
+			wantWarn: false,
+		},
+		{
 			name:     "command growth bound fits inside its span",
 			check:    map[string]any{"type": "command", "command": []any{"/usr/bin/vinylstat", "-1", "-j"}, "max_increase": map[string]any{`counters["MGT.child_panic"].value`: 0}, "within": "2m"},
 			window:   map[string]any{"cycles": 3},
@@ -1118,6 +1122,46 @@ func TestBuildWatchesDoesNotWarnRateDeltaBehindWindow(t *testing.T) {
 		if strings.Contains(w, "can never be satisfied") {
 			t.Errorf("rate-shaped delta must not be flagged: %s", w)
 		}
+	}
+}
+
+// A metric that fires on a change is true for one cycle, and its window lives in
+// the metric block, so the warning must come from there and name the metric. The
+// same metric compared with an expected value holds for as long as it differs.
+func TestBuildWatchesWarnsMetricChangeBehindWindow(t *testing.T) {
+	hook := map[string]any{"hook": map[string]any{"command": []any{"/x"}}}
+	metric := func(fields map[string]any) map[string]any {
+		block := map[string]any{"for": map[string]any{"cycles": 3}, "then": hook}
+		maps.Copy(block, fields)
+		return block
+	}
+	_, warns := BuildWatches(cfgWithWatches(map[string]any{
+		"link": map[string]any{
+			"check": map[string]any{"type": "net", "interface": "eth0"},
+			"metrics": map[string]any{
+				"state":   metric(map[string]any{"on": "change"}),
+				"speed":   metric(map[string]any{"on": "change"}),
+				"address": metric(map[string]any{"expect": "absent"}),
+			},
+		},
+		"ping": map[string]any{
+			"check": map[string]any{"type": "icmp", "host": "192.0.2.1"},
+			"metrics": map[string]any{
+				"latency": metric(map[string]any{"change": map[string]any{"delta": 20}}),
+				"state":   metric(map[string]any{"expect": "down"}),
+			},
+		},
+	}), Deps{DefaultTimeout: time.Second}, 30*time.Second)
+	var got []string
+	for _, w := range warns {
+		if subject, _, ok := strings.Cut(w, ": the "); ok && strings.Contains(w, "can never be satisfied") {
+			got = append(got, subject)
+		}
+	}
+	slices.Sort(got)
+	want := []string{"watch link.metrics.speed", "watch link.metrics.state", "watch ping.metrics.latency"}
+	if !slices.Equal(got, want) {
+		t.Errorf("warned about %v, want %v; warnings=%v", got, want, warns)
 	}
 }
 

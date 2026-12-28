@@ -54,7 +54,7 @@
 ## Checks
 
 Checks are single-shot probes under `checks` (and `preflight`, which reuses
-the same schema). A `checks` entry flagged `verify: true` also runs as the
+the same schema without `requires` and `skip_when_changed`). A `checks` entry flagged `verify: true` also runs as the
 post-operation start verification. Supported types:
 
 The complete set of single-shot check types is defined centrally. Tests lock that list against the builder dispatch and configuration validation, and lock the connection-protocol list below against the `conn` registry, so advertised check types cannot drift from the code. (Multi-metric watch forms such as `net`/`icmp`/`swap` and `file`/`process` watches expand on these primitives.)
@@ -512,7 +512,9 @@ regular files. Missing optional manifest dependencies are allowed only below
 verified safe parents. Limits: 256 archives, 512 MiB per compressed archive,
 1 GiB of expanded content across the closure, and 64 KiB for each manifest's main section.
 `on_change` also fingerprints manifest dependencies, including missing ones,
-so installing an optional dependency is observable.
+so installing an optional dependency is observable. A watched file that cannot
+be examined, for example on a stale network mount, makes the check unavailable
+and is not a change.
 
 ### Egress interface (`interface`)
 
@@ -575,8 +577,10 @@ checks:
   `libvirt`, `redis`, `smtp`, `smtp_acceptance`, `dns`, `ntp`, `chrony`, `nfs`, `dhcp`, `openvpn`,
   `nebula`, `tftp`, …, plus HTTP-based protocol probes such as
   `influxdb`/`prometheus`/`cloudflared`/`syncthing`/`unifi`/`rspamd`/`ipp` —
-  honors the **full list + `interface_match`**. The standalone `http` check
-  honors a **single** interface (the first listed). A check that dials a Unix
+  honors the **full list + `interface_match`**. The standalone `http` check,
+  `cert` with a `host`, `sql`, `replication` (its source connection too),
+  `mongodb-query`, `influxdb-query` and a `db_queries` watch honor a **single**
+  interface (the first listed). A check that dials a Unix
   socket instead of a host (`chrony` with `socket:`, `docker`, `libvirt`, …) has
   no egress link, so an `interface` pin does not apply to it.
 
@@ -587,8 +591,8 @@ unchanged.
 
 ### Check interdependencies (`requires` / `skip_when_changed` / `skip_when_idle`)
 
-Any check may declare interdependencies so it is **skipped** (not counted, no
-alert, shown as `skipped`) on a cycle where it should not apply:
+Any entry under `checks` may declare interdependencies so it is **skipped** (not
+counted, no alert, shown as `skipped`) on a cycle where it should not apply:
 
 ```yaml
 checks:
@@ -645,8 +649,9 @@ checks run, so the probe still executes but its result is suppressed; use a chec
       then: { action: restart }
   ```
 
-  Unlike `requires` and `skip_when_changed`, it is decided **before** the probe
-  runs and also applies to preflight checks and to a host watch's `check:`.
+  Unlike `requires` and `skip_when_changed`, which only the daemon cycle applies,
+  it is decided **before** the probe runs and also applies to preflight checks and
+  to a host watch's `check:`.
   Validation refuses it on `file`, `process_policy`, `unowned_processes`,
   `db_queries` and process-scan `process` watches, which run their own state
   machine rather than one probe. Name a service, with or
@@ -656,7 +661,9 @@ checks run, so the probe still executes but its result is suppressed; use a chec
   never skips. A probe skipped this way runs again on its next cycle once the
   unit is active, within its `interval`. A `socket` check only looks at the
   path and needs none. The catalog's `libvirtd`, `virtqemud` and `virtnetworkd`
-  profiles set it on their `libvirt` probe; a `control: libvirt-network` service
+  profiles set it on their `libvirt` probe, and `docker`, `cockpit` and `clamd`
+  on the probe of the socket or port systemd listens on for them; a
+  `control: libvirt-network` service
   sets the same key on its control (see [services](services.md#control-libvirt-network--libvirt-virtual-networks)).
 
 To **restart** a service when a library, file or app version is updated (the
@@ -797,7 +804,9 @@ for whatever depends on it. `sla: true` on a watch's check block records its
 verdict as an availability series and gives it the Availability panel; `sla:
 false` silences a type that would record by default. The verdict gates still
 apply: a `reports:` sensor or a `severity: warning` advisory never enters the
-series.
+series. A `file` watch takes the key too. `process_policy`, `unowned_processes`
+and a `process` watch that scans for PIDs refuse it: they report single
+processes, which have no availability to record.
 
 ```yaml
 watches:
@@ -1394,7 +1403,9 @@ forwards correctly and that the target is reachable through it; for an
 it via `headers`). `headers: {Host: app.example.com}` selects an HTTP virtual
 host while the URL still determines the connection address and TLS hostname.
 `body:` sends a raw string. The response is only read when
-`expect_body`/`expect_json` is set (capped at 1 MiB). `expect_json` looks up
+`expect_body`/`expect_json` is set. At most 1 MiB is read: `expect_body`
+compares that part, and `expect_json` makes the check unavailable when the
+response is larger. `expect_json` looks up
 [JSON paths](#json-paths) into nested objects. A scalar value is equality (`==`); a
 `{op, value}` mapping uses an operator. Both use the same comparison as
 `expect_body`: numeric when both sides parse as numbers (`>`, `<`, `==`, `!=`,
@@ -1423,9 +1434,10 @@ same operators as the [`sql`](#sql-query-sql) check:
 - `expect_latency: { op: "<", value: 800 }` — fail when the response time in
   milliseconds does not satisfy the comparison.
 
-Result data carries `status`, `latency_ms` and `protocol` once the status,
-latency, body and JSON assertions pass, also when only a certificate condition
-fails. A failed assertion reports its value in the message only.
+Result data carries `status`, `latency_ms` and `protocol` for every complete
+answer, also when an assertion or a certificate condition fails, so a `summary`
+can name them. Only the message says which assertion failed, so a check with a
+[`summary`](configuration.md#check-summaries) does not report it.
 
 **One connection per probe.** Every `http` probe (and every HTTP-based protocol
 probe) opens its own connection and closes it after the exchange; it never
@@ -1435,8 +1447,8 @@ backlog full, file descriptors exhausted — keeps answering on the sockets it
 already owns, so a pooled connection opened before the collapse would report it
 healthy while every new client times out. The cost is one TCP (and TLS)
 handshake per probe; for an expensive endpoint, space probes with `interval:`
-rather than sharing a connection. The `http3` (QUIC) client is the exception:
-it keeps its session.
+rather than sharing a connection. The same applies to the QUIC session of an
+`http3` check.
 
 On an `https://` URL the same check can also inspect the **server certificate**
 presented on the request connection, so one check covers reachability *and* TLS
@@ -1576,7 +1588,9 @@ external tools): PEM **certificate**, **certificate request** (CSR), PKCS#1 / EC
 PKCS#8 **private keys**, PKIX **public key**, **OpenSSH** private key, and **OpenSSH**
 public key (`authorized_keys` line). Certificates are checked for expiry/validity as
 above; material that does not expire (keys, CSRs) fails only on
-`on_change`/`on_algorithm_change`. A **missing file makes the check fail** (a
+`on_change`/`on_algorithm_change`, which for a key compares its own algorithm
+(RSA, ECDSA, …) because it carries no signature. A **missing file makes the
+check fail** (a
 local configuration problem, unlike a transient network error); a file that
 cannot be read or parsed is an unavailable observation. `cert_verify`, `port`
 and `server_name` do not apply to files.
@@ -1587,7 +1601,8 @@ intermediates. Its validity, fingerprint and issuer drive the result; a
 decoded certificate block with invalid X.509 data fails parsing instead of
 falling back to the key.
 When a file contains no certificate, the first PEM block supplies the key,
-request or parameter information described above.
+request or parameter information described above; the curve that
+`openssl ecparam -genkey` writes before a key is skipped.
 
 **Result data** exposes `kind` (certificate / certificate_request / private_key /
 public_key / openssh_private_key / openssh_public_key / …), `source`,
@@ -1639,7 +1654,9 @@ keep the per-protocol entries short:
   add only protocol-specific notes — the implicit-TLS port (e.g. IMAPS 993) or
   extra modes. The PostgreSQL sslmodes are accepted only by `postgres` (and a
   `sql` check with a postgres engine); validation rejects them elsewhere, so
-  `tls: disable` can never switch TLS on for another protocol.
+  `tls: disable` can never switch TLS on for another protocol. It also rejects a
+  value that turns TLS on for a protocol whose probe never uses it, such as
+  `guacd`, `libvirt`, `smb` or `ssh`.
 - **Auth** is noted per entry; many protocols are anonymous. Quote an all-digit
   user, password or name (`password: "12345678"`): validation rejects an
   unquoted number.
@@ -1649,7 +1666,8 @@ keep the per-protocol entries short:
   `memcached`, `mqtt`, `mysql`, `nntp`, `nut`, `openvswitch`, `pop`, `postgres`,
   `redis`, `rsync`, `sieve`, `smtp`, `spamd`, `varnish` and the socket-only daemons
   (`acpid`, `fail2ban`, `lvmpolld`). Validation rejects `socket` for any other
-  protocol, which only dials `host`/`port`.
+  protocol, which only dials `host`/`port`, and rejects `host` and `port` for the
+  socket-only daemons, `dbus` and `avahi`.
 - **`query`** is the per-protocol lookup target (e.g. the DNS name for `dns`).
 - Shared text-protocol banner and line readers accept at most 64 KiB per line,
   including its terminator. Oversized lines fail the exchange.
@@ -2210,7 +2228,8 @@ Protocols, in the order of the table above:
   and expects `200` with `{"status":"OK"}` — the unauthenticated liveness endpoint.
   With an **API key** in `password` (sent as `X-API-Key`) it also reads
   `/rest/system/version` and reports the Syncthing version (`os`/`arch` too); a
-  rejected key fails the check. No user.
+  rejected key fails the check. The key follows a redirect within the same host,
+  such as the GUI's from http to https; one to another host fails the check. No user.
 
   ```yaml
   checks:
@@ -2613,7 +2632,9 @@ above all — through the server's own status rows. It is a **health** check
 must be `Yes`, and the lag may carry an explicit `behind` bound. The status
 query is tried newest-vocabulary-first (`SHOW ALL SLAVES STATUS`,
 `SHOW REPLICA STATUS`, `SHOW SLAVE STATUS`), so one check covers MariaDB,
-MySQL 8 and older servers, whichever column spelling they answer with.
+MySQL 8 and older servers, whichever column spelling they answer with. The next
+spelling is tried only after a syntax error; any other error, such as a missing
+privilege, is the one reported.
 
 ```yaml
 watches:
@@ -2660,8 +2681,10 @@ watches:
   replica reports 0 seconds behind. `pending_bytes: {op, value}` (a size such as
   `512M` or `1G`) fails the check when the backlog breaks it or cannot be
   measured: source unreachable, account refused, or a position in a binary log
-  the source has already purged. Without the bound an unmeasured backlog only
-  shows in the message. The account needs `BINLOG MONITOR` on the source
+  the source has already purged. A saturated source makes that failure
+  [busy](#busy-servers), so no rule restarts a healthy replica over it. Without
+  the bound an unmeasured backlog only shows in the message. The account needs
+  `BINLOG MONITOR` on the source
   (`REPLICATION CLIENT` on MySQL); the source connection does not use TLS.
   With several connections each source is asked once per run and the worst
   backlog is published.
@@ -2804,6 +2827,8 @@ watches:
   connection fields; PostgreSQL requires `user`.
 - **`socket`**: a Unix socket path instead of `host`/`port`, such as
   `/run/mysqld/mysqld.sock` or `/run/postgresql/.s.PGSQL.5432`.
+- **`interface`**: the [egress interface](#egress-interface-interface) of a
+  connection to `host`/`port`; of a list, the first.
 - **`defaults_file`** (MySQL/MariaDB only): an option file read natively for the
   fields the check leaves unset (see Credentials below).
 - **`min_duration`**: without resource thresholds, a statement running at least
@@ -2823,6 +2848,7 @@ watches:
   memory; MySQL does not supply per-connection memory.
 - **`users`/`exclude_users`**, **`databases`/`exclude_databases`**: only
   statements of (not of) these accounts, in (not in) these databases, alert.
+  Quote a name YAML reads as a number or a boolean, such as `"1000"`.
 - **`states`** (PostgreSQL only): the `pg_stat_activity.state` values listed
   (default `[active]`; add `idle in transaction` to see open transactions).
 - **`max_query_length`**: statement text kept per row, in characters (default
@@ -2876,7 +2902,10 @@ millisecond; MySQL's `TIME` counts whole seconds.
 **Credentials.** `defaults_file` reads the `[client]`, `[client-server]`,
 `[client-mariadb]` and `[mysql]` groups of a MySQL option file (`user`,
 `password`, `socket`, `host`, `port`) for every field the check does not set
-itself — the same credentials the `mysql` client run by root uses. A missing
+itself — the same credentials the `mysql` client run by root uses. The file's
+`socket` applies only when the check sets no `host` or `port` and the file's
+`host` is absent or `localhost`; a check with just `port: 3307` connects to
+`127.0.0.1:3307` or to the file's `host`. A missing
 file means no options, and `user` defaults to `root`. MySQL needs the `PROCESS`
 privilege to list other accounts' threads; PostgreSQL needs `pg_monitor` (or
 superuser) to read other roles' statement text.
@@ -2932,8 +2961,9 @@ first good sample. A service watch skips its sample while the service is not
 `active`, so a stopped database is not reported as a broken probe.
 
 **Hooks and notifiers.** `then.notify` and `then.hook` work as on any watch,
-once per statement incident; when a notifier announced the statement live, its
-recovery is dispatched too. The hook environment adds `SERMO_DB_ENGINE`,
+once per statement incident. When it ends, the hook runs again, and the notifiers
+that announced the statement live hear its recovery; those a mute, panic mode or
+`dry_run` kept quiet do not. The hook environment adds `SERMO_DB_ENGINE`,
 `SERMO_DB_QUERY_ID`, `SERMO_DB_USER`, `SERMO_DB_NAME`, `SERMO_DB_HOST`,
 `SERMO_ELAPSED_SECONDS`, `SERMO_QUERY` and `SERMO_CHANGE` (`long` for a duration
 alert, `threshold` for a resource alert, `cleared` when resource usage recovers,
@@ -2947,7 +2977,8 @@ alert, `threshold` for a resource alert, `cleared` when resource usage recovers,
 **Redaction.** Statement text is redacted before it is stored, shown, logged or
 handed to a hook: the secret after `IDENTIFIED BY`, `PASSWORD(...)`,
 `SET PASSWORD`, `MASTER_PASSWORD`/`SOURCE_PASSWORD` and PostgreSQL's
-`PASSWORD '...'`, and the password of a connection string inside a literal
+`PASSWORD '...'` (also written `E'...'`, `U&'...'` or `$$...$$`), and the
+password of a connection string inside a literal
 (`password=...`, `scheme://user:...@host`), becomes `'***'`. Whitespace is
 collapsed to single spaces, then the text is cut to `max_query_length`. A SQL
 password literal is masked in full even when it contains connection-string
@@ -3044,8 +3075,9 @@ checks:
   runs an aggregation; a **`command`** runs a database command. `pipeline` and
   `command` extract a scalar at the dotted **`result`** path (a collection count
   needs no `result`). `filter`/`pipeline`/`command` accept relaxed **extended
-  JSON** (so `$oid`, `$date`, etc. work). A collection query requires a
-  `database`; `command` defaults to `admin`.
+  JSON** (so `$oid`, `$date`, etc. work). `filter` belongs to a count and cannot
+  be combined with a `pipeline`, which selects with its own `$match` stage. A
+  collection query requires a `database`; `command` defaults to `admin`.
 - **Operators** behave exactly as the `sql` check's (`>` `>=` `<` `<=` numeric;
   `==`/`!=` numeric-or-string; `contains` substring; `=~` RE2 regexp).
 - **Auth:** with a `user`, credentials are checked against `auth_source` (default
@@ -3207,7 +3239,9 @@ checks:
 It passes (health-style, `OK == true`) when the handshake completes. `ws`/`http`
 connect in plaintext; `wss`/`https` use TLS (`tls: skip-verify` accepts a
 self-signed certificate). The default port follows the scheme (80 / 443) unless
-the URL gives one. Result data carries the negotiated `subprotocol`. Probed
+the URL gives one. `headers: {Host: app.example.com}` selects a virtual host
+while the URL still determines the connection address and TLS hostname. Result
+data carries the negotiated `subprotocol`. Probed
 natively (no external library).
 
 ```yaml
@@ -3419,7 +3453,9 @@ selected `server`, `port`, `offset_seconds`, `offset_abs_seconds`, `stratum`,
 `reference_id`; hooks receive the same values as `SERMO_*` environment fields.
 A **failing** result additionally carries `clock_failure`, naming which rule was
 broken — `offset`, `unsynchronized`, `stratum` or `root_dispersion` — so an
-action can tell a drift it can correct from a source it cannot.
+action can tell a drift it can correct from a source it cannot. A sample that
+breaks several is never `offset`: that one means the source passed every other
+rule.
 
 A source that answers but is not synchronized — stratum 0, or a `leap` of
 `unsynchronized` — always fails, whatever `max_stratum` allows: its offset is
@@ -3528,8 +3564,10 @@ Sermo warns at startup when a watch gates an increment-only check behind a windo
 cannot satisfy, naming the watch and the ceiling. It is a warning and not an error so
 an upgrade is never blocked by a config that predates the check. Rate-shaped deltas
 (`swap` io, `net` errors) are *not* edge sensors — they stay true while the pressure
-lasts, so a window is legitimate hysteresis for them; a `count` delta likewise holds
-for its own `within` span and is only flagged when the rule window outlasts it.
+lasts, so a window is legitimate hysteresis for them. A `count` delta, a `log`
+check, a `max_increase` and a `size` with `grow_by` and no `max` hold for their own
+`within` span and are only flagged when the rule window outlasts it. A `net` or
+`icmp` metric that fires on a change holds for one cycle, like `oom`.
 
 The multi-metric watches (`net`, `icmp`, `swap`) keep their `metrics:` map shape
 (one hook per metric) watch-only, but their **single-metric form** — an explicit
@@ -3618,8 +3656,8 @@ watches:
 
 `backend: auto` detects the init system on every cycle, so a generated
 configuration names the host's real backend instead. On systemd the units come
-from `systemctl list-units --state=failed`; on OpenRC from the `crashed` services
-in `rc-status --all`.
+from `systemctl list-units --state=failed`; on OpenRC from the `crashed` and
+`unsupervised` (their `supervise-daemon` died) services in `rc-status --all`.
 
 The check is condition-style and has **no remediation action**: restarting an
 arbitrary unit Sermo knows nothing about is not a safe action, so a failed unit
@@ -4052,7 +4090,8 @@ time and graphed** in the service detail so gradual degradation is visible.
 - **`smart`** — a drive's **SMART** health via
   `smartctl -i -H -A -c -l selftest -j` (needs smartmontools and root). With no
   predicate it alerts when the overall SMART verdict is **FAILED**; predicates
-  add `temperature` (°C), `reallocated` (sector count, an HDD failure sign),
+  add `temperature` (°C), `reallocated` (sector count, an HDD failure sign; the
+  grown defect list on a SAS drive),
   `pending_sectors` (sectors the drive could not read and has not managed to
   reallocate — the count that rises *before* `reallocated` does), `crc_errors`
   (corrupted transfers on the link itself, which blames the cable or the
@@ -4172,9 +4211,11 @@ time and graphed** in the service detail so gradual degradation is visible.
   health check: `ok` means the selected VG/LV is usable and its configured
   limits are respected. A breached `free_pct` threshold alone reports `warning` by
   default, even at 0 %: VG allocation headroom is not filesystem free space.
-  `error` covers an absent, partial or suspended LV, a reported LV health fault,
-  or a configured thin-pool capacity threshold. Explicit `severity:` overrides
-  the default grade without changing the raw check verdict. Select a target
+  `error` covers an absent, partial or suspended LV, a snapshot that overflowed
+  or failed to merge, a reported LV health fault, or a configured thin-pool
+  capacity threshold. A RAID1 leg marked `writemostly` is not a fault. Explicit
+  `severity:` overrides the default grade without changing the raw check verdict.
+  Select a target
   with `volume_group` and optional `logical_volume`; `free_pct`, `thin_data_pct`
   and `thin_metadata_pct` are ordinary numeric predicates, and breaching any one
   of them is enough: a pool with full metadata fails while its data still fits. Without
@@ -4320,7 +4361,14 @@ checks:
   a validation error, and the directory before the first wildcard must exist. Prefer a glob for active logs. A rename within the glob preserves the cursor.
 - **The first cycle only baselines** at the end of every file: lines already
   there are history, not news. From then on each cycle reads what each file
-  gained. A trailing partial line waits for its newline.
+  gained. A trailing partial line waits for its newline. A log that did not
+  exist in the first cycle is read from its first line once it is created,
+  provided its directory was there.
+- **A missing line is a finding only after a whole `within`.** A check that
+  fires when no line matches, such as a heartbeat with
+  `count: { op: "<", value: 1 }`, reads `skipped` until it has followed the log
+  for that long, and starts again after a reload or a restart. A guard cannot
+  read a `log` check, since an operation runs its checks anew.
 - **`within` counts observation time**, not timestamps embedded in log text.
   Each batch stays in the window from the cycle that read its complete lines.
   New matches still count after a pause longer than the window, or when the
@@ -4384,8 +4432,12 @@ change since the previous sample, counting only processes seen in both samples.
 A child that exits between cycles (php-fpm `pm.max_requests`, Apache
 `MaxConnectionsPerChild`, Postfix `smtpd`) therefore does not subtract its
 lifetime totals from the rest of the tree, and a process that missed one sample
-does not come back as a spike. The work a process did in the interval in which
-it started or exited is not counted.
+does not come back as a spike. The CPU time a process used in the interval in
+which it started or exited is not counted. Its I/O in that interval is, when a
+process of the tree reaps it: the kernel then adds the child's lifetime counters
+to its parent's, and Sermo takes off again what the child had done by the
+previous sample. For a child that another process reaps, such as init, that
+correction can lower the I/O rate of that one sample, never below zero.
 
 `memory` is the **resident memory** of the process tree, as bytes and as a
 percentage of total RAM, with memory the processes share counted once: each
@@ -4564,7 +4616,17 @@ run without a shell, cached for the cycle like other inline probes, and must be
 side-effect-free. `on_change` and `max_increase` are refused: a condition has no
 earlier run to compare with. `failed`/`active` may also take an inline
 probe (`tcp`, `command`, ...) instead of a `check:` reference when you need the
-named success/failure polarity.
+named success/failure polarity. For the same reason an inline probe cannot be a
+check that compares two samples (the list under [Guards](#guards)) nor enable an
+option that does, such as `on_version_change` or `max_increase`: declare that
+check under `checks:` and refer to it with `check:`.
+
+`file` and `changed` take one literal path: they do not expand `*`, `?` or `[`.
+To test whether any file matches a pattern, use a `count` check with `name`.
+
+A rule cannot read a check with `enabled: false`: it has no result, so the
+condition would never hold. Disable the rule too, or enable the check. Of a rule
+with `enabled: false`, validation only looks for unknown keys.
 
 `process` inspects the host's process table natively, including processes outside
 the service. It accepts `exe` or `exe_any` (exact resolved executable paths),
@@ -4698,7 +4760,9 @@ false cycle ends the episode.
 
 Only an observed false counts toward clearing. While an alert rule is firing,
 a cycle in which its condition cannot be decided — its check unavailable,
-[busy](#busy-servers) or skipped — holds the episode as it is: it neither
+[busy](#busy-servers) or skipped, or an error evaluating it, such as the version
+command of a `changed: {app: ...}` that no longer runs — holds the episode as it
+is: it neither
 recovers it nor advances its clear window. A `clear: {duration}` window starts
 again at the next observed false, since the condition was not seen false for
 all of it; a watch holds its episode the same way on an unavailable or skipped
@@ -4716,15 +4780,30 @@ matching cycle continues from 2/3 instead of starting from zero. Duration-based
 windows persist their timestamps too, so a restart does not restart a pending
 `for: {duration: ...}` window. The firing episode and clear progress persist the
 same way, so a restart neither re-alerts an open episode nor drops a pending
-clear window.
+clear window. If the stored windows cannot be read at startup (database locked),
+Sermo leaves them as they are and reads them again on each cycle, before the rules
+use them. A stored window that is damaged starts over.
 
 That state belongs to a service the configuration runs. When `sermod` starts
 or reloads without a service (removed, or `enabled: false`), it deletes the
 service's persisted windows, episodes, cooldown and backoff, and does the same
-for a watch it no longer builds. Configuring the service or watch again later
-starts it from scratch, so it alerts on its next failure instead of inheriting
-an old open episode or a `for:` window started weeks ago. A service that is
-still enabled keeps its state even when its unit cannot be resolved this time.
+for a watch it no longer builds, with its silenced alarm, and for a metric
+removed from a watch's `metrics:`. Configuring the service, watch or metric
+again later starts it from scratch, so it alerts on its next failure instead of
+inheriting an old open episode or a `for:` window started weeks ago. A service
+that is still enabled keeps its state even when its unit cannot be resolved this time.
+
+A configuration reload keeps the windows too, except when it changes the rule's
+`if`, a check that condition reads, or the check of a host watch. The matches
+counted so far belong to the old condition, so the `for` or `within` window starts
+over. An episode that is already open stays open until its condition is observed
+false. A `sermod` restart does not compare the configuration: it continues the
+stored windows of every rule and watch it still has.
+
+A reload does not wait for a rule's alert or recovery, or a watch's alert, that
+is being sent: it cancels the delivery, and the new configuration sends the
+message again. A notifier that had already accepted it can therefore receive it
+twice.
 
 A restored window start, clear start or action time later than the clock
 (the clock went back between two runs) is discarded. The window or cooldown
@@ -4751,10 +4830,14 @@ block-during-backup:
 
 Guard rules evaluate their condition at the moment an action is requested, so
 they do not support `for:` or `within:` windows; declaring either on a guard is
-a validation error. So is a guard that reads a `diskio`, net `errors` or swap
-`io` check: they measure the change since their previous sample, and an
-operation takes only one, so the guard would deny every action. Block on a level
-instead, such as swap `usage`, or use an alert rule.
+a validation error. So is a guard that reads a check which compares two samples,
+since an operation takes only the first one: `diskio`, `log`, `oom`, `coredump`,
+net `errors` and `speed`, swap `io`, a `count` with `delta`, a `size` with
+`grow_by` and no `max`, a `strays` with `max_increase` and no `max`, net `state`
+or `address` and icmp `state` without `expect`, and icmp `latency` with `change`.
+Block on a level instead, such as swap `usage`, or use an alert rule. `changed`
+with `app` is refused in a guard for the same reason: an operation keeps no
+earlier version to compare with.
 
 A blocked action's event, `sermoctl` and the Web UI give the guard's `message`
 followed by the readings that made its condition hold:
@@ -5023,8 +5106,11 @@ after consecutive remediations) or once `max_actions` is reached in the window.
 progress; checks and alerts keep running. A manual action in that state warns
 and leaves the marker as it found it.
 
-A refused automatic operation (including failed preflight) retries that rule
+A refused automatic operation (including a failed preflight, and a guard, a lock
+or a configuration that could not be read) retries that rule
 after `policy.cooldown`, without consuming `max_actions` or increasing backoff.
+An operation that a configuration reload cancels before it is authorized, for
+example during its preflight, was not refused: the next cycle tries it again.
 A refusal by a busy lock (another operation's lease, an `operation_group` or a
 named runtime lock) is retried once that lock expires, if that comes sooner.
 Each attempt retains its audit result. A refusal by the service's
@@ -5055,12 +5141,23 @@ still alerts while waiting. These per-rule refusal delays end with the incident
 or a daemon restart; a configuration reload preserves them. Manual
 operations remain immediately available through the normal safety checks.
 
+A cycle runs at most one automatic operation per service. Another rule that
+fires in the cycle where one acted waits for the next cycle: it records a
+`suppressed` event that names the rule that acted, and still delivers its alert
+if it has one.
+
 An executed attempt that fails arms the cooldown like a successful one, with
-one exception for a service left down by its own remediation. When an automatic
-`start` or `restart` ends in `orphan_processes`, the engine refused to start
-beside processes that outlived the stop (see
-[safety.md](safety.md#rate-limiting)). Its event ends with "start follows once
-these processes exit", and the worker owes the service that start:
+an exception for a service left down by its own remediation. The worker owes the
+service a start when an automatic `start` or `restart` ends in one of these ways:
+
+- in `orphan_processes`: the engine refused to start beside processes that
+  outlived the stop (see [safety.md](safety.md#rate-limiting)). The event ends
+  with "start follows once these processes exit";
+- cancelled by a configuration reload after the engine had authorized it. The
+  event ends with "start follows after the configuration reload, unless sermod
+  is stopping".
+
+That start follows these rules:
 
 - once a cycle proves every listed process generation exited, it runs one
   `start` inside the cooldown and backoff, still counted against

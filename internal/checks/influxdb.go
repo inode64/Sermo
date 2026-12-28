@@ -23,6 +23,7 @@ const (
 	influxFluxAccept      = "application/csv"
 	influxFluxContentType = "application/vnd.flux"
 	influxFluxQueryPath   = "/api/v2/query"
+	influxFluxErrorColumn = "error" // of the table that replaces a failed result
 	influxQLQueryPath     = "/query"
 )
 
@@ -182,6 +183,10 @@ func (c influxCheck) fluxScalar(ctx context.Context, client *http.Client, base s
 		col = "_value" // Flux's value column
 	}
 	idx := slices.Index(header, col)
+	// A query that fails once the response has started reports it as a table.
+	if failed := slices.Index(header, influxFluxErrorColumn); idx < 0 && failed >= 0 && failed < len(row) {
+		return "", false, fmt.Errorf("query error: %s", row[failed])
+	}
 	if idx < 0 || idx >= len(row) {
 		return "", false, fmt.Errorf("column %q not found in result", col)
 	}
@@ -215,7 +220,8 @@ func readInfluxResponse(client *http.Client, req *http.Request) ([]byte, error) 
 }
 
 // influxErrorBody extracts InfluxDB's JSON error message from a non-200 body
-// (1.x uses `error`, 2.x uses `message`), falling back to the trimmed raw body.
+// (1.x uses `error`, 2.x uses `message`), falling back to the start of the raw
+// body, which is a whole page when a proxy answers.
 func influxErrorBody(body []byte) string {
 	var e struct {
 		Error   string `json:"error"`
@@ -229,7 +235,7 @@ func influxErrorBody(body []byte) string {
 			return e.Message
 		}
 	}
-	return strings.TrimSpace(string(body))
+	return strings.TrimSpace(string(body[:min(len(body), httpx.ErrorBodyLimit)]))
 }
 
 // buildInfluxCheck builds an influxdb-query check, reusing the influxdb

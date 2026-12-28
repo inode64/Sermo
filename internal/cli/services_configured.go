@@ -16,6 +16,11 @@ import (
 // target could not be resolved, so no backend state exists for it.
 const configuredServiceStateError = "error"
 
+// daemonListingShare is the part of the listing's time, one in this many, that a
+// daemon may take to answer: a hung one leaves the rest to the local probes that
+// stand in for it.
+const daemonListingShare = 2
+
 // configuredService is one row of `sermoctl services`: a service this host is
 // configured to supervise, whatever its control backend (init unit, Docker
 // container or libvirt domain/network).
@@ -85,7 +90,9 @@ func (a App) runConfiguredServices(ctx context.Context, opts options) int {
 // configuredServices builds one row per configured service, in config order.
 // Only the services the daemon did not report are resolved and probed.
 func (a App) configuredServices(ctx context.Context, opts options, cfg *config.Config) ([]configuredService, int) {
-	daemon := a.fetchDaemonServices(ctx, cfg)
+	daemonCtx, cancel := context.WithTimeout(ctx, opts.timeout/daemonListingShare)
+	daemon := a.fetchDaemonServices(daemonCtx, cfg)
+	cancel()
 	services := make([]configuredService, len(cfg.ServiceNames))
 	var local []int
 	var localNames []string
@@ -156,13 +163,13 @@ func (a App) probeConfiguredService(ctx context.Context, opts options, dependenc
 	row.Enabled, row.Monitored = mon.Enabled, mon.Monitored()
 
 	target, err := a.resolveControlTarget(ctx, opts, name, tree, dependencies.backend, dependencies.manager, dependencies.resolver)
-	if err != nil {
-		return fail(fmt.Sprintf("control target failed: %v", err))
-	}
 	row.Backend, row.Unit = string(target.Backend), target.Unit
 	if !row.Enabled {
 		row.State = app.TargetStateDisabled
 		return row
+	}
+	if err != nil {
+		return fail(fmt.Sprintf("control target failed: %v", err))
 	}
 	status, err := target.Manager.Status(ctx, target.Unit)
 	if err != nil {

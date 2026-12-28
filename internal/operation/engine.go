@@ -278,14 +278,14 @@ func (e Engine) run(ctx context.Context, p plan) (result Result) {
 
 	// Step 2: exactly one event per operation, on every exit path including a
 	// failed lock acquisition and a panic. Registered first.
-	defer func() { e.emitFinal(&result, recover()) }()
+	defer func() { e.emitFinal(&result, repairedPIDFiles, recover()) }()
 
 	timeout := e.operationTimeout(ctx, p)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	if e.ConfigError != nil {
-		result.Status = ResultFailed
+		result.Status, result.Refused = ResultFailed, true
 		result.Message = "config: " + e.ConfigError.Error()
 		return result
 	}
@@ -365,9 +365,6 @@ func (e Engine) run(ctx context.Context, p plan) (result Result) {
 	if systemdReactivated {
 		result.Message += " (systemd reactivated the same unit)"
 	}
-	if len(repairedPIDFiles) > 0 {
-		result.Message += " (removed stale pidfile: " + strings.Join(repairedPIDFiles, ", ") + ")"
-	}
 	return result
 }
 
@@ -385,7 +382,7 @@ func (e Engine) runRepair(ctx context.Context, result *Result) ([]string, bool) 
 	if err != nil {
 		result.Status = ResultFailed
 		result.Message = "repair: " + err.Error()
-		return nil, false
+		return removed, false
 	}
 	return removed, true
 }
@@ -394,11 +391,15 @@ func (e Engine) runRepair(ctx context.Context, result *Result) ([]string, bool) 
 // panic part-way through (say after the stop phase) would otherwise be audited
 // as a successful action and, never reaching the worker's policy record, be
 // retried next cycle without cooldown. A recovered panic is recorded as a
-// failure and then re-raised for the caller's own recovery.
-func (e Engine) emitFinal(result *Result, recovered any) {
+// failure and then re-raised for the caller's own recovery. The pidfiles a
+// repair removed are named whatever came of it: they are gone either way.
+func (e Engine) emitFinal(result *Result, repairedPIDFiles []string, recovered any) {
 	if recovered != nil {
 		result.Status = ResultFailed
 		result.Message = fmt.Sprintf("panic during %s: %v", result.Action, recovered)
+	}
+	if len(repairedPIDFiles) > 0 {
+		result.Message += " (removed stale pidfile: " + strings.Join(repairedPIDFiles, ", ") + ")"
 	}
 	if len(result.Warnings) > 0 {
 		result.Message += " (warnings: " + strings.Join(result.Warnings, "; ") + ")"
@@ -674,6 +675,7 @@ func (e Engine) reloadService(ctx context.Context, result *Result) bool {
 		return false
 	}
 	run := e.ReloadFunc
+	var pending error
 	if e.verifyReloaded != nil {
 		run = func(ctx context.Context) error {
 			if err := e.ReloadFunc(ctx); err != nil {
@@ -684,15 +686,23 @@ func (e Engine) reloadService(ctx context.Context, result *Result) bool {
 			for {
 				err := e.verifyReloaded(ctx)
 				if err == nil {
+					pending = nil
 					return nil
 				}
-				if waitErr := process.Wait(ctx, e.Sleep, postflightRetryInterval); waitErr != nil {
-					return fmt.Errorf("waiting for upgraded processes: %w: %w", err, waitErr)
+				// A check the deadline cut short says nothing about the drain.
+				if ctx.Err() == nil || pending == nil {
+					pending = err
+				}
+				if err := process.Wait(ctx, e.Sleep, postflightRetryInterval); err != nil {
+					return fmt.Errorf("waiting for upgraded processes: %w", err)
 				}
 			}
 		}
 	}
 	if !e.runBackendAction(ctx, result, actionReload, run) {
+		if pending != nil {
+			result.Message += ": " + pending.Error()
+		}
 		return false
 	}
 	result.Relaunched = e.verifyReloaded != nil
@@ -872,7 +882,7 @@ func (e Engine) checkNamedLocks(result *Result) bool {
 	}
 	active, err := e.NamedLocks()
 	if err != nil {
-		result.Status = ResultFailed
+		result.Status, result.Refused = ResultFailed, true
 		result.Message = "lock scan: " + err.Error()
 		return false
 	}
@@ -906,7 +916,7 @@ func (e Engine) checkGuards(ctx context.Context, p plan, result *Result) bool {
 	if e.Guard != nil {
 		block, err := e.Guard(ctx, p.action)
 		if err != nil {
-			result.Status = ResultFailed
+			result.Status, result.Refused = ResultFailed, true
 			result.Message = "guard: " + err.Error()
 			return false
 		}
@@ -1108,12 +1118,16 @@ func applyLockError(r *Result, err error) {
 	if held, ok := errors.AsType[*locks.HeldError](err); ok {
 		r.Status = ResultBlocked
 		r.Message = held.Error()
+		if held.Service != r.Service {
+			// The lease is the shared one, held for another member of the group.
+			r.Message = "operation group " + held.Service + ": " + r.Message
+		}
 		if held.Lock.Path != "" {
 			r.Locks = []locks.Lock{held.Lock}
 		}
 		return
 	}
-	r.Status = ResultFailed
+	r.Status, r.Refused = ResultFailed, true
 	r.Message = "lock: " + err.Error()
 }
 

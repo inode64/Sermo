@@ -343,12 +343,12 @@ func smtpPort(t *testing.T, text string) int {
 }
 
 func TestBuildMailMessageHeadersAndInjectionGuard(t *testing.T) {
-	raw := renderMailMessage(t, []string{"a@example.com", "b@example.com"}, Message{
+	raw := renderMailMessage(t, "a@example.com", Message{
 		Subject: "alert\r\nBcc: evil@example.com", // header-injection attempt
 		Body:    "line1\nline2",
 	})
 	if !strings.Contains(raw, "From: <sermo@example.com>\r\n") ||
-		!strings.Contains(raw, "To: <a@example.com>, <b@example.com>\r\n") {
+		!strings.Contains(raw, "To: <a@example.com>\r\n") {
 		t.Fatalf("missing headers:\n%s", raw)
 	}
 	// The CRLF in the subject must not have spawned a new header line.
@@ -382,7 +382,7 @@ func TestCRLFBodyNormalizesLineEndings(t *testing.T) {
 }
 
 func TestBuildMailMessageEncodesNonASCIISubject(t *testing.T) {
-	raw := renderMailMessage(t, []string{"a@example.com"}, Message{
+	raw := renderMailMessage(t, "a@example.com", Message{
 		Subject: "Alerta de memoria: 95% en café",
 		Body:    "b",
 	})
@@ -394,14 +394,14 @@ func TestBuildMailMessageEncodesNonASCIISubject(t *testing.T) {
 		t.Fatalf("subject not RFC 2047 encoded:\n%s", raw)
 	}
 	// A plain ASCII subject is still passed through readably.
-	ascii := renderMailMessage(t, []string{"a@example.com"}, Message{Subject: "plain alert", Body: "b"})
+	ascii := renderMailMessage(t, "a@example.com", Message{Subject: "plain alert", Body: "b"})
 	if !strings.Contains(ascii, "Subject: plain alert\r\n") {
 		t.Fatalf("ASCII subject should be unchanged:\n%s", ascii)
 	}
 }
 
 func TestBuildMailMessageHTMLMultipart(t *testing.T) {
-	raw := renderMailMessage(t, []string{"ops@example.com"}, Message{
+	raw := renderMailMessage(t, "ops@example.com", Message{
 		Subject: "report",
 		Body:    "plain body",
 		HTML:    "<strong>html body</strong>",
@@ -423,7 +423,7 @@ func TestBuildMailMessageIsSevenBitWithShortLines(t *testing.T) {
 	// and a relay without 8BITMIME refuses 8-bit bodies.
 	body := "salida: " + strings.Repeat("café ", 400)
 	html := "<table>" + strings.Repeat("<tr><td>señal</td></tr>", 500) + "</table>"
-	raw := renderMailMessage(t, []string{"ops@example.com"}, Message{Subject: "report", Body: body, HTML: html})
+	raw := renderMailMessage(t, "ops@example.com", Message{Subject: "report", Body: body, HTML: html})
 	for i, line := range strings.Split(raw, "\r\n") {
 		if len(line) > 78 {
 			t.Fatalf("line %d has %d octets:\n%.120s…", i, len(line), line)
@@ -476,15 +476,15 @@ func decodeQuotedPrintableParts(t *testing.T, raw string) string {
 }
 
 func TestBuildMailMessageValidatesAddresses(t *testing.T) {
-	if _, err := buildMailMessage("not an address", []string{"ops@example.com"}, Message{Subject: "s", Body: "b"}); err == nil {
+	if _, err := buildMailMessage("not an address", "ops@example.com", Message{Subject: "s", Body: "b"}); err == nil {
 		t.Fatal("buildMailMessage accepted an invalid from address")
 	}
-	if _, err := buildMailMessage("sermo@example.com", []string{"not an address"}, Message{Subject: "s", Body: "b"}); err == nil {
+	if _, err := buildMailMessage("sermo@example.com", "not an address", Message{Subject: "s", Body: "b"}); err == nil {
 		t.Fatal("buildMailMessage accepted an invalid recipient")
 	}
 }
 
-func renderMailMessage(t *testing.T, to []string, msg Message) string {
+func renderMailMessage(t *testing.T, to string, msg Message) string {
 	t.Helper()
 	m, err := buildMailMessage("sermo@example.com", to, msg)
 	if err != nil {

@@ -67,8 +67,11 @@ watches:
       expect: active
   engine:
     check:
+      # docker.socket keeps listening after `systemctl stop docker`: connecting
+      # to it would start the daemon the operator has just stopped.
       type: docker
       socket: ${socket}
+      skip_when_idle: docker
       timeout: 3s
       verify: true
   # No fds watch: this service's control group legitimately holds workload the

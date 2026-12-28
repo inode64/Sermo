@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"sermo/internal/cfgval"
 	"sermo/internal/checks"
+	"sermo/internal/process"
 	"sermo/internal/rules"
 	"sermo/internal/severity"
 )
@@ -87,8 +89,9 @@ func validateMetricLevels(prefix, typ, key string, entry, metric map[string]any,
 }
 
 // Warnings returns the advisory findings of a configuration that Validate
-// accepts. It reports ignored levels and watches excluded by the configured
-// runtime environment. The daemon logs these and config validate prints them.
+// accepts. It reports ignored levels, policy settings that limit nothing, watches
+// excluded by the configured runtime environment and disabled entries that name
+// nothing. The daemon logs these and config validate prints them.
 func Warnings(cfg *Config) []Issue {
 	var issues []Issue
 	warn := func(scope, path, typ string, entry map[string]any, declared severity.Level) {
@@ -114,6 +117,7 @@ func Warnings(cfg *Config) []Issue {
 		watchLevelWarnings(name, entry, func(path, typ string, check map[string]any, declared severity.Level) {
 			warn(globalScope, path, typ, check, declared)
 		})
+		issues = append(issues, watchPolicyWarnings(globalScope, name, entry)...)
 	}
 	inputs := cfg.newResolutionInputs()
 	for _, name := range cfg.ServiceNames {
@@ -121,11 +125,70 @@ func Warnings(cfg *Config) []Issue {
 		if len(errs) > 0 || resolved.Tree == nil || cfgval.Disabled(resolved.Tree) {
 			continue
 		}
-		serviceLevelWarnings(resolved.Tree, cfg.promotedWatchChecks(resolved.Name, resolved.Tree), func(path, typ string, entry map[string]any, declared severity.Level) {
-			warn(name, path, typ, entry, declared)
+		merged, err := cfg.mergedService(resolved.Name, nil)
+		if err != nil {
+			continue
+		}
+		scope := cfg.serviceScope(resolved.Name)
+		for _, path := range disabledWithoutBase(merged) {
+			issues = append(issues, Issue{Scope: scope, Msg: path + " is disabled but the service inherits no such entry; check its name"})
+		}
+		serviceLevelWarnings(resolved.Tree, promotedWatchChecks(merged, resolved.Tree), func(path, typ string, entry map[string]any, declared severity.Level) {
+			warn(scope, path, typ, entry, declared)
 		})
+		issues = append(issues, policyWindowWarnings(scope, policyPathMaxActionsWindow, resolved.Tree)...)
+		serviceWatches, _ := resolved.Tree[sectionWatches].(map[string]any)
+		for _, watch := range slices.Sorted(maps.Keys(serviceWatches)) {
+			if entry, ok := serviceWatches[watch].(map[string]any); ok && !cfgval.Disabled(entry) {
+				issues = append(issues, watchPolicyWarnings(scope, watch, entry)...)
+			}
+		}
 	}
 	return issues
+}
+
+// watchPolicyWarnings reports what a watch's policy declares and nothing reads.
+// Only the native actions are paced, so with a hook alone the operator would
+// expect a cooldown that never comes.
+func watchPolicyWarnings(scope, name string, entry map[string]any) []Issue {
+	if _, present := entry[sectionPolicy]; !present {
+		return nil
+	}
+	then, _ := entry[rules.RuleFieldThen].(map[string]any)
+	paced := []string{WatchThenKeyExpand, WatchThenKeyRemount, WatchThenKeyMakeStep, WatchThenKeyDrainOutput, WatchThenKeyKillQuery}
+	if !slices.ContainsFunc(paced, func(key string) bool { return then[key] != nil }) {
+		return []Issue{{Scope: scope, Msg: fmt.Sprintf("%s has no effect: it only paces the then actions %s, never a hook or a notification",
+			watchFieldPath(name, sectionPolicy), strings.Join(paced, ", "))}}
+	}
+	return policyWindowWarnings(scope, watchPath(name)+"."+policyPathMaxActionsWindow, entry)
+}
+
+// policyWindowWarnings reports a max_actions_window without the max_actions it
+// counts, which limits nothing. path is the window's full spelling.
+func policyWindowWarnings(scope, path string, owner map[string]any) []Issue {
+	policy, _ := owner[sectionPolicy].(map[string]any)
+	if policy[rules.PolicyKeyMaxActionsWindow] == nil || policy[rules.PolicyKeyMaxActions] != nil {
+		return nil
+	}
+	return []Issue{{Scope: scope, Msg: fmt.Sprintf("%s limits nothing without %s", path, rules.PolicyKeyMaxActions)}}
+}
+
+// disabledWithoutBase lists the disabled watches and process selectors of a
+// merged service that hold nothing to disable. A misspelt name leaves the entry it
+// meant active, but a deployed file may also disable one that a newer catalog
+// removed, so Validate accepts it.
+func disabledWithoutBase(merged map[string]any) []string {
+	var paths []string
+	for _, section := range []string{process.SectionProcesses, sectionWatches} {
+		entries := SectionMap(merged, section)
+		for _, name := range slices.Sorted(maps.Keys(entries)) {
+			entry, _ := entries[name].(map[string]any)
+			if cfgval.Disabled(entry) && entry[WatchKeyCheck] == nil && entry[process.SelectorKeyExe] == nil && entry[process.SelectorKeyCmd] == nil {
+				paths = append(paths, section+"."+name)
+			}
+		}
+	}
+	return paths
 }
 
 type levelVisitor func(path, typ string, entry map[string]any, declared severity.Level)
@@ -133,11 +196,7 @@ type levelVisitor func(path, typ string, entry map[string]any, declared severity
 // promotedWatchChecks names the checks a resolved service generated from its
 // own watches (one without then, or with a rule-class action): the watch is
 // gone from the resolved tree and a check of its name took its place.
-func (c *Config) promotedWatchChecks(service string, tree map[string]any) map[string]bool {
-	merged, err := c.mergedService(service, nil)
-	if err != nil {
-		return nil
-	}
+func promotedWatchChecks(merged, tree map[string]any) map[string]bool {
 	declared, _ := merged[sectionWatches].(map[string]any)
 	remaining, _ := tree[sectionWatches].(map[string]any)
 	generated, _ := tree[sectionChecks].(map[string]any)

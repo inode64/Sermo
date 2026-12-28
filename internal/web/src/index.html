@@ -224,6 +224,9 @@
           <option value="action">action</option>
           <option value="alert">alert</option>
           <option value="cascade">cascade</option>
+          <option value="drain_output">drain_output</option>
+          <option value="drain_output-failed">drain_output-failed</option>
+          <option value="drain_output-skipped">drain_output-skipped</option>
           <option value="dry-run">dry-run</option>
           <option value="error">error</option>
           <option value="expand">expand</option>
@@ -243,6 +246,9 @@
           <option value="panic-suppressed">panic-suppressed</option>
           <option value="recovered">recovered</option>
           <option value="reload">reload</option>
+          <option value="remount">remount</option>
+          <option value="remount-failed">remount-failed</option>
+          <option value="remount-skipped">remount-skipped</option>
           <option value="suppressed">suppressed</option>
         </select>
         <label for="event-status" class="visually-hidden">Filter events by status</label>
@@ -251,8 +257,8 @@
           <option value="ok">ok</option>
           <option value="running">running</option>
           <option value="failed">failed</option>
-          <option value="error">error</option>
           <option value="blocked">blocked</option>
+          <option value="skipped">skipped</option>
           <option value="preflight_failed">preflight_failed</option>
           <option value="postflight_failed">postflight_failed</option>
           <option value="orphan_processes">orphan_processes</option>

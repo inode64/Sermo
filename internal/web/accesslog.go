@@ -106,7 +106,9 @@ func (s *Server) recordWebAccess(r *http.Request, status int, actor string) {
 	if q := r.URL.RawQuery; q != "" {
 		entry[accessFieldQuery] = q
 	}
-	_ = s.AccessLog.Write(entry)
+	if err := s.AccessLog.Write(entry); err != nil && s.AccessLogError != nil {
+		s.AccessLogError(err)
+	}
 }
 
 func parseAPIAccessTarget(path string) (target, action string) {

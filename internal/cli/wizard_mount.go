@@ -27,15 +27,8 @@ func (a App) writeWizardMounts(p *assist.Prompt, opts options, globalPath string
 		if path == "." || path == "" {
 			return a.fail(opts, "mount "+name+" has no path; not writing")
 		}
-		existing, errs := cfg.StorageNameByPath(path)
-		if existing != "" {
-			return a.fail(opts, fmt.Sprintf("storage path %s is already configured by watch %s; not overwriting", path, existing))
-		}
-		// A watch that did not expand may already own path.
-		if len(errs) > 0 {
-			a.reportError(opts, fmt.Sprintf("cannot tell whether storage path %s is already configured; not writing", path))
-			a.printIssues(opts, scopedIssues("watches", errs))
-			return exitConfigInvalid
+		if code := a.refuseConfiguredStoragePath(opts, cfg, path); code != exitSuccess {
+			return code
 		}
 		if prev := paths[path]; prev != "" {
 			return a.fail(opts, fmt.Sprintf("mount path %s selected more than once (%s and %s)", path, prev, name))
@@ -60,24 +53,32 @@ func (a App) writeWizardMounts(p *assist.Prompt, opts options, globalPath string
 	return a.finishWizardWrite(opts, globalPath, "mount watch", deletes, docs, writeMountFiles)
 }
 
+// refuseConfiguredStoragePath reports the storage watch that already has path.
+func (a App) refuseConfiguredStoragePath(opts options, cfg *config.Config, path string) int {
+	existing, errs := cfg.StorageNameByPath(path)
+	if existing != "" {
+		return a.fail(opts, fmt.Sprintf("storage path %s is already configured by watch %s; not overwriting", path, existing))
+	}
+	// A watch that did not expand may already own path.
+	if len(errs) > 0 {
+		a.reportError(opts, fmt.Sprintf("cannot tell whether storage path %s is already configured; not writing", path))
+		a.printIssues(opts, scopedIssues("watches", errs))
+		return exitConfigInvalid
+	}
+	return exitSuccess
+}
+
 // finishWizardWrite runs the tail shared by writeWizardMounts and
-// writeWizardServices: delete any stale files, write the generated docs, then
+// writeWizardServices: write the generated docs, delete any stale files and
 // report both counts. noun labels the files in the user-facing messages
 // ("mount watch", "service").
 func (a App) finishWizardWrite(opts options, globalPath, noun string, deletes []string, docs map[string]map[string]any, writeFiles func(string, map[string]map[string]any) (string, int, error)) int {
-	if err := deleteWizardConfigFiles(deletes); err != nil {
-		return a.fail(opts, err.Error())
-	}
-
 	dir, written, err := writeFiles(globalPath, docs)
 	if err != nil {
 		return a.fail(opts, err.Error())
 	}
-	if len(deletes) > 0 {
-		fmt.Fprintf(a.Stdout, "Deleted %d stale %s file(s).\n", len(deletes), noun)
-	}
 	fmt.Fprintf(a.Stdout, "Wrote %d %s file(s) under %s. Run `sermoctl daemon reload` to apply.\n", written, noun, dir)
-	return exitSuccess
+	return a.deleteStaleFiles(opts, "stale "+noun, deletes)
 }
 
 func wizardMountTargetDir(globalPath string) string {

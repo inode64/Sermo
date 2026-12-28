@@ -83,15 +83,13 @@ npm_config_cache ?= $(LINT_CACHE_DIR)/npm
 export GOCACHE GOMODCACHE npm_config_cache
 LINT_CACHE_ENV = $(LINT_PATH) XDG_CACHE_HOME="$${XDG_CACHE_HOME:-$(LINT_CACHE_DIR)}" GOCACHE="$${GOCACHE:-$(LINT_CACHE_DIR)/go-build}"
 
-# Render the init/unit files for the chosen paths: rewrite the binary and config
-# locations baked into the packaging templates.
-unit_subst = sed -e 's|/usr/bin/sermod|$(sbindir)/sermod|g' -e 's|/etc/sermo|$(SERMO_CONFDIR)|g'
-# Rewrite the program path in the description other tools read.
+# Rewrite the directories baked into the packaged files to the chosen ones. The
+# word boundary keeps /run/sermod.pid, the pidfile of OpenRC's supervisor.
+dirs_subst = -e 's|/etc/sermo|$(SERMO_CONFDIR)|g' -e 's|/run/sermo\b|$(SERMO_RUNDIR)|g' -e 's|/var/lib/sermo|$(SERMO_STATEDIR)|g'
+unit_subst = sed -e 's|/usr/bin/sermod|$(sbindir)/sermod|g' $(dirs_subst)
 mcp_program_subst = sed -e 's|/usr/bin/sermoctl|$(bindir)/sermoctl|g'
-# Rewrite config paths in the sample config to the chosen dirs.
-config_subst = sed -e 's|/usr/share/sermo|$(SERMO_DATADIR)|g' -e 's|/etc/sermo|$(SERMO_CONFDIR)|g' -e 's|/run/sermo|$(SERMO_RUNDIR)|g' -e 's|/var/lib/sermo|$(SERMO_STATEDIR)|g'
-# Rewrite runtime/state dirs in the tmpfiles config.
-tmpfiles_subst = sed -e 's|/run/sermo|$(SERMO_RUNDIR)|g' -e 's|/var/lib/sermo|$(SERMO_STATEDIR)|g'
+config_subst = sed -e 's|/usr/share/sermo|$(SERMO_DATADIR)|g' $(dirs_subst)
+tmpfiles_subst = sed $(dirs_subst)
 
 .PHONY: all build build-candidate-sermoctl test unit-test vet fmt fmt-check lint go-fix-check staticcheck golangci govulncheck web-build-lint production-staticcheck production-deadcode unused-globals modules-check actions-lint analyzer-pins-check race fuzz deadcode capslock quality-report cover-gate custom-gcl scripts-lint scripts-test semgrep yaml-fmt yaml-fmt-check yaml-lint yaml-validate markdown-check web web-check web-lint web-e2e validate check check-code cover tidy clean \
         install install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc install-mcp-programs install-completion \

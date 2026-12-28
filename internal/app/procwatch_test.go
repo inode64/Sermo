@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -228,7 +229,7 @@ func TestProcWatchMinAgeEdge(t *testing.T) {
 
 func TestProcWatchSummaryUsesObservedThresholdValue(t *testing.T) {
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
-	w := h.watcher(procCond{memOp: ">", memValue: 1000}, &fakeProcSampler{cycles: [][]ProcInfo{{{PID: 42, RSS: 2000}}}})
+	w := h.watcher(procCond{memOp: ">", memValue: 1000}, &fakeProcSampler{cycles: [][]ProcInfo{{{PID: 42, RSS: 2000, HasRSS: true}}}})
 	w.summary = "worker memory ${value}, limit ${memory.value}"
 	w.check = map[string]any{metrics.MetricMemory: map[string]any{checks.CheckKeyValue: 1000}}
 
@@ -243,8 +244,8 @@ func TestProcWatchSummaryUsesObservedThresholdValue(t *testing.T) {
 func TestProcWatchPublishesSnapshot(t *testing.T) {
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
 	s := &fakeProcSampler{cycles: [][]ProcInfo{{
-		{PID: 42, CPUTicks: 20, RSS: 100, IOBytes: 500, HasIO: true},
-		{PID: 7, CPUTicks: 30, RSS: 200},
+		{PID: 42, CPUTicks: 20, HasCPU: true, RSS: 100, HasRSS: true, IOBytes: 500, HasIO: true},
+		{PID: 7, CPUTicks: 30, HasCPU: true, RSS: 200, HasRSS: true},
 	}}}
 	w := h.watcher(procCond{memOp: ">", memValue: 500}, s)
 	w.match.User = "apache"
@@ -286,11 +287,11 @@ func TestProcWatchPublishesSampleFailure(t *testing.T) {
 func TestProcWatchMemoryThreshold(t *testing.T) {
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
 	s := &fakeProcSampler{cycles: [][]ProcInfo{
-		{{PID: 7, RSS: 100}}, // below
-		{{PID: 7, RSS: 900}}, // crosses
-		{{PID: 7, RSS: 950}}, // still over -> no re-fire
-		{{PID: 7, RSS: 100}}, // drops -> re-arm
-		{{PID: 7, RSS: 900}}, // crosses again -> fire
+		{{PID: 7, RSS: 100, HasRSS: true}}, // below
+		{{PID: 7, RSS: 900, HasRSS: true}}, // crosses
+		{{PID: 7, RSS: 950, HasRSS: true}}, // still over -> no re-fire
+		{{PID: 7, RSS: 100, HasRSS: true}}, // drops -> re-arm
+		{{PID: 7, RSS: 900, HasRSS: true}}, // crosses again -> fire
 	}}
 	w := h.watcher(procCond{memOp: ">", memValue: 500}, s)
 	for range 5 {
@@ -307,8 +308,8 @@ func TestProcWatchMemoryThreshold(t *testing.T) {
 func TestProcWatchObserveOnlySkipsFire(t *testing.T) {
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
 	s := &fakeProcSampler{cycles: [][]ProcInfo{
-		{{PID: 7, RSS: 900}},
-		{{PID: 7, RSS: 900}},
+		{{PID: 7, RSS: 900, HasRSS: true}},
+		{{PID: 7, RSS: 900, HasRSS: true}},
 	}}
 	w := h.watcher(procCond{memOp: ">", memValue: 500}, s)
 
@@ -326,7 +327,7 @@ func TestProcWatchDryRunSkipsHookAndNotify(t *testing.T) {
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
 	n := &fakeNotifier{name: "ops"}
 	s := &fakeProcSampler{cycles: [][]ProcInfo{
-		{{PID: 7, RSS: 900}},
+		{{PID: 7, RSS: 900, HasRSS: true}},
 	}}
 	w := h.watcher(procCond{memOp: ">", memValue: 500}, s)
 	w.notifiers = []notify.Notifier{n}
@@ -340,8 +341,108 @@ func TestProcWatchDryRunSkipsHookAndNotify(t *testing.T) {
 	if len(n.msgs) != 0 {
 		t.Fatalf("dry-run must not notify, got %d messages", len(n.msgs))
 	}
-	if len(h.events) != 1 || h.events[0].Kind != eventKindDryRun {
-		t.Fatalf("expected one dry-run event, got %+v", h.events)
+	if got := kinds(h.events); !slices.Equal(got, []string{eventKindFiring, eventKindDryRun}) {
+		t.Fatalf("events = %v, want the finding and one dry-run", got)
+	}
+}
+
+// Every matching process is recorded, once, whatever the watch does about it: no
+// recovery closes it, so the event is a notice.
+func TestProcWatchRecordsEachFindingOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*procWatcher)
+		want []string
+	}{
+		{"alert only", func(w *procWatcher) { w.hook = HookSpec{} }, []string{eventKindFiring}},
+		{"alert only, dry run", func(w *procWatcher) { w.hook, w.dryRun = HookSpec{}, true }, []string{eventKindFiring}},
+		{"hook", func(*procWatcher) {}, []string{eventKindFiring, eventKindHook}},
+		{"hook, dry run", func(w *procWatcher) { w.dryRun = true }, []string{eventKindFiring, eventKindDryRun}},
+		{"hook, panic mode", func(w *procWatcher) { w.inPanic = func() bool { return true } }, []string{eventKindFiring, eventKindPanicSuppressed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &procHarness{clock: time.Unix(1_000_000, 0)}
+			w := h.watcher(procCond{memOp: ">", memValue: 500}, fixedSampler{infos: []ProcInfo{{PID: 7, RSS: 900, HasRSS: true}}, ok: true})
+			tc.set(w)
+			for range 3 {
+				h.tick(w, time.Second)
+			}
+			if got := kinds(h.events); !slices.Equal(got, tc.want) {
+				t.Fatalf("events = %v, want %v", got, tc.want)
+			}
+			if !h.events[0].Notice {
+				t.Fatalf("event = %+v, want a notice", h.events[0])
+			}
+		})
+	}
+}
+
+// A process list that could not be read is a cycle without an answer, not a host
+// where nothing matches: the watch says so, whatever its summary renders.
+func TestProcWatchUnreadListIsUnavailable(t *testing.T) {
+	h := &procHarness{clock: time.Unix(1_000_000, 0)}
+	w := h.watcher(procCond{onGone: true}, fixedSampler{ok: false})
+	w.summary = "${matches} workers"
+	var published checks.Result
+	w.publish = func(_, _ string, result checks.Result) { published = result }
+	h.tick(w, time.Second)
+	if published.Observation() != checks.ObservationUnavailable || published.Message != "process worker: sample unavailable" || len(h.events) != 0 {
+		t.Fatalf("published = %+v events = %+v, want the failed read as unavailable", published, h.events)
+	}
+}
+
+// procCounters scripts the counters of one process per cycle: a zero reading is
+// one that failed.
+type procCounters struct {
+	cpu, rss []uint64
+}
+
+func (procCounters) StartTicks(int) (uint64, bool) { return 100, true }
+func (procCounters) ProcessStart(int) (uint64, time.Time, bool) {
+	return 100, time.Unix(100, 0), true
+}
+func (procCounters) ProcessIO(int) (uint64, uint64, bool) { return 0, 0, false }
+func (c *procCounters) ProcessCPU(int) (uint64, bool)     { return nextReading(&c.cpu) }
+func (c *procCounters) ProcessRSS(int) (uint64, bool)     { return nextReading(&c.rss) }
+
+func nextReading(script *[]uint64) (uint64, bool) {
+	if len(*script) == 0 {
+		return 0, false
+	}
+	value := (*script)[0]
+	*script = (*script)[1:]
+	return value, value != 0
+}
+
+// A counter that could not be read says nothing: neither the lifetime CPU after
+// a failed read nor a memory of zero may fire the watch, and so signal.
+func TestProcWatchIgnoresUnreadCounters(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cond     procCond
+		counters procCounters
+	}{
+		// Five ticks per cycle after hours of accumulated CPU: an idle process.
+		{"CPU", procCond{cpuOp: ">", cpuValue: 80}, procCounters{cpu: []uint64{14_400_000, 0, 14_400_010, 14_400_015}}},
+		{"memory", procCond{memOp: "<", memValue: 1 << 20}, procCounters{rss: []uint64{1 << 30, 0, 1 << 30, 1 << 30}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &procHarness{clock: time.Unix(1_000_000, 0)}
+			w := h.watcher(tc.cond, osProcSampler{
+				userLookup: process.DefaultUserLookup(),
+				host: serviceOwnershipReader{
+					42: {PID: 42, PPID: 1, StartTicks: 100, StartTicksOK: true, Exe: "/usr/bin/worker", ExeOK: true, User: "root"},
+				},
+				counters: &tc.counters,
+			})
+			w.match = ProcMatch{Name: "/usr/bin/worker"}
+			for range 4 {
+				h.tick(w, 30*time.Second)
+			}
+			if len(w.state) != 1 || len(h.fired) != 0 {
+				t.Fatalf("tracked %d processes and fired %v, want one that never fires", len(w.state), h.fired)
+			}
+		})
 	}
 }
 
@@ -353,10 +454,10 @@ func TestProcWatchCPURateNotReadyFirstCycle(t *testing.T) {
 	// cores is not guaranteed, so assert "fires once it has two samples" with a
 	// 0-threshold instead of an absolute percentage.
 	s := &fakeProcSampler{cycles: [][]ProcInfo{
-		{{PID: 9, CPUTicks: 0}},
-		{{PID: 9, CPUTicks: 100}},
-		{{PID: 9, CPUTicks: 100}}, // no CPU used -> 0% -> below, re-arm
-		{{PID: 9, CPUTicks: 300}}, // uses CPU again
+		{{PID: 9, CPUTicks: 0, HasCPU: true}},
+		{{PID: 9, CPUTicks: 100, HasCPU: true}},
+		{{PID: 9, CPUTicks: 100, HasCPU: true}}, // no CPU used -> 0% -> below, re-arm
+		{{PID: 9, CPUTicks: 300, HasCPU: true}}, // uses CPU again
 	}}
 	w := h.watcher(procCond{cpuOp: ">", cpuValue: 0}, s)
 	h.tick(w, time.Second) // first sight: no rate -> no fire even though configured
@@ -376,7 +477,7 @@ func TestProcWatchCPURateNotReadyFirstCycle(t *testing.T) {
 
 func TestProcWatchCPUPercentUsesHostCPUCount(t *testing.T) {
 	at := time.Unix(1_000_000, 0)
-	got, ready := cpuPercent(0, 100, at, at.Add(time.Second))
+	got, ready := cpuPercent(0, 100, true, true, at, at.Add(time.Second))
 	if !ready {
 		t.Fatal("cpuPercent() not ready")
 	}
@@ -389,14 +490,14 @@ func TestProcWatchCPUPercentUsesHostCPUCount(t *testing.T) {
 func TestProcWatchEventPerPID(t *testing.T) {
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
 	s := &fakeProcSampler{cycles: [][]ProcInfo{
-		{{PID: 1, RSS: 100}, {PID: 2, RSS: 100}},
-		{{PID: 1, RSS: 900}, {PID: 2, RSS: 900}}, // both cross -> 2 fires
+		{{PID: 1, RSS: 100, HasRSS: true}, {PID: 2, RSS: 100, HasRSS: true}},
+		{{PID: 1, RSS: 900, HasRSS: true}, {PID: 2, RSS: 900, HasRSS: true}}, // both cross -> 2 fires
 	}}
 	w := h.watcher(procCond{memOp: ">", memValue: 500}, s)
 	h.tick(w, time.Second)
 	h.tick(w, time.Second)
-	if len(h.fired) != 2 || len(h.events) != 2 {
-		t.Fatalf("want one event/hook per pid (2), got %d fires %d events", len(h.fired), len(h.events))
+	if firing := countEvents(h.events, eventKindFiring); len(h.fired) != 2 || firing != 2 {
+		t.Fatalf("want one event/hook per pid (2), got %d fires %d events", len(h.fired), firing)
 	}
 	pids := map[string]bool{h.fired[0]["SERMO_PID"]: true, h.fired[1]["SERMO_PID"]: true}
 	if !pids["1"] || !pids["2"] {
@@ -406,13 +507,13 @@ func TestProcWatchEventPerPID(t *testing.T) {
 
 func TestProcWatchEventUsesReadableAge(t *testing.T) {
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
-	s := &fakeProcSampler{cycles: [][]ProcInfo{{{PID: 42, RSS: 100}}, {{PID: 42, RSS: 100}}}}
+	s := &fakeProcSampler{cycles: [][]ProcInfo{{{PID: 42, RSS: 100, HasRSS: true}}, {{PID: 42, RSS: 100, HasRSS: true}}}}
 	w := h.watcher(procCond{minAge: 25 * time.Hour, memOp: ">", memValue: 50}, s)
 
 	h.tick(w, 0)
 	h.tick(w, 25*time.Hour)
 
-	if len(h.events) != 1 || h.events[0].Message != "worker pid 42 matches (age 25h, rss 100 B)" {
+	if len(h.events) == 0 || h.events[0].Message != "worker pid 42 matches (age 25h, rss 100 B)" {
 		t.Fatalf("process events = %+v", h.events)
 	}
 }
@@ -421,9 +522,9 @@ func TestProcWatchCombinedConditionsAND(t *testing.T) {
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
 	// memory over threshold throughout, but age only crosses on the 3rd cycle.
 	s := &fakeProcSampler{cycles: [][]ProcInfo{
-		{{PID: 5, RSS: 900}},
-		{{PID: 5, RSS: 900}},
-		{{PID: 5, RSS: 900}},
+		{{PID: 5, RSS: 900, HasRSS: true}},
+		{{PID: 5, RSS: 900, HasRSS: true}},
+		{{PID: 5, RSS: 900, HasRSS: true}},
 	}}
 	w := h.watcher(procCond{minAge: 25 * time.Second, memOp: ">", memValue: 500}, s)
 	h.tick(w, 0)              // age 0: memory ok but age not -> no fire
@@ -528,8 +629,8 @@ func TestProcWatchKeepsTrackingAReplacedBinary(t *testing.T) {
 func TestProcWatchGoneOnlyDoesNotFireOnPresence(t *testing.T) {
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
 	s := &fakeProcSampler{cycles: [][]ProcInfo{
-		{{PID: 1, RSS: 9_000_000}}, // present with high RSS, but only `gone` is set
-		{{PID: 1, RSS: 9_000_000}},
+		{{PID: 1, RSS: 9_000_000, HasRSS: true}}, // present with high RSS, but only `gone` is set
+		{{PID: 1, RSS: 9_000_000, HasRSS: true}},
 	}}
 	w := h.watcher(procCond{onGone: true}, s)
 	h.tick(w, time.Second)
@@ -542,9 +643,9 @@ func TestProcWatchGoneOnlyDoesNotFireOnPresence(t *testing.T) {
 func TestProcWatchReusedPIDReArms(t *testing.T) {
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
 	s := &fakeProcSampler{cycles: [][]ProcInfo{
-		{{PID: 3, RSS: 900}}, // crosses -> fire
-		{},                   // pid gone -> state dropped
-		{{PID: 3, RSS: 900}}, // pid reused, still over -> fire again
+		{{PID: 3, RSS: 900, HasRSS: true}}, // crosses -> fire
+		{},                                 // pid gone -> state dropped
+		{{PID: 3, RSS: 900, HasRSS: true}}, // pid reused, still over -> fire again
 	}}
 	w := h.watcher(procCond{memOp: ">", memValue: 500}, s)
 	for range 3 {
@@ -561,7 +662,7 @@ func TestProcWatchWithRealOSHookRunner(t *testing.T) {
 	fake := &execxtest.Runner{}
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
 	s := &fakeProcSampler{cycles: [][]ProcInfo{
-		{{PID: 42, RSS: 123}},
+		{{PID: 42, RSS: 123, HasRSS: true}},
 	}}
 	// Use real OSHookRunner instead of harness Func to cover execx-backed default.
 	w := &procWatcher{
@@ -575,8 +676,8 @@ func TestProcWatchWithRealOSHookRunner(t *testing.T) {
 		sampler: s,
 	}
 	h.tick(w, time.Second)
-	if len(h.events) != 1 || h.events[0].Kind != eventKindHook {
-		t.Fatalf("expected one hook event via real OSHookRunner, got %d events: %v", len(h.events), h.events)
+	if hooks := countEvents(h.events, eventKindHook); hooks != 1 {
+		t.Fatalf("expected one hook event via real OSHookRunner, got %d: %v", hooks, h.events)
 	}
 	if calls := fake.Calls(); len(calls) != 1 || calls[0].Line() != "/usr/local/bin/on-proc" {
 		t.Fatalf("hook calls = %+v", calls)
@@ -587,7 +688,7 @@ func TestProcWatchWithCustomInjectedRunnerVerifiesEnv(t *testing.T) {
 	fake := &execxtest.Runner{}
 	h := &procHarness{clock: time.Unix(1_000_000, 0)}
 	s := &fakeProcSampler{cycles: [][]ProcInfo{
-		{{PID: 99, RSS: 1000}},
+		{{PID: 99, RSS: 1000, HasRSS: true}},
 	}}
 	w := &procWatcher{
 		name:    "pw-custom",

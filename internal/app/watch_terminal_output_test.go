@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/checks"
 	"sermo/internal/emission"
+	"sermo/internal/operation"
 	"sermo/internal/process"
 	"sermo/internal/rules"
 )
@@ -70,6 +72,77 @@ func TestWatchTerminalOutputRecoveryPolicyAndSafetyModes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// blockedOutput is a terminal_output check whose one blocked target exists while
+// blocked is set.
+func blockedOutput(t *testing.T, blocked *bool) checks.Check {
+	t.Helper()
+	sample := func(context.Context, []process.Selector) ([]process.TerminalOutput, error) {
+		if !*blocked {
+			return nil, nil
+		}
+		return []process.TerminalOutput{{Owner: process.OutputIdentity{PID: 42, StartTicks: 1, Exe: "/usr/bin/driver"}}}, nil
+	}
+	built, warnings := checks.Build(map[string]any{"output": map[string]any{
+		"type": "terminal_output", "stable_for": "5m",
+		"processes": map[string]any{"main": map[string]any{"exe": "/usr/bin/driver", "user": "root"}},
+	}}, checks.Deps{TerminalOutput: sample})
+	if len(warnings) != 0 || len(built) != 1 {
+		t.Fatalf("checks = %d, warnings = %v", len(built), warnings)
+	}
+	return built[0].Check
+}
+
+// The clear result has no target left to act on, which must not read as advisory
+// evidence: the recover hook runs when the output drains.
+func TestTerminalOutputRecoverHookRunsWhenTheOutputDrains(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		blocked := true
+		var hooks []string
+		w := &Watch{
+			Name: "output", CheckType: checks.CheckTypeTerminalOutput, FireOnFail: true, Check: blockedOutput(t, &blocked),
+			Hook:        HookSpec{Command: []string{"blocked.sh"}},
+			RecoverHook: HookSpec{Command: []string{"drained.sh"}},
+			Runner: HookRunnerFunc(func(_ context.Context, argv []string, _ map[string]string, _ time.Duration) error {
+				hooks = append(hooks, argv[0])
+				return nil
+			}),
+		}
+		for i := range 8 {
+			blocked = i < 7
+			w.RunCycle(t.Context())
+			time.Sleep(time.Minute + time.Second)
+		}
+		if w.firing || len(hooks) < 2 || hooks[0] != "blocked.sh" || hooks[len(hooks)-1] != "drained.sh" {
+			t.Fatalf("firing = %v, hooks = %v, want blocked.sh and then one drained.sh", w.firing, hooks)
+		}
+	})
+}
+
+// A rule on the same check closes its episode with a recovered event.
+func TestTerminalOutputRuleRecoversWhenTheOutputDrains(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		blocked := true
+		check := blockedOutput(t, &blocked)
+		h := &workerHarness{opResult: operation.Result{Status: operation.ResultOK}}
+		w := h.worker(remediationTree("restart-if-blocked", "output", "restart"), rules.Policy{Cooldown: time.Minute}, nil)
+		w.Now = time.Now
+		w.Checks = func(ctx context.Context, _ checks.Deps) map[string]checks.Result {
+			return map[string]checks.Result{"output": check.Run(ctx)}
+		}
+		for i := range 10 {
+			blocked = i < 7
+			w.RunCycle(t.Context())
+			time.Sleep(time.Minute + time.Second)
+		}
+		if len(h.ops) == 0 {
+			t.Fatal("the stable blocked output never restarted the service")
+		}
+		if got := h.countEvents(eventKindRecovered); got != 1 {
+			t.Fatalf("recovered events = %d, want 1: %+v", got, h.events)
+		}
+	})
 }
 
 func TestBuildWatchesTerminalOutputRequiresCooldown(t *testing.T) {

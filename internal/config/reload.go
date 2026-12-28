@@ -50,7 +50,8 @@ func ParseReload(tree map[string]any) (ReloadSpec, error) {
 	}
 
 	signalName := cfgval.AsString(r[ReloadKeySignal])
-	commandValue, hasCommand := r[ReloadKeyCommand]
+	commandValue := r[ReloadKeyCommand]
+	hasCommand := commandValue != nil // `command: null` clears an inherited one
 	if signalName != "" && hasCommand {
 		return ReloadSpec{}, errors.New("reload sets both signal and command; use exactly one")
 	}

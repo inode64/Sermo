@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -466,5 +468,42 @@ func TestObserveTrackedNeedsAProvenGenerationToRetainASession(t *testing.T) {
 	}
 	if reasons[12] != ReasonTrackedOutsideDiscovery {
 		t.Fatalf("proven generation reason %q, want a tracked survivor", reasons[12])
+	}
+}
+
+// Delegation flows down the tree, so a delegated process's child loses it when
+// that parent exits. The earlier observation saw it: the generation stays the
+// workload's and no residual scan may signal it.
+func TestObserveTrackedKeepsADelegatedGenerationWithoutItsParent(t *testing.T) {
+	selectors := []Selector{
+		{Name: RoleMain, Type: SelectorCommandMatch, Exe: testExe, User: "root"},
+		{Name: "job", Type: SelectorCommandMatch, Exe: "/opt/sermo-test/job", Delegated: true},
+	}
+	id := func(pid, ppid int, exe string) Identity {
+		return Identity{PID: pid, PPID: ppid, Exe: exe, ExeOK: true, StartTicks: uint64(pid), StartTicksOK: true}
+	}
+	ids := map[int]Identity{100: id(100, 1, testExe), 200: id(200, 1, "/opt/sermo-test/job"), 210: id(210, 200, "/opt/sermo-test/step")}
+	d := Discoverer{
+		Reader:      fakeReader{ids: ids},
+		ResolveUser: fakeUsers(map[string]uint32{"root": 0}),
+		BackendPIDs: func() []int { return slices.Sorted(maps.Keys(ids)) },
+	}
+	before, err := d.Observe(selectors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(ids, 200)
+	ids[210] = id(210, 1, "/opt/sermo-test/step")
+	after, err := d.ObserveTracked(selectors, before.Processes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range after.Processes {
+		if want := p.PID == 210; p.Delegated != want || p.Kept {
+			t.Errorf("pid %d: delegated %v, kept %v; want delegated %v and never kept", p.PID, p.Delegated, p.Kept, want)
+		}
+	}
+	if !slices.Contains(pidsOf(after.Processes), 210) {
+		t.Fatalf("pids = %v, want the surviving step", pidsOf(after.Processes))
 	}
 }

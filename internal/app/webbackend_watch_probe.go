@@ -135,26 +135,29 @@ func (b *WebBackend) probeContext(parent context.Context, check map[string]any) 
 // such probe at a time: executing hdparm, SMART or LVM twice concurrently is
 // unhelpful and needlessly adds load to the host.
 func (b *WebBackend) beginWatchProbe(name string) (time.Time, bool) {
-	b.probeMu.Lock()
-	defer b.probeMu.Unlock()
-	if startedAt, found := b.probes[name]; found {
+	b.inFlight.mu.Lock()
+	defer b.inFlight.mu.Unlock()
+	if startedAt, found := b.inFlight.probes[name]; found {
 		return startedAt, false
 	}
 	startedAt := b.webNow()
-	b.probes[name] = startedAt
+	b.inFlight.probes[name] = startedAt
 	return startedAt, true
 }
 
 func (b *WebBackend) finishWatchProbe(name string) {
-	b.probeMu.Lock()
-	delete(b.probes, name)
-	b.probeMu.Unlock()
+	b.inFlight.mu.Lock()
+	delete(b.inFlight.probes, name)
+	b.inFlight.mu.Unlock()
 }
 
 func (b *WebBackend) watchProbeStartedAt(name string) (time.Time, bool) {
-	b.probeMu.Lock()
-	defer b.probeMu.Unlock()
-	startedAt, found := b.probes[name]
+	if b.inFlight == nil {
+		return time.Time{}, false
+	}
+	b.inFlight.mu.Lock()
+	defer b.inFlight.mu.Unlock()
+	startedAt, found := b.inFlight.probes[name]
 	return startedAt, found
 }
 

@@ -208,15 +208,6 @@ func TestResultFiltersTheOutput(t *testing.T) {
 				}
 			},
 		},
-		{
-			name: "not active is a finding, refused is an error", exit: 1,
-			check: func(t *testing.T, r *Result) {
-				t.Helper()
-				if r.failed() || !(&Result{ExitCode: 75}).failed() || !(&Result{ExitCode: 2}).failed() {
-					t.Errorf("failed() misreads exit codes")
-				}
-			},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &recorder{stdout: tc.stdout, stderr: tc.stderr, exit: tc.exit}

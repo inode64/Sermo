@@ -36,6 +36,21 @@ func TestDockerWizardJSONIsReadOnly(t *testing.T) {
 	}
 }
 
+// A host without a Docker socket has no candidates, not a nil answer.
+func TestDockerWizardJSONOfNoContainersIsAnEmptyList(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	app := hermeticApp(t, App{
+		Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr,
+		wizardEnvFunc: func(*config.Config) assist.Env {
+			return assist.Env{DockerContainers: func() ([]assist.DockerCandidate, error) { return nil, nil }}
+		},
+	})
+	code := app.Run(t.Context(), []string{"wizard", "docker", "--json"})
+	if got := strings.TrimSpace(stdout.String()); code != exitSuccess || got != "[]" {
+		t.Fatalf("exit=%d stdout=%q stderr=%q, want []", code, got, stderr.String())
+	}
+}
+
 func fakeWizardEnv(*config.Config) assist.Env {
 	return assist.Env{
 		Notifiers: []string{"ops-email"},
@@ -617,6 +632,70 @@ func TestRunWizardVolumeCanDeleteExistingStorageFilesIndividually(t *testing.T) 
 	}
 	if !strings.Contains(out.String(), "Deleted 1 existing watch file(s)") {
 		t.Fatalf("delete summary not shown: %s", out.String())
+	}
+}
+
+// A refused write must not cost the stale file the operator agreed to delete.
+func TestRunWizardKeepsStaleFilesWhenTheWriteIsRefused(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "old")
+	for _, tc := range []struct {
+		wizard, answers string
+		env             func(*config.Config) assist.Env
+		files           map[string]string
+		stale           string
+	}{
+		{
+			wizard: "volume", answers: "1,1,,1,10,,,3,1,n,n,y,y,y", env: fakeWizardEnv,
+			files: map[string]string{
+				"storages/storage-mnt-backup.yml": "name: scratch\ncheck: { type: storage, path: /, free_pct: { op: \"<\", value: 5 } }\n",
+				"storages/storage-old.yml":        "name: storage-old\ncheck: { type: storage, path: " + gone + ", free_pct: { op: \"<\", value: 5 } }\n",
+			},
+			stale: "storages/storage-old.yml",
+		},
+		{
+			wizard: "docker", answers: "1,1,,n,y,y,y", env: dockerWizardEnv,
+			files: map[string]string{
+				"services/docker-web.yml": "name: replica\ncontrol: { type: docker, host: 192.0.2.4, container: web }\n",
+				"services/docker-old.yml": "name: docker-old\ncontrol: { type: docker, container: old }\n",
+			},
+			stale: "services/docker-old.yml",
+		},
+	} {
+		t.Run(tc.wizard, func(t *testing.T) {
+			global := writeServiceConfig(t, "paths:\n  services: [ services ]\n  watches: [ storages ]\n", tc.files)
+			var stdout, stderr bytes.Buffer
+			app := hermeticApp(t, App{
+				Stdin:         strings.NewReader(strings.ReplaceAll(tc.answers, ",", "\n") + "\n"),
+				Stdout:        &stdout,
+				Stderr:        &stderr,
+				wizardEnvFunc: tc.env,
+			})
+			code := app.Run(t.Context(), []string{"--config", global, "wizard", tc.wizard})
+			if code != exitRuntimeError || !strings.Contains(stderr.String(), "already exists; not overwriting") ||
+				!strings.Contains(stdout.String(), filepath.Base(tc.stale)) {
+				t.Fatalf("exit = %d, stderr = %q; want the write refused after offering %s\n%s", code, stderr.String(), tc.stale, stdout.String())
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(global), tc.stale)); err != nil {
+				t.Fatalf("the stale file is gone without its replacement: %v", err)
+			}
+		})
+	}
+}
+
+// Two watches of one path would alert twice and be paused one at a time.
+func TestRunWizardVolumeRefusesAPathConfiguredUnderAnotherName(t *testing.T) {
+	global := writeServiceConfig(t, "paths:\n  watches: [ storages ]\n", map[string]string{
+		"storages/data.yml": "name: data\ncheck: { type: storage, path: /mnt/backup, free_pct: { op: \"<\", value: 5 } }\n",
+	})
+	var stderr bytes.Buffer
+	app := hermeticApp(t, App{
+		Stdin:         strings.NewReader("1\n1\n\n1\n10\n\n\n3\n1\nn\nn\ny\n"),
+		Stderr:        &stderr,
+		wizardEnvFunc: fakeWizardEnv,
+	})
+	code := app.Run(t.Context(), []string{"--config", global, "wizard", "volume"})
+	if code != exitRuntimeError || !strings.Contains(stderr.String(), "storage path /mnt/backup is already configured by watch data") {
+		t.Fatalf("exit = %d, stderr = %q; want the configured path refused", code, stderr.String())
 	}
 }
 

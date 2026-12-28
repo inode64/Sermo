@@ -300,6 +300,37 @@ func TestWatchAdvisoryReadingsAndRowState(t *testing.T) {
 	}
 }
 
+// A listing that could not be taken has no rows to say so: its message does.
+func TestUnavailableUnownedListingPaintsTheRow(t *testing.T) {
+	snap := CheckSnapshot{Observation: checks.ObservationUnavailable, Unavailable: true, Message: "unowned processes: sample unavailable"}
+	readings := watchSnapshotReadings(checks.CheckTypeUnownedProcesses, severity.Warning, snap, false)
+	if !watchReadingsWarning(readings) {
+		t.Fatalf("readings = %+v, want the message as a warning", readings)
+	}
+}
+
+// No recovery closes what a file or process watch reports of a change or of one
+// process, so that event alone never holds the row.
+func TestWatchViewStateIgnoresFiringNobodyCloses(t *testing.T) {
+	at := time.Date(2026, time.June, 17, 14, 20, 43, 0, time.UTC)
+	for _, checkType := range []string{checks.CheckTypeFile, checks.CheckTypeProcess} {
+		w := &webWatch{checkType: checkType}
+		for _, level := range []severity.Level{severity.Warning, severity.Error} {
+			view := web.Watch{LastActivityKind: eventKindFiring, LastActivitySeverity: string(level)}
+			if failed, warning := watchViewState(w, view, at, time.Time{}); failed || warning {
+				t.Errorf("%s watch after one %s event = (%v, %v), want neither", checkType, level, failed, warning)
+			}
+			view.Readings = []web.WatchReading{{Field: watchReadingFieldError, Error: "/etc/app.conf: not found"}}
+			if failed, _ := watchViewState(w, view, at, time.Time{}); !failed {
+				t.Errorf("%s watch with a failed reading is not failed", checkType)
+			}
+		}
+		if failed, _ := watchViewState(w, web.Watch{LastActivityKind: eventKindHookFail}, at, time.Time{}); !failed {
+			t.Errorf("%s watch with a failed hook is not failed", checkType)
+		}
+	}
+}
+
 // The last activity's severity is the signal that survives a daemon restart,
 // because the event log stores it.
 func TestWatchViewStateFromAdvisoryActivity(t *testing.T) {

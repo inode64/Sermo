@@ -52,15 +52,9 @@ func validateWatches(watches map[string]any, locksDir string, notifiers map[stri
 		validateWatchSkipWhenIdle(checkPath, check, add)
 		// Before the per-type switch, so net, icmp, swap, file and process are
 		// covered too.
-		validateWatchCheckCommon(checkPath, check, add)
 		typ := cfgval.String(check[checks.CheckKeyType])
-		validateCheckBands(checkPath, typ, check, add)
+		validateWatchCheckCommon(name, typ, entry, check, add)
 		validateWatchCheckLevels(checkPath, typ, entry, check, add)
-		if v, present := check[checks.CheckKeySLA]; present {
-			if _, isBool := v.(bool); !isBool {
-				add(validationBooleanFormat, checkPath+"."+checks.CheckKeySLA)
-			}
-		}
 		validateRaidNotifyOn(name, typ, entry, notifiers, defaultNotify, add)
 		validateWatchControl(name, typ, entry, check, watchControlSpec{
 			field:              WatchKeyRAIDControl,
@@ -190,7 +184,7 @@ func validateWatchMountBlock(name, typ string, entry map[string]any, add addFunc
 		return
 	}
 	validateStorageMount(mount, func(format string, args ...any) {
-		add(watchPath(name)+"."+format, args...)
+		add("%s.%s", watchPath(name), fmt.Sprintf(format, args...))
 	})
 }
 
@@ -241,8 +235,8 @@ func validateServiceWatch(name string, entry map[string]any, locksDir string, no
 	}
 	validateCheckSummary(checkPath, check, add)
 	validateWatchSkipWhenIdle(checkPath, check, add)
-	validateWatchCheckCommon(checkPath, check, add)
 	typ := cfgval.String(check[checks.CheckKeyType])
+	validateWatchCheckCommon(name, typ, entry, check, add)
 	if typ == "" {
 		add(validationRequiredFormat, watchCheckFieldPath(name, checks.CheckKeyType))
 		return
@@ -285,9 +279,17 @@ func validateServiceWatch(name string, entry map[string]any, locksDir string, no
 // validateWatchCheckCommon validates the fields every check type shares. A
 // watch's check block never reaches validateCheckSection, and the builder drops
 // a watch whose check it cannot build.
-func validateWatchCheckCommon(checkPath string, check map[string]any, add addFunc) {
+func validateWatchCheckCommon(name, typ string, entry, check map[string]any, add addFunc) {
+	checkPath := watchCheckPath(name)
 	validateCheckReporting(checkPath, check, add)
 	validatePositiveDurationField(check, checks.CheckKeyTimeout, checkPath+"."+checks.CheckKeyTimeout, add)
+	validateCheckBands(checkPath, typ, check, add)
+	validateWatchSLA(checkPath, typ, check, add)
+	// Only the multi-metric types are built from metrics:, so on another type its
+	// conditions and hooks would never run.
+	if _, present := entry[sectionMetrics]; present && typ != "" && !checks.IsMultiMetricType(typ) {
+		add("%s is not supported on a %s watch: declare the condition in check: and the actions in then:", watchMetricsPath(name), typ)
+	}
 }
 
 func validateWatchHeader(name string, entry map[string]any, add addFunc) {
@@ -602,6 +604,9 @@ func validateWatchHookAction(prefix, field string, hook map[string]any, hasHook 
 		return
 	}
 	path := thenFieldPath(prefix, field)
+	// Every hook runs with the daemon's account, so a `user` left unread would
+	// run the command with more authority than the operator gave it.
+	rejectUnknownKeys(path, hook, watchHookKeys, add)
 	if !cfgval.IsNonEmptyStringArray(hook[WatchHookKeyCommand]) {
 		add("%s must be a non-empty array", path+"."+WatchHookKeyCommand)
 	}
@@ -656,6 +661,7 @@ func validateWatchExpandAction(prefix string, then map[string]any, allowExpand b
 	case hasExpand && !allowExpand:
 		add("%s is only valid on a storage watch", thenFieldPath(prefix, WatchThenKeyExpand))
 	case hasExpand:
+		rejectUnknownKeys(thenFieldPath(prefix, WatchThenKeyExpand), expand, watchExpandKeys, add)
 		if _, ok := cfgval.PositiveByteSize(expand[WatchExpandKeyBy]); !ok {
 			add("%s %q must be a positive size with a K/M/G/T suffix (e.g. 5G)", thenFieldPath(prefix, WatchThenKeyExpand)+"."+WatchExpandKeyBy, cfgval.String(expand[WatchExpandKeyBy]))
 		}
@@ -764,7 +770,7 @@ func validateWatchPolicy(prefix string, entry map[string]any, add addFunc) {
 		add("%s.policy must be a mapping", prefix)
 		return
 	}
-	padd := func(format string, args ...any) { add(prefix+"."+format, args...) }
+	padd := func(format string, args ...any) { add("%s.%s", prefix, fmt.Sprintf(format, args...)) }
 	validatePositiveDurationField(policy, rules.PolicyKeyCooldown, prefix+"."+policyPathCooldown, add)
 	validatePolicyExtras(entry, padd)
 }
@@ -800,6 +806,31 @@ func HasEffectiveNotifyAction(names, defaultNotify []string) bool {
 // watch (net, icmp, swap): those fields belong inside each metric's own block.
 func validateMetricWatchEntry(name string, entry map[string]any, add addFunc) {
 	validateInvalidWatchEntryFields(name, "multi-metric", entry, []string{rules.RuleFieldThen, rules.RuleFieldFor, rules.RuleFieldWithin, rules.RuleFieldClear}, "metrics.<name>.%s", add)
+}
+
+// validateWatchSLA checks the check's `sla:` switch. A watch that reports single
+// processes has no verdict over time, so it cannot record an availability series.
+func validateWatchSLA(checkPath, typ string, check map[string]any, add addFunc) {
+	raw, present := check[checks.CheckKeySLA]
+	if !present {
+		return
+	}
+	path := checkPath + "." + checks.CheckKeySLA
+	if _, ok := raw.(bool); !ok {
+		add(validationBooleanFormat, path)
+	}
+	perProcess := typ == checks.CheckTypeProcessPolicy || typ == checks.CheckTypeUnownedProcesses ||
+		typ == checks.CheckTypeProcess && !checks.ProcessStateWatch(check)
+	if perProcess {
+		add("%s is not supported on a %s watch: it reports single processes, which have no availability to record", path, typ)
+	}
+}
+
+// validateWatchWithoutPolicy rejects a policy on a file or process watch: each
+// path or PID acts once when it fires, so a cooldown would promise a limit on its
+// hooks and kills that nothing keeps.
+func validateWatchWithoutPolicy(name, typ string, entry map[string]any, add addFunc) {
+	validateInvalidWatchEntryFields(name, typ, entry, []string{sectionPolicy}, "", add)
 }
 
 // validateStatefulWatchEntry rejects entry-level for/within on a file or process
@@ -842,6 +873,9 @@ func validateMetricWatchEntries(name, typ string, entry map[string]any, defaultN
 			add(validationMappingFormat, prefix)
 			continue
 		}
+		// A key written here for the whole watch, such as dry_run, would leave the
+		// metric's own hook running for real.
+		rejectUnknownKeys(prefix, metric, metricBlockKeys[typ], add)
 		validateCondition(prefix, key, metric, add)
 		validateSeverityField(prefix, metric, add)
 		validateMetricLevels(prefix, typ, key, entry, metric, add)
@@ -958,6 +992,8 @@ func validateICMPCheck(name string, check, entry map[string]any, defaultNotify [
 	if cfgval.String(check[checks.CheckKeyHost]) == "" {
 		add("%s is required for an icmp check", watchCheckFieldPath(name, checks.CheckKeyHost))
 	}
+	validateStringFields(watchCheckPath(name), check, add, checks.CheckKeyHost)
+	validateInterfaceFields(watchCheckPath(name), check, add)
 	validatePositiveIntField(check, checks.CheckKeyCount, watchCheckFieldPath(name, checks.CheckKeyCount), add)
 	validateMetricWatchEntries(name, "icmp", entry, defaultNotify, validateICMPMetricCondition, add)
 }
@@ -982,6 +1018,7 @@ func validateICMPMetricCondition(prefix, metric string, m map[string]any, add ad
 // permissions/owner on change, existence on delete, older_than), plus the entry's hook.
 func validateFileCheck(name string, check, entry map[string]any, defaultNotify []string, add addFunc) {
 	validateStatefulWatchEntry(name, checks.CheckTypeFile, entry, add)
+	validateWatchWithoutPolicy(name, checks.CheckTypeFile, entry, add)
 	if _, err := FileWatchPaths(check); err != nil {
 		add("%s: %s", watchCheckPath(name), err)
 	}
@@ -1055,6 +1092,7 @@ func validateProcessWatch(name string, check, entry map[string]any, defaultNotif
 		return
 	}
 	validateStatefulWatchEntry(name, checks.CheckTypeProcess, entry, add)
+	validateWatchWithoutPolicy(name, checks.CheckTypeProcess, entry, add)
 	if _, err := checks.ProcessWatchCgroup(check); err != nil {
 		add("%s.%s", watchCheckPath(name), err.Error())
 	}
@@ -1130,8 +1168,13 @@ func validateProcessWatchKillSelector(name string, check, entry map[string]any, 
 	if !ok {
 		return
 	}
-	if _, present := then[WatchThenKeyKill]; !present {
+	rawKill, present := then[WatchThenKeyKill]
+	if !present {
 		return
+	}
+	kill, _ := rawKill.(map[string]any)
+	if _, limited := kill[process.StopPolicyKeyKillOnlyIf]; limited {
+		add("%s.%s is not supported on a process watch: it signals the processes that check.name and check.user select", thenKillPath(watchPath(name)), process.StopPolicyKeyKillOnlyIf)
 	}
 	if !filepath.IsAbs(cfgval.String(check[checks.CheckKeyName])) {
 		add("%s requires check.name to be an absolute resolved exe path", thenKillPath(watchPath(name)))
@@ -1238,12 +1281,34 @@ func validateWatchKillOnlyIf(prefix string, then map[string]any, add addFunc) {
 }
 
 // processWatchCheckKeys are a per-PID process watch's check keys: the selector,
-// its conditions and the fields every watch check accepts. skip_when_idle is
-// listed because validateWatchSkipWhenIdle already rejects it with a reason.
+// its conditions and the fields every watch check accepts. skip_when_idle and
+// sla are listed because validateWatchSkipWhenIdle and validateWatchSLA already
+// reject them with a reason.
 var processWatchCheckKeys = set(slices.Concat([]string{checks.CheckKeyType, checks.CheckKeyName, checks.CheckKeyCmd,
 	checks.CheckKeyUser, checks.CheckKeyCgroup, checks.CheckKeyFor, checks.CheckKeyGone, checks.CheckKeySummary, checks.CheckKeySeverity,
 	checks.CheckKeyLevels, checks.CheckKeyBands, checks.CheckKeySLA, checks.CheckKeySkipWhenIdle},
 	checks.ProcessWatchPredFields)...)
+
+// metricBlockKeys are the keys one metric's block accepts, per watch type: its
+// condition, its window and actions, and the check fields that may differ from
+// the watch's own.
+var metricBlockKeys = map[string]map[string]struct{}{
+	checks.CheckTypeNet: withMetricBlockKeys(checks.CheckKeyExpect, checks.CheckKeyOn, checks.CheckKeyDelta, checks.CheckKeyCounters),
+	checks.CheckTypeICMP: withMetricBlockKeys(checks.CheckKeyExpect, checks.CheckKeyOn, checks.CheckKeyThreshold, checks.CheckKeyChange,
+		checks.CheckKeyCount, checks.CheckKeyInterface, checks.CheckKeyInterfaceMatch),
+	checks.CheckTypeSwap: withMetricBlockKeys(slices.Concat(checks.SwapUsageFields, []string{checks.CheckKeyDelta})...),
+}
+
+func withMetricBlockKeys(condition ...string) map[string]struct{} {
+	keys := withProbeKeys(set(condition...))
+	maps.Copy(keys, set(rules.RuleFieldThen, rules.RuleFieldFor, rules.RuleFieldWithin, rules.RuleFieldClear,
+		emission.Section, checks.CheckKeyBands, checks.CheckKeySLA, checks.CheckKeyUnit))
+	return keys
+}
+
+var watchHookKeys = set(WatchHookKeyCommand, WatchHookKeyTimeout, WatchHookKeyExpectExit, WatchHookKeyExpectStdout, WatchHookKeyExpectStderr)
+
+var watchExpandKeys = set(WatchExpandKeyBy)
 
 var watchActionKeys = set(rules.RuleFieldAction, rules.RuleFieldMessage, rules.RuleFieldBlocks, rules.RuleFieldNotify)
 

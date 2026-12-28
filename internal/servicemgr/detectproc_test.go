@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"strings"
 	"testing"
 
 	"sermo/internal/execx"
@@ -27,23 +26,29 @@ func assertDetectSystemd(t *testing.T, results map[string]execx.Result, unit, wa
 
 func TestDetectProcSystemd(t *testing.T) {
 	assertDetectSystemd(t, map[string]execx.Result{
-		"systemctl show -p PIDFile --value -- nginx.service":   {Stdout: "/run/nginx.pid\n"},
-		"systemctl show -p ExecStart --value -- nginx.service": {Stdout: "{ path=/usr/sbin/nginx ; argv[]=/usr/sbin/nginx -g daemon off ; ignore_errors=no }\n"},
+		"systemctl show -p PIDFile,Type,ExecStart -- nginx.service": {Stdout: "Type=forking\nPIDFile=/run/nginx.pid\nExecStart={ path=/usr/sbin/nginx ; argv[]=/usr/sbin/nginx -g daemon off ; ignore_errors=no }\n"},
 	}, "nginx.service", "/run/nginx.pid", "/usr/sbin/nginx")
 }
 
 func TestDetectProcSystemdExecStartOnly(t *testing.T) {
 	// No PIDFile= in the unit: pidfile is empty, but the exe is still derived.
 	assertDetectSystemd(t, map[string]execx.Result{
-		"systemctl show -p ExecStart --value -- sshd.service": {Stdout: "{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D }\n"},
+		"systemctl show -p PIDFile,Type,ExecStart -- sshd.service": {Stdout: "Type=notify\nPIDFile=\nExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D }\n"},
 	}, "sshd.service", "", "/usr/sbin/sshd")
 }
 
 func TestDetectProcSystemdNormalizesLegacyVarRun(t *testing.T) {
 	assertDetectSystemd(t, map[string]execx.Result{
-		"systemctl show -p PIDFile --value -- apache.service":   {Stdout: "/var/run/apache2.pid\n"},
-		"systemctl show -p ExecStart --value -- apache.service": {Stdout: "{ path=/usr/sbin/apache2 ; argv[]=/usr/sbin/apache2 -k start ; ignore_errors=no }\n"},
+		"systemctl show -p PIDFile,Type,ExecStart -- apache.service": {Stdout: "Type=forking\nPIDFile=/var/run/apache2.pid\nExecStart={ path=/usr/sbin/apache2 ; argv[]=/usr/sbin/apache2 -k start ; ignore_errors=no }\n"},
 	}, "apache.service", "/run/apache2.pid", "/usr/sbin/apache2")
+}
+
+// A unit with several commands runs its daemon in the first one.
+func TestDetectProcSystemdTakesTheFirstCommand(t *testing.T) {
+	assertDetectSystemd(t, map[string]execx.Result{
+		"systemctl show -p PIDFile,Type,ExecStart -- app.service": {Stdout: "Type=oneshot\nPIDFile=\n" +
+			"ExecStart={ path=/usr/bin/app ; argv[]=/usr/bin/app }\nExecStart={ path=/usr/bin/notify ; argv[]=/usr/bin/notify }\n"},
+	}, "app.service", "", "/usr/bin/app")
 }
 
 func TestDetectProcOpenRCPidfile(t *testing.T) {
@@ -296,41 +301,35 @@ func TestDetectProcOpenRCSkipsVariablePidfile(t *testing.T) {
 }
 
 // Gentoo's loki.service declares PIDFile= with Type=simple and nothing writes
-// the file. Only an unreadable Type keeps the declaration binding.
+// the file. An answer without a Type keeps the declaration binding; no answer
+// declares nothing, because the caller keeps it until the next reload.
 func TestDetectProcSystemdMarksNonForkingPidfileUnused(t *testing.T) {
-	const pidfileLine = "systemctl show -p PIDFile --value -- loki.service"
-	const typeLine = "systemctl show -p Type --value -- loki.service"
+	const line = "systemctl show -p PIDFile,Type,ExecStart -- loki.service"
 	for _, tc := range []struct {
-		name    string
-		unitTyp execx.Result
-		typErr  error
-		want    bool
+		name   string
+		answer string
+		err    error
+		want   ProcInfo
 	}{
-		{name: "simple", unitTyp: execx.Result{Stdout: "simple\n"}, want: true},
-		{name: "notify", unitTyp: execx.Result{Stdout: "notify\n"}, want: true},
-		{name: "forking", unitTyp: execx.Result{Stdout: "forking\n"}},
-		{name: "type query failed", typErr: errors.New("systemctl timed out")},
+		{name: "simple", answer: "Type=simple\nPIDFile=/run/loki.pid\n", want: ProcInfo{Pidfile: "/run/loki.pid", PidfileUnused: true}},
+		{name: "notify", answer: "Type=notify\nPIDFile=/run/loki.pid\n", want: ProcInfo{Pidfile: "/run/loki.pid", PidfileUnused: true}},
+		{name: "forking", answer: "Type=forking\nPIDFile=/run/loki.pid\n", want: ProcInfo{Pidfile: "/run/loki.pid"}},
+		{name: "no type", answer: "PIDFile=/run/loki.pid\n", want: ProcInfo{Pidfile: "/run/loki.pid"}},
+		{name: "no pidfile", answer: "Type=simple\nPIDFile=\n"},
+		{name: "no answer", err: context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &execxtest.Runner{
-				ByLine: map[string]execx.Result{pidfileLine: {Stdout: "/run/loki.pid\n"}, typeLine: tc.unitTyp},
-				Errs:   map[string]error{typeLine: tc.typErr},
+				ByLine: map[string]execx.Result{line: {Stdout: tc.answer}},
+				Errs:   map[string]error{line: tc.err},
 			}
-			info := DetectProcInfo(t.Context(), runner, nil, BackendSystemd, "loki.service")
-			if info.Pidfile != "/run/loki.pid" || info.PidfileUnused != tc.want {
-				t.Fatalf("info = %+v, want pidfile /run/loki.pid with PidfileUnused %v", info, tc.want)
+			if info := DetectProcInfo(t.Context(), runner, nil, BackendSystemd, "loki.service"); info != tc.want {
+				t.Fatalf("info = %+v, want %+v", info, tc.want)
+			}
+			if lines := runner.Lines(); len(lines) != 1 {
+				t.Fatalf("queries = %q, want one: a partial answer would last until the next reload", lines)
 			}
 		})
-	}
-}
-
-func TestDetectProcSystemdSkipsTypeWithoutPidfile(t *testing.T) {
-	runner := &execxtest.Runner{}
-	DetectProcInfo(t.Context(), runner, nil, BackendSystemd, "sshd.service")
-	for _, line := range runner.Lines() {
-		if strings.Contains(line, "-p Type") {
-			t.Fatalf("queried %q for a unit without PIDFile=", line)
-		}
 	}
 }
 

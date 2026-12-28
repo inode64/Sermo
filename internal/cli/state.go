@@ -29,7 +29,7 @@ func (a App) runStateCompact(ctx context.Context, opts options) int {
 
 	before, err := state.ParseCutoff(beforeFlagLabel, opts.before, time.Now())
 	if err != nil {
-		return a.fail(opts, err.Error())
+		return a.commandUsageError(opts.command, err.Error())
 	}
 
 	return withHistoryStore(ctx, cfg, func(err error) int {

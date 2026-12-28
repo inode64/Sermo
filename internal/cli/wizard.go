@@ -21,11 +21,11 @@ import (
 	"sermo/internal/cfgval"
 	"sermo/internal/checks"
 	"sermo/internal/config"
+	"sermo/internal/diag"
 	"sermo/internal/dockerctl"
 	"sermo/internal/hostfs"
 	"sermo/internal/mountctl"
 	"sermo/internal/mounts"
-	"sermo/internal/servicemgr"
 	"sermo/internal/volume"
 )
 
@@ -128,6 +128,9 @@ func (a App) runWizardSession(ctx context.Context, opts options) (code int, err 
 		return exitSuccess, nil
 	}
 
+	if code := a.refuseConfiguredWatches(opts, cfg, res.Watches); code != exitSuccess {
+		return code, nil
+	}
 	data, err := renderWizardWatchPreview(res.Watches)
 	if err != nil {
 		a.reportError(opts, fmt.Sprintf("render config: %v", err))
@@ -151,21 +154,6 @@ func (a App) runWizardSession(ctx context.Context, opts options) (code int, err 
 		a.reportError(opts, err.Error())
 		return exitRuntimeError, nil
 	}
-	if err := deleteWizardConfigFiles(deletes); err != nil {
-		a.reportError(opts, err.Error())
-		return exitRuntimeError, nil
-	}
-	if len(deletes) > 0 {
-		cfg, err = a.LoadConfig(globalPath)
-		if err != nil {
-			a.reportError(opts, fmt.Sprintf("reload config after deleting old %s files failed: %v", noun, err))
-			return configLoadExit(err), nil
-		}
-	}
-	if err := ensureNoWatchCollisions(cfg, res.Watches); err != nil {
-		a.reportError(opts, err.Error())
-		return exitRuntimeError, nil
-	}
 	merged, err := mergeWizardWatches(globalPath, as.Name(), res.Watches)
 	if err != nil {
 		a.reportError(opts, err.Error())
@@ -174,11 +162,8 @@ func (a App) runWizardSession(ctx context.Context, opts options) (code int, err 
 	if merged.Backup != "" {
 		fmt.Fprintf(a.Stdout, "Updated %s paths.%s (backup: %s).\n", globalPath, watchesConfigDir, merged.Backup)
 	}
-	if len(deletes) > 0 {
-		fmt.Fprintf(a.Stdout, "Deleted %d existing %s file(s).\n", len(deletes), noun)
-	}
 	fmt.Fprintf(a.Stdout, "Wrote %d %s file(s) under %s. Run `sermoctl daemon reload` to apply.\n", merged.Count, noun, merged.Dir)
-	return exitSuccess, nil
+	return a.deleteStaleFiles(opts, "existing "+noun, deletes), nil
 }
 
 func renderWizardWatchPreview(entries map[string]any) ([]byte, error) {
@@ -230,24 +215,23 @@ func (a App) wizardEnv(ctx context.Context, opts options, cfg *config.Config) as
 	if a.wizardEnvFunc != nil {
 		return a.wizardEnvFunc(cfg)
 	}
-	backend := ""
-	if detected, err := a.Detector.Detect(ctx, opts.backend); err == nil {
-		backend = string(detected)
-	}
+	backend, detectErr := a.Detector.Detect(ctx, opts.backend)
+	serviceNames, serviceUnits := configuredServiceTargets(cfg, backend)
 	return assist.Env{
 		Notifiers:     notifierNames(cfg),
 		DefaultNotify: config.NotifyDefault(cfg.Global.Raw),
-		Backend:       backend,
+		Backend:       string(backend),
 		Volumes:       listVolumes,
 		Mounts:        listWizardMounts,
 		Ifaces:        listIfaces,
 		DefaultIfaces: defaultRouteIfaces(),
-		ServiceNames:  serviceNameSet(cfg),
+		ServiceNames:  serviceNames,
+		ServiceUnits:  serviceUnits,
 		CatalogServices: func() ([]assist.ServiceCandidate, error) {
-			if backend == "" {
-				return nil, nil
+			if detectErr != nil {
+				return nil, fmt.Errorf("detect init system: %w", detectErr)
 			}
-			return listInstalledCatalogServices(ctx, cfg, servicemgr.Backend(backend), a.Runner, opts.timeout)
+			return listInstalledCatalogServices(ctx, cfg, backend, a.Runner, opts.timeout)
 		},
 		DockerContainers: func() ([]assist.DockerCandidate, error) {
 			return listWizardDockerContainers(ctx, opts.timeout, a.Runner)
@@ -406,6 +390,25 @@ type wizardMergeResult struct {
 	Backup string
 	Dir    string
 	Count  int
+}
+
+// refuseConfiguredWatches reports the first entry that is already configured,
+// by its name or as another storage watch of its path.
+func (a App) refuseConfiguredWatches(opts options, cfg *config.Config, entries map[string]any) int {
+	if err := ensureNoWatchCollisions(cfg, entries); err != nil {
+		return a.fail(opts, err.Error())
+	}
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		entry, _ := entries[name].(map[string]any)
+		path := watchFileTarget(entry, wizardFieldPath, checks.CheckTypeStorage)
+		if path == "" {
+			continue
+		}
+		if code := a.refuseConfiguredStoragePath(opts, cfg, path); code != exitSuccess {
+			return code
+		}
+	}
+	return exitSuccess
 }
 
 func ensureNoWatchCollisions(cfg *config.Config, entries map[string]any) error {
@@ -671,19 +674,21 @@ func watchFileTarget(doc map[string]any, key string, types ...string) string {
 // pathGone reports whether the host has no such path. A stat that fails for
 // another reason, or hangs under a dead network mount, proves nothing.
 func pathGone(path string) bool {
-	_, err := hostfs.NewInFlight[os.FileInfo]("stat", hostfs.ErrHung, 0).Do(path, defaultProbeCommandTimeout, func() (os.FileInfo, error) {
-		return hostfs.StatTarget(path)
-	})
-	return errors.Is(err, fs.ErrNotExist)
+	return !diag.NewOSHost(defaultProbeCommandTimeout).PathExists(path)
 }
 
-func deleteWizardConfigFiles(files []string) error {
+// deleteStaleFiles deletes the files the operator chose. It runs once the
+// generated files are written: a refused write must not cost a file.
+func (a App) deleteStaleFiles(opts options, label string, files []string) int {
 	for _, file := range files {
 		if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("delete existing config file %s: %w", file, err)
+			return a.fail(opts, fmt.Sprintf("delete %s file %s: %v", label, file, err))
 		}
 	}
-	return nil
+	if len(files) > 0 {
+		fmt.Fprintf(a.Stdout, "Deleted %d %s file(s).\n", len(files), label)
+	}
+	return exitSuccess
 }
 
 // confirmWizardDocs renders the generated documents and asks for the one

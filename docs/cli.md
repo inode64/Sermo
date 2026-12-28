@@ -17,7 +17,9 @@ or `--help` for the command index, and use `sermoctl help COMMAND` or
 ```
 
 Global flags may be placed before or after the command. Command-specific flags
-are shown by `sermoctl help COMMAND`.
+are shown by `sermoctl help COMMAND`; one that the command does not take, such
+as `sermoctl panic on --for 1h`, is a usage error (exit `64`), and so is a flag
+with an empty value (`--config ""`).
 
 ## Shell completion
 
@@ -36,7 +38,8 @@ come from the configuration, `--config` included, so an account that cannot
 read it, such as the one that types `sudo sermoctl …`, completes only the rest.
 
 Without `--timeout`, live service queries (`status` and `is-active`) and
-`metrics` use the 10-second engine check budget; service operations (and `watch pause|resume`) use
+`metrics` use the 10-second engine check budget; service operations, `preflight`
+and `watch pause|resume` use
 `engine.operation_timeout` (default `90s`), the same budget as the daemon and the
 Web UI, which a service's `stop_policy` or, for a `stop` or `restart`, its
 systemd unit's `TimeoutStopSec=` may raise. `sessions kill` waits for the same
@@ -49,10 +52,14 @@ An explicit `--timeout` replaces any of these waits. Any other request to the
 daemon keeps a 10-second web client bound unless its command has a deadline. `notifier test` uses
 `engine.default_timeout` (default `10s`), like the Web UI's test button.
 `services` gives its configured-service listing (and a `--notify` send) 30
-seconds each, and `state compact` 90 seconds. Other short probe commands keep
+seconds each, and `state compact` 90 seconds. A daemon that has not answered
+`services` in half of the listing's time is left out, and the rest goes to
+probing the services locally. Other short probe commands keep
 their 2-second CLI budget.
 `--timeout` must be a positive duration; `0` or a negative value is a usage
 error (exit `64`).
+For `status`, `is-active` and `preflight`, an explicit `--timeout` bounds the
+whole command, not each of its queries.
 For service operations, an explicit `--timeout` bounds backend preparation and
 every operation phase after configuration and audit-store initialization.
 Stop-policy budgets cannot extend this deadline; expiration prevents subsequent
@@ -169,6 +176,7 @@ sermoctl sla --series TARGET [--since DURATION]   # stored series; --since defau
 sermoctl metrics                        # the daemon's view as Prometheus text (see Metrics)
 
 sermoctl events [SERVICE] [--limit N]   # list recent events (global or for SERVICE), with outcome and severity
+                                        # the newest 50, or N up to 1000
 sermoctl events clear [--before TIME]   # omit TIME to clear all; TIME may be non-future RFC3339 or positive duration
                                         # only events strictly before the timestamp are removed
                                         # an empty or repeated --before is rejected
@@ -367,7 +375,8 @@ monitored service still settling with an inactive backend therefore shows
 reports active.
 
 The same preference applies to the STATUS column of `sermoctl apps` for
-installed applications monitored by the daemon.
+installed applications monitored by the daemon, except that an application the
+daemon reports only as `failed` keeps the `error: ...` reason the command found.
 Catalog apps whose binary is not installed are omitted from `sermoctl apps` and
 do not participate in startup settling.
 
@@ -448,7 +457,8 @@ The daemon records both `probe/running` when a manual sample starts and its
 self-test remains `testing` in `watch status` until the device reports it has
 ended. RAID/LVM device work is also reported as `testing`, `recovering`,
 `rebuilding`, `repairing`, `moving` or `merging`, including the reported
-percentage where available; those states describe work, not health. Only one
+percentage where available; those states describe work, not health, so a watch
+whose check fails stays `failed` or `warning` meanwhile. Only one
 manual sample for a watch may run at once; `sermoctl watch probe` waits for that
 same daemon task and reports an already-running sample instead of starting a
 second disk, LVM, RAID or SMART command.
@@ -588,10 +598,13 @@ like `sermoctl services`; **Applications** (`GET /api/applications`) and
 with `sermoctl apps` and `sermoctl libs`.
 
 `sermoctl config validate` prints each validation error as `ERROR` and exits
-`78`. It also prints advisory findings as `WARN` — today a
-[`levels:`](rules.md#graded-levels-levels) tier Sermo ignores because it is not
-stricter than the threshold below it — and still exits `0`, since the
-configuration loads and runs; `--json` lists them under `warnings`.
+`78`. It also prints advisory findings as `WARN` and still exits `0`, since the
+configuration loads and runs: a [`levels:`](rules.md#graded-levels-levels) tier
+Sermo ignores because it is not stricter than the threshold below it, a watch
+skipped for the configured `runtime_environment`, and an `enabled: false` under a
+service's `watches` or `processes` whose name matches no inherited entry, usually
+a typo that leaves the entry it meant active. `--json` lists them under
+`warnings`.
 
 ## Stray processes
 
@@ -605,6 +618,10 @@ unit's own control group (`SIGKILL` too with `force_kill: true` or `auto`), and
 a survivor ends the operation in `orphan_processes`. A service that sets
 `stop_policy.keep_children: true` has no strays: it keeps them. See
 [safety.md](safety.md#stray-processes).
+
+When the init system cannot be detected or the service's `control:` target does
+not resolve, the command fails with the reason (exit `2`) instead of printing a
+list that lacks what only they report.
 
 ## Sessions
 
@@ -632,7 +649,8 @@ mysql    alert-if-query-long-running   mariadb  4250  app   shop  4s       -    
 rule its alert uses), `STOPPING` one the server is already stopping; the query column is
 cut to fit a terminal (use `--json` for the full, already redacted text). A
 source that is still `collecting` or `unavailable` is reported on stderr with
-its reason, so an empty table is never mistaken for an idle server.
+its reason, so an empty table is never mistaken for an idle server. Below it come
+the terminals the source could not attribute, each with its PID and the reason.
 
 `sermoctl sessions kill SERVICE WATCH ID` cancels one statement. It reads the
 inventory first to obtain the statement's exact identity — an id that is not
@@ -688,7 +706,8 @@ the event log that `sermoctl events` and the dashboard's activity read.
   `watch probe` and `watch silence`. The daemon applies the same administrator,
   lock, guard and identity checks as for the dashboard, and records the event;
   `mount alert` only writes to the blocking users' terminals and records none,
-  from either.
+  from either. Its answer names the users it reached and those it did not: one
+  without a terminal, such as a daemon account, or with `mesg n`.
 
 ```bash
 sermoctl watch expand storage-data             # grow by then.expand.by
@@ -702,7 +721,8 @@ sermoctl button exim flush-queue
 the watch (see [`then.expand`](configuration.md#thenexpand--volume-growth-storage-watch)).
 The daemon caps the growth to the free space of the volume group or thin pool.
 Exit codes: `0` done, `75` refused by the daemon, `2` when the target is unknown
-or the daemon cannot be reached.
+(for `button`, also when the service has no button of that name) or the daemon
+cannot be reached.
 
 ## Exit codes
 
@@ -737,6 +757,8 @@ action), `guard_evidence` (the readings that made it hold), `backend`, `warnings
 `{service, action, status, message, error}` entry per `also_apply` target that
 `start`, `stop` or `restart` reached. `repair` is manual-only; see
 [safety](safety.md#the-operation-engine) for what it may remove.
+An operation that has begun finishes, cascade included, even when the reader of
+its output leaves first, as in `sermoctl stop web | head -1`.
 
 Use `--if-running` with `stop`, `restart` or `reload` to leave stopped services
 alone, for example `sermoctl restart nginx-main --if-running`. The operation
@@ -798,6 +820,10 @@ because that watch may be the one that owns the path. See
 [storage and mount units](configuration.md#storage-and-mount-units).
 `sermoctl umount /` is always rejected; Sermo never unmounts the root
 filesystem.
+`sermoctl mount TARGET` fails when nothing is mounted at the path afterwards,
+even if `mount` exited 0, as it does for a `nofail` entry whose device is
+absent. `sermoctl umount TARGET` fails when another filesystem remains mounted
+on the same path.
 `sermoctl umount TARGET --force` permits `umount -f` after the normal unmount
 fails, `--lazy` permits `umount -l` as the last fallback, and
 `--kill-blockers` signals only blockers that match

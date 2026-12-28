@@ -22,6 +22,25 @@ type webGeneration struct {
 	generation uint64
 }
 
+// webInFlight is what an operator started from one backend generation and the
+// next one must know: the manual probes and mount operations still running, and
+// the terminal sources closed since their last sample. A reload hands it over,
+// or it would let a second hdparm or umount start beside the first.
+type webInFlight struct {
+	mu                    sync.Mutex
+	probes                map[string]time.Time
+	mountOperations       map[string]web.MountOperation
+	closedTerminalSources map[string]time.Time
+}
+
+func newWebInFlight() *webInFlight {
+	return &webInFlight{
+		probes:                map[string]time.Time{},
+		mountOperations:       map[string]web.MountOperation{},
+		closedTerminalSources: map[string]time.Time{},
+	}
+}
+
 // WebBackendHolder exposes a web.Backend that can be swapped on config reload.
 // The active generation is published through an atomic pointer: readers never
 // block a reload and a reload never blocks readers, however long an in-flight
@@ -49,8 +68,11 @@ func (h *WebBackendHolder) Reload(ctx context.Context, cfg *config.Config, deps 
 	defer h.reload.Unlock()
 	generation := uint64(initialWebBackendGeneration)
 	if cur := h.current.Load(); cur != nil {
-		if cur.backend != nil && cur.backend.daemonMetrics != nil {
-			b.daemonMetrics = cur.backend.daemonMetrics
+		if cur.backend != nil {
+			b.inFlight = cur.backend.inFlight
+			if cur.backend.daemonMetrics != nil {
+				b.daemonMetrics = cur.backend.daemonMetrics
+			}
 		}
 		generation = cur.generation + 1
 	}

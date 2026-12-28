@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -67,6 +68,74 @@ func killWatcher(h *procHarness, ks *killSpec, sig *fakeSignaler, sampler ProcSa
 	}
 	w.state = map[int]*procState{42: {firstSeen: h.clock.Add(-time.Hour)}}
 	return w
+}
+
+// signalerFunc is a signaler that never fails.
+type signalerFunc func(process.Process, syscall.Signal)
+
+func (f signalerFunc) SignalProcess(_ context.Context, target process.Process, sig syscall.Signal) error {
+	f(target, sig)
+	return nil
+}
+
+func sudoProcs(count int) []ProcInfo {
+	infos := make([]ProcInfo, 0, count)
+	for pid := 42; pid < 42+count; pid++ {
+		infos = append(infos, ProcInfo{
+			PID: pid, Exe: "/opt/sermo-test/sudo", ExeOK: true, User: "root",
+			StartTicks: uint64(pid), StartTime: time.Unix(1000, 0),
+		})
+	}
+	return infos
+}
+
+// The processes of one cycle share the grace periods: each gets its SIGTERM at
+// once, on the reading that matched it, and the cycle waits one time for all.
+func TestProcWatchKillsShareOneGrace(t *testing.T) {
+	h := &procHarness{clock: time.Unix(1_000_000, 0)}
+	spec := &killSpec{signal: syscall.SIGTERM, escalate: true, termTimeout: 10 * time.Second, killTimeout: 5 * time.Second}
+	w := killWatcher(h, spec, &fakeSignaler{}, fixedSampler{infos: sudoProcs(3), ok: true}, false, false)
+	begin := h.clock
+	w.killer.sleep = func(d time.Duration) { h.clock = h.clock.Add(d) }
+	sent := map[syscall.Signal][]time.Duration{}
+	w.killer.signaler = signalerFunc(func(_ process.Process, sig syscall.Signal) {
+		sent[sig] = append(sent[sig], h.clock.Sub(begin))
+	})
+
+	w.runCycle(t.Context())
+
+	grace := spec.termTimeout
+	if !slices.Equal(sent[syscall.SIGTERM], []time.Duration{0, 0, 0}) || !slices.Equal(sent[syscall.SIGKILL], []time.Duration{grace, grace, grace}) {
+		t.Fatalf("signals sent at %v, want every SIGTERM at once and every SIGKILL after one grace", sent)
+	}
+	if took := h.clock.Sub(begin); took != grace+spec.killTimeout {
+		t.Fatalf("the cycle waited %s, want %s", took, grace+spec.killTimeout)
+	}
+}
+
+// A reload during the grace must not leave a process that ignores SIGTERM
+// unattended for good: the next generation fires it again, to the end.
+func TestProcWatchRepeatsAKillAReloadCut(t *testing.T) {
+	h := &procHarness{clock: time.Unix(1_000_000, 0)}
+	sig := &fakeSignaler{}
+	build := func() *procWatcher {
+		return killWatcher(h, &killSpec{signal: syscall.SIGTERM, escalate: true, termTimeout: time.Second, killTimeout: time.Second},
+			sig, fixedSampler{infos: sudoProcs(1), ok: true}, false, false)
+	}
+	ctx, reload := context.WithCancel(t.Context())
+	old := build()
+	old.killer.sleep = func(time.Duration) { reload() }
+	old.runCycle(ctx)
+
+	next := build()
+	next.adoptEdgeMemory(old.edgeMemory())
+	for range 3 {
+		next.runCycle(t.Context())
+	}
+	want := []sigCall{{42, syscall.SIGTERM}, {42, syscall.SIGTERM}, {42, syscall.SIGKILL}}
+	if !slices.Equal(sig.sent, want) {
+		t.Fatalf("signals = %v, want %v", sig.sent, want)
+	}
 }
 
 func killEvents(events []Event) []Event {

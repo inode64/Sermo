@@ -110,11 +110,16 @@ A tool result carries the same JSON object in its text content and in
 | `exit_code` | The [sermoctl exit code](cli.md#exit-codes) |
 | `truncated` | Whether the output was withheld for exceeding a limit |
 
-Exit code 0 means done and 1 a service that is not active: both are results,
-with `isError: false`. Every other code is an error result: 2 a runtime error,
-64 an invalid request, 75 an action Sermo refused (guard, lock, changed
-process identity) and 78 an invalid configuration. A refusal's
-reason is in `data` or `diagnostics`; it is not a reason to retry another way.
+Exit code 0 means done, with `isError: false`. What 1 means depends on the tool.
+For one that only looks (the `read` and `backup` tools, `preflight` and the
+`probe` action of `watch_control`) it is the answer, such as a service that is not
+active or a check that does not pass, and also has `isError: false`. For one that
+acts, such as `service_action`, the action ran and did not end as asked: it is an
+error result, whose `data` or `diagnostics` say why. Every other code is an error
+result for every tool: 2 a runtime error, 64 an invalid request, 75 an action
+Sermo refused (guard, lock, changed process identity) and 78 an invalid
+configuration. A refusal's reason is in `data` or `diagnostics`; it is not a
+reason to retry another way.
 
 JSON numbers keep their precision, including integers beyond the exact range of
 a 64-bit float. A refused request (level, arguments, unknown client), a busy

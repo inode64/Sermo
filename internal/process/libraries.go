@@ -155,7 +155,7 @@ func (r libraryReader) scan(ctx context.Context, procs []Process) (LibraryReport
 		procs = make([]Process, 0, len(snapshot))
 		for _, id := range snapshot {
 			if id.State != ProcStateZombie && !protectedKernelProcess(id.PID, id.PPID, id.ExeOK, id.Cmdline) {
-				procs = append(procs, toProcess(id, RoleChild, SourceChild))
+				procs = append(procs, ToProcess(id, RoleChild, SourceChild))
 			}
 		}
 	} else {
@@ -208,10 +208,10 @@ func (r libraryReader) verifyProcess(proc Process) (bool, error) {
 	} else {
 		id, ok = r.reader.Identity(proc.PID)
 	}
-	// A zombie, or a PID that now started at another time, is the scanned
-	// process gone: a web server recycles workers between two reads of one
+	// A process that is ending, or a PID that now started at another time, is the
+	// scanned process gone: a web server recycles workers between two reads of one
 	// scan, which is inventory churn, not an identity that cannot be verified.
-	if ok && (id.State == ProcStateZombie || (id.StartTicksOK && proc.StartTicks != 0 && id.StartTicks != proc.StartTicks)) {
+	if ok && (id.Ending() || (id.StartTicksOK && proc.StartTicks != 0 && id.StartTicks != proc.StartTicks)) {
 		return false, nil
 	}
 	if !ok || !id.StartTicksOK || proc.StartTicks == 0 || id.StartTicks != proc.StartTicks ||

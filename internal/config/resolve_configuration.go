@@ -33,9 +33,6 @@ func expandConfigurationCheck(tree map[string]any) []string {
 	}
 
 	generated := cloneMap(entry)
-	// requires names sibling preflight entries, which do not exist under
-	// checks; the preflight copy keeps the gate for operations.
-	delete(generated, keyRequires)
 	if _, declared := generated[checks.CheckKeySeverity]; !declared {
 		generated[checks.CheckKeySeverity] = string(severity.Error)
 	}

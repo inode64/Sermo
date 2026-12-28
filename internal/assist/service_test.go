@@ -235,17 +235,51 @@ func TestServiceAssistantRepromptsForAnInvalidPort(t *testing.T) {
 	}
 }
 
-func TestServiceAssistantRejectsNonAbsolutePidfile(t *testing.T) {
-	// review generic; invalid pidfile; accept default; monitor enabled; inherit interval; no dry-run
+func TestServiceAssistantRejectsAPidfileTheConfigurationRefuses(t *testing.T) {
+	for _, answer := range []string{"/run//customd.pid", "/run/customd.pid/", "/run/../customd.pid", "run/customd.pid", "y"} {
+		// review generic; select; invalid pidfile; accept default; monitor enabled; inherit interval; no dry-run
+		res, out := runServiceAssistant(t, serviceEnv(
+			ServiceCandidate{Name: "customd", Title: "customd", Unit: "customd", Status: string(servicemgr.StatusActive), Generic: true, Pidfile: "/run/customd.pid"},
+		), "y", "1", answer, "", "1", "", "n")
+		if !strings.Contains(out, "pidfile must be an absolute path without") {
+			t.Fatalf("%q: expected validation message, got:\n%s", answer, out)
+		}
+		svc := res.Services["customd"].(map[string]any)
+		if svc[process.ServiceKeyPidfile] != "/run/customd.pid" {
+			t.Fatalf("%q: pidfile = %v, want /run/customd.pid", answer, svc[process.ServiceKeyPidfile])
+		}
+	}
+}
+
+// A blank line accepts the detected pidfile, so the prompt names the word that
+// declines it.
+func TestServiceAssistantDeclinesADetectedPidfile(t *testing.T) {
+	// review generic; select; no pidfile; match-by-exe yes; monitor enabled; inherit interval; no dry-run
 	res, out := runServiceAssistant(t, serviceEnv(
-		ServiceCandidate{Name: "customd", Title: "customd", Unit: "customd", Status: string(servicemgr.StatusActive), Generic: true, Pidfile: "/run/customd.pid"},
-	), "y", "1", "y", "", "1", "", "n")
-	if !strings.Contains(out, "pidfile must be an absolute path or blank") {
-		t.Fatalf("expected validation message, got:\n%s", out)
+		ServiceCandidate{Name: "customd", Title: "customd", Unit: "customd", Status: string(servicemgr.StatusActive), Generic: true, Pidfile: "/run/customd.pid", Exe: "/usr/sbin/customd"},
+	), "y", "1", "none", "y", "1", "", "n")
+	if !strings.Contains(out, "Pidfile path for customd (none to skip)") {
+		t.Fatalf("prompt does not say how to skip a detected pidfile:\n%s", out)
 	}
 	svc := res.Services["customd"].(map[string]any)
-	if svc[process.ServiceKeyPidfile] != "/run/customd.pid" {
-		t.Fatalf("pidfile = %v, want /run/customd.pid", svc[process.ServiceKeyPidfile])
+	if _, present := svc[process.ServiceKeyPidfile]; present || svc[process.SectionProcesses] == nil {
+		t.Fatalf("service = %v, want the executable instead of the declined pidfile", svc)
+	}
+}
+
+// sermod refuses a configuration with a service named like these systemd units.
+func TestServiceAssistantSkipsAUnitThatCannotNameAService(t *testing.T) {
+	for _, unit := range []string{`systemd-fsck@dev-disk-by\x2dlabel-EFI`, "dbus-:1.3-org.freedesktop.problems@0"} {
+		// review generic; select; and the answers a unit with a valid name takes
+		res, out := runServiceAssistant(t, serviceEnv(
+			ServiceCandidate{Name: unit, Title: unit, Unit: unit, Status: string(servicemgr.StatusActive), Generic: true},
+		), "y", "1", "", "1", "", "n")
+		if len(res.Services) != 0 {
+			t.Errorf("%s: wrote %v", unit, res.Services)
+		}
+		if !strings.Contains(out, "cannot be monitored under its own name: document name") {
+			t.Errorf("%s: the reason is missing from:\n%s", unit, out)
+		}
 	}
 }
 
@@ -309,6 +343,16 @@ func TestServiceAssistantBatchSkipsPortPromptsByDefault(t *testing.T) {
 		if svc[config.EntryKeyDryRun] != true {
 			t.Fatalf("%s dry_run = %v, want true", name, svc[config.EntryKeyDryRun])
 		}
+	}
+}
+
+// The unit is what must not be watched twice, whatever name its service has.
+func TestServiceAssistantSkipsAUnitWatchedUnderAnotherName(t *testing.T) {
+	env := serviceEnv(ServiceCandidate{Name: "nginx", Title: "Nginx", Unit: "nginx.service", Status: string(servicemgr.StatusActive)})
+	env.ServiceUnits = map[string]struct{}{"nginx.service": {}}
+	res, out := runServiceAssistant(t, env, "1", "1", "", "n")
+	if len(res.Services) != 0 || !strings.Contains(out, `"nginx" is already configured; skipping`) {
+		t.Fatalf("services = %v, want nginx skipped:\n%s", res.Services, out)
 	}
 }
 

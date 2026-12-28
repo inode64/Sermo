@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,48 @@ func TestNotifyMuteGateHoldsUntilItsEndAndFailsOpen(t *testing.T) {
 	}
 	if notifyMuteGate(nil, clock, "web") != nil {
 		t.Fatal("without a store nothing is muted")
+	}
+}
+
+// A reminder that falls due during a mute goes out when the mute ends, not a whole
+// notify_interval later. A watch and a watch of the process table count alike.
+func TestReminderDueDuringAMuteWaitsForItsEnd(t *testing.T) {
+	start := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	const interval = 24 * time.Hour
+	muteFrom, muteUntil := start.Add(interval-time.Hour), start.Add(interval+time.Hour)
+	now := start
+	clock := func() time.Time { return now }
+	ops := &fakeNotifier{name: "ops"}
+	mutes := fakeMuteStore{rows: map[string]state.NotificationMuteRecord{}}
+	gate := notifyMuteGate(mutes, clock, "ops-watch")
+
+	check := &Watch{
+		Name: "root", CheckType: checks.CheckTypeStorage, Check: stubCheck{name: "root", ok: true}, NotifyInterval: interval,
+		Notifiers: []notify.Notifier{ops}, Now: clock, Emit: func(Event) {}, notifyMuted: gate,
+	}
+	policy, _, _ := testProcessPolicyWatcher(t, fixedSampler{ok: true, infos: []ProcInfo{{PID: 42, UID: 70, Exe: "/usr/bin/bash", ExeOK: true, StartTicks: 100}}},
+		map[string]any{"postgres": map[string]any{checks.CheckKeyExe: "/usr/lib64/postgresql-18/bin/postgres"}})
+	policy.notifiers, policy.now, policy.incidents.notifyInterval = []notify.Notifier{ops}, clock, interval
+
+	for name, cycle := range map[string]func(){
+		"check watch":    func() { check.RunCycle(t.Context()) },
+		"process policy": func() { policy.runCycle(withNotifyMute(t.Context(), gate)) },
+	} {
+		clear(mutes.rows)
+		var sent []time.Duration
+		for now = start; now.Before(start.Add(2 * interval)); now = now.Add(30 * time.Minute) {
+			if now.Equal(muteFrom) {
+				mutes.rows["ops-watch"] = state.NotificationMuteRecord{Until: muteUntil}
+			}
+			ops.msgs = nil
+			cycle()
+			for range ops.msgs {
+				sent = append(sent, now.Sub(start))
+			}
+		}
+		if want := []time.Duration{0, interval + time.Hour}; !slices.Equal(sent, want) {
+			t.Errorf("%s notified at %v, want the alert and the reminder at the end of the mute %v", name, sent, want)
+		}
 	}
 }
 
@@ -359,6 +402,62 @@ func TestNotifierMuteWithholdsOnlyThatNotifier(t *testing.T) {
 	w.RunCycle(context.Background())
 	if len(email.msgs) != 1 || len(chat.msgs) != 2 {
 		t.Fatalf("after the mute ended the recovery reached %d and %d messages, want 1 and 2", len(email.msgs), len(chat.msgs))
+	}
+}
+
+// A wall covers the terminals of a tty only when it sends the message itself:
+// below its minimum or muted, the tty is the only one left to tell.
+func TestWallReplacesTTYOnlyWhenItSends(t *testing.T) {
+	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name      string
+		level     severity.Level
+		wallMuted bool
+		want      string
+	}{
+		{"both take it", severity.Critical, false, "wall"},
+		{"below the wall's minimum", severity.Warning, false, "tty"},
+		{"wall muted", severity.Critical, true, "tty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mutes := fakeMuteStore{rows: map[string]state.NotificationMuteRecord{}}
+			if tc.wallMuted {
+				mutes.rows[NotifierMuteKey("wall")] = state.NotificationMuteRecord{Until: now.Add(time.Hour)}
+			}
+			tty := &fakeNotifier{name: "tty", typ: notify.TypeTTY}
+			wall := &floorNotifier{name: "wall", typ: notify.TypeWall, floor: severity.Critical}
+			reached := func() string {
+				var names []string
+				for name, fake := range map[string]*fakeNotifier{"tty": tty, "wall": &wall.fakeNotifier} {
+					for range fake.msgs {
+						names = append(names, name)
+					}
+					fake.msgs = nil
+				}
+				return strings.Join(names, ",")
+			}
+
+			w := &Watch{
+				Name: "disk", CheckType: checks.CheckTypeStorage, Check: stubCheck{name: "disk", ok: true},
+				Severity:    tc.level,
+				Notifiers:   resolveNotifiers([]string{"tty", "wall"}, map[string]notify.Notifier{"tty": tty, "wall": wall}),
+				Emit:        func(Event) {},
+				Now:         func() time.Time { return now },
+				notifyMuted: notifyMuteGate(mutes, func() time.Time { return now }, watchMonitorKeys("disk")...),
+			}
+			w.RunCycle(t.Context())
+			if got := reached(); got != tc.want {
+				t.Errorf("the watch's own notification reached %q, want %q", got, tc.want)
+			}
+
+			router := newTestEventNotifier(t, tty, wall)
+			router.now = func() time.Time { return now }
+			router.NotifyMutes = mutes
+			router.deliver(t.Context(), eventNotification{Watch: "disk", Kind: eventKindFiring, Severity: tc.level})
+			if got := reached(); got != tc.want {
+				t.Errorf("the event alert reached %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

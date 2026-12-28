@@ -42,11 +42,16 @@ func (e Engine) closeResidualSession(ctx context.Context, target SessionTarget, 
 		{PID: boundary.MonitorPID, StartTicks: boundary.MonitorStartTicks, Exe: boundary.Exe, ExeOK: true, UID: boundary.UID},
 		{PID: target.PID, StartTicks: target.StartTicks, Exe: boundary.Exe, ExeOK: true, UID: boundary.UID},
 	}
-	verified := func(p process.Process) bool { return process.ContainsGeneration(procs, p) }
+	// A survivor keeps no signal authority while the boundary is unproven, and
+	// the wait goes on: what the last poll found decides the result.
+	var verificationErr error
+	verified := func(p process.Process) bool {
+		return verificationErr == nil && process.ContainsGeneration(procs, p)
+	}
 	reaper := e.Reaper
 	reaper.Sleep, reaper.Signaler = e.Sleep, e.SessionSignaler
-	var verificationErr error
 	reaper.Rediscover = func() []process.Process {
+		verificationErr = nil
 		var remaining []process.Process
 		for _, proc := range procs {
 			ticks := target.StartTicks
@@ -56,23 +61,24 @@ func (e Engine) closeResidualSession(ctx context.Context, target SessionTarget, 
 			gone, err := e.sessionExited(proc.PID, ticks)
 			if err != nil {
 				verificationErr = err
-				return nil
+				return procs
 			}
 			if !gone {
 				remaining = append(remaining, proc)
 			}
 		}
-		if len(remaining) == 0 {
+		switch len(remaining) {
+		case 0:
 			return nil
-		}
-		current, err := e.SessionVerifier(ctx, target)
-		if err != nil {
+		case len(procs):
+			current, err := e.SessionVerifier(ctx, target)
+			if err == nil && current != boundary {
+				err = errors.New("sudo identity changed before escalation")
+			}
 			verificationErr = err
-			return nil
-		}
-		if current != boundary {
-			verificationErr = errors.New("sudo identity changed before escalation")
-			return nil
+		default:
+			// The evidence is the pair: the frontend with its monitor child.
+			verificationErr = fmt.Errorf("sudo pid %d outlived the other process of its session, which can no longer be verified, so it gets no further signal", remaining[0].PID)
 		}
 		return remaining
 	}
@@ -83,6 +89,9 @@ func (e Engine) closeResidualSession(ctx context.Context, target SessionTarget, 
 		ForceKill: true, Member: verified,
 		TermTimeout: e.KillPolicy.TermTimeout, KillTimeout: e.KillPolicy.KillTimeout,
 	})
+	if outcome.OK() {
+		return true
+	}
 	if verificationErr != nil {
 		return failSession(result, prefix, verificationErr)
 	}
@@ -92,10 +101,7 @@ func (e Engine) closeResidualSession(ctx context.Context, target SessionTarget, 
 	if len(outcome.Failed) > 0 {
 		return failSession(result, prefix, outcome.Failed[0].Err)
 	}
-	if !outcome.OK() {
-		return failSession(result, prefix, errors.New("sudo processes survived cleanup"))
-	}
-	return true
+	return failSession(result, prefix, errors.New("sudo processes survived cleanup"))
 }
 
 func (e Engine) sessionExited(pid int, ticks uint64) (bool, error) {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"time"
 
 	"sermo/internal/config"
@@ -23,25 +24,26 @@ const (
 )
 
 // recordAccess appends one CLI access record when engine.access is configured.
+// The command already ran, so a record that cannot be written only warns.
 func (a App) recordAccess(cfg *config.Config, command, target, status, message string) {
 	path := config.EngineString(cfg, config.EngineKeyAccess)
 	if path == "" {
 		return
 	}
 	w, err := logfile.Open(path)
-	if err != nil {
-		return
+	if err == nil {
+		defer func() { _ = w.Close() }()
+		err = w.Write(map[string]any{
+			cliJSONKeyTime:    time.Now().UTC().Format(time.RFC3339),
+			cliJSONKeySource:  accessSourceCLI,
+			cliJSONKeyActor:   loginUser(a.Env),
+			cliJSONKeyCommand: command,
+			cliJSONKeyTarget:  target,
+			cliJSONKeyStatus:  status,
+			cliJSONKeyMessage: message,
+		})
 	}
-	defer func() { _ = w.Close() }()
-
-	actor := loginUser(a.Env)
-	_ = w.Write(map[string]any{
-		cliJSONKeyTime:    time.Now().UTC().Format(time.RFC3339),
-		cliJSONKeySource:  accessSourceCLI,
-		cliJSONKeyActor:   actor,
-		cliJSONKeyCommand: command,
-		cliJSONKeyTarget:  target,
-		cliJSONKeyStatus:  status,
-		cliJSONKeyMessage: message,
-	})
+	if err != nil {
+		fmt.Fprintf(a.Stderr, cliWarningFormat, "record the command in "+config.SectionEngine+"."+config.EngineKeyAccess+": "+err.Error())
+	}
 }

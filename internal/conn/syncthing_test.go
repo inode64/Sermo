@@ -2,10 +2,12 @@ package conn
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -63,6 +65,50 @@ func TestSyncthingProbeWithAPIKey(t *testing.T) {
 	}
 	if res.Extra["os"] != "linux" || res.Extra["arch"] != "amd64" {
 		t.Fatalf("extra = %v", res.Extra)
+	}
+}
+
+// The API key follows a redirect within its host (the GUI sends http to https)
+// and never one to another host.
+func TestSyncthingProbeKeepsAPIKeyOnItsHost(t *testing.T) {
+	for _, tc := range []struct {
+		name, address string
+		wantErr       bool
+	}{
+		{name: "same host", address: "127.0.0.1:0"},
+		{name: "another host", address: "127.0.0.2:0", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", tc.address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if key := r.Header.Get(httpHeaderSyncthingAuth); tc.wantErr && key != "" {
+					t.Errorf("the redirect target received the API key %q", key)
+				}
+				_, _ = w.Write([]byte(`{"status":"OK","version":"v1.27.0"}`))
+			}))
+			_ = target.Listener.Close()
+			target.Listener = listener
+			target.Start()
+			defer target.Close()
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target.URL+r.URL.Path, http.StatusTemporaryRedirect)
+			}))
+			defer front.Close()
+
+			res, err := probeSyncthing(t, front.URL, Config{Password: "secret-key"})
+			if !tc.wantErr {
+				if err != nil || res.Version != "v1.27.0" {
+					t.Fatalf("result = %+v, %v", res, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "refused to send it the API key") || strings.Contains(err.Error(), "secret-key") {
+				t.Fatalf("error = %v, want a refusal that does not show the key", err)
+			}
+		})
 	}
 }
 

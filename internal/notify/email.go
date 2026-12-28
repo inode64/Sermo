@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/textproto"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -132,24 +133,48 @@ func smtpSend(ctx context.Context, d emailDSN, from string, to []string, msg Mes
 	return smtpSendWithTLSConfig(ctx, d, from, to, msg, netutil.TLSClientConfig(d.host))
 }
 
+// smtpSendWithTLSConfig sends each recipient a message of its own over one
+// connection: an address the server refuses ends its whole transaction, so in a
+// shared message one closed mailbox would silence every other recipient.
 func smtpSendWithTLSConfig(ctx context.Context, d emailDSN, from string, to []string, msg Message, tlsCfg *tls.Config) error {
-	m, err := buildMailMessage(from, to, msg)
-	if err != nil {
-		return err
+	mails := make([]*gomail.Msg, len(to))
+	for i, address := range to {
+		m, err := buildMailMessage(from, address, msg)
+		if err != nil {
+			return err
+		}
+		mails[i] = m
 	}
 	client, err := newSMTPClient(d, tlsCfg, netutil.TimeoutFromContext(ctx, dialTimeout))
 	if err != nil {
 		return err
 	}
-	if err := client.DialAndSendWithContext(ctx, m); err != nil {
-		// The server took the message with its 250 after DATA; a failed RSET,
-		// QUIT or close afterwards must not make the caller send it again.
-		if m.IsDelivered() {
-			return nil
-		}
-		return smtpFailure(fmt.Errorf("send email via %s: %w", d.addr(), err))
+	if err := client.DialAndSendWithContext(ctx, mails...); err != nil {
+		return smtpResult(to, mails, fmt.Errorf("send email via %s: %w", d.addr(), err))
 	}
 	return nil
+}
+
+// smtpResult grades a send that ended in err by the mails the server took, one
+// per address of to. It takes a mail with its 250 after DATA: a failed RSET,
+// QUIT or close afterwards must not make the caller send it again.
+func smtpResult(to []string, mails []*gomail.Msg, err error) error {
+	var missed []string
+	for i, m := range mails {
+		if !m.IsDelivered() {
+			missed = append(missed, to[i])
+		}
+	}
+	switch {
+	case len(missed) == 0:
+		return nil
+	case len(missed) < len(mails):
+		return fmt.Errorf("%w, not %s: %w", ErrPartialDelivery, strings.Join(missed, ", "), err)
+	case slices.ContainsFunc(mails, (*gomail.Msg).SendErrorIsTemp):
+		return Temporary(err)
+	default:
+		return smtpFailure(err)
+	}
 }
 
 // smtpFailure marks as Temporary a failure that may pass: a 4xx reply (the
@@ -287,7 +312,7 @@ func (c *boundedDeadlineConn) deadline(t time.Time) time.Time {
 	return t
 }
 
-func buildMailMessage(from string, to []string, msg Message) (*gomail.Msg, error) {
+func buildMailMessage(from, to string, msg Message) (*gomail.Msg, error) {
 	// Quoted-printable keeps every line within 76 octets and the body 7-bit:
 	// the services report HTML is a single line of tens of KB and check output
 	// can exceed the 998-octet SMTP line limit, which relays fold (corrupting
@@ -297,7 +322,7 @@ func buildMailMessage(from string, to []string, msg Message) (*gomail.Msg, error
 	if err := m.From(from); err != nil {
 		return nil, fmt.Errorf("from address: %w", err)
 	}
-	if err := m.To(to...); err != nil {
+	if err := m.To(to); err != nil {
 		return nil, fmt.Errorf("to address: %w", err)
 	}
 	m.Subject(sanitizeHeader(msg.Subject))

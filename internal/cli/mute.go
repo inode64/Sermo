@@ -78,9 +78,6 @@ func muteVerb(mute bool) string {
 // zero for an unmute, which takes no duration.
 func (a App) muteDuration(opts options, usage string, mute bool) (time.Duration, int) {
 	if !mute {
-		if opts.muteForSet {
-			return 0, a.commandUsageError(usage, "--for applies to mute only")
-		}
 		return 0, exitSuccess
 	}
 	if !opts.muteForSet {

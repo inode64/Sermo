@@ -243,9 +243,14 @@ func listDomains(ctx context.Context, m Manager) ([]DomainSummary, error) {
 	})
 }
 
-// Start boots a defined, inactive libvirt domain.
+// Start boots a defined, inactive libvirt domain. One already running is left
+// alone, as a started init unit is; a paused one still fails, because only
+// Resume makes it run again.
 func (m Manager) Start(ctx context.Context, _ string) error {
 	return m.withDomainAction(ctx, domainActionStart, func(c Client, dom libvirt.Domain) error {
+		if state, _, err := c.DomainGetState(dom, 0); err == nil && statusFromDomainState(libvirt.DomainState(state)) == servicemgr.StatusActive {
+			return nil
+		}
 		return c.DomainCreate(dom)
 	})
 }

@@ -12,6 +12,9 @@ type WatchRuntimeRecord struct {
 	Firing       bool
 	Unavailable  bool
 	LastNotifyAt time.Time
+	// NotifyOwed marks an open episode whose last notification a reload or a
+	// stop cut short: the next live cycle sends it.
+	NotifyOwed bool
 	// Severity is the open episode's high-water mark ("" outside an episode);
 	// it owns the severity column the way Firing owns firing.
 	Severity string
@@ -83,20 +86,21 @@ func (s *Store) WatchRuntimeState(watch, slot string) (WatchRuntimeRecord, bool,
 		notified           string
 		transition         string
 		rawOffenders       string
+		notifyOwed         int
 	)
 	found, err := scanOne(func() error {
 		return s.reader.QueryRowContext(s.sqlCtx(),
 			`SELECT firing, unavailable, last_notify_at, consecutive, history, true_since,
 		        timed_history, last_action_at, recent_actions, current_backoff_ns,
 		        clear_since, clear_consecutive, severity, severity_windows, notified_severity,
-		        transition_severity, offenders
+		        transition_severity, offenders, notify_owed
 		   FROM watch_runtime_state WHERE watch = ? AND slot = ?;`,
 			watch, slot,
 		).Scan(
 			&firing, &unavailable, &lastNotifyAt, &consecutive, &rawHistory, &trueSince,
 			&rawTimed, &lastActionAt, &rawRecentActions, &currentBackoffNano,
 			&clearSince, &clearConsecutive, &level, &rawRungs, &notified,
-			&transition, &rawOffenders,
+			&transition, &rawOffenders, &notifyOwed,
 		)
 	})
 	if err != nil {
@@ -137,6 +141,7 @@ func (s *Store) WatchRuntimeState(watch, slot string) (WatchRuntimeRecord, bool,
 		Firing:             firing != 0,
 		Unavailable:        unavailable != 0,
 		LastNotifyAt:       lastNotify,
+		NotifyOwed:         notifyOwed != 0,
 		Severity:           level,
 		NotifiedSeverity:   notified,
 		TransitionSeverity: transition,
@@ -194,8 +199,8 @@ func (s *Store) SetWatchRuntimeState(watch, slot string, rec WatchRuntimeRecord)
 		   watch, slot, firing, unavailable, last_notify_at, consecutive, history, true_since,
 		   timed_history, last_action_at, recent_actions, current_backoff_ns,
 		   clear_since, clear_consecutive, severity, severity_windows, notified_severity,
-		   transition_severity, offenders
-		 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   transition_severity, offenders, notify_owed
+		 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(watch, slot) DO UPDATE SET
 		   firing             = excluded.firing,
 		   unavailable        = excluded.unavailable,
@@ -213,12 +218,13 @@ func (s *Store) SetWatchRuntimeState(watch, slot string, rec WatchRuntimeRecord)
 		   severity_windows    = excluded.severity_windows,
 		   notified_severity   = excluded.notified_severity,
 		   transition_severity = excluded.transition_severity,
-		   offenders           = excluded.offenders;`,
+		   offenders           = excluded.offenders,
+		   notify_owed         = excluded.notify_owed;`,
 		watch, slot, firing, boolInt(rec.Unavailable), timeUnixNano(rec.LastNotifyAt), rec.Window.Consecutive,
 		string(history), timeUnixNano(rec.Window.TrueSince), timed,
 		timeUnixNano(rec.Policy.LastActionAt), recent, int64(rec.Policy.CurrentBackoff),
 		timeUnixNano(rec.Window.ClearSince), rec.Window.ClearConsecutive, rec.Severity, rungs, rec.NotifiedSeverity,
-		rec.TransitionSeverity, offenders,
+		rec.TransitionSeverity, offenders, boolInt(rec.NotifyOwed),
 	)
 	if err != nil {
 		return fmt.Errorf("set watch runtime state for %s/%s: %w", watch, slot, err)
@@ -226,21 +232,28 @@ func (s *Store) SetWatchRuntimeState(watch, slot string, rec WatchRuntimeRecord)
 	return nil
 }
 
-// RetainWatchRuntimeStates deletes every slot of each watch keep rejects, so
-// a watch retired or disabled and configured again later starts without the
-// old episode, window or action pacing.
-func (s *Store) RetainWatchRuntimeStates(keep func(watch string) bool) error {
+// RetainWatchRuntimeStates deletes every slot keep rejects, so a watch, or one
+// metric of it, retired or disabled and configured again later starts without
+// the old episode, window or action pacing.
+func (s *Store) RetainWatchRuntimeStates(keep func(watch, slot string) bool) error {
 	watches, err := s.distinctKeys("watches with runtime state", `SELECT DISTINCT watch FROM watch_runtime_state ORDER BY watch;`)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, watch := range watches {
-		if keep(watch) {
+		slots, err := s.distinctKeys("runtime state of watch "+watch, `SELECT slot FROM watch_runtime_state WHERE watch = ? ORDER BY slot;`, watch)
+		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		if _, err := s.exec(s.sqlCtx(), `DELETE FROM watch_runtime_state WHERE watch = ?;`, watch); err != nil {
-			errs = append(errs, fmt.Errorf("clear watch runtime state for %s: %w", watch, err))
+		for _, slot := range slots {
+			if keep(watch, slot) {
+				continue
+			}
+			if _, err := s.exec(s.sqlCtx(), `DELETE FROM watch_runtime_state WHERE watch = ? AND slot = ?;`, watch, slot); err != nil {
+				errs = append(errs, fmt.Errorf("clear watch runtime state for %s/%s: %w", watch, slot, err))
+			}
 		}
 	}
 	return errors.Join(errs...)

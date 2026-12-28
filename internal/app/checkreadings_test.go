@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"testing"
 
@@ -133,6 +134,15 @@ func TestCheckReadingsForAllTypes(t *testing.T) {
 		want     map[string]string // field -> formatted Value
 		minCount int               // minimum number of readings (0 = unchecked)
 	}{
+		{
+			name: "inotify",
+			typ:  "inotify",
+			data: map[string]any{
+				"instances": uint64(1000), "instances_max": uint64(1024), "instances_uid": 0,
+				"watches": uint64(8000), "watches_max": uint64(8192), "watches_uid": 1000,
+			},
+			want: map[string]string{"instances_uid": "0", "watches_uid": "1000"},
+		},
 		{
 			name: "cert",
 			typ:  "cert",
@@ -569,31 +579,47 @@ func TestCheckReadingsForAllTypes(t *testing.T) {
 // "1.2 GiB" by magnitude instead of by the formatted text; text and state
 // readings carry none.
 func TestReadingsCarryTheirNumberForSorting(t *testing.T) {
-	readings := checkReadings(checks.CheckTypeReplication, map[string]any{
-		checks.DataKeySourceHost:      "db01.example",
-		checks.DataKeyIOStopped:       0.0,
-		checks.DataKeyBehindSeconds:   12.0,
-		checks.DataKeyPendingBytes:    int64(1288490188),
-		checks.DataKeyUnreceivedBytes: int64(900),
-	})
-	numbers := map[string]float64{}
-	for _, r := range readings {
-		if r.Number != nil {
-			numbers[r.Field] = *r.Number
-		}
-	}
-	want := map[string]float64{
-		checks.DataKeyBehindSeconds:   12,
-		checks.DataKeyPendingBytes:    1288490188,
-		checks.DataKeyUnreceivedBytes: 900,
-	}
-	if len(numbers) != len(want) {
-		t.Fatalf("numbers = %v, want %v (text and state readings carry none)", numbers, want)
-	}
-	for field, n := range want {
-		if numbers[field] != n {
-			t.Errorf("%s number = %v, want %v", field, numbers[field], n)
-		}
+	for _, tc := range []struct {
+		checkType string
+		data      map[string]any
+		want      map[string]float64
+	}{
+		{
+			checkType: checks.CheckTypeReplication,
+			data: map[string]any{
+				checks.DataKeySourceHost:      "db01.example",
+				checks.DataKeyIOStopped:       0.0,
+				checks.DataKeyBehindSeconds:   12.0,
+				checks.DataKeyPendingBytes:    int64(1288490188),
+				checks.DataKeyUnreceivedBytes: int64(900),
+			},
+			want: map[string]float64{
+				checks.DataKeyBehindSeconds:   12,
+				checks.DataKeyPendingBytes:    1288490188,
+				checks.DataKeyUnreceivedBytes: 900,
+			},
+		},
+		{
+			checkType: checks.CheckTypeRAID,
+			data: map[string]any{
+				checks.DataKeyArray:      "md0",
+				checks.DataKeyDegraded:   0.0,
+				checks.DataKeyTotalBytes: uint64(1932735283200),
+			},
+			want: map[string]float64{checks.DataKeyTotalBytes: 1932735283200},
+		},
+	} {
+		t.Run(tc.checkType, func(t *testing.T) {
+			numbers := map[string]float64{}
+			for _, r := range checkReadings(tc.checkType, tc.data) {
+				if r.Number != nil {
+					numbers[r.Field] = *r.Number
+				}
+			}
+			if !maps.Equal(numbers, tc.want) {
+				t.Fatalf("numbers = %v, want %v (text and state readings carry none)", numbers, tc.want)
+			}
+		})
 	}
 }
 

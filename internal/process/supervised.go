@@ -170,7 +170,7 @@ func (s supervisedSource) observe(ctx context.Context, spec SupervisedProcessSpe
 		if !valid || group != spec.Cgroup {
 			return supervisedObservation{}, errors.New("supervised process has foreign or unreadable cgroup membership")
 		}
-		if id.State == ProcStateZombie || id.State == "X" {
+		if id.Ending() || id.State == "X" {
 			continue
 		}
 		if worker {
@@ -233,6 +233,11 @@ func (s supervisedSource) stableIdentity(pid int) (Identity, error) {
 	}
 	if !ok {
 		return Identity{}, errSupervisedUnstable
+	}
+	// An ending process has already lost its executable link: that is no
+	// incomplete identity, and observe counts it as gone.
+	if before.Ending() {
+		return before, nil
 	}
 	if !before.StartTicksOK || (!before.ExeOK && (before.ExePrev == "" || before.ExeFile.Inode == 0)) {
 		return Identity{}, errors.New("supervised process identity is incomplete")

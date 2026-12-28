@@ -8,11 +8,16 @@ import (
 )
 
 func TestMongoLookupAndScalar(t *testing.T) {
+	decimal, err := bson.ParseDecimal128("12.50")
+	if err != nil {
+		t.Fatal(err)
+	}
 	raw, err := bson.Marshal(bson.M{
 		"s":   "hi",
 		"i":   int32(7),
 		"l":   int64(9),
 		"d":   1.5,
+		"dec": decimal,
 		"b":   true,
 		"obj": bson.M{"n": int64(42)},
 	})
@@ -29,6 +34,7 @@ func TestMongoLookupAndScalar(t *testing.T) {
 		{[]string{"i"}, "7"},
 		{[]string{"l"}, "9"},
 		{[]string{"d"}, "1.5"},
+		{[]string{"dec"}, "12.50"},
 		{[]string{"b"}, "true"},
 		{[]string{"obj", "n"}, "42"}, // dotted path into a sub-document
 	} {
@@ -113,6 +119,8 @@ func TestBuildMongoCheckErrors(t *testing.T) {
 		{"type": "mongodb-query", "database": "app", "collection": "j", "pipeline": `[{"$count":"n"}]`, "op": ">", "value": "0"},      // pipeline without result
 		{"type": "mongodb-query", "database": "app", "collection": "j", "filter": `{bad json`, "op": "<", "value": "1"},               // invalid filter JSON
 		{"type": "mongodb-query", "op": "<", "value": "1"},                                                                            // nothing to query
+		// filter beside a pipeline
+		{"type": "mongodb-query", "database": "app", "collection": "j", "filter": `{"a":1}`, "pipeline": `[{"$count":"n"}]`, "result": "n", "op": ">", "value": "0"},
 	}
 	for i, entry := range cases {
 		if _, warns := Build(map[string]any{"q": entry}, Deps{DefaultTimeout: time.Second}); len(warns) == 0 {

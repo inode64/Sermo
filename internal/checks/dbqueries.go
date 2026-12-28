@@ -126,10 +126,12 @@ type DBQuery struct {
 	Matched bool `json:"matched,omitempty"`
 	// Alerted marks a statement its watch already announced as an incident,
 	// so a restarted daemon neither repeats the alert nor loses its recovery;
-	// Announced, that the alert reached a live hook or notifier, which then
-	// hears the recovery too.
+	// Announced, that the alert reached a live notifier, which then hears the
+	// recovery too; AlertOwed, that a reload or a stop cut the alert's hook or
+	// notification, which the next live cycle runs again.
 	Alerted   bool `json:"alerted,omitempty"`
 	Announced bool `json:"announced,omitempty"`
+	AlertOwed bool `json:"alert_owed,omitempty"`
 	// OSThreadID is the host thread (MySQL/MariaDB) or process (PostgreSQL)
 	// running the statement, 0 when the server does not say.
 	OSThreadID int64 `json:"os_tid,omitempty"`
@@ -330,6 +332,10 @@ func ParseDBQueryConfig(entry map[string]any) (DBQueryConfig, error) {
 	if minDuration == 0 && len(resources) == 0 {
 		return DBQueryConfig{}, errors.New("db_queries requires min_duration or a cpu, cpu_thread or memory threshold")
 	}
+	names, err := parseDBQueryNames(entry, CheckKeyUsers, CheckKeyExcludeUsers, CheckKeyDatabases, CheckKeyExcludeDatabases, CheckKeyStates)
+	if err != nil {
+		return DBQueryConfig{}, fmt.Errorf("db_queries %w", err)
+	}
 	cfg := DBQueryConfig{
 		Engine:       driver,
 		Conn:         ownConnConfig(engine, driver, entry),
@@ -337,12 +343,12 @@ func ParseDBQueryConfig(entry map[string]any) (DBQueryConfig, error) {
 		MinDuration:  minDuration,
 		resources:    resources,
 		Selector: DBQuerySelector{
-			Users:            cfgval.StringList(entry[CheckKeyUsers]),
-			ExcludeUsers:     cfgval.StringList(entry[CheckKeyExcludeUsers]),
-			Databases:        cfgval.StringList(entry[CheckKeyDatabases]),
-			ExcludeDatabases: cfgval.StringList(entry[CheckKeyExcludeDatabases]),
+			Users:            names[CheckKeyUsers],
+			ExcludeUsers:     names[CheckKeyExcludeUsers],
+			Databases:        names[CheckKeyDatabases],
+			ExcludeDatabases: names[CheckKeyExcludeDatabases],
 		},
-		States:    cfgval.StringList(entry[CheckKeyStates]),
+		States:    names[CheckKeyStates],
 		MaxLength: dbQueryDefaultMaxLength,
 		MaxRows:   dbQueryDefaultMaxRows,
 		Timeout:   cfgval.Duration(entry[CheckKeyTimeout]),
@@ -374,6 +380,21 @@ func ParseDBQueryConfig(entry map[string]any) (DBQueryConfig, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// parseDBQueryNames reads the name lists under keys. A name that YAML read as a
+// number is refused: without it the filter would match more statements than the
+// operator declared, and an automatic kill could stop them.
+func parseDBQueryNames(entry map[string]any, keys ...string) (map[string][]string, error) {
+	lists := make(map[string][]string, len(keys))
+	for _, key := range keys {
+		names, err := cfgval.StrictStringList(entry[key])
+		if err != nil {
+			return nil, fmt.Errorf("%s must be a name or a list of names; quote a name YAML reads as a number", key)
+		}
+		lists[key] = names
+	}
+	return lists, nil
 }
 
 // ownConnConfig is a database check's own connection fields (db_queries, and
@@ -411,13 +432,14 @@ func ParseDBQueryKill(raw any, cfg DBQueryConfig) (DBQueryKillSpec, error) {
 	if !ok {
 		return DBQueryKillSpec{}, errors.New("must be a mapping")
 	}
+	names, err := parseDBQueryNames(m, CheckKeyUsers, CheckKeyDatabases)
+	if err != nil {
+		return DBQueryKillSpec{}, err
+	}
 	spec := DBQueryKillSpec{
-		After: cfgval.Duration(m[CheckKeyAfter]),
-		Mode:  cmp.Or(cfgval.String(m[CheckKeyMode]), DBQueryKillModeQuery),
-		Selector: DBQuerySelector{
-			Users:     cfgval.StringList(m[CheckKeyUsers]),
-			Databases: cfgval.StringList(m[CheckKeyDatabases]),
-		},
+		After:    cfgval.Duration(m[CheckKeyAfter]),
+		Mode:     cmp.Or(cfgval.String(m[CheckKeyMode]), DBQueryKillModeQuery),
+		Selector: DBQuerySelector{Users: names[CheckKeyUsers], Databases: names[CheckKeyDatabases]},
 	}
 	switch {
 	case spec.After <= 0:
@@ -650,10 +672,10 @@ func dbQueryText(raw string, maxLength int) (string, bool) {
 }
 
 // sqlSecretLiteral is a quoted literal, terminated or cut off at the end of a
-// truncated statement.
+// truncated statement. PostgreSQL also takes E'…', U&'…', $$…$$ and $tag$…$tag$.
 //
 //nolint:gosec // G101: a pattern that finds credentials to redact, not one.
-const sqlSecretLiteral = `(?:'(?:[^'\\]|\\.|'')*(?:'|$)|"(?:[^"\\]|\\.|"")*(?:"|$))`
+const sqlSecretLiteral = `(?:\$\$.*?(?:\$\$|$)|\$[A-Za-z_]\w*\$.*?(?:\$[A-Za-z_]\w*\$|$)|(?:E|U&)?'(?:[^'\\]|\\.|'')*(?:'|$)|"(?:[^"\\]|\\.|"")*(?:"|$))`
 
 var sqlSecretPatterns = []*regexp.Regexp{
 	// CREATE/ALTER USER … IDENTIFIED [WITH|VIA plugin] BY|AS|USING '…'
@@ -750,8 +772,12 @@ func mysqlConnWithDefaults(cfg conn.Config, path string) (conn.Config, error) {
 			cfg.Password = opts[mysqlOptionPassword]
 		}
 		if cfg.Socket == "" && cfg.Host == "" {
-			cfg.Socket = opts[mysqlOptionSocket]
 			cfg.Host = opts[mysqlOptionHost]
+			// The file's socket names one local server. The check's own port may
+			// name another one, and the client ignores the socket for a remote host.
+			if cfg.Port == 0 && (cfg.Host == "" || cfg.Host == netutil.Localhost) {
+				cfg.Socket = opts[mysqlOptionSocket]
+			}
 		}
 		if cfg.Port == 0 {
 			if port, err := strconv.Atoi(opts[mysqlOptionPort]); err == nil {
@@ -829,18 +855,41 @@ func readFileIfExists(path string) ([]byte, error) {
 	return data, nil
 }
 
-// mysqlOptionValue unquotes an option value and drops a trailing comment.
+// mysqlOptionEscapes are the sequences the client decodes in an option value;
+// any other backslash stands for itself.
+var mysqlOptionEscapes = strings.NewReplacer(`\b`, "\b", `\t`, "\t", `\n`, "\n", `\r`, "\r", `\s`, " ", `\"`, `"`, `\'`, "'", `\\`, `\`)
+
+// mysqlOptionValue reads an option value as the mysql client does: without the
+// trailing comment and the quotes around it, and with its escapes decoded.
 func mysqlOptionValue(raw string) string {
-	value := strings.TrimSpace(raw)
-	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
-		if end := strings.IndexByte(value[1:], value[0]); end >= 0 {
-			return value[1 : end+1]
+	value := strings.TrimSpace(raw[:mysqlOptionEnd(raw)])
+	if last := len(value) - 1; last > 0 && (value[0] == '"' || value[0] == '\'') && value[last] == value[0] {
+		value = value[1:last]
+	}
+	return mysqlOptionEscapes.Replace(value)
+}
+
+// mysqlOptionEnd is where the comment of an option value starts: a # outside
+// quotes, with or without a space before it.
+func mysqlOptionEnd(raw string) int {
+	var quote byte
+	escaped := false
+	for i := range len(raw) {
+		char := raw[i]
+		switch {
+		case escaped:
+			escaped = false
+		case quote == 0 && char == '#':
+			return i
+		case quote == 0 && (char == '"' || char == '\''):
+			quote = char
+		case quote != 0 && char == '\\':
+			escaped = true
+		case char == quote:
+			quote = 0
 		}
 	}
-	if i := strings.Index(value, " #"); i >= 0 {
-		value = strings.TrimSpace(value[:i])
-	}
-	return value
+	return len(raw)
 }
 
 // DBQueriesFromData rehydrates the statement list a db_queries snapshot

@@ -126,6 +126,66 @@ watches:
 	}
 }
 
+// A watch has its own ticker: unlike a service check, its interval is not rounded
+// to the engine's.
+func TestDiagnoseLeavesWatchIntervalsAlone(t *testing.T) {
+	cfg := loadCfg(t, baseGlobal+`
+watches:
+  slow:
+    interval: 40s
+    check: { type: storage, path: /data, used_pct: { op: ">", value: 90 } }
+    then: { hook: { command: [/bin/true] } }
+  fast:
+    interval: 10s
+    check: { type: storage, path: /data, used_pct: { op: ">", value: 90 } }
+    then: { hook: { command: [/bin/true] } }
+`, "")
+	r := Diagnose(cfg, fakeHost{paths: map[string]bool{"/data": true}})
+	if n := countLevel(r, severity.Warning); n != 0 {
+		t.Fatalf("a watch runs at its own interval; want no warnings: %+v", r.Findings)
+	}
+}
+
+func TestDiagnoseServiceWatchAndNetCheckResources(t *testing.T) {
+	cfg := loadCfg(t, baseGlobal, `
+name: mail
+service: postfix
+checks:
+  uplink: { type: net, interface: ppp0, metric: state, expect: up }
+watches:
+  spool:
+    check: { type: storage, path: /missing/spool, used_pct: { op: ">", value: 90 } }
+    then: { hook: { command: [/bin/true] } }
+  link:
+    check: { type: net, interface: ppp1, metric: state, expect: down }
+    then: { hook: { command: [/bin/true] } }
+  off:
+    monitor: disabled
+    check: { type: storage, path: /missing/off, used_pct: { op: ">", value: 90 } }
+    then: { hook: { command: [/bin/true] } }
+`)
+	r := Diagnose(cfg, fakeHost{})
+	got := map[string]string{}
+	for _, f := range r.Findings {
+		if f.Level == severity.Warning {
+			got[f.Scope] = f.Message
+		}
+	}
+	want := map[string]string{
+		"service mail check uplink": `interface "ppp0" does not exist`,
+		"service mail watch spool":  `path "/missing/spool" does not exist`,
+		"service mail watch link":   `interface "ppp1" does not exist`,
+	}
+	for scope, message := range want {
+		if !strings.Contains(got[scope], message) {
+			t.Errorf("%s = %q, want %q", scope, got[scope], message)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("warnings = %v, want only %v", got, want)
+	}
+}
+
 func TestDiagnoseMountedConditionFollowsItsValue(t *testing.T) {
 	global := baseGlobal + `
 watches:

@@ -106,7 +106,7 @@ func (d Discoverer) Discover(selectors []Selector) ([]Process, []string) {
 		if _, ok := found[id.PID]; ok {
 			return
 		}
-		found[id.PID] = toProcess(id, role, source)
+		found[id.PID] = ToProcess(id, role, source)
 		order = append(order, id.PID)
 	}
 
@@ -122,7 +122,8 @@ func (d Discoverer) Discover(selectors []Selector) ([]Process, []string) {
 	backendCount := len(order)
 
 	// 1. pidfiles.
-	pidfileClaimed, warnings := addPidfileSelectors(selectors, snapshot, found, add, backendCount > 0)
+	recycled := func(id Identity) bool { return d.recycledPID(selectors, id, resolve) }
+	pidfileClaimed, warnings := addPidfileSelectors(selectors, snapshot, found, add, recycled, backendCount > 0)
 
 	// 2. An attributed process tree is stronger evidence than a shared exe/user.
 	// Scanning outside it would charge every PHP-FPM pool (or other instance)
@@ -208,7 +209,7 @@ func (d Discoverer) selects(sel *Selector, id Identity, resolve UserResolver) bo
 // The returned set records the live PIDs a pidfile named, whether or not add kept
 // the label: a backend seed wins the first write, so a daemon named by its own
 // pidfile would otherwise look unclaimed to stray classification.
-func addPidfileSelectors(selectors []Selector, snapshot map[int]Identity, found map[int]Process, add func(Identity, string, string), hasBackendProcess bool) (map[int]bool, []string) {
+func addPidfileSelectors(selectors []Selector, snapshot map[int]Identity, found map[int]Process, add func(Identity, string, string), recycled func(Identity) bool, hasBackendProcess bool) (map[int]bool, []string) {
 	claimed := map[int]bool{}
 	var warnings []string
 	for i := range selectors {
@@ -239,7 +240,7 @@ func addPidfileSelectors(selectors []Selector, snapshot map[int]Identity, found 
 				continue
 			}
 			id, ok := snapshot[pid]
-			if !ok {
+			if !ok || recycled(id) {
 				lastWarn = fmt.Sprintf("pidfile %q (%s) references pid %d%s", path, sel.Name, pid, pidfileNotRunningSuffix)
 				continue
 			}
@@ -467,10 +468,13 @@ func (d Discoverer) StaleBinariesIn(attributed []Process, selectors []Selector) 
 
 	idx := snapshotIndexFor(d.reader())
 	for _, pid := range idx.deleted {
-		if seen[pid] {
+		id := idx.byPID[pid]
+		// Another unit's group names another instance. Unknown ownership is not
+		// foreign: OpenRC without per-service cgroups has no other evidence.
+		if seen[pid] || d.foreignProcess(id) {
 			continue
 		}
-		if id := idx.byPID[pid]; d.namesDeletedExe(selectors, id, resolve) {
+		if d.namesDeletedExe(selectors, id, resolve) {
 			mark(pid)
 			out = append(out, StaleBinary{PID: pid, Path: id.ExePrev, Replaced: id.ExeReplaced})
 		}
@@ -1010,7 +1014,7 @@ func (d Discoverer) StrictMatchPID(pid int, selectors []Selector) (Process, bool
 			continue
 		}
 		if d.matches(&selectors[i], id, resolve) {
-			return toProcess(id, selectors[i].Name, SelectorCommandMatch), true
+			return ToProcess(id, selectors[i].Name, SelectorCommandMatch), true
 		}
 	}
 	return Process{}, false
@@ -1179,7 +1183,10 @@ func (d Discoverer) matchesNonExe(sel *Selector, id Identity, resolve UserResolv
 	return true
 }
 
-func toProcess(id Identity, role, source string) Process {
+// ToProcess carries over all the evidence signal delivery verifies, the
+// kernel-held file of a replaced executable included. role and source say how
+// discovery attributed the process; both are empty when nothing did.
+func ToProcess(id Identity, role, source string) Process {
 	return Process{
 		PID:        id.PID,
 		StartTicks: id.StartTicks,

@@ -50,12 +50,14 @@ func prepareRepair(ctx context.Context, manager servicemgr.Manager, unit string,
 	return removeStalePIDFiles(ctx, paths, reader, runtimeDir)
 }
 
+// removeStalePIDFiles returns what it removed also when a later pidfile is
+// refused: those files are gone, and only the caller's result can say so.
 func removeStalePIDFiles(ctx context.Context, paths []string, reader process.Reader, runtimeDir string) ([]string, error) {
 	removed := make([]string, 0, len(paths))
 	for _, path := range paths {
 		wasRemoved, err := removeStalePIDFile(ctx, path, reader, runtimeDir)
 		if err != nil {
-			return nil, err
+			return removed, err
 		}
 		if wasRemoved {
 			removed = append(removed, path)

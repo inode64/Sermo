@@ -47,10 +47,10 @@ func (h *remountHost) answers(string, time.Duration) error {
 	if h.autofs && !h.mounted && h.answering {
 		h.mounted = true // the access mounts it again
 	}
-	if !h.mounted || !h.answering {
+	if h.mounted && !h.answering || h.autofs && !h.mounted {
 		return errors.New("hung mount: no answer within 1s")
 	}
-	return nil
+	return nil // an empty mount point answers for the filesystem around it
 }
 
 func remountController(t *testing.T, h *remountHost, runner *fakeRunner, inFstab bool) Controller {
@@ -92,6 +92,17 @@ func TestRemountReportsAMountThatStillDoesNotAnswer(t *testing.T) {
 	res, err := remountController(t, h, runner, true).Remount(context.Background(), EphemeralSpec(h.path))
 	if err == nil || res.Status != ResultFailed || !strings.Contains(res.Message, "still does not answer") {
 		t.Fatalf("Remount = %+v, %v; want a failure", res, err)
+	}
+}
+
+// The unplugged disk of a nofail entry: mount(8) exits 0, and the empty
+// directory it leaves answers statfs like any other.
+func TestRemountFailsWhenNothingGotMounted(t *testing.T) {
+	h := &remountHost{path: "/mnt/nas", mounted: true, answering: true}
+	runner := &fakeRunner{mounted: &h.mounted, skips: true}
+	res, err := remountController(t, h, runner, true).Remount(t.Context(), EphemeralSpec(h.path))
+	if err == nil || res.Status != ResultFailed || res.Mounted || !strings.Contains(res.Message, "nothing is mounted there") {
+		t.Fatalf("Remount = %+v, %v; want a failure for an empty mount point", res, err)
 	}
 }
 

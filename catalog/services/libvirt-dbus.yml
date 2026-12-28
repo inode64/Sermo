@@ -16,7 +16,7 @@ processes:
   main:
     exe: ${libvirt_dbus_binary}
     user: ${user}
-  legacy-root:
+  main-root:
     exe: ${libvirt_dbus_binary}
     user: ${legacy_user}
 watches:

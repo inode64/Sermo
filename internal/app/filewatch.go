@@ -129,7 +129,9 @@ func (w *fileWatcher) adoptEdgeMemory(memory any) {
 
 // runCycle scans the watched paths, compares each against its baseline, and
 // fires one hook (and emits one event) per detected change or age breach. It is
-// the Watch.Cycle implementation for a file watch.
+// the Watch.Cycle implementation for a file watch. The baseline only records what
+// was reported: a report that a reload or a stop cut is made again by the next
+// generation, which adopts the baseline.
 func (w *fileWatcher) runCycle(ctx context.Context) {
 	if w.baseline == nil {
 		w.baseline = map[string]fileState{}
@@ -164,7 +166,6 @@ func (w *fileWatcher) runCycle(ctx context.Context) {
 		}
 		if !observeOnly && cur.older && !cur.olderFired {
 			stale = append(stale, staleFile{path: p, state: cur})
-			cur.olderFired = true
 		}
 		if observeOnly {
 			// The startup observation must not swallow the edge: recording a
@@ -175,9 +176,8 @@ func (w *fileWatcher) runCycle(ctx context.Context) {
 			w.baseline[p] = cur
 			continue
 		}
-		w.baseline[p] = cur
 		if known {
-			w.diff(ctx, p, prev, cur)
+			w.baseline[p] = w.diff(ctx, p, prev, cur)
 			continue
 		}
 		// A path seen for the first time already over its size threshold has
@@ -186,10 +186,11 @@ func (w *fileWatcher) runCycle(ctx context.Context) {
 		// seen. The change conditions (size on: change, permissions, owner) have
 		// no prior to compare against and stay silent on adoption.
 		if w.cond.sizeOp != "" && cur.breached {
-			w.fireSizeThreshold(ctx, p, cur)
+			cur.breached = w.fireSizeThreshold(ctx, p, cur)
 		}
+		w.baseline[p] = cur
 	}
-	w.fireOlderThanBatch(ctx, stale)
+	w.latchOlderFired(w.fireOlderThanBatch(ctx, stale))
 
 	// Deletions: paths we tracked that are absent now.
 	for _, p := range slices.Sorted(maps.Keys(w.baseline)) {
@@ -199,10 +200,10 @@ func (w *fileWatcher) runCycle(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if w.cond.onDelete && !observeOnly {
-			w.fire(ctx, p, fileChangeDeleted, p+" no longer exists", map[string]any{
-				sermoEnvOld: strconv.FormatInt(w.baseline[p].size, envFormatBase),
-			})
+		if w.cond.onDelete && !observeOnly && !w.fire(ctx, p, fileChangeDeleted, p+" no longer exists", map[string]any{
+			sermoEnvOld: strconv.FormatInt(w.baseline[p].size, envFormatBase),
+		}) {
+			return
 		}
 		delete(w.baseline, p)
 	}
@@ -556,9 +557,9 @@ func (w *fileWatcher) stateOf(info fs.FileInfo, now time.Time, dated bool) fileS
 
 // fireSizeThreshold reports a path whose size satisfies the configured
 // threshold, whether it crossed into it while being watched or arrived that way.
-func (w *fileWatcher) fireSizeThreshold(ctx context.Context, path string, cur fileState) {
+func (w *fileWatcher) fireSizeThreshold(ctx context.Context, path string, cur fileState) bool {
 	val := strconv.FormatFloat(w.cond.sizeValue, envFloatFormat, envFloatPrecisionAuto, envFloatBits)
-	w.fire(ctx, path, fileChangeSizeThreshold,
+	return w.fire(ctx, path, fileChangeSizeThreshold,
 		w.sizeThresholdMessage(path, cur), map[string]any{
 			sermoEnvSize:  cur.size,
 			sermoEnvOp:    w.cond.sizeOp,
@@ -572,36 +573,42 @@ func (w *fileWatcher) sizeThresholdMessage(path string, cur fileState) string {
 }
 
 // diff fires a hook for each configured attribute that changed between prev and
-// cur for one path.
-func (w *fileWatcher) diff(ctx context.Context, path string, prev, cur fileState) {
-	c := w.cond
-	if c.checksumChange && fileChecksumChanged(prev, cur) {
-		w.fire(ctx, path, fileChangeChecksum, path+fileContentChanged, nil)
+// cur for one path. It returns the state to remember: an attribute whose report
+// was cut keeps its previous value, so that the change is still seen.
+func (w *fileWatcher) diff(ctx context.Context, path string, prev, cur fileState) fileState {
+	c, reported := w.cond, cur
+	if c.checksumChange && fileChecksumChanged(prev, cur) &&
+		!w.fire(ctx, path, fileChangeChecksum, path+fileContentChanged, nil) {
+		reported.checksum = prev.checksum
 	}
-	if c.sizeChange && cur.size != prev.size {
-		w.fire(ctx, path, fileChangeSize, fmt.Sprintf("%s size %d -> %d", path, prev.size, cur.size), map[string]any{
+	if c.sizeChange && cur.size != prev.size &&
+		!w.fire(ctx, path, fileChangeSize, fmt.Sprintf("%s size %d -> %d", path, prev.size, cur.size), map[string]any{
 			sermoEnvOld:  strconv.FormatInt(prev.size, envFormatBase),
 			sermoEnvNew:  strconv.FormatInt(cur.size, envFormatBase),
 			sermoEnvSize: cur.size,
-		})
+		}) {
+		reported.size = prev.size
 	}
 	// Edge-triggered: fire only when the threshold is newly crossed.
 	if c.sizeOp != "" && cur.breached && !prev.breached {
-		w.fireSizeThreshold(ctx, path, cur)
+		reported.breached = w.fireSizeThreshold(ctx, path, cur)
 	}
-	if c.permChange && cur.perm != prev.perm {
-		w.fire(ctx, path, fileChangePermissions, fmt.Sprintf("%s permissions "+checks.FileModeFormat+" -> "+checks.FileModeFormat, path, prev.perm, cur.perm), map[string]any{
+	if c.permChange && cur.perm != prev.perm &&
+		!w.fire(ctx, path, fileChangePermissions, fmt.Sprintf("%s permissions "+checks.FileModeFormat+" -> "+checks.FileModeFormat, path, prev.perm, cur.perm), map[string]any{
 			sermoEnvOld: fmt.Sprintf(checks.FileModeFormat, prev.perm),
 			sermoEnvNew: fmt.Sprintf(checks.FileModeFormat, cur.perm),
-		})
+		}) {
+		reported.perm = prev.perm
 	}
-	if c.ownerChange && (cur.uid != prev.uid || cur.gid != prev.gid) {
-		w.fire(ctx, path, fileChangeOwner,
+	if c.ownerChange && (cur.uid != prev.uid || cur.gid != prev.gid) &&
+		!w.fire(ctx, path, fileChangeOwner,
 			fmt.Sprintf("%s owner %d:%d -> %d:%d", path, prev.uid, prev.gid, cur.uid, cur.gid), map[string]any{
 				sermoEnvOld: fmt.Sprintf(checks.FileOwnerFormat, prev.uid, prev.gid),
 				sermoEnvNew: fmt.Sprintf(checks.FileOwnerFormat, cur.uid, cur.gid),
-			})
+			}) {
+		reported.uid, reported.gid = prev.uid, prev.gid
 	}
+	return reported
 }
 
 // fileOlderThanListedPaths bounds how many stale paths an aggregated
@@ -618,22 +625,28 @@ type staleFile struct {
 // single path keeps the classic per-file fire; several paths run the hook once
 // per file (its SERMO_PATH contract) but emit ONE aggregated event and
 // notification, so a directory of stale files cannot burst identical events
-// with the same timestamp.
-func (w *fileWatcher) fireOlderThanBatch(ctx context.Context, stale []staleFile) {
+// with the same timestamp. It returns the ones reported in full: a reload or a
+// stop may cut the rest.
+func (w *fileWatcher) fireOlderThanBatch(ctx context.Context, stale []staleFile) []staleFile {
 	if len(stale) == 0 {
-		return
+		return nil
 	}
 	if len(stale) == 1 {
 		s := stale[0]
-		w.fire(ctx, s.path, fileChangeOlderThan, w.olderThanMessage(s.path, s.state), w.olderThanExtra(s.state))
-		return
+		if !w.fire(ctx, s.path, fileChangeOlderThan, w.olderThanMessage(s.path, s.state), w.olderThanExtra(s.state)) {
+			return nil
+		}
+		return stale
 	}
 	if len(w.hook.Command) > 0 && !w.dryRun && !w.panicking() {
-		for _, s := range stale {
-			if ctx.Err() != nil {
-				return
+		for i, s := range stale {
+			if ctx.Err() == nil && w.runOlderThanHook(ctx, s.path, s.state) {
+				continue
 			}
-			w.runOlderThanHook(ctx, s.path, s.state)
+			if len(w.notifiers) > 0 {
+				return nil // the notification that names them all is owed too
+			}
+			return stale[:i]
 		}
 	}
 	msg := w.olderThanBatchMessage(stale)
@@ -646,10 +659,21 @@ func (w *fileWatcher) fireOlderThanBatch(ctx context.Context, stale []staleFile)
 	}
 	// The hook already ran per file above, so the aggregated dispatch carries
 	// no hook of its own.
-	dispatchWatchFire(ctx, w.fireSpec(HookSpec{}), msg, env)
+	if !w.dispatch(ctx, HookSpec{}, msg, env) {
+		return nil
+	}
+	return stale
 }
 
-func (w *fileWatcher) runOlderThanHook(ctx context.Context, path string, cur fileState) {
+func (w *fileWatcher) latchOlderFired(stale []staleFile) {
+	for _, s := range stale {
+		reported := w.baseline[s.path]
+		reported.olderFired = true
+		w.baseline[s.path] = reported
+	}
+}
+
+func (w *fileWatcher) runOlderThanHook(ctx context.Context, path string, cur fileState) bool {
 	extra := w.olderThanExtra(cur)
 	msg := w.summaryMessage(path, fileChangeOlderThan, w.olderThanMessage(path, cur), extra)
 	env := map[string]string{
@@ -661,7 +685,7 @@ func (w *fileWatcher) runOlderThanHook(ctx context.Context, path string, cur fil
 		sermoEnvSeverity:  w.severity.Resolved().String(),
 	}
 	watchValuesEnv(env, extra)
-	runWatchHook(ctx, w.hook, w.runner, w.emitEvent, w.name, msg, env)
+	return runWatchHook(ctx, w.hook, w.runner, w.emitEvent, w.name, msg, env)
 }
 
 func (w *fileWatcher) olderThanBatchMessage(stale []staleFile) string {
@@ -716,9 +740,16 @@ func firstFileWatchRoot(paths []string, current map[string]fileState) (path stri
 }
 
 // fire runs the watch's hook for one change and emits a matching event. A hook
-// failure is reported but never aborts the cycle (other changes still fire).
-func (w *fileWatcher) fire(ctx context.Context, path, change, msg string, extra map[string]any) {
+// failure is reported but never aborts the cycle (other changes still fire). It
+// reports false when a reload or a stop cut it.
+func (w *fileWatcher) fire(ctx context.Context, path, change, msg string, extra map[string]any) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	msg = w.summaryMessage(path, change, msg, extra)
+	if !w.levelChange(path, change) {
+		w.emitEvent(Event{Watch: w.name, Kind: eventKindFiring, Severity: w.severity, Check: change, Message: msg, Notice: true})
+	}
 	env := map[string]string{
 		sermoEnvWatch:     w.name,
 		sermoEnvCheckType: checks.CheckTypeFile,
@@ -727,7 +758,21 @@ func (w *fileWatcher) fire(ctx context.Context, path, change, msg string, extra 
 		sermoEnvMessage:   msg,
 	}
 	watchValuesEnv(env, extra)
-	dispatchWatchFire(ctx, w.fireSpec(w.hook), msg, env)
+	return w.dispatch(ctx, w.hook, msg, env)
+}
+
+// levelChange reports whether the published result carries the change too, so
+// that the watch's own episode records it (see failure). Any other change is over
+// once it is seen: its event is a notice that no recovery closes.
+func (w *fileWatcher) levelChange(path, change string) bool {
+	switch change {
+	case fileChangeSizeThreshold, fileChangeOlderThan, fileChangeChecksum:
+		return true
+	case fileChangeDeleted:
+		return !w.absentOK && slices.Contains(w.paths, path)
+	default:
+		return false
+	}
 }
 
 func (w *fileWatcher) summaryMessage(path, change, message string, extra map[string]any) string {
@@ -754,8 +799,13 @@ func (w *fileWatcher) summaryMessage(path, change, message string, extra map[str
 
 func (w *fileWatcher) emitEvent(e Event) { emitSafe(w.emit, e) }
 
-func (w *fileWatcher) fireSpec(hook HookSpec) watchFireSpec {
-	return watchFireSpec{
+// dispatch runs a change's actions, with the hook that is still to run for it. An
+// alert-only watch has none, whatever the dry-run or panic mode.
+func (w *fileWatcher) dispatch(ctx context.Context, hook HookSpec, msg string, env map[string]string) bool {
+	if len(w.hook.Command) == 0 && len(w.notifiers) == 0 {
+		return true
+	}
+	return dispatchWatchFire(ctx, watchFireSpec{
 		name:        w.name,
 		hook:        hook,
 		runner:      w.runner,
@@ -766,5 +816,5 @@ func (w *fileWatcher) fireSpec(hook HookSpec) watchFireSpec {
 		dryRunLabel: watchDryRunMessage(w.hook, w.notifiers),
 		panicLabel:  "panic mode: hook/notify suppressed",
 		severity:    w.severity,
-	}
+	}, msg, env)
 }

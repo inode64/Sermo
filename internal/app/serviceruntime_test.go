@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"sermo/internal/metrics"
 	"sermo/internal/process"
 	"sermo/internal/state"
 	"sermo/internal/web"
@@ -27,6 +28,7 @@ func TestServiceMetricSamplerReadsPersistedHistory(t *testing.T) {
 	first.record(t.Context(), "web", web.ServiceRuntime{
 		At:    base.Add(time.Minute).UTC().Format(time.RFC3339),
 		Count: 1, RSS: 2048, IORead: 7000, IOWrite: 5000, CPU: 20, HasCPU: true,
+		IOReadRate: 100, IOWriteRate: 50, IORate: 150, IOReady: true,
 	}, process.PrincipalIdentity{}, base.Add(time.Minute).UTC())
 
 	second := NewServiceMetricSampler(store)
@@ -77,11 +79,11 @@ func TestServiceMetricSamplerSeriesDoesNotRecordDashboardReads(t *testing.T) {
 func TestServiceMetricSamplerRetainsSubsecondTime(t *testing.T) {
 	sampler := NewServiceMetricSampler(nil)
 	at := time.Date(2026, 1, 1, 0, 0, 0, 123, time.UTC)
-	sampler.record(t.Context(), "web", web.ServiceRuntime{Count: 1, IORead: 100}, process.PrincipalIdentity{}, at)
+	sampler.record(t.Context(), "web", web.ServiceRuntime{Count: 1}, process.PrincipalIdentity{}, at)
 	later := at.Add(500 * time.Millisecond)
-	sampler.record(t.Context(), "web", web.ServiceRuntime{Count: 1, IORead: 200}, process.PrincipalIdentity{}, later)
+	sampler.record(t.Context(), "web", web.ServiceRuntime{Count: 2}, process.PrincipalIdentity{}, later)
 	last, _, ok := sampler.latest("web")
-	if !ok || !last.at.Equal(later) || !last.current.IOReady || last.current.IOReadRate != 200 {
+	if !ok || !last.at.Equal(later) || last.current.Count != 2 {
 		t.Fatalf("sample=%+v present=%v", last, ok)
 	}
 }
@@ -89,19 +91,30 @@ func TestServiceMetricSamplerRetainsSubsecondTime(t *testing.T) {
 func TestResetRemovedServiceMetricsForgetsRetiredServiceSamples(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	sampler := NewServiceMetricSampler(nil)
-	sampler.record(t.Context(), "web", web.ServiceRuntime{Count: 1, IORead: 100}, process.PrincipalIdentity{}, at)
-	sampler.record(t.Context(), "old-name", web.ServiceRuntime{Count: 1, IORead: 100}, process.PrincipalIdentity{}, at)
+	clock := at
+	live := metrics.New(&liveCPUReader{ioRead: map[int]uint64{1: 100}})
+	live.Now = func() time.Time { return clock }
+	for _, name := range []string{"web", "old-name"} {
+		sampler.record(t.Context(), name, web.ServiceRuntime{Count: 1}, process.PrincipalIdentity{}, at)
+		live.SampleServiceIO(name, metrics.NewProcessObservation(live.Reader, []int{1}))
+	}
 
-	resetRemovedServiceMetrics(nil, sampler, []*Worker{{Service: "web"}, {Service: "old-name"}}, []*Worker{{Service: "web"}})
+	resetRemovedServiceMetrics(nil, live, sampler, []*Worker{{Service: "web"}, {Service: "old-name"}}, []*Worker{{Service: "web"}})
 
 	if _, _, ok := sampler.latest("web"); !ok {
 		t.Fatal("a service kept by the reload lost its samples")
 	}
 	sampler.mu.Lock()
 	_, samples := sampler.samples["old-name"]
-	_, counters := sampler.prev["old-name"]
 	sampler.mu.Unlock()
-	if samples || counters {
-		t.Fatalf("retired service still held in memory: samples=%v counters=%v", samples, counters)
+	if samples {
+		t.Fatal("retired service still held in memory")
+	}
+	// Without its previous counters a service has no rate yet.
+	clock = clock.Add(time.Second)
+	for name, want := range map[string]bool{"web": true, "old-name": false} {
+		if _, _, total := live.SampleServiceIO(name, metrics.NewProcessObservation(live.Reader, []int{1})); total.Ready != want {
+			t.Errorf("%s: live I/O rate ready = %v, want %v", name, total.Ready, want)
+		}
 	}
 }

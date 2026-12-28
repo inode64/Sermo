@@ -24,6 +24,9 @@ func sessionsTestInventory() web.SessionInventory {
 		Sources: []web.SessionSource{
 			{Kind: web.SessionKindDatabase, Service: "mysql", Check: "long-queries", State: web.SessionSourceAvailable},
 			{Kind: web.SessionKindDatabase, Check: "reporting-db", State: web.SessionSourceUnavailable, Message: "dial tcp: connection refused"},
+			{Kind: web.SessionKindSSH, Service: "sshd", State: web.SessionSourcePartial, Message: "1 terminal(s) could not be attributed safely", Issues: []web.SessionIssue{
+				{User: "ops", Terminal: "pts/4", Message: "no sshd ancestor", PID: 900, StartTicks: 90, CanClose: true},
+			}},
 		},
 		SSH: []web.SSHSession{{Service: "sshd", User: "root", Terminal: "pts/0", PID: 812, IdleSeconds: 90, CanClose: true}},
 		Database: []web.DBQuerySession{
@@ -113,8 +116,10 @@ func TestSessionsListPrintsEveryKindAndUnavailableSources(t *testing.T) {
 			t.Errorf("long query not truncated: %q", line)
 		}
 	}
-	if !strings.Contains(stderr.String(), "database reporting-db: unavailable — dial tcp: connection refused") {
-		t.Errorf("stderr = %q, want the unavailable source", stderr.String())
+	for _, want := range []string{"database reporting-db: unavailable — dial tcp: connection refused", "pts/4 of ops (pid 900): no sshd ancestor"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr = %q, want %q", stderr.String(), want)
+		}
 	}
 }
 

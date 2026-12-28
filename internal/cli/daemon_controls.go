@@ -114,7 +114,11 @@ func (a App) runButton(ctx context.Context, opts options) int {
 		return code
 	}
 	button := opts.args[1]
-	return a.runDaemonControlWithin(ctx, opts, cfg, app.ButtonBudget(cfg, service, button, manualOperationTimeout(cfg, opts)),
+	budget, found := app.ButtonBudget(cfg, service, button, manualOperationTimeout(cfg, opts))
+	if !found {
+		return a.fail(opts, fmt.Sprintf("service %q has no button %q configured", service, button))
+	}
+	return a.runDaemonControlWithin(ctx, opts, cfg, budget,
 		commandButton, fmt.Sprintf("button %s of %s", button, service),
 		web.ServiceButtonPath(service, button), map[string]any{cliJSONKeyService: service, cliJSONKeyButton: button})
 }

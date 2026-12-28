@@ -23,10 +23,13 @@ func parseLogFields(entry map[string]any) (logCheck, error) {
 	var pathErr error
 	c.path, pathErr = parsePatternPath(entry, CheckTypeLog)
 	errs = append(errs, pathErr)
-	pattern := cfgval.String(entry[CheckKeyRegex])
-	if pattern == "" {
+	pattern, scalarErr := scalarField(entry, CheckKeyRegex, CheckTypeLog)
+	switch {
+	case scalarErr != nil:
+		errs = append(errs, scalarErr)
+	case pattern == "":
 		errs = append(errs, errors.New("log check requires a regex"))
-	} else {
+	default:
 		var err error
 		c.regex, err = regexp.Compile(pattern)
 		if err != nil {
@@ -54,24 +57,21 @@ func ValidateCountCheck(entry map[string]any) error {
 }
 
 func parseCountFields(entry map[string]any) (countCheck, error) {
-	c := countCheck{path: cfgval.String(entry[CheckKeyPath]), kind: cfgval.String(entry[CheckKeyOf])}
+	c := countCheck{kind: cfgval.String(entry[CheckKeyOf])}
 	var errs []error
-	if c.path == "" {
-		errs = append(errs, errors.New("count check requires a path"))
+	var pathErr, nameErr error
+	c.path, pathErr = scalarField(entry, CheckKeyPath, CheckTypeCount)
+	if c.path == "" && pathErr == nil {
+		pathErr = errors.New("count check requires a path")
 	}
+	errs = append(errs, pathErr)
 	if c.kind == "" {
 		c.kind = CountKindAny
 	} else if !validCountKind(c.kind) {
 		errs = append(errs, fmt.Errorf("count `of` %q is not one of %s", c.kind, CountKindSummary))
 	}
-	if raw, present := entry[CheckKeyName]; present {
-		c.namePattern = cfgval.String(raw)
-		if c.namePattern == "" {
-			errs = append(errs, errors.New("count name must be a non-empty file name pattern"))
-		} else if _, err := filepath.Match(c.namePattern, ""); err != nil {
-			errs = append(errs, fmt.Errorf("count name %q is not a valid file name pattern", c.namePattern))
-		}
-	}
+	c.namePattern, nameErr = parseCountName(entry)
+	errs = append(errs, nameErr)
 	var recursiveErr, hiddenErr error
 	c.recursive, recursiveErr = parseStorageBool(entry, CheckKeyRecursive, CheckTypeCount)
 	c.includeHidden, hiddenErr = parseStorageBool(entry, CheckKeyIncludeHidden, CheckTypeCount)
@@ -89,6 +89,34 @@ func parseCountFields(entry map[string]any) (countCheck, error) {
 		errs = append(errs, parseCountThreshold(&c, entry))
 	}
 	return c, errors.Join(errs...)
+}
+
+func parseCountName(entry map[string]any) (string, error) {
+	if _, present := entry[CheckKeyName]; !present {
+		return "", nil
+	}
+	pattern, err := scalarField(entry, CheckKeyName, CheckTypeCount)
+	if err != nil {
+		return "", err
+	}
+	if pattern == "" {
+		return "", errors.New("count name must be a non-empty file name pattern")
+	}
+	if _, err := filepath.Match(pattern, ""); err != nil {
+		return "", fmt.Errorf("count name %q is not a valid file name pattern", pattern)
+	}
+	return pattern, nil
+}
+
+// scalarField reads a path or a pattern. The text of a list, "[*.log *.gz]",
+// would be a character class that matches other names or lines without an error.
+func scalarField(entry map[string]any, key, checkType string) (string, error) {
+	switch raw := entry[key].(type) {
+	case []any, map[string]any:
+		return "", fmt.Errorf("%s %s must be one string, not a list or a mapping", checkType, key)
+	default:
+		return cfgval.String(raw), nil
+	}
 }
 
 func parseCountDelta(c *countCheck, entry map[string]any, delta any) error {

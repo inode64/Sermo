@@ -5,12 +5,6 @@ description: systemd system and service manager
 service: systemd
 apps:
   - systemd
-restart_on_change:
-  apps:
-    - systemd
-  messages:
-    app: >-
-      ${display_name} will restart after version change of ${change.app}: ${change.old_version} -> ${change.new_version}
 reload:
   command:
     - systemctl

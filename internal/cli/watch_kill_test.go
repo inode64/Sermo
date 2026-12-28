@@ -120,6 +120,17 @@ func TestWatchKillRequiresAListedKillableProcess(t *testing.T) {
 	}
 }
 
+// A daemon that does not hand over its listing says why; an unread listing is not
+// a missing watch.
+func TestWatchKillReportsAnUnreadListing(t *testing.T) {
+	refuse := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "unauthorized", http.StatusUnauthorized) })
+	app, _, stderr, global := watchKillTestApp(t, refuse)
+	code := app.Run(t.Context(), []string{"--config", global, "watch", "kill", watchKillTestWatch, "6593"})
+	if code != exitRuntimeError || !strings.Contains(stderr.String(), "daemon answered 401 unauthorized") {
+		t.Fatalf("exit = %d, stderr = %q; want the daemon's refusal", code, stderr.String())
+	}
+}
+
 func TestWatchKillUsageErrors(t *testing.T) {
 	app, _, _, global := watchKillTestApp(t, &watchKillTestDaemon{})
 	for _, args := range [][]string{

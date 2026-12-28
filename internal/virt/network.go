@@ -225,7 +225,9 @@ func (m NetworkManager) Start(ctx context.Context, _ string) error {
 // Stop destroys the libvirt network, refusing while live guest interfaces are
 // attached: they would lose connectivity and stay detached after a new start.
 // The attachment check runs over the guard session (domain APIs), which on
-// modular libvirt is a different daemon than the network session.
+// modular libvirt is a different daemon than the network session. A network
+// already inactive needs no destroy, which libvirt would reject: failing there
+// would keep a restart from ever starting it.
 func (m NetworkManager) Stop(ctx context.Context, _ string) error {
 	bridge, err := runWithSession(ctx, m.Spec.URI, m.sessionClient(m.Spec.Socket), func(c NetworkClient) (string, error) {
 		net, err := lookupNetwork(c, m.Spec.Network)
@@ -256,6 +258,9 @@ func (m NetworkManager) Stop(ctx context.Context, _ string) error {
 			m.Spec.Network, strings.Join(guests, ", "))
 	}
 	return m.networkAction(ctx, networkActionStop, func(c NetworkClient, net libvirt.Network) error {
+		if active, err := c.NetworkIsActive(net); err == nil && active == 0 {
+			return nil
+		}
 		return c.NetworkDestroy(net)
 	})
 }

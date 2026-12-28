@@ -136,7 +136,7 @@ func (c *Config) loadKindOverrideDir(dir, kind string, recursive bool) error {
 		// and resolveDocBody (apps) run it at resolution, after every layer is
 		// merged; running it now would drop a service's `delete: true` before it
 		// ever met the catalog entry it names.
-		base.Body = mergeMaps(base.Body, doc.Body)
+		base.Body = mergeDocument(base.Body, doc.Body)
 		base.LocalOverride = doc.Path
 		return nil
 	})

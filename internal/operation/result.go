@@ -60,6 +60,10 @@ type Result struct {
 	// running it succeeds without touching it. An upgrade reload qualifies only
 	// after the installed executable and library mappings were observed.
 	Relaunched bool `json:"-"`
+	// Refused reports that the engine turned the action down before touching the
+	// service because it could not read what authorizes it. The status is still
+	// failed: nobody decided to block the action.
+	Refused bool `json:"-"`
 }
 
 // Summary is the message followed by the readings that held a blocking guard,
@@ -144,6 +148,9 @@ func (r Result) OK() bool { return r.Status == ResultOK }
 // enough through the engine to count against cooldown, rate limits and backoff.
 // Blocked and preflight-failed operations never execute the service action.
 func (r Result) RecordsRemediation() bool {
+	if r.Refused {
+		return false
+	}
 	switch r.Status {
 	case ResultOK, ResultFailed, ResultPostflightFailed, ResultOrphanProcesses:
 		return true

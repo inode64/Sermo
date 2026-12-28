@@ -383,6 +383,28 @@ mount: {}
 	}
 }
 
+// TestLoadSkipsHiddenEntries pins that what an editor or a copy tool leaves
+// beside a document is not configuration: the lock Emacs keeps while a file has
+// unsaved changes is a dangling symlink, and it failed every load.
+func TestLoadSkipsHiddenEntries(t *testing.T) {
+	global := writeConfig(t, map[string]string{
+		"sermo.yml":              strings.Replace(baseGlobal, "[ @ROOT@/services ]", "[ { path: @ROOT@/services, recursive: true } ]", 1),
+		"services/web.yml":       "name: web\nservice: web\n",
+		"services/._web.yml":     "name: web\nservice: web\n",
+		"services/.trash/db.yml": "name: db\nservice: db\n",
+	})
+	if err := os.Symlink("root@host.1:2", filepath.Join(filepath.Dir(global), "services", ".#web.yml")); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(t, global)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !slices.Equal(cfg.ServiceNames, []string{"web"}) {
+		t.Fatalf("services = %v, want only web", cfg.ServiceNames)
+	}
+}
+
 func TestLoadRelativeConfigPathResolvesDirsAbsolute(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "conf", "services"), 0o755); err != nil {
@@ -613,6 +635,14 @@ name: "../load"
 check: { type: load, load5: { op: ">", value: 3 } }
 `,
 			want: `watch name "../load" must be a simple name without path separators`,
+		},
+		{
+			name: "selector-name",
+			body: `
+name: os
+check: { type: load, load5: { op: ">", value: 3 } }
+`,
+			want: `watch name "os" is reserved for the os: selector`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

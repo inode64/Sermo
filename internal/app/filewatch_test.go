@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -76,6 +77,142 @@ func TestFileChecksumOpensAndClearsOneAlarmWithoutDirectActions(t *testing.T) {
 	}
 	if opened != 1 || cleared != 1 {
 		t.Fatalf("want one alarm and one recovery: %+v", events)
+	}
+}
+
+// A change nobody will close is recorded as it happens, once, whatever the watch
+// does about it. What the published result carries too has its own episode.
+func TestFileWatchRecordsEachChangeOnce(t *testing.T) {
+	chmod := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grow := func(t *testing.T, path string) {
+		t.Helper()
+		writeSize(t, path, 20)
+	}
+	alertOnly := func(w *fileWatcher) { w.hook = HookSpec{} }
+	for _, tc := range []struct {
+		name   string
+		cond   fileCond
+		set    func(*fileWatcher)
+		change func(*testing.T, string)
+		want   []string
+	}{
+		{"alert only", fileCond{permChange: true}, alertOnly, chmod, []string{eventKindFiring}},
+		{"alert only, dry run", fileCond{permChange: true}, func(w *fileWatcher) { w.hook, w.dryRun = HookSpec{}, true }, chmod, []string{eventKindFiring}},
+		{"hook", fileCond{permChange: true}, func(*fileWatcher) {}, chmod, []string{eventKindFiring, eventKindHook}},
+		{"hook, dry run", fileCond{permChange: true}, func(w *fileWatcher) { w.dryRun = true }, chmod, []string{eventKindFiring, eventKindDryRun}},
+		{"hook, panic mode", fileCond{permChange: true}, func(w *fileWatcher) { w.inPanic = func() bool { return true } }, chmod, []string{eventKindFiring, eventKindPanicSuppressed}},
+		{"optional file deleted", fileCond{onDelete: true}, func(w *fileWatcher) { w.hook, w.absentOK = HookSpec{}, true }, remove, []string{eventKindFiring}},
+		{"required file deleted", fileCond{onDelete: true}, alertOnly, remove, []string{}},
+		{"size threshold", fileCond{sizeOp: ">", sizeValue: 10}, alertOnly, grow, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "target")
+			writeSize(t, path, 1)
+			h := &fileWatchHarness{}
+			w := h.watcher(path, false, tc.cond)
+			tc.set(w)
+			w.runCycle(t.Context())
+			tc.change(t, path)
+			w.runCycle(t.Context())
+			w.runCycle(t.Context())
+			if got := kinds(h.events); !slices.Equal(got, tc.want) {
+				t.Fatalf("events = %v, want %v", got, tc.want)
+			}
+			if len(h.events) > 0 && (!h.events[0].Notice || h.events[0].Check == "") {
+				t.Fatalf("event = %+v, want a notice that names the change", h.events[0])
+			}
+		})
+	}
+}
+
+// A reload in the middle of a cycle leaves what it cut to the next generation:
+// no file loses its hook, and one whose hook ended is not run again.
+func TestFileWatchRepeatsOnlyWhatAReloadCut(t *testing.T) {
+	start := time.Now()
+	grow := func(t *testing.T, path string) {
+		t.Helper()
+		writeSize(t, path, 20)
+	}
+	for _, tc := range []struct {
+		name   string
+		cond   fileCond
+		change func(*testing.T, string)
+		notify bool
+		want   []string
+	}{
+		{name: "size change", cond: fileCond{sizeChange: true}, change: grow, want: []string{"size a", "size b", "size c"}},
+		{name: "size threshold", cond: fileCond{sizeOp: ">", sizeValue: 10}, change: grow, want: []string{"size_threshold a", "size_threshold b", "size_threshold c"}},
+		{name: "deletion", cond: fileCond{onDelete: true}, change: func(t *testing.T, path string) {
+			t.Helper()
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}, want: []string{"deleted a", "deleted b", "deleted c"}},
+		{name: "age", cond: fileCond{olderThan: time.Hour}, want: []string{"older_than a", "older_than b", "older_than c"}},
+		// The one message names every file, so it is owed with all their hooks.
+		{name: "age with a notification", cond: fileCond{olderThan: time.Hour}, notify: true, want: []string{"older_than a", "older_than a", "older_than b", "older_than c"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			files := []string{filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "c")}
+			for _, path := range files {
+				writeSize(t, path, 1)
+			}
+			h := &fileWatchHarness{}
+			ops := &fakeNotifier{name: "ops"}
+			ctx, reload := context.WithCancel(t.Context())
+			var done []string
+			now, calls := start, 0
+			build := func() *fileWatcher {
+				w := h.watcher("", false, tc.cond)
+				w.paths = files
+				w.now = func() time.Time { return now }
+				w.runner = HookRunnerFunc(func(ctx context.Context, _ []string, env map[string]string, _ time.Duration) error {
+					if calls++; calls == 2 {
+						reload()
+						return ctx.Err()
+					}
+					done = append(done, env[sermoEnvChange]+" "+filepath.Base(env[sermoEnvPath]))
+					return nil
+				})
+				if tc.notify {
+					w.notifiers = []notify.Notifier{ops}
+				}
+				return w
+			}
+			old := build()
+			old.runCycle(ctx)
+			now = start.Add(2 * time.Hour)
+			if tc.change != nil {
+				for _, path := range files {
+					tc.change(t, path)
+				}
+			}
+			old.runCycle(ctx)
+
+			next := build()
+			next.adoptEdgeMemory(old.edgeMemory())
+			for range 3 {
+				next.runCycle(t.Context())
+			}
+			if !slices.Equal(done, tc.want) {
+				t.Errorf("hooks completed = %q, want %q", done, tc.want)
+			}
+			if tc.notify && len(ops.msgs) != 1 {
+				t.Errorf("notifications = %d, want one for the three files", len(ops.msgs))
+			}
+		})
 	}
 }
 
@@ -509,8 +646,8 @@ func TestFileWatchSizeChange(t *testing.T) {
 	if env["SERMO_CHANGE"] != "size" || env["SERMO_NEW"] != "25" || env["SERMO_PATH"] != f {
 		t.Fatalf("unexpected hook env: %v", env)
 	}
-	if len(h.events) != 1 || h.events[0].Kind != eventKindHook {
-		t.Fatalf("want one hook event, got %+v", h.events)
+	if got := kinds(h.events); !slices.Equal(got, []string{eventKindFiring, eventKindHook}) {
+		t.Fatalf("events = %v, want the change and its hook", got)
 	}
 }
 
@@ -533,8 +670,8 @@ func TestFileWatchDryRunSkipsHookAndNotify(t *testing.T) {
 	if len(n.msgs) != 0 {
 		t.Fatalf("dry-run must not notify, got %d messages", len(n.msgs))
 	}
-	if len(h.events) != 1 || h.events[0].Kind != eventKindDryRun {
-		t.Fatalf("expected one dry-run event, got %+v", h.events)
+	if got := kinds(h.events); !slices.Equal(got, []string{eventKindFiring, eventKindDryRun}) {
+		t.Fatalf("events = %v, want the change and one dry-run", got)
 	}
 }
 

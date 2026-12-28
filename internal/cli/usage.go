@@ -777,7 +777,7 @@ var commandUsages = []commandUsage{
 			"sermoctl events clear [--before TIME]",
 		},
 		Flags: []string{
-			"--limit N       maximum events to fetch",
+			"--limit N       newest events to list (default 50, at most 1000)",
 			"--before TIME   non-future RFC3339 timestamp or positive duration such as 2h",
 		},
 		Examples: []string{

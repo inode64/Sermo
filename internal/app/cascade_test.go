@@ -348,6 +348,7 @@ func TestCascaderSkipsTargetsOfARootThatDidNotRun(t *testing.T) {
 		name       string
 		action     string
 		status     operation.ResultStatus
+		refused    bool
 		err        error
 		wantStatus operation.ResultStatus
 		wantCalls  int
@@ -355,6 +356,7 @@ func TestCascaderSkipsTargetsOfARootThatDidNotRun(t *testing.T) {
 		{name: "restart blocked after its retry", action: "restart", status: operation.ResultBlocked, wantStatus: operation.ResultBlocked, wantCalls: 2},
 		{name: "start blocked after its retry", action: "start", status: operation.ResultBlocked, wantStatus: operation.ResultBlocked, wantCalls: 2},
 		{name: "restart refused by preflight", action: "restart", status: operation.ResultPreflightFailed, wantStatus: operation.ResultPreflightFailed, wantCalls: 1},
+		{name: "restart whose guard could not be read", action: "restart", status: operation.ResultFailed, refused: true, wantStatus: operation.ResultFailed, wantCalls: 1},
 		{name: "restart that errored", action: "restart", err: errors.New("prepare primary: no backend"), wantStatus: operation.ResultFailed, wantCalls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -363,7 +365,7 @@ func TestCascaderSkipsTargetsOfARootThatDidNotRun(t *testing.T) {
 				Operate: func(_ context.Context, svc, action string) (operation.Result, error) {
 					ops = append(ops, svc)
 					if svc == "primary" {
-						return operation.Result{Service: svc, Action: action, Status: tc.status}, tc.err
+						return operation.Result{Service: svc, Action: action, Status: tc.status, Refused: tc.refused}, tc.err
 					}
 					return operation.Result{Service: svc, Action: action, Status: operation.ResultOK}, nil
 				},

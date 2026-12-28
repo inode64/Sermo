@@ -277,4 +277,11 @@ func TestStorageStatsFromStatfsMatchesDf(t *testing.T) {
 	if _, err := storageStatsFromStatfs("/", &syscall.Statfs_t{Blocks: 1000}); err == nil {
 		t.Fatal("zero block size must be rejected")
 	}
+	st, err = storageStatsFromStatfs("/mnt/remote", &syscall.Statfs_t{Bsize: 131072, Frsize: 512, Blocks: 1000, Bfree: 450, Bavail: 400})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.TotalBytes != 1000*512 || st.FreeBytes != 400*512 {
+		t.Fatalf("bytes = %+v, want the counts in 512-byte fragments", st)
+	}
 }

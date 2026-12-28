@@ -34,7 +34,11 @@ preflight:
       use:
         - common
         - web
-pidfile: /run/nginx/nginx.pid
+# Gentoo keeps the pidfile in its own directory; the units of nginx.org, Debian,
+# Ubuntu, Fedora and Arch name /run/nginx.pid.
+pidfile:
+  - /run/nginx/nginx.pid
+  - /run/nginx.pid
 config_files:
   - /etc/nginx/nginx.conf
 processes:

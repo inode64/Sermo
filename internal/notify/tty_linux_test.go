@@ -222,6 +222,27 @@ func TestTTYNotifierSkipsStaleSessionTerminal(t *testing.T) {
 	}
 }
 
+// A session whose terminal has no device must not turn a delivery the others
+// received into a failure, nor pass for one when it is the only session.
+func TestTTYNotifierSkipsMissingTerminal(t *testing.T) {
+	dev := t.TempDir()
+	n := newTTY("wall", TypeWall, nil)
+	n.devRoot = dev
+	n.writeTTY = func(ctx context.Context, target ttyTarget, payload []byte) error {
+		if target.path == dev+"/pts/0" {
+			return nil
+		}
+		return writeTTYLinux(ctx, target, payload)
+	}
+	live, display, stale := utmp.Session{User: "root", Line: "pts/0"}, utmp.Session{User: "fran", Line: ":0"}, utmp.Session{User: "root", Line: "pts/7"}
+	if err := n.sendToTargets(t.Context(), n.targetTTYs([]utmp.Session{live, display, stale}), Message{Subject: "s"}); err != nil {
+		t.Fatalf("a terminal without a device is skipped, not a failure: %v", err)
+	}
+	if err := n.sendToTargets(t.Context(), n.targetTTYs([]utmp.Session{display, stale}), Message{Subject: "s"}); err == nil || errors.Is(err, ErrPartialDelivery) {
+		t.Fatalf("no terminal reached must be reported as a failure, got %v", err)
+	}
+}
+
 func TestTTYNotifierPartialFailureReportsError(t *testing.T) {
 	n := &ttyNotifier{
 		name:    "tty",
@@ -241,7 +262,7 @@ func TestTTYNotifierPartialFailureReportsError(t *testing.T) {
 		t.Fatalf("targets = %v", targets)
 	}
 	err := n.sendToTargets(context.Background(), targets, Message{Subject: "s"})
-	if err == nil || !strings.Contains(err.Error(), "delivered to 1 terminal") {
+	if !errors.Is(err, ErrPartialDelivery) || !strings.Contains(err.Error(), "delivered to 1 terminal") {
 		t.Fatalf("partial failure error = %v", err)
 	}
 }

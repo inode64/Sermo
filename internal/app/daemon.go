@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -123,6 +124,8 @@ type ServiceMetricStore interface {
 type RuleStateStore interface {
 	RemediationState(service string) (state.RemediationRecord, bool, error)
 	SetRemediationState(service string, record state.RemediationRecord) error
+	// RuleWindowStates returns nil when the read failed; an error beside rows
+	// names the ones that could not be decoded.
 	RuleWindowStates(service string) (map[string]state.RuleWindowRecord, error)
 	SetRuleWindowStates(service string, records map[string]state.RuleWindowRecord) error
 	// RetainRuleStates deletes the state of every service keep rejects.
@@ -134,8 +137,8 @@ type RuleStateStore interface {
 type WatchStateStore interface {
 	WatchRuntimeState(watch, slot string) (state.WatchRuntimeRecord, bool, error)
 	SetWatchRuntimeState(watch, slot string, record state.WatchRuntimeRecord) error
-	// RetainWatchRuntimeStates deletes every slot of each watch keep rejects.
-	RetainWatchRuntimeStates(keep func(watch string) bool) error
+	// RetainWatchRuntimeStates deletes every slot keep rejects.
+	RetainWatchRuntimeStates(keep func(watch, slot string) bool) error
 }
 
 // Deps are the host capabilities the daemon wires into each worker.
@@ -734,8 +737,11 @@ func buildWorker(ctx context.Context, name, unit string, tree map[string]any, de
 		Emit:                 deps.Emit,
 		windows:              windowStates,
 		libBaseline:          libBaseline,
-		checkEpisodes:        checkEpisodesFromSnapshots(deps.Snapshots, name, catalog.types, configID),
+		checkEpisodes:        unruledEpisodes(checkEpisodesFromSnapshots(deps.Snapshots, name, catalog.types, configID), reportedChecks, busyReportedChecks),
 		artifactSamples:      deps.ArtifactSamples,
+	}
+	if windowStates == nil {
+		worker.windowStore = deps.RuleState
 	}
 	for _, check := range built {
 		if !check.Optional && catalog.types[check.Check.Name()] == checks.CheckTypeSupervisedProcess {
@@ -872,6 +878,17 @@ func checkEpisodesFromSnapshots(snapshots *Snapshots, service string, checkTypes
 		return nil
 	}
 	return restored
+}
+
+// unruledEpisodes drops the restored episodes of the checks a rule reads. The
+// rule announced those failures, so a recovery under the check's name would
+// close nothing. The busy ones of a check only operation rules read stay: the
+// health reporter announced them itself.
+func unruledEpisodes(episodes map[string]checkEpisode, ruled, busyReported map[string]bool) map[string]checkEpisode {
+	maps.DeleteFunc(episodes, func(name string, episode checkEpisode) bool {
+		return ruled[name] && (!busyReported[name] || !episode.busy)
+	})
+	return episodes
 }
 
 // workerCheckRunner returns the worker's per-cycle check runner. Each cycle it
@@ -1431,7 +1448,7 @@ func processPIDs(procs []process.Process) []int {
 // liveSampler returns a per-cycle closure that discovers the service's process
 // tree, samples live CPU for the service tables, and records CPU/memory/IO into
 // the service runtime history for the detail graphs. It uses a dedicated
-// collector (deps.LiveCollector) so CPU rate deltas never collide with the
+// collector (deps.LiveCollector) so rate deltas never collide with the
 // engine's metric sampling. Returns nil when no live/runtime destination is
 // wired.
 func liveSampler(service string, lc *metrics.Collector, live *LiveMetrics, serviceMetrics *ServiceMetricSampler, procs func() []process.Process, principal func([]process.Process) process.PrincipalIdentity, observe func() *metrics.ProcessObservation, now func() time.Time) func(context.Context) {
@@ -1446,6 +1463,7 @@ func liveSampler(service string, lc *metrics.Collector, live *LiveMetrics, servi
 		observation := observe()
 		sc := lc.SampleServiceCPU(service, observation)
 		sl := ServiceLive{
+			At:                  at,
 			CPU:                 sc.CPU.Percent,
 			CPUReady:            sc.CPU.Ready,
 			CPUThread:           sc.CPUThread.Percent,
@@ -1468,6 +1486,11 @@ func liveSampler(service string, lc *metrics.Collector, live *LiveMetrics, servi
 			cur.CPUThread = sc.CPUThread.Percent
 			cur.HasCPU = true
 		}
+		// A service without processes has no I/O to graph, not a rate of zero.
+		if read, write, total := lc.SampleServiceIO(service, observation); total.Ready && cur.Count > 0 {
+			cur.IOReadRate, cur.IOWriteRate, cur.IORate = read.Absolute, write.Absolute, total.Absolute
+			cur.IOReady = true
+		}
 		if started, ok := serviceStartTime(procList, lc.Reader, at); ok {
 			cur.StartedAt, cur.UptimeSeconds = serviceRuntimeUptime(started, at)
 		}
@@ -1479,23 +1502,11 @@ func processTotalsFromPIDs(pids []int, r procMetricReader) *web.ProcessTotals {
 	if len(pids) == 0 || r == nil {
 		return nil
 	}
-	totals := web.ProcessTotals{Count: len(pids)}
+	var totals usageTotals
 	for _, pid := range pids {
-		if rss, ok := r.ProcessRSS(pid); ok {
-			totals.RSS += uintToInt64(rss)
-		}
-		if rd, wr, ok := r.ProcessIO(pid); ok {
-			totals.IORead += uintToInt64(rd)
-			totals.IOWrite += uintToInt64(wr)
-		}
-		if n, ok := r.ProcessFDs(pid); ok {
-			totals.FDs += uintToInt64(n)
-		}
-		if n, ok := r.ProcessThreads(pid); ok {
-			totals.Threads += uintToInt64(n)
-		}
+		totals.add(readProcessUsage(r, pid))
 	}
-	return &totals
+	return &totals.ProcessTotals
 }
 
 // usesMetrics scans a resolved service for metric checks and metric conditions,

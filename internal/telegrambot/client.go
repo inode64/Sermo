@@ -46,6 +46,17 @@ type message struct {
 	Chat            chat   `json:"chat"`
 	Text            string `json:"text"`
 	MessageThreadID int    `json:"message_thread_id"`
+	IsTopicMessage  bool   `json:"is_topic_message"`
+}
+
+// topicID is the forum topic a reply to m belongs in, or 0. In a group without
+// topics a reply to another message carries a thread id too, and sendMessage
+// refuses that one.
+func (m *message) topicID() int {
+	if !m.IsTopicMessage {
+		return 0
+	}
+	return m.MessageThreadID
 }
 
 type chat struct {

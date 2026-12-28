@@ -1702,6 +1702,34 @@ func TestCycleAppVersionCommandFailureDoesNotRestartOrAcknowledge(t *testing.T) 
 	}
 }
 
+// An alert on an upgraded app stays open while the new binary cannot tell its
+// version: a condition that failed to evaluate was not observed false.
+func TestOpenAlertOutlivesABrokenVersionCommand(t *testing.T) {
+	tree := map[string]any{"rules": map[string]any{"containerd-upgraded": map[string]any{
+		"type":  "alert",
+		"if":    map[string]any{"changed": map[string]any{"app": "containerd"}},
+		"then":  map[string]any{"action": "alert", "message": "containerd was upgraded"},
+		"clear": map[string]any{"cycles": 1},
+	}}}
+	h := &workerHarness{}
+	w := h.worker(tree, rules.Policy{}, nil)
+	w.artifactSamples = NewArtifactSamples()
+	w.artifactSamples.RegisterApp("containerd")
+	upgraded := appinspect.Report{Version: "containerd v1.7.1", Status: appinspect.StatusOK}
+	for _, report := range []appinspect.Report{
+		{Version: "containerd v1.7.0", Status: appinspect.StatusOK},
+		upgraded,
+		{Status: "exit 127 (want 0)", Output: "error while loading shared libraries"},
+		upgraded,
+	} {
+		w.artifactSamples.StoreAppReport("containerd", report)
+		w.RunCycle(t.Context())
+	}
+	if alerts, recovered := h.countEvents(eventKindAlert), h.countEvents(eventKindRecovered); alerts != 1 || recovered != 0 {
+		t.Fatalf("alerts = %d, recovered = %d, want one open alert: %+v", alerts, recovered, h.events)
+	}
+}
+
 func TestNonOKOperationEmitsEvent(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -2359,6 +2387,42 @@ func TestCycleAtMostOneRemediation(t *testing.T) {
 	w.RunCycle(context.Background())
 	if len(h.ops) != 1 {
 		t.Fatalf("at most one remediation per cycle, ops=%v", h.ops)
+	}
+}
+
+// A rule whose episode opens in the cycle another rule acts in waits its turn, and
+// says so: it would otherwise recover later without ever having been announced.
+func TestCycleReportsTheRuleBehindTheOneThatActed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		dryRun bool
+		kind   string
+	}{
+		{name: "live", kind: eventKindSuppressed},
+		{name: "dry run", dryRun: true, kind: eventKindDryRun},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree := remediationTree("a-restart", "http", "restart")
+			behind := remediationTree("b-restart", "libs", "restart")["rules"].(map[string]any)["b-restart"].(map[string]any)
+			behind["dry_run"] = tc.dryRun
+			tree["rules"].(map[string]any)["b-restart"] = behind
+			h := &workerHarness{cache: map[string]checks.Result{"http": {Check: "http"}, "libs": {Check: "libs"}}, opResult: operation.Result{Status: operation.ResultOK}}
+			w := h.worker(tree, rules.Policy{Cooldown: time.Minute}, nil)
+			w.RunCycle(t.Context())
+			w.RunCycle(t.Context())
+			if len(h.ops) != 1 {
+				t.Fatalf("ops = %v, want one restart", h.ops)
+			}
+			var reported []Event
+			for _, e := range h.events {
+				if e.Rule == "b-restart" {
+					reported = append(reported, e)
+				}
+			}
+			if len(reported) != 1 || reported[0].Kind != tc.kind || !strings.Contains(reported[0].Message, "rule a-restart acted in this cycle") {
+				t.Fatalf("events of b-restart = %+v, want one %s naming the rule that acted", reported, tc.kind)
+			}
+		})
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -358,10 +359,13 @@ func OpenContextWith(ctx context.Context, path string, opts Options) (*Store, er
 	// few committed cycles are lost on a power cut) and avoids an fsync on every
 	// commit — the per-cycle SLA/measurement writes would otherwise each force a
 	// disk sync.
+	//
+	// The path is escaped as a URI path: raw, a '?' or '#' in it would end the path
+	// there, and SQLite would open that prefix without these PRAGMAs.
 	dsn := fmt.Sprintf(
 		"file:%s?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(on)&_pragma=cache_size(-%d)"+
 			"&_pragma=wal_autocheckpoint(%d)&_pragma=journal_size_limit(%d)",
-		path, sqliteBusyTimeoutMS, cacheKiB, walAutocheckpointPages, walSizeLimitBytes,
+		(&url.URL{Path: path}).EscapedPath(), sqliteBusyTimeoutMS, cacheKiB, walAutocheckpointPages, walSizeLimitBytes,
 	)
 	db, err := sql.Open(sqliteDriverName, dsn)
 	if err != nil {

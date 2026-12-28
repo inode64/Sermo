@@ -19,6 +19,9 @@ type protocolRegistration struct {
 	// protocol, which would otherwise ignore it and probe TCP/UDP silently.
 	// A default socket or a socket-only protocol implies it.
 	socket bool
+	// tls marks a protocol whose probe honors `tls`. Validation rejects a value
+	// that turns TLS on for every other protocol, which would probe in plaintext.
+	tls bool
 	// defaultHost replaces DefaultHost when a protocol's target is not a
 	// loopback service. dhclient matches its UDP socket by exact bind address,
 	// and a DHCP client binds the wildcard address, never 127.0.0.1.
@@ -32,62 +35,62 @@ type protocolRegistration struct {
 var builtinProtocolRegistrations = []protocolRegistration{
 	{protocol: acpidProtocol, defaultSocket: DefaultACPIDSocket, socketOnly: true},
 	{protocol: ajpProtocol{}},
-	{protocol: amqpProtocol{}, aliases: []string{protocolAliasRabbitMQ}, socket: true},
-	{protocol: asteriskProtocol{}, aliases: []string{protocolAliasAMI}, socket: true},
+	{protocol: amqpProtocol{}, aliases: []string{protocolAliasRabbitMQ}, socket: true, tls: true},
+	{protocol: asteriskProtocol{}, aliases: []string{protocolAliasAMI}, socket: true, tls: true},
 	{protocol: avahiProtocol{}, aliases: []string{protocolAliasAvahiDaemon}, socket: true},
 	{protocol: cephProtocol{}, aliases: []string{protocolAliasCephMon}, socket: true},
 	{protocol: chronyProtocol{}, aliases: []string{protocolAliasChronyd}, socket: true},
-	{protocol: clamdProtocol{}, aliases: []string{protocolAliasClamAV}, socket: true},
-	{protocol: cloudflaredProtocol{}, aliases: []string{protocolAliasCloudflareTunnel}},
+	{protocol: clamdProtocol{}, aliases: []string{protocolAliasClamAV}, socket: true, tls: true},
+	{protocol: cloudflaredProtocol{}, aliases: []string{protocolAliasCloudflareTunnel}, tls: true},
 	{protocol: dbusProtocol{}, socket: true},
 	{protocol: dhclientProtocol{}, aliases: []string{protocolAliasDHClient}, defaultHost: dhclientDefaultHost},
 	{protocol: dhcpProtocol{}, aliases: []string{protocolAliasDHCPD}},
 	{protocol: dnsProtocol{}},
-	{protocol: dockerProtocol{}, defaultSocket: dockerctl.DefaultSocket},
+	{protocol: dockerProtocol{}, defaultSocket: dockerctl.DefaultSocket, tls: true},
 	{protocol: fail2banProtocol, defaultSocket: DefaultFail2banSocket, socketOnly: true},
-	{protocol: fpmProtocol{}, aliases: []string{protocolAliasPHPFPM}, socket: true},
-	{protocol: ftpProtocol{}, socket: true},
+	{protocol: fpmProtocol{}, aliases: []string{protocolAliasPHPFPM}, socket: true, tls: true},
+	{protocol: ftpProtocol{}, socket: true, tls: true},
 	{protocol: glusterfsProtocol{}, aliases: []string{protocolAliasGlusterd, protocolAliasGluster}},
 	{protocol: guacdProtocol{}, aliases: []string{protocolAliasGuacamole}},
-	{protocol: imapProtocol{}, socket: true},
-	{protocol: influxdbProtocol{}, aliases: []string{protocolAliasInflux}},
-	{protocol: ippProtocol{}, aliases: []string{protocolAliasCUPS}},
-	{protocol: kafkaProtocol{}, socket: true},
-	{protocol: ldapProtocol{}},
+	{protocol: imapProtocol{}, socket: true, tls: true},
+	{protocol: influxdbProtocol{}, aliases: []string{protocolAliasInflux}, tls: true},
+	{protocol: ippProtocol{}, aliases: []string{protocolAliasCUPS}, tls: true},
+	{protocol: kafkaProtocol{}, socket: true, tls: true},
+	{protocol: ldapProtocol{}, tls: true},
 	{protocol: libvirtProtocol{}, aliases: []string{protocolAliasLibvirtd}, defaultSocket: DefaultLibvirtSocket},
 	{protocol: lvmpolldProtocol{}, defaultSocket: DefaultLVMPolldSocket, socketOnly: true},
-	{protocol: memcachedProtocol{}, aliases: []string{protocolAliasMemcache}, socket: true},
-	{protocol: mongodbProtocol{}, aliases: []string{protocolAliasMongo}},
+	{protocol: memcachedProtocol{}, aliases: []string{protocolAliasMemcache}, socket: true, tls: true},
+	{protocol: mongodbProtocol{}, aliases: []string{protocolAliasMongo}, tls: true},
 	{protocol: mountdProtocol, aliases: []string{protocolAliasRPCMountd, protocolAliasNFSMountd}},
-	{protocol: mqttProtocol{}, socket: true},
-	{protocol: mysqlProtocol{}, aliases: []string{protocolAliasMariaDB}, socket: true},
+	{protocol: mqttProtocol{}, socket: true, tls: true},
+	{protocol: mysqlProtocol{}, aliases: []string{protocolAliasMariaDB}, socket: true, tls: true},
 	{protocol: nebulaProtocol{}, aliases: []string{protocolAliasNebulaVPN}},
 	{protocol: nfsProtocol, aliases: []string{protocolAliasNFSServer, protocolAliasNFSD}},
-	{protocol: nntpProtocol{}, aliases: []string{protocolAliasNNTPs}, socket: true},
+	{protocol: nntpProtocol{}, aliases: []string{protocolAliasNNTPs}, socket: true, tls: true},
 	{protocol: ntpProtocol{}},
-	{protocol: nutProtocol{}, aliases: []string{protocolAliasUPS, protocolAliasUPSD}, socket: true},
+	{protocol: nutProtocol{}, aliases: []string{protocolAliasUPS, protocolAliasUPSD}, socket: true, tls: true},
 	{protocol: openvpnProtocol{}, aliases: []string{protocolAliasOpenVPN}},
-	{protocol: openvswitchProtocol{}, aliases: []string{protocolAliasOVS, protocolAliasOVSDB, protocolAliasOVSDBServer}, socket: true},
-	{protocol: popProtocol{}, aliases: []string{protocolAliasPOP3}, socket: true},
-	{protocol: postgresProtocol{}, aliases: []string{protocolAliasPostgreSQL}, socket: true},
-	{protocol: prometheusProtocol{}, aliases: []string{protocolAliasPrometheus}},
+	{protocol: openvswitchProtocol{}, aliases: []string{protocolAliasOVS, protocolAliasOVSDB, protocolAliasOVSDBServer}, socket: true, tls: true},
+	{protocol: popProtocol{}, aliases: []string{protocolAliasPOP3}, socket: true, tls: true},
+	{protocol: postgresProtocol{}, aliases: []string{protocolAliasPostgreSQL}, socket: true, tls: true},
+	{protocol: prometheusProtocol{}, aliases: []string{protocolAliasPrometheus}, tls: true},
 	{protocol: rdpProtocol{}, aliases: []string{protocolAliasMSWBTServer}},
-	{protocol: redisProtocol{}, aliases: []string{protocolAliasValkey}, socket: true},
+	{protocol: redisProtocol{}, aliases: []string{protocolAliasValkey}, socket: true, tls: true},
 	{protocol: rpcbindProtocol{}, aliases: []string{protocolAliasPortmap, protocolAliasPortmapper}},
-	{protocol: rspamdProtocol{}},
-	{protocol: rsyncProtocol{}, aliases: []string{protocolAliasRsyncd}, socket: true},
-	{protocol: sieveProtocol{}, aliases: []string{protocolAliasManageSieve}, socket: true},
+	{protocol: rspamdProtocol{}, tls: true},
+	{protocol: rsyncProtocol{}, aliases: []string{protocolAliasRsyncd}, socket: true, tls: true},
+	{protocol: sieveProtocol{}, aliases: []string{protocolAliasManageSieve}, socket: true, tls: true},
 	{protocol: smbProtocol{}, aliases: []string{protocolAliasSamba, protocolAliasCIFS}},
-	{protocol: smtpProtocol{}, socket: true},
+	{protocol: smtpProtocol{}, socket: true, tls: true},
 	{protocol: smtpAcceptanceProtocol{}},
 	{protocol: snmpProtocol{}},
-	{protocol: spamdProtocol{}, aliases: []string{protocolAliasSpamAssassin}, socket: true},
+	{protocol: spamdProtocol{}, aliases: []string{protocolAliasSpamAssassin}, socket: true, tls: true},
 	{protocol: sshProtocol{}},
 	{protocol: statdProtocol, aliases: []string{protocolAliasRPCStatd, protocolAliasNSM, protocolAliasNFSStatd}},
-	{protocol: syncthingProtocol{}},
+	{protocol: syncthingProtocol{}, tls: true},
 	{protocol: tftpProtocol{}},
-	{protocol: unifiProtocol{}, aliases: []string{protocolAliasUniFiController, protocolAliasUniFiNetwork}},
-	{protocol: varnishProtocol{}, aliases: []string{protocolAliasVarnishAdm}, socket: true},
+	{protocol: unifiProtocol{}, aliases: []string{protocolAliasUniFiController, protocolAliasUniFiNetwork}, tls: true},
+	{protocol: varnishProtocol{}, aliases: []string{protocolAliasVarnishAdm}, socket: true, tls: true},
 }
 
 // registry is an immutable name-to-protocol index. Registrations are complete
@@ -181,6 +184,16 @@ func SocketOnly(name string) bool {
 	}
 	registration, ok := protocolRegistrationFor(protocol)
 	return ok && registration.socketOnly
+}
+
+// SupportsTLS reports whether name selects a protocol whose probe honors `tls`.
+func SupportsTLS(name string) bool {
+	protocol, ok := Lookup(name)
+	if !ok {
+		return false
+	}
+	registration, ok := protocolRegistrationFor(protocol)
+	return ok && registration.tls
 }
 
 // SupportsSocket reports whether name selects a protocol whose probe honors a

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -28,10 +29,12 @@ const (
 	mountOperationStateUmount = "unmounting"
 )
 
-// MountAlertDelivery reports which mount-blocking users were targeted by a
-// console alert.
+// MountAlertDelivery reports which mount-blocking users a console alert reached
+// and which it did not: a daemon account has no terminal, and a user may refuse
+// messages.
 type MountAlertDelivery struct {
-	Users []string
+	Users     []string
+	Unreached []string
 }
 
 // MountUserAlerter sends an operator-generated alert to users blocking a mount.
@@ -39,17 +42,11 @@ type MountUserAlerter interface {
 	AlertMountUsers(ctx context.Context, spec mountctl.Spec, blockers []process.Process) (MountAlertDelivery, error)
 }
 
-type ttyMountUserAlerter struct{}
+type ttyMountUserAlerter struct {
+	notifier func(name string, users []string) (notify.Notifier, error)
+}
 
-func (ttyMountUserAlerter) AlertMountUsers(ctx context.Context, spec mountctl.Spec, blockers []process.Process) (MountAlertDelivery, error) {
-	users := uniqueBlockerUsers(blockers)
-	if len(users) == 0 {
-		return MountAlertDelivery{}, nil
-	}
-	notifier, err := notify.NewTargetedTTY(mountBlockersNotifierName, users)
-	if err != nil {
-		return MountAlertDelivery{Users: users}, fmt.Errorf("build mount blocker notifier: %w", err)
-	}
+func (a ttyMountUserAlerter) AlertMountUsers(ctx context.Context, spec mountctl.Spec, blockers []process.Process) (MountAlertDelivery, error) {
 	msg := notify.Message{
 		Subject: "Sermo mount unit is blocked",
 		Body: fmt.Sprintf(
@@ -58,10 +55,33 @@ func (ttyMountUserAlerter) AlertMountUsers(ctx context.Context, spec mountctl.Sp
 			spec.Path,
 		),
 	}
-	if err := notifier.Send(ctx, msg); err != nil {
-		return MountAlertDelivery{Users: users}, fmt.Errorf("send mount alert for %s: %w", spec.Name, err)
+	var delivery MountAlertDelivery
+	var errs []error
+	// One notifier per user, because Send succeeds as soon as one terminal takes
+	// the message and does not say whose it was.
+	for _, user := range uniqueBlockerUsers(blockers) {
+		if err := a.alertUser(ctx, user, msg); err != nil && !errors.Is(err, notify.ErrPartialDelivery) {
+			delivery.Unreached = append(delivery.Unreached, user)
+			errs = append(errs, fmt.Errorf("user %s: %w", user, err))
+			continue
+		}
+		delivery.Users = append(delivery.Users, user)
 	}
-	return MountAlertDelivery{Users: users}, nil
+	if len(delivery.Users) == 0 && len(errs) > 0 {
+		return delivery, fmt.Errorf("send mount alert for %s: %w", spec.Name, errors.Join(errs...))
+	}
+	return delivery, nil
+}
+
+func (a ttyMountUserAlerter) alertUser(ctx context.Context, user string, msg notify.Message) error {
+	notifier, err := a.notifier(mountBlockersNotifierName, []string{user})
+	if err != nil {
+		return fmt.Errorf("build mount blocker notifier: %w", err)
+	}
+	if err := notifier.Send(ctx, msg); err != nil {
+		return fmt.Errorf("write to the user's terminals: %w", err)
+	}
+	return nil
 }
 
 func (b *WebBackend) mountController() mountctl.Controller {
@@ -135,12 +155,9 @@ func mountOperationState(action string) string {
 }
 
 func (b *WebBackend) beginMountOperation(spec mountctl.Spec, action string) (*web.MountOperation, bool) {
-	b.mountOperationsMu.Lock()
-	defer b.mountOperationsMu.Unlock()
-	if b.mountOperations == nil {
-		b.mountOperations = map[string]web.MountOperation{}
-	}
-	if op, ok := b.mountOperations[spec.Name]; ok {
+	b.inFlight.mu.Lock()
+	defer b.inFlight.mu.Unlock()
+	if op, ok := b.inFlight.mountOperations[spec.Name]; ok {
 		return &op, false
 	}
 	op := web.MountOperation{
@@ -149,20 +166,23 @@ func (b *WebBackend) beginMountOperation(spec mountctl.Spec, action string) (*we
 		StartedAt: b.webNow().Format(time.RFC3339),
 		Message:   fmt.Sprintf("%s %s", mountOperationState(action), spec.Path),
 	}
-	b.mountOperations[spec.Name] = op
+	b.inFlight.mountOperations[spec.Name] = op
 	return &op, true
 }
 
 func (b *WebBackend) endMountOperation(name string) {
-	b.mountOperationsMu.Lock()
-	delete(b.mountOperations, name)
-	b.mountOperationsMu.Unlock()
+	b.inFlight.mu.Lock()
+	delete(b.inFlight.mountOperations, name)
+	b.inFlight.mu.Unlock()
 }
 
 func (b *WebBackend) mountOperation(name string) *web.MountOperation {
-	b.mountOperationsMu.Lock()
-	defer b.mountOperationsMu.Unlock()
-	op, ok := b.mountOperations[name]
+	if b.inFlight == nil {
+		return nil
+	}
+	b.inFlight.mu.Lock()
+	defer b.inFlight.mu.Unlock()
+	op, ok := b.inFlight.mountOperations[name]
 	if !ok {
 		return nil
 	}
@@ -511,12 +531,11 @@ func (b *WebBackend) AlertMountUsers(ctx context.Context, name string) web.Mount
 			Message: err.Error(),
 		}
 	}
-	return web.MountAlertResult{
-		OK:      true,
-		Name:    spec.Name,
-		Path:    spec.Path,
-		Message: "alert sent to " + strings.Join(delivery.Users, displayListSeparator),
+	message := "alert sent to " + strings.Join(delivery.Users, displayListSeparator)
+	if len(delivery.Unreached) > 0 {
+		message += "; not reached: " + strings.Join(delivery.Unreached, displayListSeparator)
 	}
+	return web.MountAlertResult{OK: true, Name: spec.Name, Path: spec.Path, Message: message}
 }
 
 func (b *WebBackend) mountActionResult(spec mountctl.Spec, res mountctl.Result, err error) web.MountActionResult {

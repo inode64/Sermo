@@ -43,6 +43,27 @@ func TestPanicGateReadsAndCaches(t *testing.T) {
 	}
 }
 
+// TestSetPanicIsReadBackAtOnce: the page reads readiness right after the reply,
+// well within the ttl of the value a worker cycle has just cached.
+func TestSetPanicIsReadBackAtOnce(t *testing.T) {
+	store := newFakeStore()
+	gate := NewPanicGate(store)
+	at := time.Unix(0, 0)
+	gate.now = func() time.Time { return at }
+	backend := &WebBackend{store: store, panicGate: gate, emit: func(Event) {}}
+	for _, on := range []bool{true, false} {
+		if gate.Active() == on {
+			t.Fatalf("gate active = %v before the change", on)
+		}
+		if res := backend.SetPanic(t.Context(), on); !res.OK {
+			t.Fatalf("SetPanic(%v) = %+v", on, res)
+		}
+		if gate.Active() != on {
+			t.Fatalf("gate active = %v right after SetPanic(%v)", !on, on)
+		}
+	}
+}
+
 // TestReadinessReportsPanic verifies the daemon status switches to "panic mode"
 // while the gate is active, and back to "ok" when it clears.
 func TestReadinessReportsPanic(t *testing.T) {

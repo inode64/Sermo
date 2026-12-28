@@ -315,7 +315,9 @@ func (c clockCheck) parseClockSample(server, iface string, perIface map[string]a
 // stable code. The code exists so an action can tell an offset breach — the one
 // failure a forced clock step can fix — from a source that is unsynchronized,
 // too distant or too dispersed, where stepping would jump the clock by an
-// unknown or zero correction. "" and "" mean the sample is good.
+// unknown or zero correction. The offset is judged last for that reason: one
+// measured against a source that breaks another limit is not a correction to
+// apply. "" and "" mean the sample is good.
 func (c clockCheck) sampleFailure(sample clockSample) (reason, code string) {
 	// An unsynchronized source reports stratum 0 and an offset near zero, so it
 	// would otherwise look like the best sample available and satisfy every
@@ -329,10 +331,6 @@ func (c clockCheck) sampleFailure(sample clockSample) (reason, code string) {
 			unsynchronized += ", leap " + leap
 		}
 		return unsynchronized + ")", ClockFailureUnsynchronized
-	}
-	if sample.offsetAbsSeconds > c.maxOffset.Seconds() {
-		return fmt.Sprintf("offset %s exceeds max_offset %s",
-			formatClockSeconds(sample.offsetSeconds), c.maxOffset), ClockFailureOffset
 	}
 	if sample.stratum > c.maxStratum {
 		return fmt.Sprintf("stratum %d exceeds max_stratum %d",
@@ -348,6 +346,10 @@ func (c clockCheck) sampleFailure(sample clockSample) (reason, code string) {
 			return fmt.Sprintf("root dispersion %sms exceeds max_root_dispersion %s",
 				formatClockMS(dispersionMS), c.maxRootDispersion), ClockFailureRootDispersion
 		}
+	}
+	if sample.offsetAbsSeconds > c.maxOffset.Seconds() {
+		return fmt.Sprintf("offset %s exceeds max_offset %s",
+			formatClockSeconds(sample.offsetSeconds), c.maxOffset), ClockFailureOffset
 	}
 	return "", ""
 }

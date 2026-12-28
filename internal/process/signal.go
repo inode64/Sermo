@@ -29,7 +29,7 @@ func (OSSignaler) Signal(pid int, sig syscall.Signal) error {
 	if !ok {
 		return fmt.Errorf("cannot verify signal target pid %d", pid)
 	}
-	return (OSSignaler{}).SignalProcess(context.Background(), toProcess(id, "", ""), sig)
+	return (OSSignaler{}).SignalProcess(context.Background(), ToProcess(id, "", ""), sig)
 }
 
 // ReapResult is the outcome of signal escalation.

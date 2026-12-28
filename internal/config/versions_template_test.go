@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1251,6 +1252,76 @@ uses: openvpn-client-tun1
 	}
 	if _, errs := cfg.Resolve("openvpn-client-tun1"); len(errs) > 0 {
 		t.Fatalf("Resolve(openvpn-client-tun1) errors = %v", errs)
+	}
+}
+
+// TestLinkedAppMaterializesWhenUninstalled pins that an absent package leaves the
+// app a service links in the catalog, so preflight can name the missing binary: a
+// link to no app rejected the whole configuration, even from a profile nobody uses.
+func TestLinkedAppMaterializesWhenUninstalled(t *testing.T) {
+	absent := t.TempDir()
+	cfg := loadCatalog(t, map[string]string{
+		"sermo.yml": baseGlobal,
+		"catalog/apps/tool.yml": `
+name: tool%v
+variables: { binary: "` + absent + `/tool${version}" }
+preflight:
+  binary: { type: binary, path: "${binary}" }
+`,
+		"catalog/services/tool.yml": `
+name: tool-%v
+service: "tool-${version}"
+apps: ["tool${version}"]
+processes: { main: { exe: "${binary}", user: root } }
+`,
+		"catalog/services/unused.yml": "name: unused\nservice: unused\napps: [tool2]\n",
+		"services/removed.yml":        "name: removed\nuses: tool-3\n",
+		"services/own.yml":            "name: own\nservice: own\napps: [tool1]\n",
+	})
+	if issues := Validate(cfg); len(issues) != 0 {
+		t.Fatalf("Validate() issues = %v, want none", issues)
+	}
+	for service, app := range map[string]string{"removed": "tool3", "own": "tool1"} {
+		resolved, errs := cfg.Resolve(service)
+		if len(errs) != 0 {
+			t.Fatalf("Resolve(%s) errors = %v", service, errs)
+		}
+		if got := nested(t, resolved.Tree, "preflight", app+"-binary")["path"]; got != filepath.Join(absent, app) {
+			t.Errorf("%s preflight binary = %v, want the missing %s", service, got, app)
+		}
+	}
+	if got := cfg.CatalogNamesInCategory(CategoryApp); !slices.Equal(got, []string{"tool1", "tool2", "tool3"}) {
+		t.Errorf("apps = %v, want only the linked ones", got)
+	}
+}
+
+// TestConfiguredInstanceIgnoresRequire pins that versions.require filters what
+// discovery proposes, never an instance the operator configured.
+func TestConfiguredInstanceIgnoresRequire(t *testing.T) {
+	files := map[string]string{
+		"sermo.yml": strings.Replace(baseGlobal, "backend: auto", "backend: systemd", 1),
+		"catalog/services/vpn.yml": `
+name: vpn-%i
+service: "vpn@${instance}"
+versions: { require: "` + t.TempDir() + `/${instance}.yml" }
+`,
+		"catalog/services/vpn-agent.yml": "name: vpn-agent\nservice: vpn-agent\n",
+		"services/vpn-a.yml":             "name: vpn-a\nuses: vpn-a\n",
+		"services/vpn-agent.yml":         "name: vpn-agent\nuses: vpn-agent\n",
+	}
+	for name, units := range map[string][]string{"stopped": {"vpn@b.service"}, "active": {"vpn@a.service", "vpn@b.service"}} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := loadConfig(t, writeConfig(t, files), withServiceUnits(backendSystemd, units))
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if issues := Validate(cfg); len(issues) != 0 {
+				t.Fatalf("Validate() issues = %v", issues)
+			}
+			if got := slices.Sorted(maps.Keys(cfg.CatalogServices)); !slices.Equal(got, []string{"vpn-a", "vpn-agent"}) {
+				t.Fatalf("catalog services = %v, want the configured ones without the unconfigured vpn-b", got)
+			}
+		})
 	}
 }
 

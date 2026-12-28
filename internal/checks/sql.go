@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -95,9 +96,26 @@ func (c sqlCheck) grade(res Result, value string) Result {
 // sqlScalarDB runs query and returns the first column of the first row as a
 // string. The second return reports a NULL result.
 func sqlScalarDB(ctx context.Context, db *sql.DB, query string) (string, bool, error) {
-	var raw any
-	if err := db.QueryRowContext(ctx, query).Scan(&raw); err != nil {
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
 		return "", false, fmt.Errorf("sql query: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	columns, err := rows.Columns()
+	if err != nil {
+		return "", false, fmt.Errorf("sql query: read columns: %w", err)
+	}
+	if !rows.Next() {
+		return "", false, fmt.Errorf("sql query: %w", cmp.Or(rows.Err(), sql.ErrNoRows))
+	}
+	var raw any
+	row := make([]any, max(len(columns), 1))
+	for i := range row {
+		row[i] = new(any)
+	}
+	row[0] = &raw
+	if err := rows.Scan(row...); err != nil {
+		return "", false, fmt.Errorf("sql query: read the first row: %w", err)
 	}
 	if raw == nil {
 		return "", true, nil
@@ -117,7 +135,7 @@ func sqlValueString(v any) string {
 	case string:
 		return strings.TrimSpace(t)
 	default:
-		return strings.TrimSpace(fmt.Sprintf("%v", t))
+		return strings.TrimSpace(cfgval.String(t))
 	}
 }
 

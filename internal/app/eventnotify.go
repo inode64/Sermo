@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -79,7 +80,8 @@ type EventNotifier struct {
 	mu          sync.RWMutex
 	targets     []notify.Notifier
 	policy      config.EventNotification
-	// deliveryMu serializes delivery and retention across config generations.
+	// deliveryMu guards the delivery state below across config generations. A
+	// send releases it, so a notifier that does not answer cannot hold a reload.
 	deliveryMu sync.Mutex
 	// memory overlays records not yet durable; a failed write must never undo
 	// a successful external delivery. Without a store it holds all records.
@@ -195,8 +197,7 @@ func (n *EventNotifier) Retain(scope eventNotifyScope) {
 		enabled[target.Name()] = true
 	}
 	for lookup, e := range n.unread {
-		_, active, _ := eventNotifyIdentity(e.Event)
-		if !enabled[lookup.target] || active && !scope.live(lookup.incident) {
+		if !enabled[lookup.target] || n.orphaned(e.Event) {
 			delete(n.unread, lookup)
 		}
 	}
@@ -205,15 +206,18 @@ func (n *EventNotifier) Retain(scope eventNotifyScope) {
 			delete(n.bursts, name)
 		}
 	}
+	active := map[string]bool{}
 	for _, burst := range n.bursts {
 		for key := range burst.pending {
-			pending := burst.pending[key]
-			if pending.record.Active && !pending.notice && !scope.live(pending.record.IncidentKey) {
+			switch {
+			case !burst.pending[key].opens():
+			case !scope.live(key):
 				delete(burst.pending, key)
+			default:
+				active[key] = true
 			}
 		}
 	}
-	active := map[string]bool{}
 	for key, rec := range n.memory {
 		switch {
 		case !rec.Active:
@@ -235,6 +239,13 @@ func (n *EventNotifier) Retain(scope eventNotifyScope) {
 			n.Emit(incident.recovery)
 		}
 	}
+}
+
+// orphaned reports whether e opens an incident the running generation has no
+// target to close. Callers hold deliveryMu.
+func (n *EventNotifier) orphaned(e Event) bool {
+	key, active, _ := eventNotifyIdentity(e)
+	return n.scope != nil && active && !e.Notice && !n.scope.live(key)
 }
 
 // retainStored drops the stored open incidents scope cannot close and returns
@@ -333,6 +344,8 @@ func eventNotifyScopeOf(workers []*Worker, watches []*Watch) eventNotifyScope {
 // it runs before the generation's scheduler.
 func (s eventNotifyScope) addWatchIncidents(w *Watch) {
 	w.loadRuntimeState()
+	// A record that could not be read may hold either incident open.
+	unread := w.StateStore != nil && !w.stateLoaded
 	subject := Event{Watch: w.Name, slot: w.StateSlot}
 	if w.App != "" {
 		subject = Event{App: w.App, slot: w.StateSlot}
@@ -342,7 +355,7 @@ func (s eventNotifyScope) addWatchIncidents(w *Watch) {
 		recovery.Kind, recovery.Check, recovery.Message = eventKindRecovered, check, reconciledRecoveryMessage
 		key, _, _ := eventNotifyIdentity(recovery)
 		incident := s.watchIncidents[key]
-		s.watchIncidents[key] = watchIncident{open: incident.open || open, recovery: recovery}
+		s.watchIncidents[key] = watchIncident{open: incident.open || open || unread, recovery: recovery}
 	}
 }
 
@@ -388,6 +401,27 @@ func formatEventNotifyKey(dimension, name, rule, check, category string) string 
 	return fmt.Sprintf("%q:%q:%q:%q:%q", dimension, name, rule, check, category)
 }
 
+// recordedEvent is the event rec was written for, as far as its receipt tells:
+// the target, the rule and the kind.
+func recordedEvent(rec state.EventNotifyRecord) Event {
+	kind, _, _ := strings.Cut(rec.Phase, ":")
+	e := Event{Kind: kind}
+	parts, ok := parseEventNotifyKey(rec.IncidentKey)
+	if !ok {
+		return e
+	}
+	e.Rule = parts[2]
+	switch parts[0] {
+	case eventNotifyDimensionService:
+		e.Service = parts[1]
+	case eventNotifyDimensionWatch:
+		e.Watch = parts[1]
+	case eventNotifyDimensionApp:
+		e.App = parts[1]
+	}
+	return e
+}
+
 // parseEventNotifyKey splits a key built by formatEventNotifyKey.
 func parseEventNotifyKey(key string) ([]string, bool) {
 	parts := make([]string, 0, eventNotifyKeyFields)
@@ -430,7 +464,18 @@ func (n *EventNotifier) deliver(ctx context.Context, e eventNotification) {
 	// and a recovery closes quietly.
 	withheld := (n.inPanic != nil && n.inPanic()) || n.muted(e.Event)
 	targets, interval := n.deliveryConfig()
+	// A recovery still goes to every notifier that holds the incident.
+	if e.Kind != eventKindRecovered && slices.ContainsFunc(targets, func(t notify.Notifier) bool {
+		return t.Type() == notify.TypeWall && notify.Accepts(t, e.level()) && !n.notifierMuted(t)
+	}) {
+		targets = notify.PreferWall(targets)
+	}
+	scope := n.scope
 	for _, target := range targets {
+		// A reload during the previous send may have removed what e tells of.
+		if n.scope != scope && n.orphaned(e.Event) {
+			return
+		}
 		held := withheld || n.notifierMuted(target)
 		if held && e.Kind != eventKindRecovered {
 			continue
@@ -560,16 +605,35 @@ func (n *EventNotifier) deliverTo(ctx context.Context, target notify.Notifier, e
 	return msg, true
 }
 
-func (n *EventNotifier) send(ctx context.Context, target notify.Notifier, msg notify.Message, allowed func() bool) bool {
-	if err := n.sendWithRetry(ctx, target, msg, allowed); err != nil {
-		if errors.Is(err, errWatchAlarmSilenced) {
-			return false
-		}
-		n.logger.Error("event notification failed", "notifier", target.Name(),
-			"subject", msg.Subject, "error", err)
+// send delivers msg, which tells of records, with deliveryMu released. Callers
+// hold it, and must read again whatever a reload may have dropped meanwhile.
+func (n *EventNotifier) send(ctx context.Context, target notify.Notifier, msg notify.Message, records ...state.EventNotifyRecord) bool {
+	err := n.sendUnlocked(ctx, target, msg, records)
+	if errors.Is(err, errWatchAlarmSilenced) {
 		return false
 	}
-	return true
+	if b := n.bursts[target.Name()]; b != nil {
+		b.unreachable = notify.IsTemporary(err)
+	}
+	if err != nil {
+		n.logger.Error("event notification failed", "notifier", target.Name(),
+			"subject", msg.Subject, "error", err)
+	}
+	return err == nil || errors.Is(err, notify.ErrPartialDelivery)
+}
+
+func (n *EventNotifier) sendUnlocked(ctx context.Context, target notify.Notifier, msg notify.Message, records []state.EventNotifyRecord) error {
+	attempt := n.sendWithRetry
+	if n.burst(target.Name()).unreachable {
+		attempt = sendEventNotification
+	}
+	n.deliveryMu.Unlock()
+	defer n.deliveryMu.Lock()
+	return attempt(ctx, target, msg, func() bool {
+		n.deliveryMu.Lock()
+		defer n.deliveryMu.Unlock()
+		return !slices.ContainsFunc(records, func(rec state.EventNotifyRecord) bool { return !n.allowsAlarmRecord(rec) })
+	})
 }
 
 func (n *EventNotifier) remind(ctx context.Context) {
@@ -580,6 +644,7 @@ func (n *EventNotifier) remind(ctx context.Context) {
 		return
 	}
 	targets, interval := n.deliveryConfig()
+	scope := n.scope
 	// A muted notifier's deferred edges, summaries and reminders wait for the
 	// mute to end.
 	targets = n.unmutedTargets(targets)
@@ -596,6 +661,11 @@ func (n *EventNotifier) remind(ctx context.Context) {
 			continue
 		}
 		for _, rec := range due {
+			// A reload during a send may have dropped what targets and due still
+			// name; the next scan reads them again.
+			if n.scope != scope {
+				return
+			}
 			if !n.allowsAlarmRecord(rec) || n.recordMuted(rec) {
 				continue
 			}
@@ -610,7 +680,7 @@ func (n *EventNotifier) remind(ctx context.Context) {
 				n.save(rec)
 				continue
 			}
-			msg := notify.Message{Subject: rec.Subject + " (continues)", Body: rec.Body, Severity: level}
+			msg := notify.Message{Subject: rec.Subject + " (continues)", Body: rec.Body, Fields: eventNotifyFields(recordedEvent(rec), level), Severity: level}
 			if !n.dispatchReminder(ctx, target, rec, msg) {
 				continue
 			}
@@ -765,13 +835,19 @@ func (n *EventNotifier) message(e Event, level severity.Level) notify.Message {
 			details = append(details, field[0]+": "+field[1])
 		}
 	}
+	return notify.Message{Subject: subject.String(), Body: strings.Join(details, "\n"), Fields: eventNotifyFields(e, level), Severity: level}
+}
+
+// eventNotifyFields are the structured fields of a message about e: templates
+// read them, and the dashboard link is built from them.
+func eventNotifyFields(e Event, level severity.Level) map[string]string {
 	fields := map[string]string{sermoEnvSeverity: level.String(), sermoEnvEvent: e.Kind}
 	for field, value := range map[string]string{sermoEnvService: e.Service, sermoEnvWatch: e.Watch, sermoEnvApp: e.App, sermoEnvRule: e.Rule} {
 		if value != "" {
 			fields[field] = value
 		}
 	}
-	return notify.Message{Subject: subject.String(), Body: strings.Join(details, "\n"), Fields: fields, Severity: level}
+	return fields
 }
 
 func eventNeedsNotification(e Event) bool {

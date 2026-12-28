@@ -118,6 +118,19 @@ func TestValidateServiceWatches(t *testing.T) {
 		t.Errorf("expected host-wide-process issue, got: %v", got)
 	}
 
+	// The fields every watch check shares are read here as on a host watch.
+	if got := strings.Join(run(map[string]any{
+		"load": map[string]any{
+			"check":   map[string]any{"type": "load", "load1": map[string]any{"op": ">", "value": 4}, "sla": "yes", "bands": map[string]any{"nope": true}},
+			"metrics": map[string]any{"load5": map[string]any{"on": "change"}},
+			"then":    map[string]any{"notify": []any{"ops"}},
+		},
+	}), "\n"); !strings.Contains(got, "watches.load.check.sla must be a boolean") ||
+		!strings.Contains(got, `watches.load.check.bands.nope: "nope" is not a state load publishes`) ||
+		!strings.Contains(got, "watches.load.metrics is not supported on a load watch") {
+		t.Errorf("expected sla, bands and metrics issues, got: %v", got)
+	}
+
 	// Unknown notifier reference is reported.
 	if got := run(map[string]any{
 		"w": map[string]any{"check": map[string]any{"type": "count", "path": "/x", "count": map[string]any{"op": ">", "value": 1}}, "then": map[string]any{"notify": []any{"ghost"}}},

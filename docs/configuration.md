@@ -180,6 +180,7 @@ paths:
 When `recursive` is omitted it defaults to `false`. A non-recursive entry loads
 only `.yml`/`.yaml` files directly inside that directory. `recursive: true`
 descends the whole subtree, still loading files in deterministic sorted order.
+Files and directories whose name starts with `.` are skipped.
 Unknown keys under `paths` are rejected so typos do not silently disable a
 configured source.
 
@@ -408,6 +409,13 @@ the storage watch name, or by the escaped path for a path with no storage
 watch, so two different mounts never share a counter or a lock. A counter file
 that records a different path is refused rather than reused.
 
+After `mount <path>` Sermo reads the mount table. With nothing mounted at the
+path the action fails, even when the command exited 0, and the counter keeps its
+previous value. `mount` exits 0 without mounting for a `nofail` entry whose
+device is absent, and for an NFS `bg` entry whose server does not answer; it
+keeps retrying the second one in the background, so that filesystem can still
+appear later.
+
 An automount point (`x-systemd.automount` in `/etc/fstab`, or an autofs direct
 map) is mounted only while the real filesystem sits over its autofs trigger.
 The trigger alone reads as not mounted: `mount` runs `mount <path>`, and
@@ -427,6 +435,13 @@ then permits TERM/KILL only for blockers that match
 `mount.stop_policy.kill_only_if`; cmdline is display data and never authorizes a
 kill. `--lazy` or the Web UI `lazy` checkbox permits `umount -l <path>` as the
 last fallback.
+
+A failed unmount reports what `umount` answered (no privilege, a timeout, a busy
+target). The message starts with `mount is busy` when Sermo found a process
+using the mount or `umount` said so. `umount` takes off one filesystem: with
+another one mounted below it on the same path, the action fails, says so and
+does not use `-f`, blocker signalling or `-l` on that one. Run the unmount again
+to remove it.
 
 ## Engine settings
 
@@ -484,13 +499,17 @@ separate processes do not share this in-memory limit.
 Optional `engine.access`, `engine.events` and `engine.diagnostics` enable
 append-only JSON Lines export under absolute paths. Each path must be absolute
 when set; parent directories are created as needed (`0750` dirs, `0640` files).
-Omit a key to leave that channel off.
+Omit a key to leave that channel off. A record that cannot be written, for
+example on a full disk, is lost: `sermod` logs the failure at most once a minute
+and `sermoctl` prints a warning.
 
 - `engine.events` mirrors every daemon event the web UI and `sermoctl events`
   already record (actions, alerts, hooks, suppressions, …) in addition to the
   SQLite store.
 - `engine.access` records mutating operator traffic: POST actions through the web
-  API and state-changing `sermoctl` commands (`monitor`, `start`, `lock`, …).
+  API and state-changing `sermoctl` commands (`monitor`, `start`, `lock`,
+  `mount`, `watch pause`, `notifier test`, …), with the flags that change the
+  action of an `umount`.
   Web records carry the parsed target and action (services, watches, mounts,
   locks, …) and the request query string when present (for example
   `umount?kill=1` or `clear?before=24h`), so action-changing flags are audited.
@@ -631,7 +650,7 @@ The daemon's `service` checks read the active units from one shared listing
 (`systemctl list-units --type=service --state=active`, or `rc-status --all`),
 taken at most every half `engine.interval`, instead of querying each unit on
 every cycle. A unit the listing names active passes without its own query; any
-other reading — stopped, crashed, transitional, or a unit the listing omits
+other reading — stopped, failed, transitional, or a unit the listing omits
 (an OpenRC boot-runlevel service, a systemd alias) — is confirmed with the live
 `systemctl is-active` or `rc-service SERVICE status`. A stale listing can delay
 a failure verdict by up to half an interval but never report one. Preflight,
@@ -831,7 +850,9 @@ in `engine.state` and survive a full `sermod` process restart. A `process`,
 reported for each PID, so a reload does not report those PIDs again unless its
 `check` changed, and a `file` watch keeps the baseline of each path, so a
 file already over its threshold is not reported again; a `sermod` restart
-starts over. Invalid config, or
+starts over. What the reload interrupts (a hook, a notification, a kill still in
+its grace period) counts as not reported: the new generation does it again from
+the start. Invalid config, or
 a config with no included services or watches, is rejected and the current
 generation keeps running; a `reload` or `error` event is recorded. Reload does
 not repeat `startup_delay` and does not mark `/readyz` as shutting down. A reload
@@ -967,7 +988,9 @@ cached result exists, then applies the configured cadence. The cycle that
 observes a finished operation (a remediation, or a manual start or restart from
 `sermoctl` or the dashboard) also runs every check, whatever its interval, so no
 rule acts on a reading taken before the operation: a library check from just
-before a manual restart would otherwise drive a second restart.
+before a manual restart would otherwise drive a second restart. The first cycle
+that runs checks again after one that ran none (monitoring paused, an operation
+in progress, or a unit found inactive while Sermo only observed) does the same.
 
 ```yaml
 interval: 30s            # the service resolution (or engine.interval)
@@ -1079,6 +1102,9 @@ count **groups** of notices; each line gives the number of affected items in
 that group. One item can appear in more than one group. The
 menu holds auto-refresh, browser notifications, keyboard shortcuts and, for
 administrators, **reload config**, **compact state** and **panic mode**.
+Browser notifications announce a target that starts failing while the tab is
+hidden. A hidden tab keeps refreshing at the auto-refresh interval only while
+they are on; with auto-refresh stopped there are none.
 
 In an expanded service, **Checks** and **Rules** are disclosures that open with
 a click, tap or keyboard. They start collapsed on phones and open on wider
@@ -1631,7 +1657,9 @@ Read-only endpoints:
   when `total > 0`. A zero total means no observations, not downtime.
 - `GET /api/services/{name}/metrics?check=NAME&since=24h` — check latency
   history + summary. Add `metric=KEY` for a named numeric metric published by
-  that check, see below.
+  that check, see below. When the state store cannot give the history, this
+  endpoint, `sla` and those of the watches answer `500` with the reason in
+  `error`, not an empty series.
 - `GET /api/services/{name}/runtime?since=24h` — service process tree CPU,
   memory and IO history. Its current value is the latest worker-published
   sample (with its original `at` timestamp); API reads never trigger another
@@ -1656,6 +1684,8 @@ Read-only endpoints:
 - `GET /api/applications` — installed catalog applications.
 - `GET /api/libraries` — installed catalog libraries.
 - `GET /api/daemon` — daemon/backend/runtime settings and host uptime.
+  `active_users`, the number of distinct users logged in, is absent when the
+  login records (`/run/utmp`) cannot be read.
 - `GET /api/daemon/metrics?since=24h` — persistent sermod CPU, memory and IO
   history for the current daemon process, plus current PID, file descriptors and
   threads.
@@ -1685,7 +1715,8 @@ retrying. The daemon pins that generation until the request finishes, so an
 accepted operation cannot switch targets during a concurrent reload.
 
 - `POST /api/services/{name}/preflight` — run the same preflight checks as
-  `sermoctl preflight SERVICE`, without starting or stopping anything.
+  `sermoctl preflight SERVICE`, without starting or stopping anything, and
+  within the deadline of a service operation (`engine.operation_timeout`).
 - `POST /api/services/{name}/{action}` — service action. `action` is `monitor`,
   `unmonitor`, `mute`, `unmute`, `start`, `stop`, `restart`, `reload`, `pause`,
   `resume` or `repair`. `mute` requires `for=DURATION` (`1m` to `24h`) and
@@ -1706,7 +1737,7 @@ accepted operation cannot switch targets during a concurrent reload.
 - `POST /api/services/{name}/sessions/{pid}/close?start_ticks=TICKS&terminal=PTS`
   — close one freshly revalidated SSH terminal with `SIGTERM`; a residual
   `sudo` terminal also gets `SIGKILL` after the service's
-  `stop_policy.term_timeout` if it survives (see
+  `stop_policy.term_timeout` if both of its processes survive (see
   [safety](safety.md#the-operation-engine)). Equivalent to
   `sermoctl sessions close SERVICE ssh PID`.
 - `POST /api/services/{name}/smb-sessions/{check}/close?identity=IDENTITY`
@@ -1986,7 +2017,8 @@ for a frozen VM or container (libvirt suspend, Docker pause) whose monitoring
 is paused, `active` while fresh process evidence confirms the daemon but its
 check or runtime indicators are still filling,
 `collecting` while monitoring is active but runtime/check/SLA indicators are
-still filling, `warning` when the application configuration check fails,
+still filling, `warning` when an optional or advisory check fails,
+the application configuration check fails,
 a check's own program cannot load a library (`state_reason:
 check_library_missing`, see [the `command` check](rules.md#checks)),
 or the only indicator left is one that will not
@@ -2002,7 +2034,8 @@ checks, `starting` before the first monitored sample, `failed` for an active
 failing condition, `warning` for an advisory one, `collecting` or `stale` while
 the latest sample is missing or past its freshness window, a device-operation
 state (`testing`, `recovering`, … — see the RAID/LVM/SMART notes under [Host
-watches](#host-watches)) while a device works, and `ok` otherwise. Their
+watches](#host-watches)) while a device whose check passes works, and `ok`
+otherwise. Their
 separate monitor flag is still exposed for actions and metadata.
 
 Operations take the per-service operation lock, so they never overlap a worker's
@@ -2040,8 +2073,8 @@ resolution](#stored-history-resolution)).
 
 When a resolved service declares `preflight.config`, Sermo also injects a
 periodic service check named `configuration`. It reuses that exact command,
-user, timeout and analyzer (but not `requires`, which names other preflight
-entries), defaults to a `15m` interval, and has
+user, timeout, analyzer and `skip_when_changed` (which the preflight itself does
+not apply), defaults to a `15m` interval, and has
 `severity: error`: while it fails, the required preflight refuses every start,
 restart, reload and resume, so Sermo can no longer recover the service by
 itself. The incident therefore reaches notifiers that take `error`; declare
@@ -2132,7 +2165,10 @@ Notifier types:
     port 587) or `smtps://…` (implicit TLS; default port 465). Credentials, when
     present, are only sent over an encrypted connection.
   - **`from`** — the sender address (a bare `addr` or `Name <addr>`).
-  - **`to`** — one or more recipient addresses.
+  - **`to`** — one or more recipient addresses, one per list entry, in the same
+    form. Each recipient gets a message of its own, so an address the server
+    refuses does not keep the message from the others; the error names it.
+    An address that cannot be parsed is a configuration error.
 
   Bodies are UTF-8 sent as `quoted-printable`, so every line stays within SMTP
   limits and the message is 7-bit clean: relays without `8BITMIME` accept it and
@@ -2261,14 +2297,19 @@ notifiers:
     users: [root, deploy]   # optional; omit to target every active terminal
 ```
 
+  A `users` that names nobody, such as a `${env:NAME}` that is not set, is a
+  configuration error.
+
   The `tty` notifier reads `/run/utmp` (falling back to `/var/run/utmp`) and
   writes to the corresponding `/dev/<tty>` device with non-blocking native Go
   I/O. It honours `mesg n` like `write` and `wall` do, even though `sermod`
-  runs as root: a terminal without group write permission is skipped. If no
-  targeted terminal accepts the message, or the daemon cannot write a terminal,
-  Sermo records a `notify-failed` event. With `users`, a terminal is written
-  only while its device still belongs to that user, so a stale utmp record whose
-  terminal was reused by someone else does not leak the message to them.
+  runs as root: a terminal without group write permission is skipped, and so is
+  a session whose device does not exist (the `:0` of a display manager, or a
+  stale utmp record). If no targeted terminal accepts the message, or the daemon
+  cannot write a terminal, Sermo records a `notify-failed` event. With `users`,
+  a terminal is written only while its device still belongs to that user, so a
+  stale utmp record whose terminal was reused by someone else does not leak the
+  message to them.
 
 - **`wall`** — broadcasts to every active Linux terminal session using the same
   native Go utmp/TTY implementation as `tty`, but with no user filter. The
@@ -2353,7 +2394,9 @@ receive the text fallback, and terminal notifiers write the text report to
 logged-in TTY sessions. `--notify all` targets every enabled notifier, including
 the built-in `tty` and `wall` notifiers unless they have been explicitly
 disabled. When a notify selection contains both `tty` and `wall`, Sermo sends
-only `wall` because it already covers every active terminal. The CLI renders
+only `wall` because it already covers every active terminal. The `tty` still
+gets an alert that the `wall` does not send, because it is muted or the alert is
+below its `min_severity`. The CLI renders
 this report directly; notifier templates are not used.
 
 `none` is a **reserved keyword** and cannot be used as a notifier name.
@@ -2391,9 +2434,10 @@ Every monitoring notification carries **`SERMO_SEVERITY`** — the level the
 message was graded at (`debug` … `critical`) — so a template can mark or route
 it, for example `{{ if eq (.Field "SERMO_SEVERITY") "critical" }}🚨 {{ end }}`.
 `event_notify` messages also carry `SERMO_EVENT` (the event kind) and the
-`SERMO_SERVICE`, `SERMO_WATCH`, `SERMO_APP` or `SERMO_RULE` they concern. A
-recovery carries `SERMO_EVENT=recovered`, and with `web.public_url` every
-message carries its dashboard link as `SERMO_URL`.
+`SERMO_SERVICE`, `SERMO_WATCH`, `SERMO_APP` or `SERMO_RULE` they concern, in
+their reminders too; a notification summary concerns several, so it carries only
+`SERMO_SEVERITY`. A recovery carries `SERMO_EVENT=recovered`, and with
+`web.public_url` every message carries its dashboard link as `SERMO_URL`.
 
 A principal-process restart notice supplies the structured fields
 `SERMO_RESTART_SERVICE`, `SERMO_RESTART_UNIT`, `SERMO_RESTART_PROCESS`,
@@ -2476,7 +2520,8 @@ event_notify:
 `exclude` withholds this route's notifications for matching subjects, including
 queued messages, retries and reminders. Patterns use shell glob syntax (`*`,
 `?`, `[abc]`) against `service:<name>`, `watch:<name>` or `app:<name>`; service
-watches use their qualified name, for example `watch:web:port`. Excluding a
+watches use their qualified name, for example `watch:web:port`. A pattern that
+can match none of them, such as `ping-lab-*`, is a configuration error. Excluding a
 watch keeps its checks, dashboard and event history. A recovery for an excluded
 subject closes an existing delivery receipt quietly. Reloading the configuration
 applies the filter to pending deliveries too. Explicit rule/watch `notify`
@@ -2518,7 +2563,14 @@ failure, an HTTP 429 or 5xx answer, an SMTP 4xx reply — is retried twice, afte
 message (a wrong URL or token, an SMTP 5xx reply) is not retried at once. Either way the message then waits in the
 summary queue described below, which tries again at most once a minute, so a
 recovery that could not be sent still closes its incident once it gets through.
-Retries run on the notification queue and never delay a monitoring cycle.
+A message that reached some of a notifier's recipients (its mailboxes or
+terminals) counts as delivered: the failure is logged and nobody receives it twice.
+After a failure that may pass, the notifier's next messages go straight to its
+summary queue, which makes a single attempt a minute, until a delivery works
+again: a notifier that does not answer does not hold back the others.
+Retries run on the notification queue and never delay a monitoring cycle or a
+configuration reload. An alert whose service or watch a reload removes while it
+is being sent opens no incident.
 Delivery state survives daemon restarts and config reloads when it can be
 persisted. If SQLite cannot write (for example, a full root filesystem),
 confirmed deliveries remain in a bounded memory overlay. That overlay also
@@ -2550,7 +2602,8 @@ announced only on state changes. A remediation rule's episode closes with the
 `recovered` event emitted when its condition clears, so its next firing is a
 new episode. Operational errors without a recovery edge are limited to once
 per 24 hours by default, or to `repeat_interval` when set. One-shot notices (a
-service restart notice, a reclaimed stale lock) are sent every time
+service restart notice, a reclaimed stale lock, a process a `process` watch
+reports, a change a `file` watch sees) are sent every time
 they occur, subject to the burst budget; they open no incident and are never
 reminded.
 The detailed event log remains unchanged, including per-PID `process_policy`
@@ -2575,7 +2628,8 @@ budget resets; a lower-grade sample cannot erase it before delivery.
 
 The summary queue holds at most 256 incident entries per notifier; additional
 omitted deliveries are counted in the next summary. A fault that clears before
-its opening summary is delivered is dropped without an orphan recovery. If a
+its opening summary is delivered is dropped without an orphan recovery; a
+one-shot notice waits for the summary even when its rule recovers. If a
 newer event is waiting for a receipt lookup, its summary entry waits for that
 lookup as well. Other incidents remain eligible for delivery. Queued
 summaries are memory-only and can be lost on restart. These budgets apply to
@@ -2742,9 +2796,14 @@ document never merges into a service. (A service can also declare its own
 > config files can be added as a periodic `watches.config-files` check-only entry
 > with a default `60m` interval. Run with no argument to choose from the list.
 >
+> A target that is already configured is not written again, whatever name it has
+> there: the service assistants skip a unit, container or domain that a service
+> covers, and `volume` and `mount` refuse a path that has a `storage` watch.
+>
 > On finishing, the wizard offers to delete managed files whose target is no
 > longer detected from the current generated output directories; both questions
-> suggest `n` and need an explicit answer. For services it only offers files
+> suggest `n` and need an explicit answer, and nothing is deleted unless the new
+> files were written. For services it only offers files
 > that `uses:` a catalog service no longer installed, or whose Docker container
 > or libvirt domain no longer exists; a service without `uses:` (a generic unit,
 > which is detected only while active, or a hand-written service) is never
@@ -2785,9 +2844,13 @@ the watch expansion). When a previously firing watch clears, it emits
 notifications are delivered (global `notify:` defaults are **not** inherited
 for bare watches).
 
+A `process` watch, and a `file` watch for a change that is over once it is seen
+(size, permissions, owner, a deleted optional path), record one `firing` event
+per process or change, with or without `then`. No `recovered` follows, so the
+event does not mark the watch as failed.
+
 With no firing actions configured, `dry_run` and panic mode add no simulated or
-suppressed-action event: the finding itself is still recorded. This applies to
-check-based watches and the per-process events of `process_policy` watches.
+suppressed-action event: the finding itself is still recorded.
 
 ```yaml
 watches:
@@ -2834,7 +2897,9 @@ its own `emission:` block:
 
 Watch episodes, `for`/`within` progress, reminder timing and automatic-action
 pacing survive daemon restarts; an unchanged active condition is not emitted or
-notified again merely because `sermod` restarted.
+notified again merely because `sermod` restarted. An alert whose notification a
+reload or a stop interrupts is sent again by the daemon that goes on; a notifier
+that had already accepted it can therefore receive it twice.
 
 ```yaml
 emission:
@@ -2950,7 +3015,7 @@ watches:
 ```
 
 Use `dry_run` for host watches while you are proving thresholds, hook argv/env,
-notifier routing or `then.expand` / `then.remount` / `then.kill` / `then.makestep` policy gating. Remove it when
+notifier routing or `then.expand` / `then.remount` / `then.makestep` policy gating. Remove it when
 automatic actions should actually execute. If you only want a long-term
 dashboard/log signal, omit `then` entirely or use `notify: [none]`; those are
 monitor-only configurations, not action rehearsals.
@@ -3028,7 +3093,8 @@ These conventions keep the per-type sections below short:
 
   The same `expect_exit` / `expect_stdout` / `expect_stderr` fields work on a
   `command` check (see [Checks](rules.md#checks)). Command checks also support
-  `user` to run the argv as a specific OS user; hook commands do not.
+  `user` to run the argv as a specific OS user; hook commands do not. A hook
+  accepts `command`, `timeout` and these three fields; any other is an error.
 - **Evaluation model.** A **level check** (any condition-style type with
   numeric predicates — see the type table's style column in
   [Checks](rules.md#checks)) fires
@@ -3046,8 +3112,9 @@ These conventions keep the per-type sections below short:
   computation — `diskio`) compares
   against a baseline carried across cycles: the **first cycle primes the baseline
   and never fires**, and a counter reset clamps the per-cycle delta to zero. For
-  net `errors`, swap `io` and `diskio` that first cycle reads `skipped`: it gives
-  no verdict, so [a guard cannot read them](rules.md#guards).
+  net `errors`, swap `io` and `diskio` that first cycle reads `skipped`. An
+  operation only takes that first sample, so
+  [a guard cannot read a stateful check](rules.md#guards).
 
 ### Silencing a watch alarm
 
@@ -3110,12 +3177,17 @@ cleanly rather than guessing.
 Each expansion first runs the filesystem grow tool, a no-op when the filesystem
 already fills its volume. If an earlier attempt extended the LV but its
 filesystem grow failed, that step recovers the space and the expansion stops
-there; if the grow still fails, the LV is not extended again.
+there; if the grow still fails, the LV is not extended again. The failure of a
+grow that follows `lvextend` says by how much the LV was already extended, and
+every failure carries the reason the tool gave.
 
 Because watch actions are evaluated while the condition holds, an `expand`
 action should always carry a watch-level **`policy`** block (same fields as
 service remediation: `cooldown`, `backoff`, `max_actions`/`max_actions_window`)
-so the volume is not extended on every tick while it stays low. The action runs
+so the volume is not extended on every tick while it stays low. A watch's
+`policy` paces only the actions `expand`, `remount`, `makestep`, `drain_output`
+and `kill_query`, never a hook or a notification: `sermoctl config validate`
+warns about a policy on a watch with none of them. The action runs
 at most once per cooldown window; each attempt — success or failure — starts the
 cooldown, so a failing expansion is not retried every cycle. A `backoff` ends on
 the first cycle the watch is not firing after the cooldown it set has run out, so
@@ -3192,7 +3264,10 @@ The repair, all under the mount's operation lock (the one manual
 2. `mount <path>` when `/etc/fstab` declares the path, or nothing when an
    autofs mount (the path itself or a parent such as `/net`) mounts it again on
    access. A path that is neither is a failure, reported as such;
-3. a `statfs` of the path within `timeout` confirms the new mount answers.
+3. a `statfs` of the path within `timeout` confirms the new mount answers, and
+   the mount table that something is mounted there. A `mount` that exits 0
+   without mounting (`nofail` with the disk absent, an NFS `bg` entry whose
+   server does not answer) is a failure.
 
 It never signals the processes using the mount; a process blocked in the old
 mount gets an I/O error when the forced unmount aborts its request. The
@@ -3398,7 +3473,8 @@ While a self-test is in progress, the shared Web/CLI state is `testing`; later
 daemon samples clear it when the device reports that the test ended. RAID and
 LVM watches likewise surface device work as `testing`, `recovering`,
 `rebuilding`, `repairing`, `moving` or `merging`, with their reported progress
-where available. These are device-operation states, not health verdicts. The
+where available. These are device-operation states, not health verdicts: a
+watch whose check fails stays `failed` or `warning` while its device works. The
 daemon records the probe and event for the shared Web/CLI view, but does not
 evaluate its watch window or run a rule, notifier, hook or remediation action.
 To run a watch's real next cycle now instead — its window, notifications and
@@ -3719,6 +3795,12 @@ watches:
           hook:
             command: [/usr/local/bin/sermo-ddns-update.sh, eth0]
 ```
+
+Each metric's block takes its condition, `then`, `for`/`within`, `clear`,
+`emission` and the check fields that may differ per metric, such as `severity`,
+`levels` or `timeout`; `icmp` and `swap` work the same way. What applies to the
+whole watch (`enabled`, `monitor`, `interval`, `dry_run`, `policy`) goes at the
+top of the watch and is an error inside a metric.
 
 The four metrics and their conditions:
 
@@ -4150,7 +4232,9 @@ A check that could not observe at all keeps its own message: an unavailable
 result — an unreadable source, a timeout, a database that will not open — has no
 reading to summarise, so the probe's diagnostic is what reaches the dashboard
 instead of the template. Rendering the summary over it would both hide the cause
-and, since the observation produced no data, leave `${value}` on screen.
+and, since the observation produced no data, leave `${value}` on screen. The same
+goes for a [busy](rules.md#busy-servers) server and for a `skipped` cycle, such
+as the first sample of a check that compares two.
 
 A health `command` killed by a signal is not unavailable: it ran and did not
 exit with `expect_exit`, so the watch fails and runs its actions.
@@ -4167,7 +4251,9 @@ valid sample returns; a cycle that answers before that leaves no event at all.
 This edge state survives daemon restarts and configuration reloads. Within a
 cycle, a watch that had observed before probes once more, two seconds later,
 before counting it as unavailable, so a single lookup timeout does not even
-start the count.
+start the count. A `process` watch that scans for PIDs, a `process_policy` and an
+`unowned_processes` watch show the same unavailable state when the process list
+cannot be read, but record no `error` event.
 
 ```yaml
 check:
@@ -4312,7 +4398,10 @@ run**, so a cycle that finds several changed paths fires several times — excep
 hook still runs once per path (with its own `SERMO_PATH`), but they produce
 **one aggregated event and notification** naming the count and up to 5 paths
 (`12 files older than 2w6d: a, b, … (+7 more)`), so a directory of stale files
-cannot burst identical events with the same timestamp.
+cannot burst identical events with the same timestamp. A condition that lasts (a
+`size` threshold, `older_than`, a missing required path) and a `checksum` change
+share one episode per watch: one `firing` event and one `recovered`, while the
+hook still runs for each path.
 
 Hook extras: `SERMO_PATH` (the changed path), `SERMO_CHANGE`
 (`size`|`size_threshold`|`checksum`|`permissions`|`owner`|`deleted`|`older_than`),
@@ -4404,11 +4493,17 @@ restart_on_stale_binary: false   # restarting the dataplane cuts the host off
 ```
 
 The packaged profiles that veto the restart are `docker` (restarting the daemon
-stops every container without live-restore), `ovs-vswitchd`, `ovsdb-server`,
-`ovsdb-client`, `pmlogger_farm` and `pmie_farm` (`pmlogger` and `pmie` are
-`BindsTo=` their farm, so restarting the farm alone stops them; their own
-restart renews the farm); every other profile restarts. The flag governs this trigger
-only. A manual `sermoctl restart`, and remediation that restarts the service
+stops every container without live-restore), `lxcfs` (stopping it unmounts the
+`/proc` view that running containers use), `pve-container` (it reboots the
+guest), `watchdog-mux` (it feeds the watchdog that fences a Proxmox node),
+`ovs-vswitchd`, `ovsdb-server`, `ovsdb-client`, `virtlogd` and `virtlockd` (they
+hold the log pipes and the disk locks of the running guests; `sermoctl reload`
+re-executes them in place and keeps both), `pmlogger_farm` and `pmie_farm`
+(`pmlogger` and `pmie` are `BindsTo=` their farm, so restarting the farm alone
+stops them; their own restart renews the farm); every other profile restarts.
+The flag governs this trigger only: a version change in `restart_on_change.apps`
+still restarts, so the OVS and libvirt profiles list no app there, while `docker`
+does. A manual `sermoctl restart`, and remediation that restarts the service
 after a real failure, are unaffected. It inherits from `defaults:` like
 `dry_run`, so a whole host can opt out at once, and the host's per-service file
 beats both the default and the catalog.
@@ -5062,8 +5157,15 @@ conditions (`for`/`cpu`/`memory`/`io`) **all** must hold for a PID to fire (AND)
 and firing is **edge-triggered per PID**: the hook runs once when the conditions
 become true and re-arms only after they stop holding — not every cycle. `cpu` and
 `io` are rates, so they need two samples: a new PID never fires on them in its
-first cycle. Each matching PID is tracked independently — **one event and one
-hook per PID** — so a worker pool produces one hook per offending worker.
+first cycle. A counter that cannot be read is no reading: a condition on `memory`,
+`cpu` or `io` does not hold that cycle, and a rate waits for two good samples.
+Each matching PID is tracked independently — **one event and one
+hook per PID** — so a worker pool produces one hook per offending worker. The
+event is recorded without a `then` too, and no `recovered` follows it.
+
+A `policy:` block is rejected, as on a `file` watch: each PID or path acts once
+when it fires, and there is nothing to pace. `sla` is rejected too, because the
+watch reports single processes and has no availability of its own.
 
 `gone: true` is the inverse — it fires once when a previously-seen matching PID
 **disappears** (and re-arms if it returns), so it never fires merely because the
@@ -5081,7 +5183,7 @@ resolved `exe`, so it refuses that process and records `kill-failed`.
 Hook extras: `SERMO_PID` (the matching pid), `SERMO_PROCESS` (the configured
 name, or the `cmd` pattern for a cmd-only watch), `SERMO_CHANGE` (`threshold` for a presence fire, `gone` for a
 disappearance), `SERMO_USER` (if set), `SERMO_AGE_SECONDS`, `SERMO_MEMORY` (RSS
-bytes), and — once a rate is available — `SERMO_CPU` (percent) and `SERMO_IO`
+bytes, absent when it could not be read), and — once a rate is available — `SERMO_CPU` (percent) and `SERMO_IO`
 (bytes/sec).
 
 `for` is measured from the **process's own start time** (`/proc/<pid>/stat` field
@@ -5094,6 +5196,10 @@ PID.
 
 `io` reads `/proc/<pid>/io`, which requires the daemon to have permission to read
 it (typically running as root); when it is unreadable the IO condition never fires.
+The kernel adds to those counters everything a child did in its lifetime when the
+process reaps it, so a parent that reaps a busy child shows that I/O as a rate in
+one sample. To alert on a service's I/O, use its `io`
+[metric](rules.md#metrics), which corrects for it.
 The optional `user:` filter is resolved through `engine.user_lookup`; numeric
 UIDs are accepted and avoid host identity-service ambiguity. The WebUI shows
 current matches, PIDs and aggregate RSS/IO counters.
@@ -5207,13 +5313,16 @@ watches:
 - **`signal`** is the signal to send, `TERM` (default) or `KILL`. It is validated
   by the same parser the daemon uses, so a typo or an inappropriate signal fails
   `config validate`.
-- The kill target is gated by the same `kill_only_if` model used elsewhere:
-  the matched PID's resolved exe must exactly equal `check.name`, and its real
-  UID must resolve from `check.user`. An unresolvable exe is never killed.
+- The kill target is the process `check` selects: the matched PID's resolved exe
+  must exactly equal `check.name`, and its real UID must resolve from
+  `check.user`. An unresolvable exe is never killed. A `kill_only_if` is an error
+  here, since it would not narrow that selection.
 - **`escalate: true`** turns the single signal into the stop-policy TERM→KILL
   model: send the signal, wait `term_timeout`, and — after **re-verifying the PID
   still matches this watch** (defending against PID reuse over the grace period) —
-  send `SIGKILL` to a survivor.
+  send `SIGKILL` to a survivor. Every PID a cycle fires gets its first signal, and
+  its notification, at once; the escalations are then finished together, waiting
+  each grace period once for the whole cycle.
 - It fires with the same **edge-triggered, once-per-PID** semantics as the hook,
   and only on a **presence** fire (`for`/`cpu`/`memory`/`io`) — never on a `gone`
   fire, which has nothing to signal. Each signal delivery is recorded as a `kill`
@@ -5263,6 +5372,9 @@ record, which needs no such confirmation; a record logind still holds but the
 daemon cannot read is never called closed, and when the session directory itself
 cannot be listed the message says `logind session records unreadable` and no
 session is called closed.
+On dpkg, a file that `dpkg-divert` moved still belongs to its package. A
+packaged executable under a directory you replaced with a symlink (`/opt` moved to
+`/srv/opt`) runs from a path no package lists: add that path to `ignore`.
 Everything under `init.scope`, a service, a non-session scope (`docker-*`,
 `machine-*`), a mount, swap or socket unit, a libvirt domain group
 (`/machine/qemu-*.libvirt-qemu`), a `user@N.service` user manager or a login
@@ -5276,8 +5388,8 @@ that criterion: absence of evidence is never a finding.
 
 A `users` name the host cannot resolve is reported in the message
 (`unresolved users: …`); the scan still runs over the accounts that resolve.
-When none resolves every process is excluded, and the watch reports a failed
-result instead of a clean host.
+When none resolves every process is excluded, and the watch is unavailable
+instead of reporting a clean host.
 
 ```yaml
 name: unowned-processes
@@ -5462,9 +5574,12 @@ variable and have every `${var}` reference resolve to the new value.
   `delete: true`. Both take the literals `true` or `false`: YAML 1.2 reads
   `no`, `yes` and quoted `"false"` as strings, and validation rejects them.
   Disabled checks do not run or appear as pending checks in service monitoring.
-  A disabled `processes` selector stops identifying the service; when none is
-  left, the service takes its process identity from the init backend. A clone
-  can re-enable it with `enabled: true`, retaining the inherited selector fields
+  Disable the [rules](rules.md) that read a disabled check too: validation
+  refuses a rule that waits for it.
+  A disabled `processes` selector stops identifying the service; when disabling
+  or deleting leaves none, the service takes its process identity from the init
+  backend. A clone can re-enable a disabled one with `enabled: true`, retaining
+  the inherited selector fields
   through the whole clone chain.
 
 ## Per-host overrides (`<dir>.local`)
@@ -5509,8 +5624,9 @@ exists to survive. Listing a `.local` directory in `paths` is rejected.
 - **It is taken unexpanded**, like `uses`/`clone`. Redefining one variable
   therefore reaches every `${var}` that reads it in the base document.
 - **The merged result is fully validated.** An override cannot bypass an
-  invariant, and `sermoctl config validate` names the `.local` file in its
-  diagnostics.
+  invariant, and `sermoctl config validate` names the `.local` file in the
+  diagnostics of a service or app. A finding in a watch or notifier names its
+  entry only.
 - **Overrides target materialized instances, not templates.** A
   `services.local` document that sets `uses:` to an instance of a `%i` or `%n`
   catalog template keeps that instance available while its unit is
@@ -5548,9 +5664,9 @@ init backend from `engine.backend` or `SERMO_BACKEND`, falling back to detected
 `${init}`. Catalog service templates should put tokens in `service:` instead;
 active systemd/OpenRC units materialize their daemon instances for discovery.
 When a configured service explicitly names a materialized instance in `uses:`,
-that instance remains available while its unit is stopped or failed so
-validation and monitoring can report its state. Linked apps own binary discovery
-and validation.
+that instance remains available while its unit is stopped or failed, or its
+package is not installed, so validation and monitoring can report its state.
+Linked apps own binary discovery and validation.
 
 ## Binary resource variables
 
@@ -5760,9 +5876,11 @@ Unknown top-level keys are errors in `sermo.yml`, in service and catalog
 service documents and in host watch documents, as they are under `engine`,
 `paths`, `defaults` and `web`, and in each `rules.<name>` and service
 `watches.<name>` entry. The same holds inside a rule's conditions and `then`,
-and in `rule_window`, `policy`, `stop_policy`, `reload`, `version` and `config`.
-The exception is an inline `failed`/`active` probe other than `command`,
-`metric` and `process`: its unknown fields are not reported. A misspelling
+in `rule_window`, `policy`, `stop_policy`, `reload`, `version`, `config`,
+`pidfile`, `socket` and `lockfile`, and in a watch's `metrics.<name>` block,
+hooks and `expand`.
+The exceptions are a notifier's entry and an inline `failed`/`active` probe other
+than `command`, `metric` and `process`: their unknown fields are not reported. A misspelling
 such as `dryrun: true` would otherwise be ignored and leave the service
 performing real remediation, and a misspelt `for:` would let a restart act on
 the first failing cycle.
@@ -5778,18 +5896,21 @@ array. Every finding has `level` (`error` / `warning` / `info`), `scope` and
 `message`. The checks cover:
 
 - **Configuration** — every `config validate` issue (errors).
-- **Interval alignment** — per-check `interval`s that are **not a multiple of the
-  service's `interval`** (or `engine.interval`) or below it, so they will be rounded
-  (see [per-check interval](#per-check-interval)).
-- **Host resources** — referenced things that **do not exist on this host**:
-  network interfaces (`net` watches), files/directories (`storage`/`count` checks,
+- **Interval alignment** — `interval`s of service checks that are **not a multiple
+  of the service's `interval`** (or `engine.interval`) or below it, so they will be
+  rounded (see [per-check interval](#per-check-interval)). A watch runs at its own
+  `interval`, so none is reported.
+- **Host resources** — things that service checks, service watches and host
+  watches reference and that **do not exist on this host**:
+  network interfaces (`net`, `route`), files/directories (`storage`/`count` checks,
   `file` watches), **mount points** (a `storage` check whose path's current
   mount state contradicts its `mounted` value: `mounted: true` on a path that is
   not mounted, or `mounted: false` on one that is; an unreadable mount table is
   reported as such), **block devices** (`diskio` names without a
   `/sys/class/block` entry; `hdparm`/`smart` device paths) and **kernel PSI**
   (a `pressure` check on a kernel without `/proc/pressure` — `CONFIG_PSI=n` —
-  which reports the check unavailable).
+  which reports the check unavailable). A path that cannot be looked up, such as
+  one under a network mount that does not answer, is not reported as missing.
 - **Locks** — malformed lock files under `<engine.runtime>/locks`.
 
 Rotate and retain `engine.diagnostics` with your host's log tooling (see

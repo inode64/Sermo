@@ -76,7 +76,7 @@ func TestOpenRCReadersRejectUnsafeUnitsBeforeRead(t *testing.T) {
 					t.Fatalf("unsafe unit resolved with trust=%v: %q, %v", trust, got, err)
 				}
 			}
-			if r.knows(context.Background(), BackendOpenRC, unit, unit, nil, r.Probe) {
+			if _, known := r.knows(context.Background(), BackendOpenRC, unit, unit, nil, r.Probe); known {
 				t.Fatal("unsafe unit recognized as an init script")
 			}
 		})

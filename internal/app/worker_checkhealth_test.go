@@ -11,6 +11,7 @@ import (
 	"sermo/internal/operation"
 	"sermo/internal/rules"
 	"sermo/internal/severity"
+	"sermo/internal/state"
 )
 
 // runCycles drives n cycles over a worker whose check cache is produced by
@@ -390,5 +391,80 @@ func TestReloadedRuleLetsAnOpenCheckEpisodeRecover(t *testing.T) {
 				t.Fatalf("events = %+v, want one recovery of check http", h.events)
 			}
 		})
+	}
+}
+
+// The cycle that observes an operation publishes a failure without announcing
+// it. A reload before the next cycle must not take the published snapshot for an
+// episode already announced.
+func TestReloadAnnouncesAFailureOnlyPublished(t *testing.T) {
+	snapshots := NewSnapshots()
+	types := map[string]string{"http": "http"}
+	h := &workerHarness{cache: failedCache("http")}
+	old := h.worker(map[string]any{}, rules.Policy{}, nil)
+	old.cycleRan = map[string]bool{"http": true}
+	old.Publish = publishSnapshots(snapshots, "web", types, testServiceSnapshotConfigID)
+	store := newFakeStore()
+	old.OperationSettling = store
+	if err := store.SetOperationSettling("web", state.OperationSettlingSettling); err != nil {
+		t.Fatal(err)
+	}
+	old.RunCycle(t.Context())
+	if len(h.events) != 0 {
+		t.Fatalf("events = %+v, want none from an observe-only cycle", h.events)
+	}
+
+	fresh := h.worker(map[string]any{}, rules.Policy{}, nil)
+	fresh.checkEpisodes = checkEpisodesFromSnapshots(snapshots, "web", types, testServiceSnapshotConfigID)
+	applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{old}))
+	fresh.RunCycle(t.Context())
+	fresh.RunCycle(t.Context())
+	if got := kinds(h.events); len(got) != 1 || got[0] != eventKindFiring {
+		t.Fatalf("kinds = %v, want exactly [firing]", got)
+	}
+}
+
+// A rule announced the failure of the check it reads, so after a restart its
+// recovery is the rule's too: the check sends none of its own.
+func TestRestartLeavesTheRecoveryOfARuledCheckToItsRule(t *testing.T) {
+	tree := alertRuleTree(nil)
+	tree["checks"] = map[string]any{"http": map[string]any{"type": "command", "command": []any{"/opt/http"}}}
+	snapshots := NewSnapshots()
+	snapshots.publishConfigured("web", failedCache("http"), map[string]bool{"http": true},
+		map[string]string{"http": checks.CheckTypeCommand}, serviceSnapshotConfigID(tree))
+	var events []Event
+	w, _, warnings := buildWorker(t.Context(), "web", "web.service", tree, Deps{
+		Snapshots: snapshots, Emit: func(e Event) { events = append(events, e) },
+	}, nil)
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	w.Checks = func(context.Context, checks.Deps) map[string]checks.Result {
+		return map[string]checks.Result{"http": {Check: "http", OK: true}}
+	}
+	w.RunCycle(t.Context())
+	if len(events) != 0 {
+		t.Fatalf("events = %+v, want no recovery of a check whose failure only its rule announced", events)
+	}
+}
+
+// An operator may silence a failing check with optional: true. It announces
+// nothing from then on, but its open episode still ends at the first healthy
+// result, or event_notify would remind the incident for ever.
+func TestCheckMadeOptionalClosesItsOpenEpisode(t *testing.T) {
+	h := &workerHarness{cache: failedCache("http")}
+	old := h.worker(map[string]any{}, rules.Policy{}, nil)
+	old.RunCycle(t.Context())
+	fresh := h.worker(map[string]any{}, rules.Policy{}, nil)
+	applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{old}))
+	for _, ok := range []bool{false, true, false, true} {
+		h.cache = map[string]checks.Result{"http": {Check: "http", OK: ok, Optional: true}}
+		fresh.RunCycle(t.Context())
+		if !ok && h.countEvents(eventKindRecovered) > 1 {
+			t.Fatalf("events = %+v, want nothing from an optional check", h.events)
+		}
+	}
+	if got := kinds(h.events); len(got) != 2 || got[0] != eventKindFiring || got[1] != eventKindRecovered {
+		t.Fatalf("kinds = %v, want exactly [firing recovered]", got)
 	}
 }

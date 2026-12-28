@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -287,10 +288,13 @@ func statfsUsage(path string) (StorageStats, error) {
 // every unprivileged write already fails with ENOSPC. used_pct and free_pct
 // therefore sum to 100 and match df's Use%; TotalBytes stays the raw size.
 func storageStatsFromStatfs(path string, s *syscall.Statfs_t) (StorageStats, error) {
-	if s.Bsize <= 0 {
-		return StorageStats{}, fmt.Errorf("statfs %q returned invalid block size %d", path, s.Bsize)
+	// The block counts are in fragments. A FUSE server can report a fragment far
+	// smaller than its preferred I/O size, which is what f_bsize holds.
+	unit := cmp.Or(s.Frsize, s.Bsize)
+	if unit <= 0 {
+		return StorageStats{}, fmt.Errorf("statfs %q returned invalid block size %d", path, unit)
 	}
-	bsize := uint64(s.Bsize)
+	bsize := uint64(unit)
 	total := s.Blocks * bsize
 	free := s.Bavail * bsize // space available to unprivileged users
 	used := total - s.Bfree*bsize

@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -214,6 +216,18 @@ func TestWebBackendShowsAttributedSSHSessionsAndHeaderSummary(t *testing.T) {
 	}
 }
 
+func TestDaemonInfoOmitsAnUnreadUserCount(t *testing.T) {
+	for want, readErr := range map[bool]error{true: nil, false: errors.New("open /run/utmp: no such file or directory")} {
+		body, err := json.Marshal(web.DaemonInfo{ActiveUsers: loggedInUsers(0, readErr)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(body), `"active_users":0`); got != want {
+			t.Errorf("read error %v: 0 users reported = %v, want %v", readErr, got, want)
+		}
+	}
+}
+
 func TestSSHSessionsDeduplicatesFilters(t *testing.T) {
 	filter := mustWebIdentityFilter(t, "/usr/sbin/sshd", "root")
 	calls := 0
@@ -357,13 +371,18 @@ func TestWebBackendTerminalSessionSourcesExposeCollectingAndUnavailable(t *testi
 	snaps := NewSnapshots()
 	snaps.publishWithCheckTypes("web", map[string]checks.Result{
 		"screen-sessions": {Check: "screen-sessions", OK: false, Data: map[string]any{checks.DataKeySampleError: "socket denied"}},
-	}, map[string]bool{"screen-sessions": true}, map[string]string{"screen-sessions": checks.CheckTypeTerminalSessions})
-	b := webBackendWithEntry(snaps, []string{"screen-sessions", "tmux-sessions"}, map[string]string{
+		"gated-sessions":  {Check: "gated-sessions", Skipped: true, Message: "waiting for state"},
+	}, map[string]bool{"screen-sessions": true, "gated-sessions": true}, map[string]string{
+		"screen-sessions": checks.CheckTypeTerminalSessions, "gated-sessions": checks.CheckTypeTerminalSessions,
+	})
+	b := webBackendWithEntry(snaps, []string{"screen-sessions", "tmux-sessions", "gated-sessions"}, map[string]string{
 		"screen-sessions": checks.CheckTypeTerminalSessions, "tmux-sessions": checks.CheckTypeTerminalSessions,
+		"gated-sessions": checks.CheckTypeTerminalSessions,
 	})
 	b.entries["web"].terminalSessions = []terminalSessionSource{
 		{check: "screen-sessions", multiplexer: checks.TerminalMultiplexerScreen, user: "root"},
 		{check: "tmux-sessions", multiplexer: checks.TerminalMultiplexerTmux, user: "root"},
+		{check: "gated-sessions", multiplexer: checks.TerminalMultiplexerTmux, user: "root", socket: "/run/web/tmux"},
 	}
 
 	inventory := b.Sessions(context.Background())
@@ -372,6 +391,10 @@ func TestWebBackendTerminalSessionSourcesExposeCollectingAndUnavailable(t *testi
 	}
 	if got := inventory.Sources[1]; got.State != web.SessionSourceCollecting || got.Message != "" {
 		t.Fatalf("tmux source = %+v", got)
+	}
+	// Never listed is not the same as listed and empty, which offers a close.
+	if got := inventory.Sources[2]; got.State != web.SessionSourceUnavailable || got.Message != "waiting for state" || got.CanCloseEmpty {
+		t.Fatalf("gated source = %+v", got)
 	}
 }
 
@@ -452,7 +475,7 @@ func TestWebBackendHidesClosedTerminalSourceUntilNextSample(t *testing.T) {
 	b.entries["web"].terminalSessions = []terminalSessionSource{{
 		check: "tmux-sessions", multiplexer: checks.TerminalMultiplexerTmux, user: "deploy", socket: "/tmp/tmux-1000/default",
 	}}
-	b.closedTerminalSources = map[string]time.Time{}
+	b.inFlight = newWebInFlight()
 	b.rememberClosedTerminalSource("web", "tmux-sessions")
 
 	if inventory := b.Sessions(context.Background()); len(inventory.Sources) != 0 {
@@ -705,17 +728,51 @@ func TestWebBackendSeriesScopesToServiceOrCheck(t *testing.T) {
 		t.Fatalf("checks = %+v, want one", detail.Checks)
 	}
 
-	points, ok := b.Series(context.Background(), "web", "", "", time.Hour)
+	points, ok, _ := b.Series(context.Background(), "web", "", "", time.Hour)
 	if !ok || len(points) != 1 || points[0].Total != 10 {
 		t.Fatalf("service series = %+v ok=%v, want the service point", points, ok)
 	}
-	points, ok = b.Series(context.Background(), "web", "http", "", time.Hour)
+	points, ok, _ = b.Series(context.Background(), "web", "http", "", time.Hour)
 	if !ok || len(points) != 1 || points[0].Total != 4 {
 		t.Fatalf("check series = %+v ok=%v, want the check point", points, ok)
 	}
-	if _, ok := b.Series(context.Background(), "web", "absent", "", time.Hour); ok {
+	if _, ok, _ := b.Series(context.Background(), "web", "absent", "", time.Hour); ok {
 		t.Fatal("a check the service does not define must not resolve")
 	}
+}
+
+// A history the state database could not give is an error, not an empty series:
+// the page would say that nothing was ever measured.
+func TestWebBackendReportsAHistoryItCannotRead(t *testing.T) {
+	store := openRuleStateStore(t)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	graphs := []checks.GraphMetric{{Key: "used_pct", Unit: metrics.MetricUnitPercent}}
+	b := &WebBackend{
+		entries: map[string]*webEntry{"web": {
+			checkTypes:  map[string]string{"http": checks.CheckTypeHTTP},
+			checkGraphs: map[string][]checks.GraphMetric{"http": graphs},
+		}},
+		watches: map[string]*webWatch{"disk": {name: "disk", checkType: checks.CheckTypeStorage, graphs: graphs}},
+		sla:     store, measure: store,
+	}
+	checkUnread := func(history string, found bool, err error) {
+		t.Helper()
+		if !found || err == nil {
+			t.Errorf("%s: found = %v, error = %v; want a read error", history, found, err)
+		}
+	}
+	_, found, err := b.Series(t.Context(), "web", "", "", time.Hour)
+	checkUnread("service availability", found, err)
+	_, found, err = b.Series(t.Context(), "web", "http", "", time.Hour)
+	checkUnread("check availability", found, err)
+	_, found, err = b.Metrics(t.Context(), "web", "http", "", time.Hour)
+	checkUnread("check latency", found, err)
+	_, found, err = b.Metrics(t.Context(), "web", "http", "used_pct", time.Hour)
+	checkUnread("check metric", found, err)
+	_, found, err = b.WatchMetrics(t.Context(), "disk", "used_pct", time.Hour)
+	checkUnread("watch metric", found, err)
 }
 
 // TestWebBackendApplicationsMarkServiceSLA pins which applications the dashboard
@@ -1107,6 +1164,55 @@ func TestWatchViewFailedIgnoresActivityBeforeMonitorChange(t *testing.T) {
 	}
 }
 
+// Dropping the metric that fired from the configuration logs no recovery, and
+// the row must not read failed for a metric nothing watches any more.
+func TestWebBackendWatchForgetsTheFiringOfARemovedMetric(t *testing.T) {
+	now := time.Date(2026, time.October, 5, 12, 0, 0, 0, time.UTC)
+	var rxErrors uint64
+	events := NewEventLog(10)
+	events.now = func() time.Time { return now }
+	snapshots := NewWatchSnapshots()
+	snapshots.now = events.now
+	checkDeps := checks.Deps{NetSampler: func(string) (checks.NetSample, error) {
+		return checks.NetSample{State: checks.NetStateUp, Counters: map[string]uint64{checks.NetCounterRXErrors: rxErrors}}, nil
+	}}
+	deps := Deps{Now: events.now, Emit: events.Add, Events: events, WatchSnapshots: snapshots, WatchAlarms: NewWatchAlarms(nil, nil), WatchCheckDeps: &checkDeps}
+	uplink := func(metrics map[string]any) (*config.Config, []*Watch) {
+		cfg := cfgWithWatches(map[string]any{"uplink": map[string]any{
+			"check": map[string]any{"type": "net", "interface": "eth0"}, "metrics": metrics,
+		}})
+		watches, warnings := BuildWatches(cfg, deps, 30*time.Second)
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v, want none", warnings)
+		}
+		return cfg, watches
+	}
+	cycle := func(watches []*Watch) {
+		now = now.Add(30 * time.Second)
+		for _, w := range watches {
+			w.RunCycle(t.Context())
+		}
+	}
+	checkState := func(cfg *config.Config, want string) {
+		t.Helper()
+		b, _ := NewWebBackend(t.Context(), cfg, deps)
+		if got := b.Watches(t.Context())[0]; got.State != want {
+			t.Fatalf("state = %q after a %q activity, want %q", got.State, got.LastActivityKind, want)
+		}
+	}
+	linkState := map[string]any{"expect": "down"}
+	cfg, watches := uplink(map[string]any{"state": linkState, "errors": map[string]any{
+		"counters": []any{"rx_errors"}, "delta": map[string]any{"op": ">", "value": 100},
+	}})
+	cycle(watches)
+	rxErrors = 500
+	cycle(watches)
+	checkState(cfg, TargetStateFailed)
+	cfg, watches = uplink(map[string]any{"state": linkState})
+	cycle(watches)
+	checkState(cfg, TargetStateOK)
+}
+
 func TestWebBackendApplicationsCache(t *testing.T) {
 	if catalogInventoryCacheTTL < 5*time.Minute {
 		t.Fatalf("catalogInventoryCacheTTL = %s, want at least 5m to avoid frequent version probes", catalogInventoryCacheTTL)
@@ -1451,7 +1557,7 @@ func TestWebBackendProbeWatchRecordsSnapshotAndEvent(t *testing.T) {
 	snapshots.now = func() time.Time { return now }
 	var events []Event
 	b := &WebBackend{
-		probes:         map[string]time.Time{},
+		inFlight:       newWebInFlight(),
 		watchOrder:     []string{"disk-speed"},
 		watches:        map[string]*webWatch{"disk-speed": diskSpeedWatch(200)},
 		watchSnapshots: snapshots,
@@ -1482,7 +1588,7 @@ func TestWebBackendProbeWatchShowsRunningStateAndRejectsDuplicate(t *testing.T) 
 	runner := &blockingProbeRunner{started: make(chan struct{}, 1), release: make(chan struct{})}
 	var events []Event
 	b := &WebBackend{
-		probes:     map[string]time.Time{},
+		inFlight:   newWebInFlight(),
 		watchOrder: []string{"disk-speed"},
 		watches:    map[string]*webWatch{"disk-speed": diskSpeedWatch(200)},
 		execRunner: runner,
@@ -1522,8 +1628,8 @@ func TestWebBackendProbeWatchFailureEventIncludesDuration(t *testing.T) {
 	nowCalls := 0
 	var events []Event
 	b := &WebBackend{
-		probes:  map[string]time.Time{},
-		watches: map[string]*webWatch{"disk-speed": diskSpeedWatch(100)},
+		inFlight: newWebInFlight(),
+		watches:  map[string]*webWatch{"disk-speed": diskSpeedWatch(100)},
 		execRunner: &execxtest.Runner{ByName: map[string]execx.Result{
 			checks.CheckTypeHdparm: {ExitCode: 0, Stdout: " Timing buffered disk reads: 500 MB in 3.00 seconds = 166.67 MB/sec\n"},
 		}, Default: execx.Result{ExitCode: 127}},
@@ -1550,7 +1656,7 @@ func TestWebBackendProbeSmartStartsShortSelfTest(t *testing.T) {
 	runner := execxtest.Fixed(execx.Result{ExitCode: execx.ExitCodeSuccess}, nil)
 	var events []Event
 	b := &WebBackend{
-		probes:     map[string]time.Time{},
+		inFlight:   newWebInFlight(),
 		watchOrder: []string{"smart-sda"},
 		watches: map[string]*webWatch{
 			"smart-sda": {
@@ -2143,6 +2249,34 @@ func TestWebBackendNotifiersExposeEnabledState(t *testing.T) {
 	}
 	if !byName["wall"].Enabled || byName["wall"].Summary != "all active terminals" || byName["wall"].UsedBy != 0 {
 		t.Fatalf("wall notifier metadata = %+v", byName["wall"])
+	}
+}
+
+// A watch with `metrics:` has its actions inside each metric.
+func TestWebBackendListsTheActionsOfEachMetric(t *testing.T) {
+	cfg := cfgWithWatches(map[string]any{"uplink": map[string]any{
+		"check": map[string]any{"type": "net", "interface": "eth0"},
+		"metrics": map[string]any{
+			"errors": map[string]any{"delta": map[string]any{"op": ">", "value": 100}, "then": map[string]any{"notify": []any{"ops"}}},
+			"state": map[string]any{"expect": "down", "then": map[string]any{
+				"notify": []any{"ops", "tty"}, "hook": map[string]any{"command": []any{"/usr/local/bin/net-state.sh"}},
+			}},
+		},
+	}})
+	cfg.Global.Raw["notifiers"] = map[string]any{"ops": map[string]any{"type": "email", "to": "ops@example.com"}}
+	b, warnings := NewWebBackend(t.Context(), cfg, Deps{})
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v, want none", warnings)
+	}
+	got := b.Watches(t.Context())[0]
+	if !slices.Equal(got.Notifiers, []string{"ops", "tty"}) || got.NotifierCount != 2 || !got.HasHook ||
+		!slices.Equal(got.HookCommand, []string{"/usr/local/bin/net-state.sh"}) {
+		t.Fatalf("notifiers = %v (%d), hook = %v %v; want ops and tty, and the state hook", got.Notifiers, got.NotifierCount, got.HasHook, got.HookCommand)
+	}
+	for _, n := range b.Notifiers(t.Context()) {
+		if n.Name == "ops" && n.UsedBy != 1 {
+			t.Fatalf("ops used_by = %d, want 1 watch", n.UsedBy)
+		}
 	}
 }
 
@@ -3271,7 +3405,7 @@ func TestWebBackendDetailOmitsSLAForVerdictlessChecks(t *testing.T) {
 		t.Fatal("detail not found")
 	}
 	for _, c := range detail.Checks {
-		points, ok := b.Series(context.Background(), "web", c.Name, "", time.Hour)
+		points, ok, _ := b.Series(context.Background(), "web", c.Name, "", time.Hour)
 		if !ok {
 			t.Errorf("check %q has no series", c.Name)
 			continue
@@ -3320,6 +3454,35 @@ func TestWebBackendMissingDevicePublishesMissingState(t *testing.T) {
 	}
 	if got := readingByField(w.Readings, watchReadingFieldError).Error; got != w.Summary {
 		t.Errorf("error reading = %q, want the summary %q", got, w.Summary)
+	}
+}
+
+// The operation a device runs is not a verdict: a failed drive under self-test
+// stays among the watches that need attention.
+func TestWebBackendDeviceOperationKeepsTheVerdict(t *testing.T) {
+	cfg := cfgWithWatches(map[string]any{
+		"smart-sda": map[string]any{"check": map[string]any{"type": checks.CheckTypeSmart, "device": "/dev/sda"}},
+	})
+	now := time.Unix(1000, 0)
+	for _, tc := range []struct {
+		name   string
+		result checks.Result
+		want   string
+	}{
+		{"healthy", checks.Result{Data: map[string]any{checks.DataKeyHealth: "passed"}}, checks.DeviceStateTesting},
+		{"failed", checks.Result{OK: true, Condition: true, Message: "smart /dev/sda: failed", Data: map[string]any{checks.DataKeyHealth: "failed"}}, TargetStateFailed},
+		{"advisory", checks.Result{OK: true, Condition: true, Severity: severity.Warning, Message: "smart /dev/sda: 4 reallocated sectors", Data: map[string]any{checks.DataKeyHealth: "passed"}}, TargetStateWarning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshots := NewWatchSnapshots()
+			snapshots.now = func() time.Time { return now }
+			tc.result.Data[checks.DataKeyDevice] = "/dev/sda"
+			tc.result.Data[checks.DataKeyDeviceState] = checks.DeviceStateTesting
+			snapshots.publish("smart-sda", checks.CheckTypeSmart, tc.result)
+			if got := snapshotOnlyBackend(t, cfg, snapshots, now).Watches(t.Context())[0].State; got != tc.want {
+				t.Fatalf("state during a self-test = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

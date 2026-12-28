@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -243,6 +244,38 @@ func TestCertFilePEMBundle(t *testing.T) {
 				if res.Data[DataKeyKind] != certKindCertificate || res.Data[DataKeyNotAfter] == nil {
 					t.Errorf("certificate validity missing from bundle result: %+v", res.Data)
 				}
+			}
+		})
+	}
+}
+
+// The key is what the change conditions watch, also in the file openssl ecparam
+// -genkey writes, which names the curve in a block of its own first.
+func TestCertFileKeyChange(t *testing.T) {
+	curve := pem.EncodeToMemory(&pem.Block{Type: "EC PARAMETERS", Bytes: []byte{0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07}})
+	for _, tc := range []struct {
+		name          string
+		before, after []byte
+		algorithm     bool // watch the algorithm instead of the content
+		ok            bool
+		message       string
+	}{
+		{name: "replaced after its curve", before: slices.Concat(curve, makeECKeyPEM(t)), after: slices.Concat(curve, makeECKeyPEM(t)), message: "certificate changed"},
+		{name: "another algorithm", before: makeRSAKeyPEM(t), after: makeECKeyPEM(t), algorithm: true, message: "key algorithm RSA -> ECDSA"},
+		{name: "same algorithm", before: makeECKeyPEM(t), after: makeECKeyPEM(t), algorithm: true, ok: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeTemp(t, "server.key", tc.before)
+			check := certForPath(path)
+			check.onAlgoChange, check.onChange = tc.algorithm, !tc.algorithm
+			if res := check.Run(t.Context()); !res.OK {
+				t.Fatalf("first cycle primes, should be ok: %s", res.Message)
+			}
+			if err := os.WriteFile(path, tc.after, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if res := check.Run(t.Context()); res.OK != tc.ok || res.Unavailable || !strings.Contains(res.Message, tc.message) {
+				t.Fatalf("after the replacement = %+v, want ok=%t and %q", res, tc.ok, tc.message)
 			}
 		})
 	}

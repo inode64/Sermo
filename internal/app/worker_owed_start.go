@@ -11,13 +11,18 @@ import (
 	"sermo/internal/severity"
 )
 
-// owedStartPending is appended to the event of the operation that owes a start.
-const owedStartPending = "; start follows once these processes exit"
+// The event of the operation that owes a start says when it follows. The owed
+// start lives in memory, so an interrupted one promises nothing past a stop.
+const (
+	owedStartPending     = "; start follows once these processes exit"
+	owedStartInterrupted = "; start follows after the configuration reload, unless sermod is stopping"
+)
 
 // owedStart is the start a service is owed after an automatic start or restart
-// left it stopped beside residual processes. The engine never starts beside
-// them (orphan_processes), and that attempt arms the per-service cooldown, which
-// would hold the service down long after they exit.
+// left it stopped: beside residual processes, which the engine never starts
+// beside (orphan_processes), or cut halfway by a configuration reload. That
+// attempt arms the per-service cooldown, which would hold the service down long
+// after the processes exit or the reload ends.
 type owedStart struct {
 	// rule is looked up again when the start runs, so a configuration reload in
 	// between applies its own dry_run.
@@ -26,17 +31,27 @@ type owedStart struct {
 	residuals []process.Process
 }
 
-// noteOwedStart records the start owed after result. Each residual needs a
+// noteOwedStart records the start owed after result and returns what the
+// operation's event says about it, empty when none is owed. Each residual needs a
 // known generation, or its exit could never be proven.
-func (w *Worker) noteOwedStart(firing firingRule, action string, result operation.Result) bool {
-	if result.Status != operation.ResultOrphanProcesses || len(result.Processes) == 0 || !rules.ActionType(action).MayRelaunch() {
-		return false
+func (w *Worker) noteOwedStart(ctx context.Context, firing firingRule, action string, result operation.Result) string {
+	if !rules.ActionType(action).MayRelaunch() {
+		return ""
+	}
+	var note string
+	switch {
+	case result.Status == operation.ResultOrphanProcesses && len(result.Processes) > 0:
+		note = owedStartPending
+	case result.Status == operation.ResultFailed && result.RecordsRemediation() && ctx.Err() != nil:
+		note = owedStartInterrupted
+	default:
+		return ""
 	}
 	if slices.ContainsFunc(result.Processes, func(p process.Process) bool { return p.StartTicks == 0 }) {
-		return false
+		return ""
 	}
 	w.owedStart = &owedStart{rule: firing.Name, severity: firing.severity, residuals: slices.Clone(result.Processes)}
-	return true
+	return note
 }
 
 // runOwedStart makes the owed start once every residual generation has exited,
@@ -66,7 +81,7 @@ func (w *Worker) runOwedStart(ctx context.Context, now func() time.Time) bool {
 	allowed, reason := w.Policy.AllowWithinCooldown(w.State, now())
 	switch {
 	case w.ruleDryRun(firing.Rule):
-		event.Kind, event.Message = eventKindDryRun, "would start (residual processes exited)"
+		event.Kind, event.Message = eventKindDryRun, "would start (owed by an earlier operation)"
 		w.emitLiteral(event)
 	case w.InPanic != nil && w.InPanic():
 		event.Kind, event.Message = eventKindSuppressed, panicRemediationSuppressed

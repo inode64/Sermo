@@ -82,6 +82,7 @@ paths:
   unexpected: /tmp/sermo
 defaults:
   mystery: true
+  clear_window: { cycle: 3 }
   policy:
     cooldown: 0s
 security:
@@ -101,6 +102,7 @@ security:
 		"paths.unexpected is not supported",
 		"security.allow_sigkill_by_default",
 		"defaults.mystery is not supported",
+		"defaults.clear_window.cycle is not supported",
 		"defaults.policy.cooldown",
 	}
 	for _, want := range wantSubstrings {

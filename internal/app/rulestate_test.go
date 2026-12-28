@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"sermo/internal/checks"
 	"sermo/internal/operation"
 	"sermo/internal/rules"
 	"sermo/internal/state"
@@ -41,6 +42,17 @@ func TestLoadedRemediationStateSuppressesAfterRestart(t *testing.T) {
 type failingRuleStateStore struct {
 	*state.Store
 	readErr error
+	// windowsErr fails the read of the rule windows, and skippedErr reports rows
+	// that read could not decode.
+	windowsErr, skippedErr error
+}
+
+func (s *failingRuleStateStore) RuleWindowStates(service string) (map[string]state.RuleWindowRecord, error) {
+	if s.windowsErr != nil {
+		return nil, s.windowsErr
+	}
+	records, err := s.Store.RuleWindowStates(service)
+	return records, errors.Join(err, s.skippedErr)
 }
 
 func (s *failingRuleStateStore) RemediationState(service string) (state.RemediationRecord, bool, error) {
@@ -187,4 +199,112 @@ func openRuleStateStore(t *testing.T) *state.Store {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store
+}
+
+// openAlertStore holds one open episode of the rule warn-down, already notified.
+func openAlertStore(t *testing.T) *failingRuleStateStore {
+	t.Helper()
+	store := &failingRuleStateStore{Store: openRuleStateStore(t), windowsErr: errors.New("database is locked")}
+	if err := store.SetRuleWindowStates("web", map[string]state.RuleWindowRecord{
+		"warn-down": {Consecutive: 1, Firing: true, Severity: "error", NotifiedSeverity: "error"},
+	}); err != nil {
+		t.Fatalf("SetRuleWindowStates: %v", err)
+	}
+	return store
+}
+
+// ruleStateWorker builds a worker as a daemon start does, with h's check cache.
+func ruleStateWorker(t *testing.T, h *workerHarness, store RuleStateStore, now *time.Time) *Worker {
+	t.Helper()
+	tree := alertRuleTree(nil)
+	tree["rules"].(map[string]any)["warn-down"].(map[string]any)["clear"] = map[string]any{"cycles": 1}
+	w, _, _ := buildWorker(t.Context(), "web", "web.service", tree, Deps{
+		RuleState: store, Now: func() time.Time { return *now }, Emit: func(e Event) { h.events = append(h.events, e) },
+	}, nil)
+	w.Checks = func(context.Context, checks.Deps) map[string]checks.Result { return h.cache }
+	return w
+}
+
+// Rule windows that could not be read at startup are neither empty nor lost: a
+// later cycle reads them before a rule counts on them, so an open episode is not
+// announced twice and one that ended meanwhile still recovers.
+func TestUnreadRuleWindowsAreReadBeforeARuleCountsOnThem(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cache     map[string]checks.Result
+		recovered int
+	}{
+		"still failing": {cache: failedCache("http")},
+		"healthy":       {cache: map[string]checks.Result{"http": {Check: "http", OK: true}}, recovered: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, now := openAlertStore(t), t0
+			h := &workerHarness{cache: tc.cache}
+			w := ruleStateWorker(t, h, store, &now)
+			store.windowsErr = nil
+			w.RunCycle(t.Context())
+			if alerts, recovered := h.countEvents(eventKindAlert), h.countEvents(eventKindRecovered); alerts != 0 || recovered != tc.recovered {
+				t.Fatalf("alerts = %d, recovered = %d, want 0 and %d: %+v", alerts, recovered, tc.recovered, h.events)
+			}
+			stored, err := store.RuleWindowStates("web")
+			if err != nil || stored["warn-down"].Firing != (tc.recovered == 0) {
+				t.Fatalf("stored window = %+v, %v; want the current episode written again", stored["warn-down"], err)
+			}
+		})
+	}
+}
+
+// While the stored windows cannot be read nothing overwrites them.
+func TestUnreadRuleWindowsAreNotOverwritten(t *testing.T) {
+	store, now := openAlertStore(t), t0
+	h := &workerHarness{cache: map[string]checks.Result{"http": {Check: "http", OK: true}}}
+	w := ruleStateWorker(t, h, store, &now)
+	w.RunCycle(t.Context())
+	w.RunCycle(t.Context())
+	stored, err := store.Store.RuleWindowStates("web")
+	if err != nil || !stored["warn-down"].Firing {
+		t.Fatalf("stored windows = %+v, %v; want the unread episode kept", stored, err)
+	}
+}
+
+// A reload neither forgets that the stored windows are unread nor replaces the
+// ones the new generation read with what the old one saw without them.
+func TestReloadCarriesUnreadRuleWindows(t *testing.T) {
+	for name, readAtReload := range map[string]bool{"read at the reload": true, "still unread": false} {
+		t.Run(name, func(t *testing.T) {
+			store, now := openAlertStore(t), t0
+			locked := store.windowsErr
+			h := &workerHarness{cache: map[string]checks.Result{"http": {Check: "http", OK: true, Skipped: true}}}
+			old := ruleStateWorker(t, h, store, &now)
+			old.RunCycle(t.Context())
+			if readAtReload {
+				store.windowsErr = nil
+			}
+			fresh := ruleStateWorker(t, h, store, &now)
+			applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{old}))
+			if !readAtReload {
+				store.windowsErr = locked
+				fresh.RunCycle(t.Context())
+				store.windowsErr = nil
+			}
+			h.cache = failedCache("http")
+			fresh.RunCycle(t.Context())
+			if got := h.countEvents(eventKindAlert); got != 0 {
+				t.Fatalf("alerts = %d, want the stored episode continued: %+v", got, h.events)
+			}
+		})
+	}
+}
+
+// A stored window that cannot be decoded would never be read: the rules start
+// over with the others, and the next write replaces its row.
+func TestUndecodableRuleWindowDoesNotStopPersistence(t *testing.T) {
+	store, now := openAlertStore(t), t0
+	store.windowsErr, store.skippedErr = nil, errors.New("decode rule window state for web/other")
+	h := &workerHarness{cache: map[string]checks.Result{"http": {Check: "http", OK: true}}}
+	w := ruleStateWorker(t, h, store, &now)
+	w.RunCycle(t.Context())
+	stored, err := store.Store.RuleWindowStates("web")
+	if err != nil || h.countEvents(eventKindRecovered) != 1 || stored["warn-down"].Firing {
+		t.Fatalf("stored windows = %+v, %v, events = %+v; want the readable episode recovered and written", stored, err, h.events)
+	}
 }

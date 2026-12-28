@@ -79,28 +79,30 @@ func listInstalledCatalogServices(ctx context.Context, cfg *config.Config, backe
 		out = append(out, c)
 	}
 
-	if units, err := servicemgr.ListActiveUnits(ctx, backend, runner, timeout); err == nil {
-		for _, unit := range units {
-			if wizardUnitKnown(catalogUnits, backend, unit) {
-				continue
-			}
-			name := wizardServiceNameForUnit(backend, unit)
-			if name == "" {
-				continue
-			}
-			c := assist.ServiceCandidate{
-				Name:        name,
-				Title:       name,
-				Unit:        unit,
-				Status:      string(servicemgr.StatusActive),
-				Generic:     true,
-				UnitPresent: true,
-			}
-			proc := servicemgr.DetectProcInfo(ctx, runner, nil, backend, unit)
-			c.Pidfile, c.Exe, c.Cmd, c.User = proc.Pidfile, proc.Exe, proc.Cmd, proc.User
-			out = append(out, c)
-			addWizardCatalogUnits(catalogUnits, backend, unit)
+	units, err := servicemgr.ListActiveUnits(ctx, backend, runner, timeout)
+	if err != nil && len(out) == 0 {
+		return nil, fmt.Errorf("query the init system: %w", err)
+	}
+	for _, unit := range units {
+		if wizardUnitKnown(catalogUnits, backend, unit) {
+			continue
 		}
+		name := wizardServiceNameForUnit(backend, unit)
+		if name == "" {
+			continue
+		}
+		c := assist.ServiceCandidate{
+			Name:        name,
+			Title:       name,
+			Unit:        unit,
+			Status:      string(servicemgr.StatusActive),
+			Generic:     true,
+			UnitPresent: true,
+		}
+		proc := servicemgr.DetectProcInfo(ctx, runner, nil, backend, unit)
+		c.Pidfile, c.Exe, c.Cmd, c.User = proc.Pidfile, proc.Exe, proc.Cmd, proc.User
+		out = append(out, c)
+		addWizardCatalogUnits(catalogUnits, backend, unit)
 	}
 	slices.SortFunc(out, func(a, b assist.ServiceCandidate) int { return cmp.Compare(a.Name, b.Name) })
 	return out, nil
@@ -471,18 +473,8 @@ func serviceFileTarget(cfg *config.Config, path string) string {
 	if doc == nil {
 		return ""
 	}
-	if spec, present, err := dockerctl.SpecFromTree(doc); present {
-		// Detection lists containers by name, so a full ID matches none.
-		if err != nil || spec.Socket != dockerctl.DefaultSocket || len(spec.Container) == dockerContainerIDLength {
-			return ""
-		}
-		return serviceTargetKey(serviceFamilyDocker, spec.Container)
-	}
-	if spec, present, err := virt.SpecFromTree(doc); present {
-		if err != nil || spec.URI != virt.DefaultURI || !localLibvirtSocket(spec.Socket) {
-			return ""
-		}
-		return serviceTargetKey(serviceFamilyVM, spec.Domain)
+	if target, controlled := controlledServiceTarget(doc); controlled {
+		return target
 	}
 	if _, ownUnit := doc[config.ServiceKeyService]; ownUnit {
 		return ""
@@ -491,6 +483,26 @@ func serviceFileTarget(cfg *config.Config, path string) string {
 	uses, _ := doc[config.ServiceKeyUses].(string)
 	name, _ := cfg.CanonicalCatalogName(config.CategoryService, uses)
 	return serviceTargetKey(wizardNounService, name)
+}
+
+// controlledServiceTarget returns the target key of the container or domain
+// tree controls, "" for one that detection does not list. controlled is false
+// for a service of the init system.
+func controlledServiceTarget(tree map[string]any) (target string, controlled bool) {
+	if spec, present, err := dockerctl.SpecFromTree(tree); present {
+		// Detection lists containers by name, so a full ID matches none.
+		if err != nil || spec.Socket != dockerctl.DefaultSocket || len(spec.Container) == dockerContainerIDLength {
+			return "", true
+		}
+		return serviceTargetKey(serviceFamilyDocker, spec.Container), true
+	}
+	if spec, present, err := virt.SpecFromTree(tree); present {
+		if err != nil || spec.URI != virt.DefaultURI || !localLibvirtSocket(spec.Socket) {
+			return "", true
+		}
+		return serviceTargetKey(serviceFamilyVM, spec.Domain), true
+	}
+	return "", false
 }
 
 func localLibvirtSocket(path string) bool {
@@ -532,6 +544,25 @@ func writeServiceFiles(globalPath string, docs map[string]map[string]any) (strin
 		return "", 0, err
 	}
 	return targetDir, len(files), nil
+}
+
+// configuredServiceTargets returns what the service assistants must not offer
+// again: the configured names, with the ones they would give the containers and
+// domains already controlled under another, and the init units already watched.
+func configuredServiceTargets(cfg *config.Config, backend servicemgr.Backend) (names, units map[string]struct{}) {
+	names, units = serviceNameSet(cfg), map[string]struct{}{}
+	for _, name := range cfg.ServiceNames {
+		resolved, _ := cfg.Resolve(name)
+		if target, controlled := controlledServiceTarget(resolved.Tree); controlled {
+			if family, item, ok := strings.Cut(target, serviceTargetSeparator); ok {
+				names[wizardManagedServiceName(family, item)] = struct{}{}
+			}
+			continue
+		}
+		candidates, _ := config.ServiceCandidates(resolved.Tree, string(backend), name)
+		addWizardCatalogUnits(units, backend, candidates...)
+	}
+	return names, units
 }
 
 func serviceNameSet(cfg *config.Config) map[string]struct{} {

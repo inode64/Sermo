@@ -282,3 +282,25 @@ func TestSelfStrayHygieneSkipsRecycledPIDOutsideTheUnit(t *testing.T) {
 		}
 	}
 }
+
+// A leftover on a binary an upgrade replaced has no executable path: delivery
+// verifies the file the kernel still holds and the control group instead.
+func TestSelfStrayHygieneCarriesTheEvidenceOfAReplacedBinary(t *testing.T) {
+	leftover := process.Identity{
+		PID: 5000, StartTicks: 50000, StartTicksOK: true, ExePrev: "/usr/bin/dbus-daemon",
+		ExeFile: process.ExecutableFile{Device: 1, Inode: 7}, Cgroup: "0::/system.slice/sermod.service",
+	}
+	signaler := &verifiedSelfReapSignaler{}
+	hygiene := SelfStrayHygiene{
+		ReadFile: sermodCgroup("4242\n5000\n"),
+		Self:     4242,
+		Identity: func(int) (process.Identity, bool) { return leftover, true },
+		Signaler: signaler,
+	}
+	if n := hygiene.Run(); n != 1 || len(signaler.targets) != 1 {
+		t.Fatalf("signalled %d, targets %+v; want the leftover", n, signaler.targets)
+	}
+	if got := signaler.targets[0]; got.ExePrev != leftover.ExePrev || got.ExeFile != leftover.ExeFile || got.Cgroup != leftover.Cgroup {
+		t.Fatalf("target = %+v, want the replaced executable's file and control group", got)
+	}
+}

@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -73,5 +74,47 @@ func TestConfigCheckChange(t *testing.T) {
 	writeFile(t, f, "abc\n") // size changes
 	if res := c.Run(context.Background()); res.OK {
 		t.Error("a changed config file must alert")
+	}
+	if err := os.Remove(f); err != nil {
+		t.Fatal(err)
+	}
+	if res := c.Run(context.Background()); res.OK || res.Unavailable {
+		t.Errorf("a removed config file must alert: %+v", res)
+	}
+}
+
+// A stat that fails for a cycle, as on a stale network mount, is not a change:
+// neither then nor when the same file can be read again.
+func TestConfigCheckChangeKeepsTheBaselineAcrossAStatError(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "etc")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(dir, "nginx.conf")
+	writeFile(t, f, "a\n")
+	c := configCheck{name: "c", timeout: time.Second, paths: []string{f}, onChange: true, state: &cmdState{}}
+	if res := c.Run(context.Background()); !res.OK {
+		t.Fatalf("first cycle primes, should be ok: %s", res.Message)
+	}
+
+	// A symlink loop in place of the directory fails the stat, also for root.
+	aside := dir + ".aside"
+	if err := os.Rename(dir, aside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, dir); err != nil {
+		t.Fatal(err)
+	}
+	if res := c.Run(context.Background()); res.OK || !res.Unavailable {
+		t.Fatalf("a file that cannot be examined = %+v, want unavailable", res)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(aside, dir); err != nil {
+		t.Fatal(err)
+	}
+	if res := c.Run(context.Background()); !res.OK {
+		t.Fatalf("the untouched file = %+v, want no change", res)
 	}
 }

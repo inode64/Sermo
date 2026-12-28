@@ -152,7 +152,10 @@ func (b *WebBackend) applyWatchRuntimeView(view *web.Watch, w *webWatch, activit
 			view.State = TargetStateStale
 		}
 	}
-	if deviceState := watchDeviceState(view.Readings); deviceState != "" && view.Enabled && view.Monitored && observed {
+	// Device work says nothing of health, so it never hides a verdict; a missing
+	// device is the verdict.
+	if deviceState := watchDeviceState(view.Readings); deviceState != "" && view.Enabled && view.Monitored && observed &&
+		(view.State == TargetStateOK || deviceState == checks.DeviceStateMissing) {
 		view.State = deviceState
 	}
 }
@@ -260,10 +263,14 @@ func (e *webEntry) backendStatusSnapshot(ctx context.Context, now time.Time) (st
 	return e.cachedStatus, e.statusAt
 }
 
-func (e *webEntry) invalidateStatusCache() {
+// invalidateStatusCache makes the next view ask for the status again after a
+// change that had happened by since. A shared listing older than that would
+// answer with the former status, and the cache would keep it for minutes.
+func (e *webEntry) invalidateStatusCache(since time.Time) {
 	if e == nil {
 		return
 	}
+	e.activeUnits.Invalidate(since)
 	e.statusMu.Lock()
 	e.statusAt = time.Time{}
 	e.statusMu.Unlock()
@@ -280,11 +287,18 @@ func (e *webEntry) invalidateStatusCache() {
 // upgraded to a build that grades SMART predicates — the newest snapshot carries
 // a warning row and no error row, and that outranks the firing kind that opened
 // the episode. A failed hook or notification stays an outage regardless.
+//
+// A file or process watch also fires for occurrences that no recovery closes, so
+// only its readings say whether something is still wrong.
 func watchViewState(w *webWatch, view web.Watch, activityAt, changedAt time.Time) (failed, warning bool) {
-	current := watchActivityCurrent(activityAt, changedAt)
+	current := watchActivityCurrent(activityAt, changedAt) && !watchFiringEnded(view)
 	level := severity.Level(view.LastActivitySeverity)
+	firing := view.LastActivityKind == eventKindFiring
+	if firing && (w.checkType == checks.CheckTypeFile || w.checkType == checks.CheckTypeProcess) {
+		current = false
+	}
 	if WatchActivityFailed(view.LastActivityKind, level) && current {
-		regraded := view.LastActivityKind == eventKindFiring && watchReadingsWarning(view.Readings) && !watchReadingsFailed(view.Readings)
+		regraded := firing && watchReadingsWarning(view.Readings) && !watchReadingsFailed(view.Readings)
 		if !regraded {
 			return true, false
 		}
@@ -298,8 +312,14 @@ func watchViewState(w *webWatch, view web.Watch, activityAt, changedAt time.Time
 	if watchReadingsFailed(view.Readings) {
 		return true, false
 	}
-	advisoryFiring := view.LastActivityKind == eventKindFiring && level.Advisory()
-	return false, (advisoryFiring && current) || watchReadingsWarning(view.Readings)
+	return false, (firing && level.Advisory() && current) || watchReadingsWarning(view.Readings)
+}
+
+// watchFiringEnded reports a firing activity whose alarm is over although no
+// recovery was logged: the metric that fired left the configuration. An alarm
+// without a revision was not read, which proves nothing.
+func watchFiringEnded(view web.Watch) bool {
+	return view.LastActivityKind == eventKindFiring && view.Alarm.Revision != "" && !view.Alarm.Active
 }
 
 func watchStorageMountFailed(w *webWatch, storage *web.StorageWatchInfo) bool {

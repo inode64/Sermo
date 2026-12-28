@@ -24,6 +24,7 @@ import (
 	"sermo/internal/checks"
 	"sermo/internal/execx"
 	"sermo/internal/mounts"
+	"sermo/internal/output"
 )
 
 // DefaultCommandTimeout bounds each LVM/filesystem command the expander runs.
@@ -103,6 +104,9 @@ func (e Expander) timeout() time.Duration {
 
 func commandFailure(prefix string, err error, res execx.Result, timeout time.Duration) error {
 	msg := execx.OperatorFailureOr(err, res, timeout, err.Error())
+	if cause := output.FailureCause(res.Stdout, res.Stderr); cause != "" {
+		msg += ": " + cause
+	}
 	return fmt.Errorf("%s: %s", prefix, msg)
 }
 
@@ -198,7 +202,7 @@ func (e Expander) Expand(ctx context.Context, t Target, by int64) (Result, error
 		return Result{}, commandFailure(cmdLVExtend+" "+lv, err, res, to)
 	}
 	if err := e.growFS(ctx, t); err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("%s was already extended by %s: %w", lv, checks.HumanizeSignedBytes(grow), err)
 	}
 	return Result{VG: t.VG, LV: t.LV, GrewBytes: grow}, nil
 }
@@ -234,6 +238,10 @@ func (e Expander) growFS(ctx context.Context, t Target) error {
 	switch t.FSType {
 	case fsExt2, fsExt3, fsExt4:
 		res, err = execx.Run(ctx, e.Runner, to, cmdResize2FS, lv)
+		// resize2fs opens stderr with its version, which would pass for the reason.
+		if banner, rest, ok := strings.Cut(res.Stderr, "\n"); ok && strings.HasPrefix(banner, cmdResize2FS+" ") {
+			res.Stderr = rest
+		}
 	case fsXFS:
 		res, err = execx.Run(ctx, e.Runner, to, cmdXFSGrowFS, t.Mountpoint)
 	case fsBtrfs:

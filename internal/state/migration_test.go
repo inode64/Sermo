@@ -78,9 +78,12 @@ func TestStateColumnMigrationsHealAnOldDatabase(t *testing.T) {
 		t.Fatalf("severity after migration = %q, want warning", got)
 	}
 	if err := s.SetWatchRuntimeState("storage-root", "result", WatchRuntimeRecord{
-		Unavailable: true,
+		Unavailable: true, NotifyOwed: true,
 	}); err != nil {
 		t.Fatalf("persist into the migrated watch runtime table: %v", err)
+	}
+	if got, _, err := s.WatchRuntimeState("storage-root", "result"); err != nil || !got.NotifyOwed {
+		t.Fatalf("migrated watch runtime state = %+v, err=%v; want the notification still owed", got, err)
 	}
 	if got, found, err := s.ServiceRestartNotice("web"); err != nil || !found || got.PID != 42 || got.StartTicks != 0 {
 		t.Fatalf("legacy restart notice = %+v, found=%v, err=%v; want pid 42 without start ticks", got, found, err)

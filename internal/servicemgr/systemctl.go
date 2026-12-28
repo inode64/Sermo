@@ -53,10 +53,13 @@ func parseSystemdTimespan(s string) (time.Duration, bool) {
 	return total, total > 0
 }
 
+// showProperties parses `systemctl show` output. A property printed on several
+// lines (one ExecStart= per command) keeps its first value.
 func showProperties(text string) map[string]string {
 	props := map[string]string{}
 	for line := range strings.Lines(text) {
-		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if _, seen := props[key]; ok && !seen {
 			props[key] = value
 		}
 	}
@@ -79,6 +82,12 @@ func unitProcesses(ctx context.Context, runner execx.Runner, unit string) (int, 
 	props := showProperties(result.Stdout)
 	pid, parseErr := strconv.Atoi(props[systemctlPropertyMainPID])
 	group, present := props[systemctlPropertyCGroup]
+	// systemctl omits a property the unit type does not have: a timer or target
+	// has neither of these and a socket or mount only the group, so for them a
+	// missing one is a whole answer.
+	if result.ExitCode == execx.ExitCodeSuccess && !strings.HasSuffix(systemdUnit(unit), systemdServiceSuffix) {
+		return max(0, pid), group, nil
+	}
 	if parseErr != nil || pid < 0 || !present || result.ExitCode != 0 {
 		return max(0, pid), group, fmt.Errorf("systemctl show %s for %s: incomplete response", keys, unit)
 	}

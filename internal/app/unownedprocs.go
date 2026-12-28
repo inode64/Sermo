@@ -25,6 +25,7 @@ const (
 // procRate is the previous CPU sample of a listed process, for its CPU%.
 type procRate struct {
 	cpuTicks uint64
+	hasCPU   bool
 	at       time.Time
 }
 
@@ -85,7 +86,7 @@ func (w *unownedWatcher) runCycle(ctx context.Context) {
 	now := w.clock()
 	scan, ok := w.classifier.scan(ctx, now)
 	if !ok {
-		w.publishUnavailable(ctx, unownedMessagePrefix, nil)
+		w.publishUnavailable(ctx, unownedMessagePrefix+sampleUnavailable, nil)
 		return
 	}
 	if ctx.Err() != nil {
@@ -95,7 +96,7 @@ func (w *unownedWatcher) runCycle(ctx context.Context) {
 	if scan.usersUnresolved(len(w.classifier.users)) {
 		// The users filter matched no account, so every process was excluded:
 		// a scan of nothing is a failure to look, not a clean host.
-		w.publishResult(checks.Result{OK: false, Message: unownedScanMessage(scan), Data: unownedScanData(scan, rows), Severity: w.severity})
+		w.publishUnavailable(ctx, unownedScanMessage(scan), unownedScanData(scan, rows))
 		return
 	}
 	w.publishResult(checks.Result{
@@ -111,11 +112,14 @@ func (w *unownedWatcher) runCycle(ctx context.Context) {
 	w.observeAlarm(ctx, len(scan.findings))
 	w.settle(ctx, len(scan.findings), unownedMessagePrefix+": none left", nil)
 	keys := incidentKeys(scan.findings, func(f unownedFinding) ProcInfo { return f.info })
-	w.incidents.cycle(now, keys,
-		func(i int, notifyNow bool) { w.fire(ctx, scan.findings[i], notifyNow) },
-		func(i int) { w.remind(ctx, scan.findings[i]) })
-	w.killer.escalate(ctx, w.pending)
-	w.pending = nil
+	w.incidents.cycle(ctx, now, keys,
+		func(i int, notifyNow bool) bool { return w.fire(ctx, scan.findings[i], notifyNow) },
+		func(i int) bool { return w.remind(ctx, scan.findings[i]) })
+	if len(w.pending) > 0 {
+		w.killer.escalate(ctx, w.pending)
+		w.incidents.forgetCut(w.pending)
+		w.pending = nil
+	}
 }
 
 // rows turns the findings into the published rows, deriving each one's CPU%
@@ -126,7 +130,7 @@ func (w *unownedWatcher) rows(scan unownedScan, now time.Time) []checks.UnownedP
 	for i := range scan.findings {
 		info := scan.findings[i].info
 		key := info.incidentKey()
-		next[key] = procRate{cpuTicks: info.CPUTicks, at: now}
+		next[key] = procRate{cpuTicks: info.CPUTicks, hasCPU: info.HasCPU, at: now}
 		if len(rows) >= unownedProcessRowLimit {
 			continue
 		}
@@ -136,7 +140,7 @@ func (w *unownedWatcher) rows(scan unownedScan, now time.Time) []checks.UnownedP
 			Reason: scan.findings[i].reason(),
 		}
 		if prev, ok := w.rates[key]; ok {
-			row.CPU, row.HasCPU = cpuPercent(prev.cpuTicks, info.CPUTicks, prev.at, now)
+			row.CPU, row.HasCPU = cpuPercent(prev.cpuTicks, info.CPUTicks, prev.hasCPU, info.HasCPU, prev.at, now)
 		}
 		row.CanKill, row.KillReason = manualKillable(info)
 		rows = append(rows, row)
@@ -219,16 +223,14 @@ func (w *unownedWatcher) authorizedKill(f unownedFinding) bool {
 
 // fire records a new finding and runs its actions through the shared
 // dispatcher: dry run and panic mode suppress everything, the kill runs only
-// for an authorized finding, and the notification goes out when notifyNow.
-func (w *unownedWatcher) fire(ctx context.Context, f unownedFinding, notifyNow bool) {
+// for an authorized finding, and the notification goes out when notifyNow. It
+// reports false when a reload or a stop cut it.
+func (w *unownedWatcher) fire(ctx context.Context, f unownedFinding, notifyNow bool) bool {
 	message, env := w.message(f)
 	w.emitEvent(Event{Watch: w.name, Kind: eventKindFiring, Severity: w.severity, Message: message})
 	killable := w.authorizedKill(f)
 	if !killable {
-		if notifyNow {
-			w.notify(ctx, message, env)
-		}
-		return
+		return !notifyNow || w.notify(ctx, message, env)
 	}
 	var notifiers []notify.Notifier
 	if notifyNow {
@@ -244,19 +246,15 @@ func (w *unownedWatcher) fire(ctx context.Context, f unownedFinding, notifyNow b
 		panicLabel:  "panic mode: notify/kill suppressed",
 		announced:   w.incidents.announce,
 		severity:    w.severity,
-		action: func() {
-			// The first signal goes out now; the escalation joins the cycle's batch.
+		action: func() bool {
 			resample := func(pid int) (ProcInfo, bool) { return w.classifier.current(ctx, w.clock(), pid) }
-			pending, owed := w.killer.signal(ctx, killTarget{info: f.info, spec: *w.kill, resample: resample, msg: unownedAutoKillMessage})
-			if owed {
-				w.pending = append(w.pending, &pending)
-			}
+			return w.killer.signalQueued(ctx, killTarget{info: f.info, spec: *w.kill, resample: resample, msg: unownedAutoKillMessage}, &w.pending)
 		},
 	}
-	dispatchWatchFire(ctx, spec, message, env)
+	return dispatchWatchFire(ctx, spec, message, env)
 }
 
-func (w *unownedWatcher) remind(ctx context.Context, f unownedFinding) {
+func (w *unownedWatcher) remind(ctx context.Context, f unownedFinding) bool {
 	message, env := w.message(f)
-	w.notify(ctx, message, env)
+	return w.notify(ctx, message, env)
 }

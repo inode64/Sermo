@@ -279,6 +279,43 @@ func TestServiceRatesSurviveAnExitingChild(t *testing.T) {
 	}
 }
 
+// The kernel adds the lifetime counters of a child to the parent that waits for
+// it, and to nobody in the tree when another process reaps it.
+func TestServiceIORateOfAReapedChild(t *testing.T) {
+	const lifetime, own = 80 << 20, 1 << 20
+	for _, tt := range []struct {
+		name string
+		gain uint64 // what the surviving parent's counters grow by
+		want float64
+	}{
+		{name: "by its parent", gain: lifetime + own, want: own},
+		{name: "outside the tree", gain: own, want: own},
+		{name: "outside the tree, idle parent", gain: 0, want: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := fakeReader{cpu: map[int]uint64{}, ioRead: map[int]uint64{}, ioWrite: map[int]uint64{}, hz: 100, ncpu: 1}
+			snap := sampleServiceCycles(t, reader, []func(*fakeReader) []int{
+				func(r *fakeReader) []int {
+					r.ioRead[10], r.ioRead[11] = 0, lifetime
+					r.ioWrite[10], r.ioWrite[11] = 0, lifetime
+					return []int{10, 11}
+				},
+				func(r *fakeReader) []int {
+					delete(r.ioRead, 11)
+					delete(r.ioWrite, 11)
+					r.ioRead[10], r.ioWrite[10] = tt.gain, tt.gain
+					return []int{10}
+				},
+			})
+			for metric, want := range map[string]float64{MetricIORead: tt.want, MetricIOWrite: tt.want, MetricIO: 2 * tt.want} {
+				if got := snap[metric]; !got.Ready || got.Absolute != want {
+					t.Errorf("%s = %+v, want %v bytes/s", metric, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestServiceRatesIgnoreAProcessReturningAfterAMissedSample(t *testing.T) {
 	// A long-lived process drops out of one sample (its read failed) and comes
 	// back: its lifetime counters must not reappear as a one-cycle spike.

@@ -20,10 +20,10 @@ const (
 	// escaping have grown the captured streams. It is what execx keeps of the
 	// helper's stdout, so a longer reply would never reach SudoCaller whole.
 	replyLimit = execx.MaxCommandOutput
-	// exitNotActive is sermoctl's answer for a service that is not running: a
-	// finding, not a failed request.
-	exitNotActive = 1
-	programName   = "sermoctl"
+	// exitFinding is sermoctl's exit code for a check that did not pass, and for
+	// an operation that ran and did not end as asked.
+	exitFinding = 1
+	programName = "sermoctl"
 	// replacementPair is a redacted value and its marker, as
 	// strings.NewReplacer takes them.
 	replacementPair = 2
@@ -42,17 +42,11 @@ type Result struct {
 	Diagnostics string `json:"diagnostics,omitempty"`
 	// Command is the sermoctl command line that ran.
 	Command string `json:"command"`
-	// ExitCode is sermoctl's: 0 done, 1 service not active, 2 error, 64
-	// invalid request, 75 refused (guard, lock, changed identity), 78 invalid
-	// configuration.
+	// ExitCode is sermoctl's: 0 done, 1 a check that did not pass or an
+	// operation that did not end as asked, 2 error, 64 invalid request, 75
+	// refused (guard, lock, changed identity), 78 invalid configuration.
 	ExitCode  int  `json:"exit_code"`
 	Truncated bool `json:"truncated"`
-}
-
-// failed reports whether the result is an error for the client: anything but
-// done or a service found not active.
-func (r *Result) failed() bool {
-	return r.ExitCode != 0 && r.ExitCode != exitNotActive
 }
 
 // limitedBuffer keeps at most limit bytes and remembers that more came.

@@ -14,9 +14,7 @@ import (
 
 // DaemonInfo returns the daemon's effective configuration and host identity.
 func (b *WebBackend) DaemonInfo(_ context.Context) web.DaemonInfo {
-	activeUsers, _ := utmp.DistinctUserCount()
-	info := web.DaemonInfo{
-		ActiveUsers: activeUsers}
+	info := web.DaemonInfo{ActiveUsers: loggedInUsers(utmp.DistinctUserCount())}
 	if sample, err := b.sshSessions(b.allSSHSessionFilters()); err == nil && len(sample.Issues) == 0 {
 		info.Sessions = &web.SessionSummary{Console: sample.Console, SSH: len(sample.SSH)}
 	}
@@ -47,6 +45,15 @@ func (b *WebBackend) DaemonInfo(_ context.Context) web.DaemonInfo {
 	}
 
 	return info
+}
+
+// loggedInUsers leaves the count out when utmp could not be read: a 0 would say
+// that nobody is logged in.
+func loggedInUsers(count int, err error) *int {
+	if err != nil {
+		return nil
+	}
+	return &count
 }
 
 // DaemonMetrics returns current and historical resource usage for the running

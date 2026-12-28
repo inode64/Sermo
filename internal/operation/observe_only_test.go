@@ -120,6 +120,28 @@ func TestActionsOnObserveOnlyService(t *testing.T) {
 	}
 }
 
+// A guest named by its exact executable is a principal like any other. Its
+// emulator runs in the machine's own scope, which says nothing about ownership:
+// a domain is no init unit, so the engine must not disown it for that.
+func TestActionsOnAGuestWithItsOwnSelector(t *testing.T) {
+	processes := map[string]any{
+		"main": map[string]any{process.SelectorKeyExe: "/opt/sermo-test/qemu-system-x86_64", process.SelectorKeyUser: "root"},
+	}
+	for _, action := range []string{actionStart, actionRestart, actionResume} {
+		t.Run(action, func(t *testing.T) {
+			table := &guestTable{mgr: &fakeManager{status: servicemgr.StatusActive, stopped: action == actionStart}}
+			engine := newObserveOnlyEngine(t, table, processes, nil)
+			table.emulator.UID = 0
+
+			res := engine.Do(t.Context(), action)
+
+			if res.Status != ResultOK {
+				t.Fatalf("status = %q (%s), want ok", res.Status, res.Message)
+			}
+		})
+	}
+}
+
 // With no selector of its own to prove absence, an observe-only service ends its
 // stop wait on the generations it saw, like any service without a strict
 // selector, instead of sitting out the whole grace period.

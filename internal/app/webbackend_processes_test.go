@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -494,6 +496,88 @@ func TestWorkerRecordsServiceRuntimeMetricsForWebHistory(t *testing.T) {
 	}
 }
 
+// A paused service is not sampled: the rate it had then is not its CPU now.
+func TestWebBackendDropsTheCPURateOfAPausedService(t *testing.T) {
+	pid := os.Getpid()
+	pidfile := filepath.Join(t.TempDir(), "web.pid")
+	if err := os.WriteFile(pidfile, []byte(strconv.Itoa(pid)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := writeWebProcessConfig(t, pidfile)
+	clock := time.Date(2026, time.October, 5, 12, 0, 0, 0, time.UTC)
+	reader := &liveCPUReader{cpu: map[int]uint64{pid: 0}, rss: map[int]uint64{pid: 4096}, hz: 100, ncpu: 2}
+	collector := metrics.New(reader)
+	collector.Now = func() time.Time { return clock }
+	deps := Deps{
+		Backend: servicemgr.BackendSystemd, Manager: fakeManager{}, Runtime: t.TempDir(), Interval: 30 * time.Second,
+		Live: NewLiveMetrics(), LiveCollector: collector, ServiceMetrics: NewServiceMetricSampler(nil), Collector: collector,
+		Monitor: newFakeStore(), ExecxRunner: procInfoRunner{pidfile: pidfile}, Now: collector.Now, Emit: func(Event) {},
+	}
+	workers, _, warnings := BuildWorkers(t.Context(), cfg, deps, collector)
+	b, webWarnings := NewWebBackend(t.Context(), cfg, deps)
+	if len(warnings)+len(webWarnings) != 0 {
+		t.Fatalf("warnings = %v %v, want none", warnings, webWarnings)
+	}
+	checkCPU := func(want bool) {
+		t.Helper()
+		row := b.Services(t.Context())[0]
+		detail, _ := b.Detail(t.Context(), "mysql-main")
+		if row.CPUReady != want || detail.ProcessTotals.HasCPU != want || detail.Processes[0].HasCPU != want {
+			t.Fatalf("CPU shown in list = %v, totals = %v, process = %v; want %v", row.CPUReady, detail.ProcessTotals.HasCPU, detail.Processes[0].HasCPU, want)
+		}
+	}
+
+	workers[0].RunCycle(t.Context())
+	clock = clock.Add(time.Second)
+	reader.cpu[pid] = 190
+	workers[0].RunCycle(t.Context())
+	checkCPU(true)
+	if err := b.SetMonitored(t.Context(), "mysql-main", false); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Hour)
+	workers[0].RunCycle(t.Context())
+	checkCPU(false)
+}
+
+// The I/O graph has a point, with the rate of the io_read metric, when a process
+// leaves the service and when it comes back with its lifetime counters.
+func TestLiveSamplerGraphsTheRateOfTheIOMetric(t *testing.T) {
+	const cycle, perCycle = 10 * time.Second, uint64(1 << 20)
+	clock := time.Unix(0, 0)
+	now := func() time.Time { return clock }
+	reader := &liveCPUReader{hz: 100, ncpu: 2}
+	live := metrics.New(reader)
+	live.Now = now
+	sampler := NewServiceMetricSampler(nil)
+	var procs []process.Process
+	sample := liveSampler("web", live, nil, sampler,
+		func() []process.Process { return procs },
+		func([]process.Process) process.PrincipalIdentity { return process.PrincipalIdentity{} },
+		func() *metrics.ProcessObservation { return metrics.NewProcessObservation(reader, processPIDs(procs)) }, now)
+
+	for i, ioRead := range []map[int]uint64{
+		{10: 0, 11: 800 << 20},
+		{10: perCycle},
+		{10: 2 * perCycle, 11: 800 << 20},
+	} {
+		reader.ioRead = ioRead
+		procs = nil
+		for _, pid := range slices.Sorted(maps.Keys(ioRead)) {
+			procs = append(procs, process.Process{PID: pid})
+		}
+		sample(t.Context())
+		clock = clock.Add(cycle)
+		got, _, _ := sampler.latest("web")
+		if i == 0 {
+			continue // the first sample has nothing to compare with
+		}
+		if want := float64(perCycle) / cycle.Seconds(); !got.current.IOReady || got.current.IOReadRate != want || got.current.IORate != want {
+			t.Errorf("cycle %d: I/O graph = %v bytes/s (ready %v), want %v", i, got.current.IOReadRate, got.current.IOReady, want)
+		}
+	}
+}
+
 func TestServiceRuntimePidfileCheckUsesBackendFallbackWhenSystemdHasNoPIDFile(t *testing.T) {
 	runtime := BuildServiceRuntime(t.Context(), ServiceRuntimeConfig{
 		Service: "node_exporter", Unit: "node_exporter.service", Tree: map[string]any{},
@@ -646,8 +730,8 @@ func (r procInfoRunner) Run(_ context.Context, name string, args ...string) (exe
 	}
 	joined := strings.Join(args, " ")
 	switch {
-	case strings.Contains(joined, "-p PIDFile"):
-		return execx.Result{Stdout: r.pidfile + "\n"}, nil
+	case strings.Contains(joined, "-p PIDFile,Type"):
+		return execx.Result{Stdout: "Type=" + r.unitType + "\nPIDFile=" + r.pidfile + "\n"}, nil
 	case strings.Contains(joined, "-p Type"):
 		return execx.Result{Stdout: r.unitType + "\n"}, nil
 	case strings.Contains(joined, "-p MainPID,ControlGroup"):
@@ -669,8 +753,6 @@ func (r systemdPIDRunner) Run(_ context.Context, name string, args ...string) (e
 	}
 	joined := strings.Join(args, " ")
 	switch {
-	case strings.Contains(joined, "-p PIDFile"):
-		return execx.Result{Stdout: "\n"}, nil
 	case strings.Contains(joined, "-p MainPID,ControlGroup"):
 		return execx.Result{Stdout: "MainPID=" + strconv.Itoa(r.pid) + "\nControlGroup=\n"}, nil
 	case strings.Contains(joined, "-p ControlGroup"):

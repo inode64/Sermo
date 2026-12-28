@@ -22,6 +22,7 @@ import (
 	"sermo/internal/hostfs"
 	"sermo/internal/locks"
 	"sermo/internal/mounts"
+	"sermo/internal/output"
 	"sermo/internal/process"
 )
 
@@ -331,7 +332,7 @@ func (c Controller) Acquire(ctx context.Context, spec Spec) (Result, error) {
 			if !ok {
 				return Result{}, fmt.Errorf("%s is not declared in /etc/fstab", spec.Path)
 			}
-			if err := c.run(ctx, ActionMount, spec.Path); err != nil {
+			if err := c.mount(ctx, spec.Path); err != nil {
 				if spec.Refcount {
 					state.Refcount = prev
 					_ = c.writeState(spec, state)
@@ -359,10 +360,30 @@ func (c Controller) Acquire(ctx context.Context, spec Spec) (Result, error) {
 	})
 }
 
+func (c Controller) mount(ctx context.Context, path string) error {
+	if err := c.run(ctx, ActionMount, path); err != nil {
+		return err
+	}
+	return c.confirmMounted(path)
+}
+
+// confirmMounted fails when nothing is mounted at path after a mount that
+// reported success: mount(8) also exits 0 when it skips a nofail entry whose
+// device is absent, and when it leaves an NFS bg mount for later.
+func (c Controller) confirmMounted(path string) error {
+	if c.stillMounted(path) {
+		return nil
+	}
+	return fmt.Errorf("mount %s: it reported success but nothing is mounted there; the usual cause is an /etc/fstab entry with nofail and its device absent, or with bg and its NFS server not answering", path)
+}
+
 // ReleaseWithOptions decrements the mount refcount and unmounts the path when
 // it reaches 0. opts applies explicit unmount escalation when the real unmount
 // is attempted.
 func (c Controller) ReleaseWithOptions(ctx context.Context, spec Spec, opts ReleaseOptions) (Result, error) {
+	if reason := UmountDisabledReason(spec.Path); reason != "" {
+		return disabledUmountResult(spec, reason), errors.New(reason)
+	}
 	return c.withLock(spec, func() (Result, error) {
 		state, err := c.readState(spec)
 		if err != nil {
@@ -383,6 +404,9 @@ func (c Controller) ReleaseWithOptions(ctx context.Context, spec Spec, opts Rele
 		state.Refcount = 0
 		if werr := c.writeState(spec, state); werr != nil && err == nil {
 			err = werr
+			// Only the message is shown: without the reason, a failed release
+			// reads as "unmounted".
+			unmount.Message += ", but " + werr.Error()
 		}
 		if err != nil {
 			unmount.Status = ResultFailed
@@ -470,9 +494,6 @@ func (c Controller) withLock(spec Spec, fn func() (Result, error)) (Result, erro
 }
 
 func (c Controller) unmount(ctx context.Context, spec Spec, opts ReleaseOptions) (Result, error) {
-	if reason := UmountDisabledReason(spec.Path); reason != "" {
-		return disabledUmountResult(spec, reason), errors.New(reason)
-	}
 	mounted, err := c.isMounted(spec.Path)
 	if err != nil {
 		return Result{}, err
@@ -483,27 +504,31 @@ func (c Controller) unmount(ctx context.Context, spec Spec, opts ReleaseOptions)
 	// A umount that fails because the mount went away meanwhile reached its goal.
 	// Only treat the path as unmounted when the recheck succeeds and reports so;
 	// a read failure must not be mistaken for "unmounted" and skip escalation.
+	var reason string
 	unmounted := func(args ...string) bool {
-		if c.run(ctx, ActionUmount, args...) == nil {
+		err := c.run(ctx, ActionUmount, args...)
+		if err == nil {
 			return true
 		}
+		reason = err.Error()
 		mounted, err := c.isMounted(spec.Path)
 		return err == nil && !mounted
 	}
 	if unmounted(spec.Path) {
-		return Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultOK, Message: mountMessageUnmounted, Mounted: false}, nil
+		return c.unmountedResult(Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Message: mountMessageUnmounted})
 	}
 	if opts.AllowForce && unmounted("-f", spec.Path) {
-		return Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultOK, Message: mountMessageForceUnmounted, Mounted: false, Forced: true}, nil
+		return c.unmountedResult(Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Message: mountMessageForceUnmounted, Forced: true})
 	}
 
 	blockers, derr := c.discoverUsers(ctx, spec.Path)
-	result := Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultFailed, Message: mountMessageBusy, Mounted: true, Blockers: blockers}
+	result := Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultFailed, Mounted: true, Blockers: blockers}
+	var notes string
 	if derr != nil {
 		// A discovery failure must not masquerade as "no blockers": surface it so
 		// the operator knows escalation could not be attempted, rather than
 		// silently reporting a clean busy mount.
-		result.Message = fmt.Sprintf("mount is busy (could not enumerate blockers: %s)", execx.FormatContextOrError(derr, c.commandTimeout()))
+		notes = fmt.Sprintf(" (could not enumerate blockers: %s)", execx.FormatContextOrError(derr, c.commandTimeout()))
 	}
 	if opts.KillBlockers && !spec.KillOnlyIf.Configured() {
 		result.Message = MessageKillSelectorRequired
@@ -535,20 +560,43 @@ func (c Controller) unmount(ctx context.Context, spec Spec, opts ReleaseOptions)
 			for _, failure := range reaped.Failed {
 				failures = append(failures, fmt.Sprintf("pid %d: %v", failure.PID, failure.Err))
 			}
-			result.Message = fmt.Sprintf("%s (signal failed: %s)", result.Message, strings.Join(failures, "; "))
+			notes += fmt.Sprintf(" (signal failed: %s)", strings.Join(failures, "; "))
 		}
 		if unmounted(spec.Path) {
-			return Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Status: ResultOK, Message: mountMessageUnmountedAfterSignal, Mounted: false, Signalled: reaped.Signalled}, nil
+			return c.unmountedResult(Result{Name: spec.Name, Path: spec.Path, Action: ActionUmount, Message: mountMessageUnmountedAfterSignal, Signalled: reaped.Signalled})
 		}
 	}
 	if opts.AllowLazy && unmounted("-l", spec.Path) {
-		result.Status = ResultOK
-		result.Message = mountMessageLazyUnmounted
-		result.Mounted = false
-		result.Lazy = true
-		return result, nil
+		result.Message, result.Lazy = mountMessageLazyUnmounted, true
+		return c.unmountedResult(result)
 	}
-	return result, fmt.Errorf("%s", result.Message)
+	result.Message = umountFailure(reason, len(result.Blockers) > 0) + notes
+	return result, errors.New(result.Message)
+}
+
+// unmountedResult completes res after a umount that worked. umount(8) detaches
+// only the topmost filesystem of a path, so one mounted below it is still there
+// and the path is not released. The request named one unmount: the next layer
+// is reported, never taken off by the escalation meant for the first.
+func (c Controller) unmountedResult(res Result) (Result, error) {
+	res.Status, res.Mounted = ResultOK, false
+	if mounted, err := c.isMounted(res.Path); err == nil && mounted {
+		res.Status, res.Mounted = ResultFailed, true
+		res.Message += ", but another filesystem is still mounted at " + res.Path
+		return res, errors.New(res.Message)
+	}
+	return res, nil
+}
+
+// umountFailure words a umount that failed for reason. umount(8) exits with the
+// same code whether the mount is busy or the request is refused, and translates
+// its words: "busy" needs a blocker or the untranslated word, and what umount
+// said always follows.
+func umountFailure(reason string, blocked bool) string {
+	if blocked || strings.Contains(reason, "busy") {
+		return mountMessageBusy + ": " + reason
+	}
+	return reason
 }
 
 func disabledUmountResult(spec Spec, message string) Result {
@@ -710,6 +758,9 @@ func (c Controller) run(ctx context.Context, name string, args ...string) error 
 	res, err := execx.Run(ctx, runner, timeout, name, args...)
 	if err != nil {
 		msg := execx.OperatorFailureOr(err, res, timeout, err.Error())
+		if cause := output.FailureCause(res.Stdout, res.Stderr); cause != "" {
+			msg += ": " + cause
+		}
 		return fmt.Errorf("%s %s: %s", name, strings.Join(args, " "), msg)
 	}
 	return nil

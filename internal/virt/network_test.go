@@ -230,6 +230,7 @@ func TestNetworkManagerStopRefusesAttachedGuests(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &fakeNetworkClient{
+				active:  1,
 				netXML:  testNetXML,
 				domains: []libvirt.Domain{{Name: "guest1"}},
 				states:  map[string]libvirt.DomainState{"guest1": tc.state},
@@ -264,6 +265,7 @@ func TestNetworkManagerStopGuardsOverGuardSocket(t *testing.T) {
 
 func TestNetworkManagerStopDestroysIdleNetwork(t *testing.T) {
 	client := &fakeNetworkClient{
+		active:  1,
 		netXML:  testNetXML,
 		domains: []libvirt.Domain{{Name: "guest1"}, {Name: "off"}},
 		states: map[string]libvirt.DomainState{
@@ -283,6 +285,18 @@ func TestNetworkManagerStopDestroysIdleNetwork(t *testing.T) {
 	}
 }
 
+// libvirt refuses to destroy an inactive network. A restart stops first, so that
+// refusal would keep a network that is down from ever being started.
+func TestNetworkManagerStopLeavesAnInactiveNetworkAlone(t *testing.T) {
+	client := &fakeNetworkClient{netXML: testNetXML}
+	if err := networkManagerWith(client).Stop(t.Context(), "libvirt-net-default"); err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
+	if slicesContains(client.calls, "net-destroy") {
+		t.Fatalf("calls = %v, want no destroy of an inactive network", client.calls)
+	}
+}
+
 // TestNetworkManagerStopFailsClosedOnUnverifiableGuests: when the network XML
 // cannot be read the bridge attachment cannot be proven absent, so the destroy
 // must not run.
@@ -297,6 +311,7 @@ func TestNetworkManagerStopFailsClosedOnUnverifiableGuests(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &fakeNetworkClient{
+				active:  1,
 				netXML:  tc.netXML,
 				xmlErr:  tc.xmlErr,
 				domains: []libvirt.Domain{{Name: "guest1"}},

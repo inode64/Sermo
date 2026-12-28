@@ -159,33 +159,35 @@ func validateRules(tree map[string]any, notifiers map[string]struct{}, add addFu
 			add(validationMappingFormat, path)
 			continue
 		}
+		rejectUnknownKeys(path, entry, validRuleKeys, add)
+		if cfgval.Disabled(entry) {
+			continue
+		}
 		validateRule(path, entry, notifiers, checkNames, systemMetricChecks, add)
-		validateGuardSamples(path, entry, refChecks, add)
+		validateRuleReadings(path, entry, refChecks, add)
 	}
 }
 
-// validateGuardSamples refuses a guard on a check that needs two samples of its
-// own. Every operation builds its checks anew, so the guard would only see the
-// first one, which gives no verdict, and deny every action it blocks.
-func validateGuardSamples(path string, entry, refChecks map[string]any, add addFunc) {
-	if cfgval.String(entry[rules.RuleFieldType]) != string(rules.RuleGuard) || cfgval.Disabled(entry) {
-		return
-	}
-	const reason = "%s reads %s, which measures the change since its previous sample: an operation takes only the first one, so this guard would deny every action"
+// validateRuleReadings refuses a rule on something that never gives it a verdict:
+// a disabled check or, for a guard, a comparison with an earlier observation.
+// Every operation builds its checks anew, so a guard only sees the first one: it
+// would never block, or deny every action, whatever happens on the host.
+func validateRuleReadings(path string, entry, refChecks map[string]any, add addFunc) {
+	guard := cfgval.String(entry[rules.RuleFieldType]) == string(rules.RuleGuard)
 	rules.WalkConditionLeaves(entry[rules.RuleFieldIf], func(operator string, operand any) bool {
-		probe, ok := operand.(map[string]any)
-		if !ok || (operator != rules.ConditionActive && operator != rules.ConditionFailed) {
-			return false
-		}
-		if ref := cfgval.String(probe[rules.FieldCheck]); ref != "" {
-			if check, _ := refChecks[ref].(map[string]any); checks.NeedsTwoSamples(check) {
-				add(reason, path, fmt.Sprintf("check %q", ref))
+		leaf, _ := operand.(map[string]any)
+		switch operator {
+		case rules.ConditionActive, rules.ConditionFailed:
+			ref := cfgval.String(leaf[rules.FieldCheck])
+			check, _ := refChecks[ref].(map[string]any)
+			if cfgval.Disabled(check) {
+				add("%s reads check %q, which is disabled: enable the check, or disable the rule too", path, ref)
+			} else if guard && checks.NeedsTwoSamples(check) {
+				add("%s reads check %q, which measures the change since its previous sample: an operation takes only the first one, so this guard cannot tell when to block", path, ref)
 			}
-			return false
-		}
-		for typ, raw := range probe {
-			if fields, _ := raw.(map[string]any); checks.NeedsTwoSamples(inlineCheckEntry(fields, typ)) {
-				add(reason, path, "an inline "+typ+" probe")
+		case rules.ConditionChanged:
+			if app := cfgval.String(leaf[rules.FieldApp]); guard && app != "" {
+				add("%s waits for a new version of app %q: an operation keeps no earlier version to compare with, so this guard would deny every action", path, app)
 			}
 		}
 		return false
@@ -193,9 +195,6 @@ func validateGuardSamples(path string, entry, refChecks map[string]any, add addF
 }
 
 func validateRule(path string, entry map[string]any, notifiers, checkNames, systemMetricChecks map[string]struct{}, add addFunc) {
-	for key := range unknownBlockKeys(entry, validRuleKeys) {
-		add(validationNotSupportedFormat, path+"."+key)
-	}
 	if _, present := entry[rules.RuleFieldNotify]; present {
 		validateNotifySelection(path+".notify", entry[rules.RuleFieldNotify], notifiers, add)
 	}
@@ -403,6 +402,11 @@ var (
 		checks.CheckKeyExpectExit, checks.CheckKeyExpectStdout, checks.CheckKeyExpectStderr, checks.CheckKeyExpectJSON,
 		checks.CheckKeyVersionMatch, checks.CheckKeyAnalyze, checks.CheckKeyExport, checks.CheckKeyUnit,
 		checks.CheckKeySummary, checks.CheckKeySkipWhenIdle)
+	// comparisonKeys are the options that add a comparison with an earlier run to
+	// a check that also judges the current one.
+	comparisonKeys = set(checks.CheckKeyOnChange, checks.CheckKeyOnVersionChange, checks.CheckKeyMaxIncrease,
+		checks.CheckKeyOnAlgorithmChange, checks.CheckKeyOnIssuerChange,
+		checks.CheckKeyCertOnAlgorithmChange, checks.CheckKeyCertOnIssuerChange, checks.CheckKeyCertOnChange)
 	// inlineProbeKeys covers the failed/active probe types that are condition
 	// leaves too. Only its own builder knows which keys another type reads.
 	inlineProbeKeys = map[string]map[string]struct{}{
@@ -495,8 +499,10 @@ func validateNotCondition(value any, path string, checkNames, systemMetricChecks
 
 func validateFileCondition(value any, path string, add addFunc) {
 	m, ok := value.(map[string]any)
-	if !ok || cfgval.String(m[rules.FieldPath]) == "" {
+	if filePath := cfgval.AsString(m[rules.FieldPath]); filePath == "" {
 		add("%s.file requires a path", path)
+	} else {
+		rejectPathPattern(path+"."+rules.ConditionFile, filePath, add)
 	}
 	if !ok {
 		return
@@ -508,6 +514,14 @@ func validateFileCondition(value any, path string, add addFunc) {
 		if _, isBool := v.(bool); !isBool {
 			add(validationBooleanFormat, path+"."+rules.ConditionFile+"."+rules.FieldExists)
 		}
+	}
+}
+
+// rejectPathPattern reports a wildcard in the path of a file: or changed: leaf,
+// which reads one literal path and would look for a file of that very name.
+func rejectPathPattern(path, filePath string, add addFunc) {
+	if cfgval.IsGlobPattern(filePath) {
+		add("%s.%s %q must be one literal path: this condition does not expand patterns", path, rules.FieldPath, filePath)
 	}
 }
 
@@ -531,8 +545,9 @@ func validateChanged(v any, path string, appVersionChecks map[string]struct{}, a
 		add(validationMappingFormat, path)
 		return
 	}
-	filePath := cfgval.String(m[rules.FieldPath])
+	filePath := cfgval.AsString(m[rules.FieldPath])
 	app := cfgval.String(m[rules.FieldApp])
+	rejectPathPattern(path, filePath, add)
 	switch {
 	case filePath == "" && app == "":
 		add("%s requires a path or app", path)
@@ -592,10 +607,12 @@ func validateProbe(v any, path string, checkNames, systemMetricChecks map[string
 			add("%s.%s must be a mapping", path, typ)
 			continue
 		}
+		entry := inlineCheckEntry(fields, typ)
 		if keys, listed := inlineProbeKeys[typ]; listed {
 			rejectUnknownKeys(path+"."+typ, fields, keys, add)
+		} else {
+			validateInlineSamples(path+"."+typ, entry, add)
 		}
-		entry := inlineCheckEntry(fields, typ)
 		rejectLevels(path+"."+typ, entry, "an inline rule probe", add)
 		if typ == checks.CheckTypeMetric {
 			validateMetric(entry, path+"."+typ, allowSystemMetric, add)
@@ -603,6 +620,22 @@ func validateProbe(v any, path string, checkNames, systemMetricChecks map[string
 		}
 		if !validateSingleShotCheckFields(path+"."+typ, typ, entry, "", add) {
 			add("%s inline probe type %q is unknown", path, typ)
+		}
+	}
+}
+
+// validateInlineSamples refuses an inline probe that compares with an earlier
+// sample. A condition builds its probe anew each cycle, so it never has one.
+func validateInlineSamples(path string, entry map[string]any, add addFunc) {
+	const reason = "%s compares with an earlier sample, which an inline probe does not keep: declare it under checks: and refer to it with check:"
+	if checks.NeedsTwoSamples(entry) {
+		add(reason, path)
+		return
+	}
+	for _, key := range slices.Sorted(maps.Keys(comparisonKeys)) {
+		value, present := entry[key]
+		if enabled, isBool := value.(bool); present && (enabled || !isBool) {
+			add(reason, path+"."+key)
 		}
 	}
 }

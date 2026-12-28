@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"sermo/internal/execx"
@@ -69,7 +70,10 @@ func (c configCheck) Run(ctx context.Context) Result {
 
 	// Change detection: alert when a watched config file changed since last cycle.
 	if c.onChange && len(c.paths) > 0 {
-		fp := configFingerprint(paths)
+		fp, err := configFingerprint(paths)
+		if err != nil {
+			return c.unavailableResult("config unavailable: "+err.Error(), start)
+		}
 		if c.state.primed && fp != c.state.last {
 			c.state.last = fp
 			return c.changeResult(c.result(false, "config changed: "+strings.Join(c.paths, ", "), start))
@@ -80,16 +84,20 @@ func (c configCheck) Run(ctx context.Context) Result {
 }
 
 // configFingerprint summarizes the watched paths by size and mtime so a change is
-// detectable across cycles.
-func configFingerprint(paths []string) string {
+// detectable across cycles. A missing file is a state to compare; any other error
+// says nothing about the file.
+func configFingerprint(paths []string) (string, error) {
 	var b strings.Builder
 	for _, p := range paths {
 		fi, err := hostfs.StatTarget(p)
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			b.WriteString(p + ":missing;")
 			continue
 		}
+		if err != nil {
+			return "", fmt.Errorf("examine watched file: %w", err)
+		}
 		fmt.Fprintf(&b, "%s:%d:%d;", p, fi.Size(), fi.ModTime().UnixNano())
 	}
-	return b.String()
+	return b.String(), nil
 }

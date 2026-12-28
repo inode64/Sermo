@@ -135,11 +135,18 @@ func TestCatalogFcronBlocksStopAndRestartWithActiveJobs(t *testing.T) {
 
 // The OVS services must never restart themselves over a replaced binary:
 // restarting the dataplane cuts the host off. Neither must the docker daemon:
-// restarting it stops every container without live-restore. They must still
-// alert, so the operator can schedule the restart by hand.
-func TestCatalogOVSAndDockerNeverAutoRestartOnStaleBinary(t *testing.T) {
-	for _, service := range []string{"ovs-vswitchd", "ovsdb-server", "docker"} {
-		for _, backend := range []string{"openrc", "systemd"} {
+// restarting it stops every container without live-restore. Nor lxcfs: stopping
+// it unmounts the /proc view of the running containers. Nor virtlogd and
+// virtlockd, which hold the log pipes and the disk locks of the running guests.
+// Nor a Proxmox container, whose restart reboots the guest, or the multiplexer
+// of the watchdog that fences its node. They must still alert, so the operator can schedule the restart by hand.
+func TestCatalogVetoedProfilesNeverAutoRestartOnStaleBinary(t *testing.T) {
+	both := []string{"openrc", backendSystemd}
+	for service, backends := range map[string][]string{
+		"docker": both, "lxcfs": both, "ovs-vswitchd": both, "ovsdb-server": both, "virtlockd": both, "virtlogd": both,
+		"pve-container-101": {backendSystemd}, "watchdog-mux": {backendSystemd},
+	} {
+		for _, backend := range backends {
 			t.Run(service+"/"+backend, func(t *testing.T) {
 				rule := staleBinaryRuleOf(t, resolveCatalogService(t, service, backend))
 				if got := rule[rules.RuleFieldType]; got != string(rules.RuleAlert) {
@@ -182,6 +189,22 @@ func TestCatalogPCPFarmsLeaveStaleBinaryRestartToTheirPrimary(t *testing.T) {
 				t.Fatalf("%s must allow init dependencies so its restart renews %s", primary, farm)
 			}
 		})
+	}
+}
+
+// A package upgrade replaces the binary and changes the version at once, so a
+// profile that vetoes the first restart must not ask for the second one.
+func TestCatalogVetoedUpgradeRestartHasNoVersionRestart(t *testing.T) {
+	for _, service := range []string{"ovs-vswitchd", "ovsdb-server", "ovsdb-client", "virtlogd", "virtlockd"} {
+		parsed, errs := rules.ParseRules(resolveCatalogService(t, service, backendSystemd).Tree)
+		if len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		for _, rule := range parsed {
+			if op, found := rule.Operation(); found && strings.HasPrefix(rule.Name, "restart-on-change-") {
+				t.Errorf("%s rule %s requests %s on the upgrade its profile leaves to the operator", service, rule.Name, op.Type)
+			}
+		}
 	}
 }
 

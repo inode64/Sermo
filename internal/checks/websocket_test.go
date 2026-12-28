@@ -137,3 +137,22 @@ func TestWebsocketHandshakeHostHeader(t *testing.T) {
 		}
 	}
 }
+
+// headers.Host selects a virtual host, as in the http check. A second Host line
+// beside the URL's makes servers answer 400.
+func TestWebsocketConfiguredHostReplacesTheURLs(t *testing.T) {
+	c, warn := buildWS(t, map[string]any{
+		"url":     "ws://127.0.0.1:8080/ws",
+		"headers": map[string]any{"host": "app.example", "X-Probe": "sermo"},
+	})
+	if warn != "" {
+		t.Fatal(warn)
+	}
+	req := c.(*websocketCheck).handshakeRequest("KEY")
+	if strings.Count(strings.ToLower(req), "\r\nhost: ") != 1 || !strings.Contains(req, "\r\nHost: app.example\r\n") {
+		t.Fatalf("handshake must carry the configured Host only:\n%s", req)
+	}
+	if !strings.Contains(req, "\r\nX-Probe: sermo\r\n") {
+		t.Fatalf("handshake lost another header:\n%s", req)
+	}
+}

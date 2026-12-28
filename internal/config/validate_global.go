@@ -248,9 +248,25 @@ func validateEventNotify(raw any, defined map[string]struct{}, add addFunc) {
 		for _, pattern := range patterns {
 			if _, err := path.Match(pattern, ""); err != nil || strings.TrimSpace(pattern) == "" {
 				add("%s.%s has invalid subject glob %q", SectionEventNotify, EventNotifyKeyExclude, pattern)
+			} else if !matchesEventSubject(pattern) {
+				add("%s.%s: %q matches no subject; write service:<name>, watch:<name> or app:<name>", SectionEventNotify, EventNotifyKeyExclude, pattern)
 			}
 		}
 	}
+}
+
+// matchesEventSubject reports whether the text before the first wildcard of
+// pattern can start a subject of the event route: "daemon:" is the one of the
+// events that concern no service, watch or application.
+func matchesEventSubject(pattern string) bool {
+	literal := pattern
+	if i := strings.IndexAny(pattern, `*?[\`); i >= 0 {
+		literal = pattern[:i]
+	}
+	return slices.ContainsFunc([]string{kindService, kindWatch, kindApp, "daemon"}, func(kind string) bool {
+		subject := kind + ":"
+		return strings.HasPrefix(subject, literal) || strings.HasPrefix(literal, subject)
+	})
 }
 
 // validateNotifySelection validates a notify selection (a global `notify`, a

@@ -152,9 +152,13 @@ func TestValidateEntryUsesTransportRegistry(t *testing.T) {
 		{"missing type", map[string]any{}, "type is required"},
 		{"unknown type", map[string]any{KeyType: "pigeon"}, `type "pigeon" is not supported`},
 		{"email recipients", map[string]any{KeyType: TypeEmail, KeyDSN: "smtp://mail", KeyFrom: "sermo@example.com"}, "to must list at least one address"},
+		{"email with display names", map[string]any{KeyType: TypeEmail, KeyDSN: "smtp://mail", KeyFrom: "Sermo <sermo@example.com>", KeyTo: []any{"Ops <ops@example.com>", "root@localhost"}}, ""},
+		{"email sender", map[string]any{KeyType: TypeEmail, KeyDSN: "smtp://mail", KeyFrom: "sermo", KeyTo: "ops@example.com"}, `from: failed to parse mail address "sermo"`},
+		{"email recipient address", map[string]any{KeyType: TypeEmail, KeyDSN: "smtp://mail", KeyFrom: "sermo@example.com", KeyTo: []any{"ops@example.com", "a@example.com, b@example.com"}}, `to: failed to parse mail address "a@example.com, b@example.com"`},
 		{"gotify token", map[string]any{KeyType: TypeGotify, KeyWebhook: "https://push.example"}, "token is required for a gotify notifier"},
 		{"telegram parse mode", map[string]any{KeyType: TypeTelegram, KeyToken: "token", KeyChatID: "1", KeyParseMode: "rtf"}, "parse_mode must be one of"},
 		{"tty users", map[string]any{KeyType: TypeTTY, KeyUsers: []any{"root", 7}}, "users must be a string or list of strings"},
+		{"tty empty users", map[string]any{KeyType: TypeTTY, KeyUsers: []any{"", " "}}, "users must name at least one user"},
 		{"wall users", map[string]any{KeyType: TypeWall, KeyUsers: "root"}, "users is not supported for a wall notifier"},
 	}
 	for _, test := range tests {

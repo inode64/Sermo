@@ -3,12 +3,14 @@ package app
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
 
 	"sermo/internal/config"
 	"sermo/internal/notify"
+	"sermo/internal/operation"
 	"sermo/internal/severity"
 	"sermo/internal/state"
 )
@@ -63,6 +65,56 @@ func TestEventNotifierDeferredRecoveryReconcilesLatestState(t *testing.T) {
 	router.remind(t.Context())
 	if len(target.messages) != eventNotifyBurstLimit || len(router.bursts["ops"].pending) != 0 {
 		t.Fatal("obsolete recovery delivered")
+	}
+}
+
+// The cycle after a library renewal finds nothing left to renew: the recovery
+// of the rule must not discard the notice that the service was restarted.
+func TestEventNotifierRecoveryKeepsAQueuedNotice(t *testing.T) {
+	router, target, now := outageRouter(t, nil, 0)
+	router.burst("ops").ordinary = eventNotifyBurstLimit
+	restarted := Event{Service: "web", Rule: "restart-if-libraries-changed", Kind: eventKindAction, Notice: true, Severity: severity.Info}
+	router.deliver(t.Context(), eventNotification{Event: restarted})
+	router.deliver(t.Context(), eventNotification{Service: restarted.Service, Rule: restarted.Rule, Kind: eventKindRecovered})
+	*now = now.Add(time.Minute)
+	router.remind(t.Context())
+	if len(target.messages) != 1 {
+		t.Fatal("nobody was told that the service was restarted")
+	}
+	if msg := <-target.messages; !strings.Contains(msg.Body, "web: action") {
+		t.Fatalf("summary = %q, want the restart", msg.Body)
+	}
+}
+
+// Templates and dashboard links read the fields: a reminder carries those of
+// its alert, and a summary, which tells of many targets, only its severity.
+func TestEventNotifierReminderAndSummaryFields(t *testing.T) {
+	router, target, now := outageRouter(t, nil, time.Hour)
+	for _, e := range []Event{
+		{Service: "web", Check: "http", Rule: "restart", Kind: eventKindFiring},
+		{Watch: "disk", Kind: eventKindFiring},
+		{App: "php", Kind: eventKindFiring},
+		{Service: "db", Rule: "start", Kind: eventKindError, Status: string(operation.ResultPreflightFailed), Message: "no space"},
+	} {
+		e.Severity = severity.Critical
+		router.deliver(t.Context(), eventNotification{Event: e})
+		alert := <-target.messages
+		*now = now.Add(time.Hour)
+		router.remind(t.Context())
+		if reminder := <-target.messages; !maps.Equal(reminder.Fields, alert.Fields) {
+			t.Errorf("reminder fields = %v, want those of the alert %v", reminder.Fields, alert.Fields)
+		}
+		e.Kind = eventKindRecovered
+		router.deliver(t.Context(), eventNotification{Event: e})
+		<-target.messages
+	}
+
+	router.burst("ops").ordinary = eventNotifyBurstLimit
+	router.deliver(t.Context(), eventNotification{Service: "web", Kind: eventKindFiring, Severity: severity.Warning})
+	*now = now.Add(time.Minute)
+	router.remind(t.Context())
+	if summary := <-target.messages; !maps.Equal(summary.Fields, map[string]string{sermoEnvSeverity: severity.Warning.String()}) {
+		t.Errorf("summary fields = %v, want its severity", summary.Fields)
 	}
 }
 

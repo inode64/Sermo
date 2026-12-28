@@ -249,6 +249,24 @@ func TestOpenRCManagerStatusFallsBackToRCStatus(t *testing.T) {
 	}
 }
 
+// A service whose supervise-daemon died reads `unsupervised`, on standard error
+// from rc-service: `rc-service start` does nothing on it, as on a crashed one.
+func TestOpenRCUnsupervisedIsAFailure(t *testing.T) {
+	m := openrcManager{runner: multiResultRunner(map[string]runnerResult{
+		"rc-service netbox status": {
+			result: execx.Result{Stderr: " * status: unsupervised\n", ExitCode: 64},
+			err:    errors.New("exit 64"),
+		},
+		"rc-status -a": {
+			result: execx.Result{Stdout: " sshd [  started  ]\n netbox [  unsupervised  ]\n"},
+		},
+	})}
+	got, err := m.Status(t.Context(), "netbox")
+	if err != nil || got.Status != StatusFailed {
+		t.Fatalf("Status() = %q, %v; want %q", got.Status, err, StatusFailed)
+	}
+}
+
 // OpenRC's `inactive` means started with readiness pending (openvpn uses
 // mark_service_inactive until its tunnel is up). Reporting it as a stable stop
 // would let start reconciliation treat the live daemon as a residual.

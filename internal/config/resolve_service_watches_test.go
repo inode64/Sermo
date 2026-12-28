@@ -680,6 +680,8 @@ watches:
 		{"inherited watch", "", true},
 		{"disabled watch", "watches:\n  service: { enabled: false }\n", false},
 		{"deleted watch", "watches:\n  service: { delete: true }\n", false},
+		{"watch with a rule action", "watches:\n  service: { then: { action: alert, message: down } }\n", true},
+		{"watch with a hook", "watches:\n  service: { then: { hook: { command: [/bin/true] } } }\n", false},
 		{"disabled check keeps its entry", "watches:\n  service: { delete: true }\nchecks:\n  service: { type: service, expect: active, enabled: false }\n", true},
 	}
 	for _, tc := range cases {

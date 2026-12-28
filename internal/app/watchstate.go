@@ -13,6 +13,8 @@ import (
 const (
 	watchStateDefaultSlot = checks.DataKeyResult
 	watchStateAppPrefix   = "app:"
+	// metricStateSlotPrefix opens the slot of each metric of a multi-metric watch.
+	metricStateSlotPrefix = checks.DataKeyMetric + ":"
 )
 
 func (w *Watch) loadRuntimeState() {
@@ -34,7 +36,7 @@ func (w *Watch) loadRuntimeState() {
 		return
 	}
 	w.firing = rec.Firing
-	w.lastNotifyAt = rec.LastNotifyAt
+	w.lastNotifyAt, w.notifyOwed = rec.LastNotifyAt, rec.NotifyOwed
 	// A graded episode without a notified severity is one a mute or a dry run
 	// kept quiet, not a record from before severities were kept.
 	w.legacyNotified = rec.Firing && rec.Severity == "" && rec.NotifiedSeverity == "" && !rec.LastNotifyAt.IsZero()
@@ -80,6 +82,7 @@ func (w *Watch) runtimeRecord() state.WatchRuntimeRecord {
 		Firing:             w.firing,
 		Unavailable:        w.unavailable,
 		LastNotifyAt:       w.lastNotifyAt,
+		NotifyOwed:         w.notifyOwed,
 		Severity:           w.state.Severity().String(),
 		NotifiedSeverity:   w.state.Notified().String(),
 		TransitionSeverity: w.transitionHeard.String(),
@@ -137,7 +140,7 @@ func (w *Watch) runtimeStateSlot() string {
 func watchRuntimeRecordsEqual(a, b state.WatchRuntimeRecord) bool {
 	return a.Firing == b.Firing &&
 		a.Unavailable == b.Unavailable &&
-		a.LastNotifyAt.Equal(b.LastNotifyAt) &&
+		a.LastNotifyAt.Equal(b.LastNotifyAt) && a.NotifyOwed == b.NotifyOwed &&
 		a.Severity == b.Severity && a.NotifiedSeverity == b.NotifiedSeverity &&
 		a.TransitionSeverity == b.TransitionSeverity &&
 		windowRecordsEqual(a.Window, b.Window) &&

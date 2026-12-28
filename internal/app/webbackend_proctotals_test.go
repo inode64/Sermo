@@ -117,8 +117,8 @@ func (f sharedProcMetrics) ProcessMemory(pid int) (uint64, uint64, bool) {
 	return v, f.shared[pid], ok
 }
 
-// The detail's total agrees with the memory metric rules read: shared pages
-// count once, while every row keeps its own RSS.
+// The detail's total, the service list and the graph agree with the memory metric
+// rules read: shared pages count once, while every row keeps its own RSS.
 func TestAggregateProcessesCountsSharedMemoryOnce(t *testing.T) {
 	procs := []process.Process{{PID: 1}, {PID: 2, PPID: 1, Source: "child"}, {PID: 3, PPID: 1, Source: "child"}}
 	r := sharedProcMetrics{
@@ -128,6 +128,9 @@ func TestAggregateProcessesCountsSharedMemoryOnce(t *testing.T) {
 	rows, totals := aggregateProcesses(procs, r)
 	if totals.RSS != 200+50+50+250 {
 		t.Fatalf("total RSS = %d, want %d", totals.RSS, 200+50+50+250)
+	}
+	if recorded := processTotalsFromPIDs(processPIDs(procs), r); recorded.RSS != totals.RSS {
+		t.Fatalf("RSS of the service list and graph = %d, want the detail's %d", recorded.RSS, totals.RSS)
 	}
 	if rows[1].RSS != 300 {
 		t.Fatalf("row RSS = %d, want the process's own 300", rows[1].RSS)

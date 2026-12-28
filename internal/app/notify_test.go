@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"sermo/internal/checks"
@@ -29,6 +30,39 @@ func (f *fakeNotifier) Send(_ context.Context, m notify.Message) error {
 		return context.DeadlineExceeded
 	}
 	return nil
+}
+
+// A reload or a restart that cuts an episode's notification leaves it owed: the
+// daemon that goes on sends it, once, and then its recovery.
+func TestWatchSendsTheNotificationAReloadOrRestartCut(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		store := openRuleStateStore(t)
+		ops := &cutNotifier{name: "ops"}
+		breached := checks.Result{Check: "root", OK: true, Message: "95% used"}
+		build := func(results ...checks.Result) *Watch {
+			return &Watch{
+				Name: "root", CheckType: checks.CheckTypeStorage, Check: &scriptedCheck{results: results},
+				Notifiers: []notify.Notifier{ops}, StateStore: store, Emit: func(Event) {},
+			}
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		ops.reload = stop
+		old := build(breached)
+		old.RunCycle(ctx)
+
+		next := build(breached, breached, breached, checks.Result{Check: "root"})
+		if !restart {
+			applyWatchState([]*Watch{next}, captureWatchState([]*Watch{old}))
+		}
+		var sent []int
+		for range 4 {
+			next.RunCycle(t.Context())
+			sent = append(sent, len(ops.msgs))
+		}
+		if !slices.Equal(sent, []int{1, 1, 1, 2}) {
+			t.Errorf("restart=%t: notifications after each cycle = %v, want the alert once and then its recovery", restart, sent)
+		}
+	}
 }
 
 func TestWatchDispatchesNotifyOnFire(t *testing.T) {

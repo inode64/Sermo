@@ -35,9 +35,11 @@ watches:
       expect: active
   port:
     check:
+      # systemd owns the port while the worker is idle: connecting starts it.
       type: tcp
       host: ${host}
       port: ${port}
+      skip_when_idle: cockpit
       timeout: 2s
   worker:
     check:

@@ -271,6 +271,10 @@ func (a App) writeSessionInventory(inventory web.SessionInventory) {
 			line += " — " + source.Message
 		}
 		fmt.Fprintln(a.Stderr, line)
+		// `sessions close` takes one of these terminals by its PID.
+		for _, issue := range source.Issues {
+			fmt.Fprintf(a.Stderr, "  %s of %s (pid %s): %s\n", issue.Terminal, sessionsCell(issue.User), sessionsPID(issue.PID), issue.Message)
+		}
 	}
 	if !printed {
 		fmt.Fprintln(a.Stdout, "no sessions or running statements")

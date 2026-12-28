@@ -241,7 +241,7 @@ watches:
         - /usr/bin/mariadb-dump
         - /usr/bin/mysqldump
         - /usr/bin/mariadb-backup
-        - /usr/bin/mariadbbackup
+        - /usr/bin/mariabackup
         - /usr/bin/xtrabackup
         - /usr/bin/wal-g-mysql
         - /usr/local/bin/wal-g-mysql

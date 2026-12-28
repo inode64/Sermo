@@ -106,7 +106,7 @@ func handler(definition Definition, busy chan struct{}, call Caller) sdk.ToolHan
 		return &sdk.CallToolResult{
 			Content:           []sdk.Content{&sdk.TextContent{Text: string(content)}},
 			StructuredContent: reply.Result,
-			IsError:           reply.Result.failed(),
+			IsError:           definition.failed(args, reply.Result.ExitCode),
 		}, nil
 	}
 }

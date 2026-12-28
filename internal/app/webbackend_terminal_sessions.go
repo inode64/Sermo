@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -46,17 +47,17 @@ func terminalSessionSourceKey(service, check string) string {
 }
 
 func (b *WebBackend) terminalSourceClosedSince(service, check string, sampleAt time.Time) bool {
-	if b == nil {
+	if b == nil || b.inFlight == nil {
 		return false
 	}
-	b.terminalSourcesMu.Lock()
-	defer b.terminalSourcesMu.Unlock()
-	closedAt, ok := b.closedTerminalSources[terminalSessionSourceKey(service, check)]
+	b.inFlight.mu.Lock()
+	defer b.inFlight.mu.Unlock()
+	closedAt, ok := b.inFlight.closedTerminalSources[terminalSessionSourceKey(service, check)]
 	if !ok {
 		return false
 	}
 	if sampleAt.After(closedAt) {
-		delete(b.closedTerminalSources, terminalSessionSourceKey(service, check))
+		delete(b.inFlight.closedTerminalSources, terminalSessionSourceKey(service, check))
 		return false
 	}
 	return true
@@ -66,9 +67,9 @@ func (b *WebBackend) rememberClosedTerminalSource(service, check string) {
 	if b == nil {
 		return
 	}
-	b.terminalSourcesMu.Lock()
-	defer b.terminalSourcesMu.Unlock()
-	b.closedTerminalSources[terminalSessionSourceKey(service, check)] = b.webNow()
+	b.inFlight.mu.Lock()
+	defer b.inFlight.mu.Unlock()
+	b.inFlight.closedTerminalSources[terminalSessionSourceKey(service, check)] = b.webNow()
 }
 
 func terminalSessionSources(tree map[string]any) []terminalSessionSource {
@@ -293,9 +294,9 @@ func (b *WebBackend) appendTerminalSessions(result *web.SessionInventory, servic
 			result.Sources = append(result.Sources, source)
 			continue
 		}
-		if sampleError := cfgval.String(snapshot.Data[checks.DataKeySampleError]); sampleError != "" {
+		if sampleError := cfgval.String(snapshot.Data[checks.DataKeySampleError]); sampleError != "" || snapshot.Unavailable || snapshot.Skipped {
 			source.State = web.SessionSourceUnavailable
-			source.Message = sampleError
+			source.Message = cmp.Or(sampleError, snapshot.Message)
 			result.Sources = append(result.Sources, source)
 			continue
 		}

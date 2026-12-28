@@ -320,23 +320,23 @@ func TestLocalOverrideDoesNotCountAsDuplicate(t *testing.T) {
 // TestLocalOverrideNamesTheFileInDiagnostics keeps a finding in a merged
 // document traceable to the file the operator edited.
 func TestLocalOverrideNamesTheFileInDiagnostics(t *testing.T) {
-	files := localOverrideFiles()
-	files["services.local/demo.yml"] = `
-name: demo
-watches:
-  alert-if-fds-high:
-    enable_if: { file: /etc/demo.conf }
-`
-	cfg := loadCatalog(t, files)
-	issues := Validate(cfg)
-	var scopes []string
-	for _, issue := range issues {
-		scopes = append(scopes, fmt.Sprintf("%s | %s", issue.Scope, issue.Msg))
-		if strings.Contains(issue.Scope, filepath.Join("services.local", "demo.yml")) {
-			return
-		}
+	for name, override := range map[string]string{
+		"document": "watches:\n  alert-if-fds-high:\n    enable_if: { file: /etc/demo.conf }\n",
+		"resolved": "checks:\n  port: { type: tcp, host: 127.0.0.1, port: 99999 }\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := localOverrideFiles()
+			files["services.local/demo.yml"] = "name: demo\n" + override
+			var scopes []string
+			for _, issue := range Validate(loadCatalog(t, files)) {
+				scopes = append(scopes, fmt.Sprintf("%s | %s", issue.Scope, issue.Msg))
+				if strings.Contains(issue.Scope, filepath.Join("services.local", "demo.yml")) {
+					return
+				}
+			}
+			t.Fatalf("no issue named the override file; scopes = %v", scopes)
+		})
 	}
-	t.Fatalf("no issue named the override file; scopes = %v", scopes)
 }
 
 // TestLocalOverrideRejectsSecondOverrideForOneName keeps the layer unambiguous:

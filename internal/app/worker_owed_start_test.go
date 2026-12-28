@@ -229,3 +229,44 @@ func TestOwedStartFollowsTheReloadedRule(t *testing.T) {
 		})
 	}
 }
+
+// A reload that cancels an automatic restart between its stop and its start must
+// not leave the service down for the cooldown that attempt armed. One the engine
+// had not authorized yet stopped nothing, so its rule simply tries again.
+func TestReloadOwesTheStartOfARestartItCut(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cut  operation.Result
+		note string
+		ops  []string
+	}{
+		{name: "during the stop", cut: operation.Result{Status: operation.ResultFailed, Message: "stop: context canceled"},
+			note: owedStartInterrupted, ops: []string{"restart", "start"}},
+		{name: "before the guard answered", cut: operation.Result{Status: operation.ResultFailed, Message: "guard: context canceled", Refused: true},
+			ops: []string{"restart", "restart"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &workerHarness{cache: failedCache("http"), opResult: tc.cut}
+			tree, policy := remediationTree("restart-if-down", "http", "restart"), rules.Policy{Cooldown: 30 * time.Minute}
+			w := h.worker(tree, policy, nil)
+			ctx, reload := context.WithCancel(t.Context())
+			operate := w.Operate
+			w.Operate = func(ctx context.Context, action string) operation.Result {
+				reload()
+				return operate(ctx, action)
+			}
+			w.RunCycle(ctx)
+			if e, _ := h.eventOf(eventKindError); e.Message != tc.cut.Message+tc.note {
+				t.Fatalf("event message = %q, want %q", e.Message, tc.cut.Message+tc.note)
+			}
+
+			h.opResult = operation.Result{Status: operation.ResultOK}
+			fresh := h.worker(tree, policy, nil)
+			applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{w}))
+			fresh.RunCycle(t.Context())
+			if !slices.Equal(h.ops, tc.ops) {
+				t.Fatalf("ops = %v, want %v in the first cycle after the reload", h.ops, tc.ops)
+			}
+		})
+	}
+}

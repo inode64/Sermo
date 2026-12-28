@@ -174,7 +174,9 @@ own `org.freedesktop.machine1` and expose its manager interface.
 ### InfluxDB 2
 
 The required configuration check runs `influxd print-config` as the service
-user. Set `variables.config` to the file the daemon reads. Sermo passes that
+user. It reads `/etc/influxdb2/config.toml` or, when that file does not exist,
+`/etc/influxdb/config.toml`, which the InfluxData packages write. Set
+`variables.config` when the daemon reads another file. Sermo passes that
 path as `INFLUXD_CONFIG_PATH` and requests only `http-bind-address` to keep
 other settings out of the output. InfluxDB 2.7 accepts a missing file and
 uses defaults, so a separate required preflight checks that the file exists
@@ -430,8 +432,9 @@ condition is a changed app or library, or a failed `stale_binary` or
 existing instance rules and preserves their windows, guards and cooldowns.
 Service failure still uses its configured recovery. A reload waits within the
 operation timeout for a trusted running process, the installed executable and
-clean library mappings before acknowledging the upgrade. Configure this only
-for a reload that re-executes the program and drains its old workers.
+clean library mappings before acknowledging the upgrade; one that runs out of
+time names what it was still waiting for. Configure this only for a reload that
+re-executes the program and drains its old workers.
 
 **What "reload" runs.** By default it is the backend per-unit reload —
 `systemctl reload <unit>` (which runs the unit's `ExecReload`, e.g. `nginx -s
@@ -471,6 +474,9 @@ reload:
   command: ["nginx", "-s", "reload"]
   when: auto
 ```
+
+To replace an inherited `command` with a signal, set `command: null` beside
+`signal`; validation rejects both together.
 
 - **`when: auto`** (default) asks the backend whether it can reload — systemd's
   `CanReload` (the unit has an `ExecReload`), or an OpenRC init script that
@@ -723,10 +729,13 @@ uses: dbserver
 port: 3307          # → ${port} everywhere in the catalog service
 ```
 
-Unlike the other built-ins it has **no fallback**: declare `port:` (or a
-`variables.port`, which wins) wherever `${port}` is used, or resolution reports
-`${port}` as undefined. This is the first-class equivalent of putting `port`
-under `variables:` (as the multi-instance example below still shows).
+It replaces the `variables.port` that the service inherits from its catalog
+service, its clone source, a linked app or `defaults.variables`; a
+`variables.port` in the same document wins over it. Unlike the other built-ins it
+has **no fallback**: declare one of the two wherever `${port}` is used, or
+resolution reports `${port}` as undefined. This is the first-class equivalent of
+putting `port` under `variables:` (as the multi-instance example below still
+shows).
 
 ### OS-specific blocks (os:)
 
@@ -760,7 +769,8 @@ Siblings of `os:` are preserved and the selected branch merges over them. `os` i
 reserved as a selector key wherever its value is a map, except a comparison: a
 map with `op` or `value` stays an ordinary field, so an assertion on a probe
 field named `os` survives, as in `expect: { os: { op: "==", value: linux } }` on
-a `syncthing` check or the same under `expect_json`.
+a `syncthing` check or the same under `expect_json`. A host watch cannot be
+named `os` either.
 
 A branch may also be a **list or scalar** instead of a map. When `os:` is the only
 key in its parent, the selected branch *replaces* the value (rather than merging),
@@ -863,7 +873,9 @@ The safe operation engine is unchanged: locks, guards, preflight, postflight,
 operation timeouts and remediation policy still apply. The primitive actions are
 libvirt operations:
 
-- `start` creates/boots the defined domain (`DomainCreate`).
+- `start` creates/boots the defined domain (`DomainCreate`). A running domain is
+  left as it is and the start succeeds; a paused one fails, because it needs
+  `resume`.
 - `stop` requests a graceful guest shutdown (`DomainShutdown`). A domain that
   is already shut off needs no request, so stopping or restarting it does not
   fail. The guest runs its whole shutdown sequence (databases, containers), so
@@ -1024,7 +1036,8 @@ network operations:
 - `start` starts the defined network (`NetworkCreate`); a network already
   active, such as one the daemon autostarted when the start woke it, is left
   as it is.
-- `stop` destroys the network (`NetworkDestroy`) — but **hard-refuses while any
+- `stop` destroys the network (`NetworkDestroy`); one already inactive needs no
+  destroy, so stopping or restarting it does not fail. It **hard-refuses while any
   live guest has an interface on the network** (matched by source network name
   or by the network's bridge, and counting paused and crashed guests: their
   taps stay attached; only a shut-off guest is free). Destroying such a network
@@ -1253,7 +1266,9 @@ dead process tree; monitoring can still report them independently.
 - **OpenRC `crashed`, daemon absent:** OpenRC still counts the service as started
   and `rc-service SERVICE start` would exit 0 without doing anything, so Sermo
   first runs `rc-service SERVICE zap`, after verifying process absence as above.
-  systemd starts a `failed` unit on its own.
+  systemd starts a `failed` unit on its own. `unsupervised`, a service whose
+  `supervise-daemon` died, is handled the same way: its daemon may still run,
+  and is then a survivor like the ones above.
 
 The stop phase runs the backend stop, waits up to `graceful_timeout` for fresh
 process observations to confirm exit, handles residuals, reconciles init and
@@ -1275,11 +1290,12 @@ from the whole process table; a process already exiting does not count against
 that proof (see [safety](safety.md)). One without a strict selector has no identity to
 look for: it is gone when every process seen before the stop has left the
 process table, none is attributed to it now, and its init reports it inactive
-or failed (OpenRC's `crashed`). The init gets the start postflight's window to
-say so, five reads a second apart with the process table read again each time:
-a daemon killed a moment ago is a zombie until its parent reaps it, and OpenRC
-still reads it as started meanwhile. A daemon that takes longer to exit than
-its init script waits therefore still restarts in one operation, with the
+or failed (OpenRC's `crashed` or `unsupervised`). The init gets the start
+postflight's window to say so, five reads a second apart with the process table
+read again each time: a daemon killed a moment ago is a zombie until its parent
+reaps it, and OpenRC still reads it as started meanwhile. A daemon that takes
+longer to exit than its init script waits therefore still restarts in one
+operation, with the
 init's error as a warning. A failed reset
 or an init state that remains inconsistent is an operation failure, unless the
 backend positively confirms that the unit has been removed after process
@@ -1371,7 +1387,8 @@ and the cockpit catalog to stop its socket-activated `cockpit.service` before
 `cockpit.socket`: a worker left running makes systemd refuse to listen again.
 Cockpit also checks the worker's last systemd result: two consecutive failed
 results request a guarded restart even if the socket still listens. An idle
-worker with a successful result remains healthy and this check does not wake it.
+worker with a successful result remains healthy and this check does not wake it;
+the port probe is skipped while the worker is idle, for the same reason.
 Its operations allow dependency propagation so starting the worker also brings
 up its required wsinstance sockets and their dynamic user. An isolated start
 can otherwise fail because `/run/cockpit/wsinstance` does not exist.
@@ -1413,6 +1430,8 @@ also_apply: [nginx, varnish]
   not count against the cascade. Automatic cascades also skip a service whose
   monitoring is paused and any dependants reached only through it. A cascade
   from `sermoctl` or the Web UI is an operator action, which `dry_run` never gates.
+- **A target with `enabled: false` is not operated**: a cascade from `sermoctl` or
+  the Web UI reports `service NAME is disabled in configuration` for it and fails.
 - **Best-effort & loop-safe**: a blocked target is retried once; if it remains
   blocked, it is reported by a non-fatal `cascade` event. A failed or unresolved
   target is also reported and makes the overall cascade result fail, while the
@@ -1422,7 +1441,8 @@ also_apply: [nginx, varnish]
   cut by a visited set. These ordering, retry and result rules are identical
   for remediation, CLI and Web UI actions.
 - **A refused primary carries nothing**: on `start`/`restart`, when the engine
-  refuses the primary (still `blocked` after its retry, or `preflight_failed`)
+  refuses the primary (still `blocked` after its retry, `preflight_failed`, or
+  `failed` because a guard, a lock or its configuration could not be read)
   or its operation ends in an error, no additional is operated. Each one is
   reported by a `cascade` event with status `skipped`, and the cascade result is
   the primary's own. A refused remediation counts nothing against the primary's
@@ -1599,13 +1619,13 @@ operation_group: rpcbind-statd
 ```
 
 The group adds a lock to each member's existing operation lock, guards and
-preflight. A busy group returns a blocked outcome immediately; an automatic
-action does not consume its cooldown and is retried on the first cycle after
-the busy lease expires, or after the cooldown if that comes first. Checks and
-unrelated operations continue normally. Group leases use the operation's
-timeout/TTL and audit stale-lock reclamation. Group names must be simple names
-without path separators or NUL bytes; an absent or empty group keeps independent
-operations.
+preflight. A busy group returns immediately a blocked outcome that names the
+group; an automatic action does not consume its cooldown and is retried on the
+first cycle after the busy lease expires, or after the cooldown if that comes
+first. Checks and unrelated operations continue normally. Group leases use the
+operation's timeout/TTL and audit stale-lock reclamation. Group names must be
+simple names without path separators or NUL bytes; an absent or empty group
+keeps independent operations.
 
 A group provides mutual exclusion, not ordering or implicit actions on other
 services. The example also declares `also_apply` so restarting the portmapper
@@ -1962,8 +1982,9 @@ adding a public `processes:` entry — and (b) a `pidfile` health check gated by
 reported as an **error only while the service is active** (it means the service
 died or lost its pidfile without the service manager noticing); a legitimately
 stopped service is skipped, not alarmed. A service with no `service` check, because
-it declares none or an override disabled or deleted it, gets the check ungated, so
-a stopped service then reports it.
+it declares none, an override disabled or deleted it, or its `service` watch runs a
+`then` without an `action`, gets the check ungated, so a stopped service then
+reports it.
 
 A zombie PID counts as stale. When the service declares a `processes:` selector
 with an exact `exe`, the check also fails if the live PID is neither named by
@@ -2329,8 +2350,10 @@ process identity. A service never discovers from its own *binary*.
 
 When a generic unit spelling could also name a different daemon, set
 `versions.require` to a path containing the same template variables. Sermo
-materializes a single-token or composite instance only if at least one required
-path exists; this keeps overlapping unit names out of the wrong catalog profile.
+materializes a discovered instance, single-token or composite, only if at least
+one required path exists; this keeps overlapping unit names out of the wrong
+catalog profile. An instance that a configured service names in `uses:` does not
+need the path.
 
 When discovery comes from init service metadata, let the linked app own runtime
 binary validation when it is versioned. For example, PHP-FPM links
@@ -2412,7 +2435,10 @@ The key is read from `KEY="val"`, `key: val`, `key = val` and whitespace-only
 first line that starts with the key wins, a key alone on its line is a flag
 with an empty value, and a trailing comment stays part of the value.
 A missing file or absent key prunes the entry (fail-safe). The guard is stripped
-from surviving entries. A host watch document (under `paths.watches`) accepts
+from surviving entries. A service or app guard is evaluated before variables are
+expanded, so write its values out: validation rejects a `${...}` there, other
+than those fixed at load, such as `${arch}` and `${os}`. A host
+watch document (under `paths.watches`) accepts
 the same top-level `enable_if`; the daemon then skips that watch on hosts where
 the gate fails. `config validate` still checks disabled entries before
 they are pruned, so typos in optional process/check definitions are reported.
@@ -2439,9 +2465,10 @@ processes:
     enable_if: { init: openrc }
 ```
 
-When the gates remove every entry under `processes`, the service takes its
-process identity from the init backend, as if it declared no selector. Only an
-explicit `processes: {}` declares a service with no resident process.
+When the gates remove every entry under `processes`, or an override disables or
+deletes them all, the service takes its process identity from the init backend,
+as if it declared no selector. Only an explicit `processes: {}` declares a
+service with no resident process.
 
 The config reader accepts `key=value` assignments, YAML `key: value` block
 mappings and bare `key` feature flags.
@@ -2613,8 +2640,10 @@ template materializes `nebula-nebula0` from `nebula@nebula0.service`, and a
 service file selects it with `uses: nebula-nebula0`.
 Active systemd/OpenRC units normally materialize catalog instances for discovery.
 An explicitly configured `uses:` instance also materializes when its unit is
-stopped or failed, so `sermod` can report that service state instead of rejecting
-the whole configuration.
+stopped or failed, when its package is not installed, or when no
+`versions.require` path exists, so `sermod` can report that service state instead
+of rejecting the whole configuration. So does an app version that a service links
+in `apps:`; its preflight names the missing binary.
 
 Nebula Mesh's accompanying components are cataloged separately as
 `nebula-agent` and `nebula-mgmt`. Both resolve their native systemd or OpenRC
@@ -2646,16 +2675,17 @@ service:
 
 Candidates are bare names — systemd appends `.service` automatically. They are
 tried in order and deduplicated, and the resolved name is used for all later
-operations. An OpenRC name (an `openrc` entry, or a scalar, which applies to
-every init) must be a single init script name: an absolute path, `..` or a `/`
-is rejected, because `rc-service` would run that script from outside
-`/etc/init.d`. A **scalar** `service` is trusted even when the probe cannot surface
-it (e.g. sysv-generated units). A **per-init list** first requires a backend
-match; if the probe cannot surface one, Sermo logs or prints a warning and falls
-back to the configured seed unit so `sermod`, the web UI and `sermoctl` behave
-the same on historic init-service setups. An init system with no entry means the
-service is *not available* there: `sermod` skips it and reports the skip as an
-informational notice (not a warning), because the map itself declares the
+operations. On systemd that is the unit's own name, not the alias that found it:
+`sshd` resolves to `ssh.service` on Debian. An OpenRC name (an `openrc` entry, or
+a scalar, which applies to every init) must be a single init script name: an
+absolute path, `..` or a `/` is rejected, because `rc-service` would run that
+script from outside `/etc/init.d`. A **scalar** `service` is trusted even when the
+probe cannot surface it (e.g. sysv-generated units). A **per-init list** first
+requires a backend match; if the probe cannot surface one, Sermo logs or prints
+a warning and falls back to the configured seed unit so `sermod`, the web UI and
+`sermoctl` behave the same on historic init-service setups. An init system with
+no entry means the service is *not available* there: `sermod` skips it and
+reports the skip as an informational notice (not a warning), because the map itself declares the
 backend unsupported. Services using `control:` (libvirt/docker) do not use the
 init-unit fallback.
 
@@ -2925,8 +2955,8 @@ rules:
 ```
 
 The catalog leaves this rule opt-in so installations that disable the `fpm`
-watch have no dangling check reference. Remove the rule when disabling that
-watch. The rule alerts after two minutes of failed checks, including unavailable
+watch have no dangling check reference. Remove or disable the rule when disabling
+that watch: validation refuses a rule that reads a disabled check. The rule alerts after two minutes of failed checks, including unavailable
 ping/status endpoints. No pool configuration is changed by Sermo. For deeper
 database checks, use an account restricted to monitoring; see
 [`mysql-query-health.yml`](../examples/services/mysql-query-health.yml) for an
@@ -2941,6 +2971,9 @@ watches:
     enabled: false   # keep but disable
   ping:
     delete: true     # remove the inherited entry
+rules:
+  restart-if-http-fails:
+    enabled: false   # a rule cannot read a disabled check
 ```
 
 ## Monitoring flag

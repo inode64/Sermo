@@ -40,13 +40,6 @@ func (a App) runMonitor(ctx context.Context, opts options, pause bool) int {
 	}
 
 	return a.applyMonitorTransition(ctx, opts, cfg, service, sermoapp.Event{Service: service}, verb, pause,
-		func(status string, err error) {
-			if err != nil {
-				a.recordAccess(cfg, verb, service, accessStatusError, err.Error())
-				return
-			}
-			a.recordAccess(cfg, verb, service, accessStatusOK, status)
-		},
 		func(store *state.Store, status string) int {
 			a.reportMonitor(opts, store, service, status)
 			return exitSuccess
@@ -56,35 +49,33 @@ func (a App) runMonitor(ctx context.Context, opts options, pause bool) int {
 
 // applyMonitorTransition opens the store, applies pause/resume for key, records
 // the event the same web request records for subject, and runs after on
-// success. failPrefix labels open/update failures ("monitor failed: …").
-// audit, optional (the service access log), hears the change or its refusal
-// before the event is recorded, so an event store that fails cannot drop it.
+// success. command names the request in failures ("monitor failed: …") and in
+// the access log, which hears the change or its refusal before the event is
+// recorded, so an event store that fails cannot drop it.
 func (a App) applyMonitorTransition(
 	ctx context.Context,
 	opts options,
 	cfg *config.Config,
 	key string,
 	subject sermoapp.Event,
-	failPrefix string,
+	command string,
 	pause bool,
-	audit func(status string, err error),
 	after func(store *state.Store, status string) int,
 ) int {
 	return withStateStore(ctx, cfg, func(err error) int {
-		return a.fail(opts, fmt.Sprintf("%s failed: %v", failPrefix, err))
+		return a.fail(opts, fmt.Sprintf("%s failed: %v", command, err))
 	}, func(store *state.Store) int {
 		var events controlEvents
 		status, err := updateMonitorState(store, key, pause, events.subject(subject))
-		if audit != nil {
-			audit(status, err)
-		}
 		if err != nil {
+			a.recordAccess(cfg, command, key, accessStatusError, err.Error())
 			// Best effort: the store that refused the change rarely takes its audit.
 			_ = events.record(ctx, store)
-			return a.fail(opts, fmt.Sprintf("%s failed: %v", failPrefix, err))
+			return a.fail(opts, fmt.Sprintf("%s failed: %v", command, err))
 		}
+		a.recordAccess(cfg, command, key, accessStatusOK, status)
 		if err := events.record(ctx, store); err != nil {
-			return a.fail(opts, fmt.Sprintf("%s applied, but %v", failPrefix, err))
+			return a.fail(opts, fmt.Sprintf("%s applied, but %v", command, err))
 		}
 		return after(store, status)
 	})

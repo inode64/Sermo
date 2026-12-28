@@ -1,5 +1,7 @@
 package app
 
+import "time"
+
 // ServiceLive is a service's most recent live CPU readings, published per cycle
 // by its worker and read by the web detail view. CPU is the whole-machine rate
 // (% of all cores); CPUThread is the busiest single thread against one core
@@ -11,7 +13,11 @@ package app
 // and PerProcMaxCoreExact says which of those figures were measured from the
 // process's threads rather than bounded by its own rate, so the table can mark an
 // estimate as one.
+//
+// At is when the worker took the sample: one that stopped sampling (a paused
+// service) leaves its last rates, which are no longer the current ones.
 type ServiceLive struct {
+	At                  time.Time
 	CPU                 float64
 	CPUReady            bool
 	CPUThread           float64

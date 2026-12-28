@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -232,6 +234,48 @@ defaults: { policy: { cooldown: 5m } }
 	js := jstdout.String()
 	if !strings.Contains(js, `"version":"GoodApp 1.2.3"`) || !strings.Contains(js, `"version_short":"1.2.3"`) || !strings.Contains(js, `"permissions":"-rwxr-xr-x (0755)"`) || !strings.Contains(js, `"installed":true`) || !strings.Contains(js, `"ok":false`) {
 		t.Errorf("apps --json unexpected:\n%s", js)
+	}
+}
+
+// The daemon's state replaces what the command found, except a bare "failed",
+// which would hide the reason.
+func TestAppsStatusKeepsTheReasonOfAFailedApplication(t *testing.T) {
+	states := []map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeDaemonAPITestJSON(w, states) }))
+	defer srv.Close()
+	root, global, _ := daemonAPITestConfig(t, srv.URL, `
+web:
+  address: HOST
+  port: PORT
+paths:
+`)
+	bad := filepath.Join(root, "bad")
+	if err := os.WriteFile(bad, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	catalogDir := filepath.Join(root, "catalog")
+	mustWrite(t, filepath.Join(catalogDir, "apps", "bad.yml"), fmt.Sprintf(`
+name: badapp
+variables:
+  binary: %q
+preflight:
+  binary: { type: binary, path: "${binary}" }
+  version: { type: command, command: ["${binary}","--version"], timeout: 10s }
+`, bad))
+	for state, want := range map[string]string{"failed": "exit 3 (want 0): boom", "starting": "starting"} {
+		states = []map[string]string{{"name": "badapp", "state": state}}
+		var stdout bytes.Buffer
+		app := hermeticApp(t, App{
+			Env: os.Getenv, Stdout: &stdout, Stderr: &bytes.Buffer{},
+			Runner:     appRunner(map[string]execx.Result{bad: {Stderr: "boom\n", ExitCode: 3}}),
+			LoadConfig: testLoadConfigWithCatalog(catalogDir),
+		})
+		if code := app.Run(t.Context(), []string{"--config", global, "apps"}); code != exitSuccess {
+			t.Fatalf("apps exit = %d", code)
+		}
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("daemon state %q: STATUS does not say %q:\n%s", state, want, stdout.String())
+		}
 	}
 }
 

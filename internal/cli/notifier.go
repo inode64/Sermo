@@ -155,6 +155,11 @@ func (a App) runNotifierTest(ctx context.Context, opts options) int {
 	sendErr := n.Send(sendCtx, notify.TestMessage())
 	var events controlEvents
 	message := sermoapp.ReportNotifierTest(events.subject(sermoapp.Event{}), name, sendErr)
+	status := accessStatusOK
+	if sendErr != nil {
+		status = accessStatusError
+	}
+	a.recordAccess(cfg, "notifier test", sermoapp.NotifierMuteKey(name), status, message)
 	// A test changes no state, so an unrecorded one is only worth a warning.
 	if err := events.recordInState(ctx, cfg); err != nil {
 		fmt.Fprintf(a.Stderr, cliWarningFormat, "notifier test not recorded: "+err.Error())

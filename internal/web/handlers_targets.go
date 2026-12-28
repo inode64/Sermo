@@ -152,6 +152,7 @@ func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.extendActionWriteDeadline(w)
 	res, found := backend.Preflight(r.Context(), r.PathValue(apiParamName))
 	if !found {
 		writeError(w, http.StatusNotFound, apiErrorUnknownService)

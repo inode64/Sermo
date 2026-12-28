@@ -173,15 +173,22 @@ func groupHasPortDefaults(cands []ServiceCandidate) bool {
 
 // askServiceProps asks the per-service properties for one detected candidate,
 // returning the service name (= the candidate name; the wizard never invents
-// names) and its body, or "" to skip a name already configured. Catalog
+// names) and its body, or "" to skip a name or unit already configured. Catalog
 // services write only service-level overrides such as port; their PID/process
 // selectors live in catalog/services. Generic services have no catalog owner, so
 // their PID question is prefilled from the init-script analysis: a pidfile path
 // writes `pidfile:`, and if there is none, an exe derived from the unit offers a
 // `command_match` selector.
 func askServiceProps(p *Prompt, env Env, c ServiceCandidate, reviewPort bool) (string, map[string]any) {
-	if _, exists := env.ServiceNames[c.Name]; exists {
+	_, configured := env.ServiceNames[c.Name]
+	if _, watched := env.ServiceUnits[c.Unit]; configured || watched {
 		p.printf("  %q is already configured; skipping.\n", c.Name)
+		return "", nil
+	}
+	// A systemd unit name may hold the "\" and ":" a document name may not, and
+	// sermod does not start on a configuration with such a document.
+	if issue := config.DocumentNameIssue(c.Name); issue != "" {
+		p.printf("  unit %q cannot be monitored under its own name: %s; skipping.\n", c.Unit, issue)
 		return "", nil
 	}
 	body := map[string]any{config.EntryKeyEnabled: true}
@@ -276,12 +283,20 @@ func askServicePort(p *Prompt, c ServiceCandidate) int {
 }
 
 func askServicePidfile(p *Prompt, c ServiceCandidate) string {
+	// A blank line accepts the detected path, so declining it takes a word.
+	skip := "blank"
+	if c.Pidfile != "" {
+		skip = config.SelectionKeywordNone
+	}
 	for {
-		pidfile := p.Ask("Pidfile path for "+c.Name+" (blank to skip)", c.Pidfile)
-		if pidfile == "" || filepath.IsAbs(pidfile) {
+		pidfile := p.Ask("Pidfile path for "+c.Name+" ("+skip+" to skip)", c.Pidfile)
+		if pidfile == config.SelectionKeywordNone {
+			return ""
+		}
+		if pidfile == "" || filepath.IsAbs(pidfile) && filepath.Clean(pidfile) == pidfile {
 			return pidfile
 		}
-		p.printf("  pidfile must be an absolute path or blank\n")
+		p.printf("  pidfile must be an absolute path without \"..\", \".\", repeated or trailing \"/\", or %s\n", skip)
 	}
 }
 

@@ -193,6 +193,7 @@ var storageSchema = []string{
 		notified_severity  TEXT NOT NULL DEFAULT '',
 		transition_severity TEXT NOT NULL DEFAULT '',
 		offenders          TEXT NOT NULL DEFAULT '',
+		notify_owed        INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (watch, slot)
 	);`,
 	// history_series names each stored series once; the history tables carry its
@@ -381,6 +382,7 @@ var stateColumnMigrations = []struct {
 	{tableWatchRuntimeState, columnNotifiedSeverity, notifiedSeverityColumnDecl, ""},
 	{tableWatchRuntimeState, "transition_severity", "transition_severity TEXT NOT NULL DEFAULT ''", ""},
 	{tableWatchRuntimeState, "offenders", "offenders TEXT NOT NULL DEFAULT ''", ""},
+	{tableWatchRuntimeState, "notify_owed", "notify_owed INTEGER NOT NULL DEFAULT 0", ""},
 }
 
 // ensureStateColumns adds any missing cache/control-table columns to a database

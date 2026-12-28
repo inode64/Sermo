@@ -404,14 +404,25 @@ func TestHardwareRAIDWithoutTemperatureReportsNoReading(t *testing.T) {
 }
 
 func TestSSACLIRebuildProgressIsAttachedToItsVolume(t *testing.T) {
-	output := strings.Replace(healthySSACLI, "Logical Drive Label: system", "Logical Drive Label: system\n         Rebuild Status: Rebuilding 42.5%", 1)
-	observation, err := parseSSACLIReport(output)
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct{ name, old, new string }{
+		{"rebuild status line", "Logical Drive Label: system", "Logical Drive Label: system\n         Rebuild Status: Rebuilding 42.5%"},
+		{"recovering volume", "Status: OK\n\t\t Unrecoverable", "Status: Recovering, 42.5% complete\n\t\t Unrecoverable"},
 	}
-	volume := observation.VolumeDetails[0]
-	if volume.Operation != "rebuild" || !volume.HasProgress || volume.ProgressPct != 42.5 {
-		t.Fatalf("volume rebuild = %+v", volume)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output := strings.Replace(healthySSACLI, tt.old, tt.new, 1)
+			observation, err := parseSSACLIReport(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			volume := observation.VolumeDetails[0]
+			if volume.Operation != "rebuild" || !volume.HasProgress || volume.ProgressPct != 42.5 {
+				t.Fatalf("volume rebuild = %+v", volume)
+			}
+			if len(observation.Issues) == 0 {
+				t.Fatal("a volume under rebuild must stay an issue")
+			}
+		})
 	}
 }
 

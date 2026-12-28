@@ -50,6 +50,19 @@ checks:
 	}
 }
 
+// TestValidateServiceArtifactOptions pins that a misspelt or mistyped option of
+// the shorthands is reported: it was dropped, which made the check required or
+// left a path unwatched.
+func TestValidateServiceArtifactOptions(t *testing.T) {
+	runServiceIssueCases(t, []serviceIssueCase{
+		{name: "optional", service: "name: svc\nservice: x\nsocket: { path: /run/x.sock, optional: true }\nlockfile: { path: /run/x.lock, optional: null }\n", absent: []string{"socket", "lockfile"}},
+		{name: "unknown key", service: "name: svc\nservice: x\npidfile: { path: /run/x.pid, optinal: true }\n", want: []string{"pidfile.optinal is not supported"}},
+		{name: "optional not boolean", service: "name: svc\nservice: x\nsocket: { path: /run/x.sock, optional: yes }\n", want: []string{"socket.optional must be true or false"}},
+		{name: "path not a string", service: "name: svc\nservice: x\nlockfile: [/run/x.lock, 3]\n", want: []string{"lockfile must be a non-empty path string, list or {path: ...} mapping"}},
+		{name: "role path not a string", service: "name: svc\nservice: x\npidfiles: { main: [/run/x.pid, 3] }\n", want: []string{"pidfiles.main must be a non-empty path string or list"}},
+	})
+}
+
 func TestValidateAlsoServiceErrors(t *testing.T) {
 	mustHave(t, validateService(t, `
 name: s
@@ -538,6 +551,10 @@ checks:
 preflight:
   config-path: { type: config, path: [7] }
   config-change: { type: config, path: /etc/app.conf, on_change: "yes" }
+  config-exists: { type: config, command: [app, -t], if_exists: /etc//app.conf }
+  config-exit: { type: config, command: [app, -t], expect_exit: one }
+  config-argv: { type: config, command: [app, 8080] }
+  command-argv: { type: command, command: [app, 8080] }
   lockfile: { type: file_exists, path: /run/sermo/locks/x.lock }
   owned-lockfile: { type: lockfile, path: /run/sermo/locks/service.lock }
 `,
@@ -553,6 +570,10 @@ preflight:
 				`checks.timeout.timeout "slow" must be a valid positive duration`,
 				"config-path.path must be a string or non-empty list of strings",
 				"config-change.on_change must be a boolean",
+				`preflight.config-exists if_exists "/etc//app.conf" must be an absolute, clean path`,
+				"preflight.config-exit expect_exit must be an integer or a non-empty list of integers",
+				"preflight.config-argv command entries must be non-empty strings; quote a value",
+				"preflight.command-argv command entries must be non-empty strings; quote a value",
 				"must not point under the runtime lock dir",
 				"owned-lockfile lockfile must not point under the runtime lock dir",
 			},

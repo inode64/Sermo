@@ -184,6 +184,48 @@ checks:
 			want: []string{"checks.conn.socket is not supported by a mongodb check; use host and port"},
 		},
 		{
+			name: "tls rejected where the probe never uses it",
+			service: `
+name: desktop
+service: x
+checks:
+  conn: { type: guacd, tls: true }
+  vm: { type: libvirtd, host: 10.0.0.4, tls: skip-verify }
+`,
+			want: []string{
+				"checks.conn.tls is not supported by a guacd check, whose probe never uses TLS",
+				"checks.vm.tls is not supported by a libvirtd check, whose probe never uses TLS",
+			},
+		},
+		{
+			name: "tls off accepted where the probe never uses it",
+			service: `
+name: desktop
+service: x
+checks:
+  conn: { type: guacd, tls: false }
+  vm: { type: libvirt, host: 10.0.0.4, tls: "off" }
+`,
+			absent: []string{"checks.conn", "checks.vm"},
+		},
+		{
+			name: "host and port rejected on a D-Bus probe",
+			service: `
+name: bus
+service: x
+checks:
+  conn: { type: dbus, host: 10.0.0.4, port: 1234 }
+  mdns: { type: avahi-daemon, host: 10.0.0.4 }
+  tcp: { type: dbus, query: "tcp:host=10.0.0.4,port=1234" }
+`,
+			want: []string{
+				"checks.conn.host is not supported by dbus and avahi checks; use socket, or query for a D-Bus address",
+				"checks.conn.port is not supported by dbus and avahi checks",
+				"checks.mdns.host is not supported by dbus and avahi checks",
+			},
+			absent: []string{"checks.tcp"},
+		},
+		{
 			name: "empty socket ignored",
 			service: `
 name: filter
@@ -539,7 +581,8 @@ watches:
 }
 
 // The checks read these fields as strings: an unquoted number would reach the
-// server as an empty password or name, or leave the check without its scope.
+// server as an empty password or name, or leave the check without its scope, and
+// a list of targets would probe the default one.
 func TestConnStringsRejectUnquotedScalars(t *testing.T) {
 	const quote = " must be a string; quote a value YAML reads as a number or boolean"
 	for _, tc := range []struct {
@@ -551,10 +594,21 @@ func TestConnStringsRejectUnquotedScalars(t *testing.T) {
 		{"docker", "{ type: docker, container: 20240101 }", []string{"container"}},
 		{"libvirt", "{ type: libvirt, domain: 100, network: 200 }", []string{"domain", "network"}},
 		{"nut", "{ type: nut, ups: 1500 }", []string{"ups"}},
+		{"dhclient", "{ type: dhclient, lease_file: [/var/lib/dhcp/a.leases, /var/lib/dhcp/b.leases] }", []string{"lease_file"}},
+		{"fpm", "{ type: fpm, status_path: [/status, /ping] }", []string{"status_path"}},
 		{"sql", `{ type: sql, engine: mysql, user: 1001, password: 12345678, query: "select 1", op: "==", value: 1 }`, []string{"user", "password"}},
 		{"replication", "{ type: replication, engine: mysql, user: m, password: 12345678, connection: 2 }", []string{"password", "connection"}},
 		{"mongodb query", "{ type: mongodb-query, password: 12345678, database: 2024, collection: 7, op: '>', value: 1 }", []string{"password", "database", "collection"}},
 		{"influxdb query", "{ type: influxdb-query, token: 12345678, org: 42, column: 7, query: 'x', op: '>', value: 1 }", []string{"token", "org", "column"}},
+		{"tcp", "{ type: tcp, host: [192.0.2.5, 192.0.2.6], port: 5432 }", []string{"host"}},
+		{"http", "{ type: http, url: ['http://a.example/', 'http://b.example/'] }", []string{"url"}},
+		{"socket", "{ type: mysql, socket: 7 }", []string{"socket"}},
+		{"dns", "{ type: dns, query: [a.example, b.example] }", []string{"query"}},
+		{"mongodb result", `{ type: mongodb-query, command: '{"ping":1}', result: 1, op: '==', value: 1 }`, []string{"result"}},
+		{"websocket", "{ type: websocket, url: 'ws://h/s', origin: 1, subprotocol: 2 }", []string{"origin", "subprotocol"}},
+		{"certificate file", "{ type: cert, path: [/a.pem, /b.pem] }", []string{"path"}},
+		{"sqlite file", "{ type: sqlite, path: [/a.db, /b.db] }", []string{"path"}},
+		{"sqlite sql file", `{ type: sql, engine: sqlite, path: [/a.db, /b.db], query: "select 1", op: "==", value: 1 }`, []string{"path"}},
 		{"sensors", "{ type: sensors, chip: 7, label: 1, temp: { op: '>', value: 80 } }", []string{"chip", "label"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
