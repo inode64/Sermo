@@ -284,8 +284,10 @@ func (b *WebBackend) runtimeMetricReader() metrics.Reader {
 	return metrics.OSReader{}
 }
 
+// processStartReader reads a process's start tick count and wall-clock start time
+// from one /proc/<pid>/stat read (metrics.OSReader).
 type processStartReader interface {
-	ProcessStartTime(pid int) (time.Time, bool)
+	ProcessStart(pid int) (uint64, time.Time, bool)
 }
 
 // serviceStartTime reports when the service itself started. It reads the
@@ -302,7 +304,7 @@ type processStartReader interface {
 func serviceStartTime(procs []process.Process, r metrics.Reader, now time.Time) (time.Time, bool) {
 	if sr, ok := r.(processStartReader); ok {
 		if principal, found := selectPrimaryProcess(procs); found {
-			if started, ok := sr.ProcessStartTime(principal.PID); ok && !started.IsZero() && !started.After(now) {
+			if _, started, ok := sr.ProcessStart(principal.PID); ok && !started.IsZero() && !started.After(now) {
 				return started, true
 			}
 		}
@@ -325,7 +327,7 @@ func oldestProcessStart(procs []process.Process, r metrics.Reader, now time.Time
 	}
 	var oldest time.Time
 	for i := range procs {
-		started, ok := sr.ProcessStartTime(procs[i].PID)
+		_, started, ok := sr.ProcessStart(procs[i].PID)
 		if !ok || started.After(now) {
 			continue
 		}

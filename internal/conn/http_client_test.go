@@ -14,7 +14,7 @@ import (
 
 func TestHTTPProbeBaseEscapesAnIPv6Zone(t *testing.T) {
 	const zoned = "fe80::1%eth0"
-	_, base := httpProbeBase(Config{Host: zoned, Port: 8080}, 8080)
+	_, base := httpProbeBase(Config{Host: zoned, Port: 8080})
 	parsed, err := url.Parse(base + "/metrics")
 	if err != nil {
 		t.Fatalf("parse %q: %v", base, err)

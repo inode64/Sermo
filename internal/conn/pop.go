@@ -28,7 +28,7 @@ const (
 )
 
 func (popProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeBanner(ctx, cfg, defaultPortPOP, popHandshake)
+	return probeBanner(ctx, cfg, popHandshake)
 }
 
 // popHandshake reads the +OK greeting, authenticates with USER/PASS when a user

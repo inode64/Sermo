@@ -74,11 +74,9 @@ type SLARecorder interface {
 	RecordCheckSLA(service, check string, up bool, at time.Time) error
 }
 
-// SLAReader reports availability for the CLI report and the web: the rolling
-// window totals and the history series a timeline is drawn from. Implemented by
-// internal/state.Store.
+// SLAReader reads the availability history a web timeline is drawn from.
+// Implemented by internal/state.Store.
 type SLAReader interface {
-	SLAReport(service string, now time.Time) ([]state.SLAValue, error)
 	SLASeries(service string, from, to time.Time) ([]state.SLAPoint, error)
 	CheckSLASeries(service, check string, from, to time.Time) ([]state.SLAPoint, error)
 }
@@ -1042,7 +1040,7 @@ type stateBatchStore interface {
 }
 
 type cycleBatchStore interface {
-	SLARecorder
+	cycleRecords
 	stateBatchStore
 }
 
@@ -1065,16 +1063,15 @@ type cycleMeasurement struct {
 // transaction only after the checks finish, so a slow probe never holds the
 // store's single writer connection.
 type cycleWriter struct {
-	name         string
-	now          func() time.Time
-	emit         func(Event)
-	measurements MeasurementRecorder
-	batch        stateBatchStore
-	measured     map[string]bool
-	graphable    map[string][]checks.GraphMetric
-	bands        map[string][]checks.BandMetric
-	records      []cycleMeasurement
-	bandSamples  []cycleBandSample
+	name        string
+	now         func() time.Time
+	emit        func(Event)
+	batch       stateBatchStore
+	measured    map[string]bool
+	graphable   map[string][]checks.GraphMetric
+	bands       map[string][]checks.BandMetric
+	records     []cycleMeasurement
+	bandSamples []cycleBandSample
 }
 
 // cycleBandSample is one staged state sample: which check's band, and whether
@@ -1091,15 +1088,10 @@ func newCycleWriter(deps Deps, name string, tree map[string]any) *cycleWriter {
 	if !ok {
 		return nil
 	}
-	now := clockOrNow(deps.Now)
-	w := &cycleWriter{name: name, now: now, emit: deps.Emit, batch: batch}
-	if measurements, ok := batch.(MeasurementRecorder); ok && measurements != nil {
-		w.measurements = measurements
-		w.measured = measuredCheckNames(tree)
-		w.graphable = graphableCheckMetrics(tree)
+	return &cycleWriter{
+		name: name, now: clockOrNow(deps.Now), emit: deps.Emit, batch: batch,
+		measured: measuredCheckNames(tree), graphable: graphableCheckMetrics(tree), bands: bandCheckMetrics(tree),
 	}
-	w.bands = bandCheckMetrics(tree)
-	return w
 }
 
 // RecordMeasurement stages a just-completed check result. It retains the
@@ -1107,14 +1099,9 @@ func newCycleWriter(deps Deps, name string, tree map[string]any) *cycleWriter {
 // archive bucket assigned to a result.
 func (w *cycleWriter) RecordMeasurement(r checks.Result) {
 	at := w.now()
-	// Band samples need only the SLA store this writer's existence guarantees;
-	// the measurement store below gates the value series alone.
 	eachBandSample(w.bands[r.Check], r.Data, func(metric string, ok bool) {
 		w.bandSamples = append(w.bandSamples, cycleBandSample{check: r.Check, metric: metric, ok: ok, at: at})
 	})
-	if w.measurements == nil {
-		return
-	}
 	if w.measured[r.Check] {
 		w.records = append(w.records, cycleMeasurement{
 			check: r.Check,

@@ -49,16 +49,16 @@ func (p rpcNullProtocol) Name() string     { return p.name }
 func (p rpcNullProtocol) DefaultPort() int { return p.defaultPort }
 func (rpcNullProtocol) RequiresUser() bool { return false }
 func (p rpcNullProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeRPCNull(ctx, cfg, p.name, p.defaultPort, p.program, p.version)
+	return probeRPCNull(ctx, cfg, p.name, p.program, p.version)
 }
 
 // probeRPCNull dials an ONC RPC service over TCP, sends a NULL procedure call,
 // and verifies that the requested program is available. It binds egress through
 // cfg.Interface and applies the context deadline, matching the behavior
 // required by NFS-family RPC probes.
-func probeRPCNull(ctx context.Context, cfg Config, protocol string, defaultPort int, program, version uint32) (Result, error) {
+func probeRPCNull(ctx context.Context, cfg Config, protocol string, program, version uint32) (Result, error) {
 	xid := randXID32()
-	reply, err := exchangeRPC(ctx, cfg, protocol, defaultPort, networkTCP, buildRPCNull(xid, program, version))
+	reply, err := exchangeRPC(ctx, cfg, protocol, networkTCP, buildRPCNull(xid, program, version))
 	if err != nil {
 		return Result{}, err
 	}

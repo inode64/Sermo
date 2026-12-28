@@ -72,21 +72,12 @@ type Samplers struct {
 	DiskIOSampler   DiskIOSamplerFunc
 	// BlockDeviceSizer reports a block device's sysfs capacity for the checks
 	// that address one (diskio, hdparm). Nil reads /sys/class/block.
-	BlockDeviceSizer BlockDeviceSizeFunc
-	// BlockDeviceBus reports the transport a block device sits on, for the checks
-	// that address one (diskio, hdparm, smart). Nil reads /sys/class/block.
-	BlockDeviceBus BlockDeviceBusFunc
-	// BlockDeviceIdentity reports what the kernel says a block device is, for the
-	// checks that address one and have to name a drive their own tool can no
-	// longer reach. Nil reads /sys/class/block.
-	BlockDeviceIdentity  BlockDeviceIdentityFunc
+	BlockDeviceSizer     BlockDeviceSizeFunc
 	SensorSampler        SensorSamplerFunc
 	RaidSampler          RaidSamplerFunc
-	EdacSampler          EdacSamplerFunc
 	MountSampler         MountSamplerFunc
 	ConntrackSampler     ConntrackSamplerFunc
 	FirewallRulesSampler FirewallRulesSamplerFunc
-	FailedUnitsSampler   FailedUnitsSamplerFunc
 	InotifySampler       InotifySamplerFunc
 	ZombieSampler        ZombieSamplerFunc
 	UsersSampler         UsersSamplerFunc
@@ -339,7 +330,7 @@ var builtinCheckSpecs = []checkSpec{
 	}},
 	{info: conditionTypeInfo(CheckTypeSensors), predicateFields: SensorPredFields, build: func(in checkBuildInput) (Check, string) { return buildSensorsCheck(in.base, in.entry, in.deps) }},
 	{info: conditionTypeInfo(CheckTypeSmart), predicateFields: SmartPredFields, build: func(in checkBuildInput) (Check, string) {
-		return buildSmartCheck(in.base, in.entry, in.runner, in.deps)
+		return buildSmartCheck(in.base, in.entry, in.runner)
 	}},
 	{info: conditionTypeInfo(CheckTypeRAID), predicateFields: RaidPredFields, build: func(in checkBuildInput) (Check, string) { return buildRaidCheck(in.base, in.entry, in.deps) }},
 	{info: healthTypeInfo(CheckTypeStorCLI), predicateFields: HardwareRAIDPredFields, build: func(in checkBuildInput) (Check, string) {
@@ -352,7 +343,7 @@ var builtinCheckSpecs = []checkSpec{
 		return buildGlusterClusterCheck(in.base, in.entry, in.runner)
 	}},
 	{info: healthTypeInfo(CheckTypeLVM), predicateFields: LVMPredFields, build: func(in checkBuildInput) (Check, string) { return buildLVMCheck(in.base, in.entry, in.runner) }},
-	{info: conditionTypeInfo(CheckTypeEDAC), predicateFields: EdacPredFields, build: func(in checkBuildInput) (Check, string) { return buildEdacCheck(in.base, in.entry, in.deps) }},
+	{info: conditionTypeInfo(CheckTypeEDAC), predicateFields: EdacPredFields, build: func(in checkBuildInput) (Check, string) { return buildEdacCheck(in.base, in.entry) }},
 	{info: healthTypeInfo(CheckTypeConfig), readsPaths: true, build: func(in checkBuildInput) (Check, string) { return buildConfigCheck(in.base, in.entry, in.runner) }},
 	{info: meteredTypeInfo(conditionTypeInfo(CheckTypeFDS), DataKeyAllocated), predicateFields: FdsPredFields, build: func(in checkBuildInput) (Check, string) { return buildFdsCheck(in.base, in.entry, in.deps) }},
 	{info: conditionTypeInfo(CheckTypeMemory), predicateFields: MemoryPredFields, build: func(in checkBuildInput) (Check, string) { return buildMemoryCheck(in.base, in.entry, in.deps) }},
@@ -379,7 +370,7 @@ var builtinCheckSpecs = []checkSpec{
 		return buildFirewallRulesCheck(in.base, in.entry, in.runner, in.deps)
 	}},
 	{info: conditionTypeInfo(CheckTypeFailedUnits), predicateFields: FailedUnitsPredFields, build: func(in checkBuildInput) (Check, string) {
-		return buildFailedUnitsCheck(in.base, in.entry, in.runner, in.deps)
+		return buildFailedUnitsCheck(in.base, in.entry, in.runner)
 	}},
 	{info: conditionTypeInfo(CheckTypeInotify), predicateFields: InotifyPredFields, build: func(in checkBuildInput) (Check, string) {
 		return buildInotifyCheck(in.base, in.entry, in.deps)

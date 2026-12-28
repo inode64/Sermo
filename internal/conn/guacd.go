@@ -44,7 +44,7 @@ func (guacdProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 		selectProto = guacdDefaultProtocol
 	}
 
-	c, err := newProbeTarget(cfg, defaultPortGuacd).openTCP(ctx)
+	c, err := newProbeTarget(cfg).openTCP(ctx)
 	if err != nil {
 		return Result{}, err
 	}

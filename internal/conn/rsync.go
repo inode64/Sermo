@@ -18,7 +18,7 @@ func (rsyncProtocol) RequiresUser() bool { return false }
 const rsyncGreetingPrefix = "@RSYNCD:"
 
 func (rsyncProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeLineCommand(ctx, cfg, defaultPortRsync, "", func(line string) (Result, bool) {
+	return probeLineCommand(ctx, cfg, "", func(line string) (Result, bool) {
 		version, ok := rsyncGreetingVersion(line)
 		return Result{
 			Version: version,

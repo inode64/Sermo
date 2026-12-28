@@ -99,7 +99,6 @@ type fileWatcher struct {
 	inPanic   func() bool
 	runner    HookRunner
 	emit      func(Event)
-	publish   func(string, string, checks.Result)
 	observe   func(context.Context, checks.Result, bool)
 	// recordBand persists one per-cycle state sample of the size threshold:
 	// true while no watched path breaches it (an absent path counting whatever
@@ -145,8 +144,6 @@ func (w *fileWatcher) runCycle(ctx context.Context) {
 	result := w.snapshot(current, paths, failures, blind)
 	if w.observe != nil {
 		w.observe(ctx, result, observeOnlyCycle(ctx))
-	} else if w.publish != nil {
-		w.publish(w.name, checks.CheckTypeFile, result)
 	}
 	// The sample reads the fresh scan, never the baseline: observe-only cycles
 	// rewrite the baseline's breached flag to preserve edge detection, and a

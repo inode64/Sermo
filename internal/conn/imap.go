@@ -33,7 +33,7 @@ func (imapProtocol) DefaultPort() int   { return defaultPortIMAP }
 func (imapProtocol) RequiresUser() bool { return false }
 
 func (imapProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeBanner(ctx, cfg, defaultPortIMAP, imapHandshake)
+	return probeBanner(ctx, cfg, imapHandshake)
 }
 
 // imapHandshake reads the server greeting (which must be OK or PREAUTH; a BYE

@@ -22,7 +22,7 @@ const (
 )
 
 func (spamdProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeLineCommand(ctx, cfg, defaultPortSpamd, spamdCommandPing, func(line string) (Result, bool) {
+	return probeLineCommand(ctx, cfg, spamdCommandPing, func(line string) (Result, bool) {
 		version, ok := parseSpamdPong(line)
 		return Result{Extra: map[string]string{extraProtocol: version, extraPing: respPong}}, ok
 	}, "not a spamd PONG reply: %q")

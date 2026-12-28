@@ -67,7 +67,7 @@ func isCoredumpHandlerUnit(unit string) bool {
 	return strings.HasPrefix(unit, coredumpCollector+"@")
 }
 
-func buildFailedUnitsCheck(b base, entry map[string]any, runner execx.Runner, deps Deps) (Check, string) {
+func buildFailedUnitsCheck(b base, entry map[string]any, runner execx.Runner) (Check, string) {
 	backend, err := servicemgr.ParseBackend(cfgval.AsString(entry[CheckKeyBackend]))
 	if err != nil {
 		return nil, CheckTypeFailedUnits + " check backend must be " + servicemgr.BackendInitSummary
@@ -82,7 +82,6 @@ func buildFailedUnitsCheck(b base, entry map[string]any, runner execx.Runner, de
 		op:      op,
 		value:   value,
 		runner:  runner,
-		sampler: deps.FailedUnitsSampler,
 	}, ""
 }
 

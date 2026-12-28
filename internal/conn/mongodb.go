@@ -118,8 +118,7 @@ func MongoConnect(cfg Config) (*mongo.Client, error) {
 // failed a healthy local mongod, and a member advertising another name dropped
 // the configured address (and its interface binding) altogether.
 func mongoClientOptions(cfg Config) *options.ClientOptions {
-	target := newProbeTarget(cfg, defaultPortMongoDB)
-	host, _ := target.hostPort()
+	target := newProbeTarget(cfg)
 	opts := options.Client().SetHosts([]string{target.address()}).SetDirect(true)
 	if cfg.Interface != "" {
 		opts.SetDialer(target.dialer())
@@ -137,7 +136,7 @@ func mongoClientOptions(cfg Config) *options.ClientOptions {
 		opts.SetAuth(options.Credential{Username: cfg.User, Password: cfg.Password, AuthSource: authSource})
 	}
 	if mode := netutil.NormalizeTLS(cfg.TLS); mode != "" {
-		opts.SetTLSConfig(netutil.TLSClientConfigForMode(host, mode))
+		opts.SetTLSConfig(netutil.TLSClientConfigForMode(cfg.Host, mode))
 	}
 	return opts
 }

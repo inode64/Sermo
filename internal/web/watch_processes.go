@@ -7,12 +7,6 @@ import (
 	"strconv"
 )
 
-// watchProcessKiller is the optional backend capability behind the
-// unowned_processes kill route.
-type watchProcessKiller interface {
-	KillWatchProcess(ctx context.Context, watch string, req WatchProcessKillRequest) ActionResult
-}
-
 // parseProcessIdentity reads the {pid} path value and the start_ticks query of
 // a route that signals one displayed process. Both must be positive: the pair
 // is the identity the backend re-verifies, so a missing or zero start ticks
@@ -38,11 +32,6 @@ func (s *Server) handleWatchProcessKill(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	killer, ok := backend.(watchProcessKiller)
-	if !ok {
-		writeError(w, http.StatusNotImplemented, "process kill is not available")
-		return
-	}
 	pid, startTicks, err := parseProcessIdentity(r, "watch process")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -56,7 +45,7 @@ func (s *Server) handleWatchProcessKill(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	s.operateAction(w, backend, func(ctx context.Context, _ Backend) ActionResult {
-		return killer.KillWatchProcess(ctx, r.PathValue(apiParamName), req)
+	s.operateAction(w, backend, func(ctx context.Context, backend Backend) ActionResult {
+		return backend.KillWatchProcess(ctx, r.PathValue(apiParamName), req)
 	})
 }

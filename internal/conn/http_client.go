@@ -31,8 +31,8 @@ func httpProbeClient(iface string, tlsConfig *tls.Config) *http.Client {
 // livenessProbeBase is httpProbeBase for an endpoint judged by its status alone,
 // which must not borrow the status of wherever a redirect leads: an auth proxy's
 // login page answers 200 too.
-func livenessProbeBase(cfg Config, defaultPort int) (*http.Client, string) {
-	client, base := httpProbeBase(cfg, defaultPort)
+func livenessProbeBase(cfg Config) (*http.Client, string) {
+	client, base := httpProbeBase(cfg)
 	return httpx.WithoutRedirects(client), base
 }
 
@@ -40,27 +40,26 @@ func livenessProbeBase(cfg Config, defaultPort int) (*http.Client, string) {
 // probes. Its client always preserves cfg.Interface through httpProbeClient;
 // TLS follows the normal probe policy (plaintext by default, or HTTPS with an
 // optional operator-selected skip-verify mode).
-func httpProbeBase(cfg Config, defaultPort int) (*http.Client, string) {
-	return httpProbeBaseWithTLSMode(cfg, defaultPort, netutil.NormalizeTLS(cfg.TLS))
+func httpProbeBase(cfg Config) (*http.Client, string) {
+	return httpProbeBaseWithTLSMode(cfg, netutil.NormalizeTLS(cfg.TLS))
 }
 
 // httpProbeBaseWithTLSMode builds an HTTP probe target with an explicit TLS
 // policy. Most protocols use httpProbeBase and inherit cfg.TLS; protocols with
 // a documented policy (such as UniFi's self-signed HTTPS default) pass their
 // resolved mode here without duplicating host/port or interface binding.
-func httpProbeBaseWithTLSMode(cfg Config, defaultPort int, tlsMode string) (*http.Client, string) {
-	target := newProbeTarget(cfg, defaultPort)
-	host, _ := target.hostPort()
+func httpProbeBaseWithTLSMode(cfg Config, tlsMode string) (*http.Client, string) {
+	target := newProbeTarget(cfg)
 	scheme := schemeHTTP
 	var tlsConfig *tls.Config
 	if tlsMode != "" {
 		scheme = schemeHTTPS
-		tlsConfig = netutil.TLSClientConfigForMode(host, tlsMode)
+		tlsConfig = netutil.TLSClientConfigForMode(cfg.Host, tlsMode)
 	}
 	// Built as a URL, not concatenated: an IPv6 zone's % must be escaped for the
 	// request to parse.
 	base := url.URL{Scheme: scheme, Host: target.address()}
-	return httpProbeClient(target.cfg.Interface, tlsConfig), base.String()
+	return httpProbeClient(cfg.Interface, tlsConfig), base.String()
 }
 
 // httpProbeResponse is one bounded HTTP probe exchange: the status code, the

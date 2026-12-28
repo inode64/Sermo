@@ -44,14 +44,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	if roleFrom(r.Context()) == roleGuest {
 		snapshot.Mounts = redactMountCmdlines(snapshot.Mounts)
 	}
-	if generation > 0 {
-		snapshot.Generation = generation
-	}
+	snapshot.Generation = generation
 	s.writeBackendJSON(w, http.StatusOK, snapshot, generation)
-}
-
-type serviceLockSource interface {
-	ServicesAndLocks(ctx context.Context) ([]Service, []Lock)
 }
 
 // CollectDashboardSnapshot collects the reload-sensitive dashboard sections in
@@ -60,12 +54,7 @@ type serviceLockSource interface {
 func CollectDashboardSnapshot(ctx context.Context, backend Backend, since time.Duration) DashboardSnapshot {
 	var snapshot DashboardSnapshot
 	var wg sync.WaitGroup
-	if source, ok := backend.(serviceLockSource); ok {
-		wg.Go(func() { snapshot.Services, snapshot.Locks = source.ServicesAndLocks(ctx) })
-	} else {
-		wg.Go(func() { snapshot.Services = backend.Services(ctx) })
-		wg.Go(func() { snapshot.Locks = backend.Locks(ctx) })
-	}
+	wg.Go(func() { snapshot.Services, snapshot.Locks = backend.ServicesAndLocks(ctx) })
 	wg.Go(func() { snapshot.Mounts = backend.Mounts(ctx) })
 	wg.Go(func() { snapshot.Notifiers = backend.Notifiers(ctx) })
 	wg.Go(func() { snapshot.Daemon = backend.DaemonInfo(ctx) })
@@ -88,25 +77,18 @@ func CollectDashboardSnapshot(ctx context.Context, backend Backend, since time.D
 	snapshot.Monitoring.Paused = snapshot.Monitoring.Total - snapshot.Monitoring.Monitored
 	// DaemonInfo warms the shared SSH sampler cache above. Read sessions after
 	// the parallel batch so this aggregate does not race a duplicate host scan.
-	if source, ok := backend.(sessionInventorySource); ok {
-		snapshot.Sessions = source.Sessions(ctx)
-	}
+	snapshot.Sessions = backend.Sessions(ctx)
 	return snapshot
 }
 
 func (s *Server) dashboardSnapshot(ctx context.Context, backend Backend, since time.Duration) DashboardSnapshot {
 	var snapshot DashboardSnapshot
-	if s.Readiness == nil {
-		snapshot = CollectDashboardSnapshot(ctx, backend, since)
-		snapshot.Ready = readyFallback(len(snapshot.Services))
-	} else {
-		var ready ReadyReport
-		var wg sync.WaitGroup
-		wg.Go(func() { snapshot = CollectDashboardSnapshot(ctx, backend, since) })
-		wg.Go(func() { ready = s.Readiness.Report(ctx) })
-		wg.Wait()
-		snapshot.Ready = ready
-	}
+	var ready ReadyReport
+	var wg sync.WaitGroup
+	wg.Go(func() { snapshot = CollectDashboardSnapshot(ctx, backend, since) })
+	wg.Go(func() { ready = s.Readiness.Report(ctx) })
+	wg.Wait()
+	snapshot.Ready = ready
 	snapshot.Live = s.liveReport(time.Now(), len(snapshot.Services))
 	return snapshot
 }
@@ -144,26 +126,12 @@ func (s *Server) handleMonitoring(w http.ResponseWriter, r *http.Request) {
 	s.readJSON(w, r, func(ctx context.Context, backend Backend) any { return backend.MonitoringStatus(ctx) })
 }
 
-// readyReportFromBackend builds the readiness report: it delegates to the
-// configured Readiness probe when present, otherwise reports ready with the
-// service count.
-func (s *Server) readyReportFromBackend(ctx context.Context, backend Backend) ReadyReport {
-	if s.Readiness != nil {
-		return s.Readiness.Report(ctx)
-	}
-	return readyFallback(backend.ServiceCount())
-}
-
-func readyFallback(services int) ReadyReport {
-	return ReadyReport{Ready: true, Status: apiStatusOK, Services: services}
-}
-
 func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
-	backend, generation, ok := s.backendRead(w)
+	_, generation, ok := s.backendRead(w)
 	if !ok {
 		return
 	}
-	rep := s.readyReportFromBackend(r.Context(), backend)
+	rep := s.Readiness.Report(r.Context())
 	status := http.StatusOK
 	if !rep.Ready {
 		status = http.StatusServiceUnavailable

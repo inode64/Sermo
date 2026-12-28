@@ -356,12 +356,11 @@ type Server struct {
 	// defaultMaxSeriesWindow; the daemon sets it from engine.retention_1d.
 	MaxSeriesWindow time.Duration
 
-	OperationTimeout time.Duration
-	// OperationTimeoutSource supplies the active maximum timeout after a daemon
-	// reload, including watch probe budgets. It is optional; OperationTimeout
-	// remains the fallback.
+	// OperationTimeoutSource supplies the active maximum operation timeout,
+	// watch probe budgets included, which a daemon reload can change. Nil or a
+	// zero answer uses defaultOperationTimeout.
 	OperationTimeoutSource func() time.Duration
-	// Readiness is optional; nil makes /readyz report ready (tests).
+	// Readiness answers /readyz and the dashboard's readiness section.
 	Readiness ReadinessChecker
 
 	// Reload, if set, is called for admin POST /api/reload requests. It should
@@ -394,13 +393,9 @@ type Server struct {
 	now func() time.Time
 }
 
-type sessionInventorySource interface {
-	Sessions(ctx context.Context) SessionInventory
-}
-
 // BackendSource hands the server the Backend a request runs against and the
-// configuration generation it belongs to; 0 means generations are not tracked.
-// The daemon's reloadable holder swaps generations atomically.
+// configuration generation it belongs to, counted from 1. The daemon's
+// reloadable holder swaps generations atomically.
 type BackendSource interface {
 	BeginBackendRead() (Backend, uint64)
 }
@@ -530,11 +525,9 @@ func serverWriteTimeout(maxOp time.Duration) time.Duration {
 }
 
 func (s *Server) actionWriteTimeout() time.Duration {
-	timeout := s.OperationTimeout
+	var timeout time.Duration
 	if s.OperationTimeoutSource != nil {
-		if current := s.OperationTimeoutSource(); current > 0 {
-			timeout = current
-		}
+		timeout = s.OperationTimeoutSource()
 	}
 	return serverWriteTimeout(timeout)
 }
@@ -655,9 +648,6 @@ func (s *Server) mutationBackend(w http.ResponseWriter, r *http.Request) (Backen
 	if !ok {
 		return nil, false
 	}
-	if generation == 0 {
-		return backend, true
-	}
 	w.Header().Set(HeaderGeneration, strconv.FormatUint(generation, 10))
 	raw := strings.TrimSpace(r.Header.Get(HeaderGeneration))
 	if raw == "" {
@@ -691,9 +681,7 @@ func (s *Server) readJSON(w http.ResponseWriter, r *http.Request, read func(cont
 // writeBackendJSON marks a read response with the generation that produced its
 // body, so the browser can reject a response from another daemon reload.
 func (*Server) writeBackendJSON(w http.ResponseWriter, status int, v any, generation uint64) {
-	if generation > 0 {
-		w.Header().Set(HeaderGeneration, strconv.FormatUint(generation, 10))
-	}
+	w.Header().Set(HeaderGeneration, strconv.FormatUint(generation, 10))
 	writeJSON(w, status, v)
 }
 

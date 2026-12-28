@@ -67,14 +67,13 @@ type diskIOState struct {
 // no I/O at all is confirmed against sysfs before it is reported as idle.
 type diskIOCheck struct {
 	base
-	device    string
-	preds     []levelPred
-	sampler   DiskIOSamplerFunc
-	deviceBus BlockDeviceBusFunc
-	probe     deviceProbe
-	clock     func() time.Time
-	state     *diskIOState
-	last      lastSample
+	device  string
+	preds   []levelPred
+	sampler DiskIOSamplerFunc
+	probe   deviceProbe
+	clock   func() time.Time
+	state   *diskIOState
+	last    lastSample
 }
 
 func (c *diskIOCheck) Run(_ context.Context) Result {
@@ -119,7 +118,7 @@ func (c *diskIOCheck) Run(_ context.Context) Result {
 	c.last.record("", values, start)
 	res := c.grade(c.result(ok, fmt.Sprintf("diskio %s util %.1f%% read %s write %s await %.1fms",
 		c.device, rates.UtilPct, formatSummaryBytesPerSecond(rates.ReadBytes), formatSummaryBytesPerSecond(rates.WriteBytes), rates.AwaitMs), start), values)
-	res.Data = withDeviceBus(DiskIOResultData(c.device, rates, s), c.deviceBus, c.device)
+	res.Data = withDeviceBus(DiskIOResultData(c.device, rates, s), c.device)
 	res.Data[DataKeyValue] = firstPredValue(c.preds, values, rates.UtilPct)
 	return res
 }

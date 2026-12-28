@@ -53,15 +53,6 @@ func loadConfig(t *testing.T, global string, opts ...Option) (*Config, error) {
 	return Load(global, append(hermetic, opts...)...)
 }
 
-func withPathDirs(kind string) Option {
-	return func(o *loadOptions) {
-		if o.pathDirs == nil {
-			o.pathDirs = map[string][]string{}
-		}
-		o.pathDirs[kind] = nil
-	}
-}
-
 func withServiceUnits(backend string, units []string) Option {
 	return func(o *loadOptions) {
 		if o.serviceUnits == nil {

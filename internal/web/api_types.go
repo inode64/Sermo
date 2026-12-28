@@ -880,6 +880,12 @@ type Backend interface {
 	// Services returns the current view of every configured service (including those
 	// with `enabled: false` in their YAML so they remain visible for activation).
 	Services(ctx context.Context) []Service
+	// ServicesAndLocks returns Services and Locks from one scan of the runtime
+	// locks, so the dashboard's two sections agree.
+	ServicesAndLocks(ctx context.Context) ([]Service, []Lock)
+	// Sessions returns the interactive sessions and the running database
+	// statements of every configured source.
+	Sessions(ctx context.Context) SessionInventory
 	// Watches returns configured host-level and service-scoped watches (including
 	// those with `enabled: false` so they remain visible in the dashboard).
 	Watches(ctx context.Context) []Watch
@@ -943,6 +949,14 @@ type Backend interface {
 	CloseTerminalSession(ctx context.Context, name string, session TerminalSession) ActionResult
 	// CloseEmptyTerminalSession closes one freshly verified empty tmux server.
 	CloseEmptyTerminalSession(ctx context.Context, name, check string) ActionResult
+	// CloseSMBSession closes one freshly verified Samba worker connection.
+	CloseSMBSession(ctx context.Context, service, check, identity string) ActionResult
+	// KillDBQuery cancels one freshly sampled database statement, or closes its
+	// connection.
+	KillDBQuery(ctx context.Context, service string, req DBQueryKillRequest) ActionResult
+	// KillWatchProcess signals one process an unowned_processes watch lists,
+	// after verifying that exact incarnation again.
+	KillWatchProcess(ctx context.Context, watch string, req WatchProcessKillRequest) ActionResult
 	// CompactState prunes persisted history older than before and vacuums the
 	// state database. Zero before selects the normal retention window.
 	CompactState(ctx context.Context, before time.Time) StateCompactResult

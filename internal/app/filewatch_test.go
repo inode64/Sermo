@@ -448,7 +448,7 @@ func TestFileWatchRecursiveOlderThanDatesRegularFilesOnly(t *testing.T) {
 	w.check = map[string]any{checks.CheckKeyOlderThan: "1h"}
 	w.now = func() time.Time { return now }
 	var latest checks.Result
-	w.publish = func(_, _ string, res checks.Result) { latest = res }
+	w.observe = func(_ context.Context, res checks.Result, _ bool) { latest = res }
 
 	w.runCycle(t.Context())
 
@@ -511,12 +511,12 @@ func TestFileWatchPublishesSnapshot(t *testing.T) {
 	h := &fileWatchHarness{}
 	w := h.watcher(dir, true, fileCond{sizeChange: true})
 	var got checks.Result
-	w.publish = func(watch, checkType string, res checks.Result) {
+	w.observe = (&Watch{Name: "fw", CheckType: checks.CheckTypeFile, Publish: func(watch, checkType string, res checks.Result) {
 		if watch != "fw" || checkType != checks.CheckTypeFile {
 			t.Fatalf("publish target = %s/%s", watch, checkType)
 		}
 		got = res
-	}
+	}}).observeResult
 
 	w.runCycle(context.Background())
 
@@ -549,7 +549,7 @@ func TestFileWatchSnapshotNamesTheMeasuredRoot(t *testing.T) {
 	w.paths = []string{missing, first, second}
 	w.absentOK = true
 	var got checks.Result
-	w.publish = func(_, _ string, res checks.Result) { got = res }
+	w.observe = func(_ context.Context, res checks.Result, _ bool) { got = res }
 
 	w.runCycle(context.Background())
 
@@ -607,7 +607,7 @@ func TestFileWatchSnapshotUsesReadableAge(t *testing.T) {
 	w := (&fileWatchHarness{}).watcher(path, false, fileCond{olderThan: time.Hour})
 	w.now = func() time.Time { return now }
 	var got checks.Result
-	w.publish = func(_, _ string, res checks.Result) { got = res }
+	w.observe = func(_ context.Context, res checks.Result, _ bool) { got = res }
 
 	w.runCycle(context.Background())
 
@@ -620,7 +620,7 @@ func TestFileWatchPublishesMissingSnapshot(t *testing.T) {
 	h := &fileWatchHarness{}
 	w := h.watcher(filepath.Join(t.TempDir(), "missing"), false, fileCond{onDelete: true})
 	var got checks.Result
-	w.publish = func(_, _ string, res checks.Result) { got = res }
+	w.observe = func(_ context.Context, res checks.Result, _ bool) { got = res }
 
 	w.runCycle(context.Background())
 
@@ -787,7 +787,7 @@ func TestFileWatchParentReplacedByAFileIsADeletion(t *testing.T) {
 	h := &fileWatchHarness{}
 	w := h.watcher(f, false, fileCond{onDelete: true})
 	var latest checks.Result
-	w.publish = func(_, _ string, res checks.Result) { latest = res }
+	w.observe = func(_ context.Context, res checks.Result, _ bool) { latest = res }
 
 	w.runCycle(context.Background())
 	if err := os.RemoveAll(parent); err != nil {
@@ -818,7 +818,7 @@ func TestFileWatchUnreadablePathIsNotADeletion(t *testing.T) {
 	h := &fileWatchHarness{}
 	w := h.watcher(f, false, fileCond{onDelete: true, sizeChange: true})
 	var latest checks.Result
-	w.publish = func(_, _ string, res checks.Result) { latest = res }
+	w.observe = func(_ context.Context, res checks.Result, _ bool) { latest = res }
 
 	w.runCycle(context.Background())
 	aside := parent + ".aside"
@@ -877,7 +877,7 @@ func TestFileWatchUnreadableSubtreeKeepsItsEntries(t *testing.T) {
 	h := &fileWatchHarness{}
 	w := h.watcher(root, true, fileCond{onDelete: true})
 	var latest checks.Result
-	w.publish = func(_, _ string, res checks.Result) { latest = res }
+	w.observe = func(_ context.Context, res checks.Result, _ bool) { latest = res }
 
 	w.runCycle(context.Background())
 	if err := os.Chmod(sub, 0); err != nil {
@@ -896,7 +896,7 @@ func TestFileWatchUnreadableSubtreeKeepsItsEntries(t *testing.T) {
 
 	blind := h.watcher(root, true, fileCond{onDelete: true})
 	var fresh checks.Result
-	blind.publish = func(_, _ string, res checks.Result) { fresh = res }
+	blind.observe = func(_ context.Context, res checks.Result, _ bool) { fresh = res }
 	blind.runCycle(context.Background())
 	if fresh.Observation() != checks.ObservationHealthy {
 		t.Fatalf("snapshot of a subtree never read = %+v, want the skip it always was", fresh)
@@ -934,7 +934,7 @@ func TestFileWatchHungScanReadsAsUnavailable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "report")
 	w := hungScanWatcher(h, hung, path, path)
 	var latest checks.Result
-	w.publish = func(_, _ string, res checks.Result) { latest = res }
+	w.observe = func(_ context.Context, res checks.Result, _ bool) { latest = res }
 
 	done := make(chan struct{})
 	go func() {
@@ -978,7 +978,7 @@ func TestFileWatchSlowScanIsNotHung(t *testing.T) {
 			return os.Lstat(path)
 		}
 		var latest checks.Result
-		w.publish = func(_, _ string, res checks.Result) { latest = res }
+		w.observe = func(_ context.Context, res checks.Result, _ bool) { latest = res }
 
 		w.runCycle(context.Background())
 
@@ -1218,7 +1218,7 @@ func TestFileWatchAbsentPathIsFailureByDefault(t *testing.T) {
 		name:    "fw",
 		paths:   []string{filepath.Join(t.TempDir(), "nope")},
 		cond:    fileCond{sizeOp: ">", sizeValue: 0},
-		publish: func(_, _ string, r checks.Result) { got = r },
+		observe: func(_ context.Context, r checks.Result, _ bool) { got = r },
 	}
 	w.runCycle(context.Background())
 	if got.OK {
@@ -1236,7 +1236,7 @@ func TestFileWatchAbsentOKReportsHealthyUntilTheFileAppears(t *testing.T) {
 	h := &fileWatchHarness{}
 	w := h.watcher(f, false, fileCond{sizeOp: ">", sizeValue: 0})
 	w.absentOK = true
-	w.publish = func(_, _ string, r checks.Result) { got = r }
+	w.observe = func(_ context.Context, r checks.Result, _ bool) { got = r }
 
 	w.runCycle(context.Background())
 	if !got.OK {

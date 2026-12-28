@@ -147,5 +147,5 @@ func TestPostgresProbeOverUnixSocket(t *testing.T) {
 }
 
 func postgresDSNForTest(cfg Config) string {
-	return buildPGDSNWithTarget(newProbeTarget(cfg, defaultPortPostgres))
+	return buildPGDSNWithTarget(newProbeTarget(Resolve(postgresProtocol{}, cfg)))
 }

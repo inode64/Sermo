@@ -2164,7 +2164,7 @@ func TestCycleCooldownSuppresses(t *testing.T) {
 }
 
 func TestCycleCooldownSkipsToNextFiringRule(t *testing.T) {
-	// restart is in cooldown; a later alert-only remediation rule still notifies.
+	// restart is in cooldown; a later alert rule still notifies.
 	tree := map[string]any{"rules": map[string]any{
 		"a-restart": map[string]any{
 			"type": "remediation",
@@ -2172,7 +2172,7 @@ func TestCycleCooldownSkipsToNextFiringRule(t *testing.T) {
 			"then": map[string]any{"action": "restart"},
 		},
 		"b-notify": map[string]any{
-			"type": "remediation",
+			"type": "alert",
 			"if":   map[string]any{"failed": map[string]any{"check": "http"}},
 			"then": map[string]any{"action": "alert", "message": "http still down"},
 		},

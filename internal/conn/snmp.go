@@ -102,14 +102,13 @@ func snmpVersionName(cfg Config) string {
 // when no user is set, otherwise v3 USM (authNoPriv with SHA when a password is
 // present, else noAuthNoPriv).
 func buildSNMPParams(ctx context.Context, cfg Config, timeout time.Duration) (*g.GoSNMP, error) {
-	target := newProbeTarget(cfg, defaultSNMPPort)
-	host, port := target.hostPort()
-	udpPort, err := wireUint16(ProtocolNameSNMP, "port", port)
+	target := newProbeTarget(cfg)
+	udpPort, err := wireUint16(ProtocolNameSNMP, "port", cfg.Port)
 	if err != nil {
 		return nil, err
 	}
 	p := &g.GoSNMP{
-		Target:    host,
+		Target:    cfg.Host,
 		Port:      udpPort,
 		Transport: networkUDP,
 		Context:   ctx,

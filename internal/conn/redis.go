@@ -103,7 +103,7 @@ func (redisProtocol) RequiresUser() bool { return false }
 // set, verifies the server answers PING, and reads its version. The caller's
 // context bounds the probe.
 func (redisProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeBanner(ctx, cfg, defaultPortRedis, redisHandshake)
+	return probeBanner(ctx, cfg, redisHandshake)
 }
 
 // redisHandshake runs the RESP handshake on rw: optional AUTH, a PING that must

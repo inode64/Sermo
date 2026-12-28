@@ -603,8 +603,8 @@ func (w *Worker) settlingAfterOperation() bool {
 // ruledChecks indexes, in one walk of every rule tree, the named checks the
 // rules read: read holds every one of them, so the health reporter stays out of
 // their way, and operationOnly those read by some rule with an operation
-// (restart, start, stop, reload, resume) and by no alert or operation-less
-// remediation, whose busy episodes the reporter announces itself. Guards count
+// (restart, start, stop, reload, resume) and by no alert, whose busy episodes the
+// reporter announces itself. Guards count
 // as readers but never as operation rules: they report through their own block
 // events. Only named `check:` references count — an inline metric belongs to
 // no named check.
@@ -1008,11 +1008,7 @@ func (w *Worker) withholdRemediation(ctx context.Context, ev *rules.Evaluator, f
 }
 
 func (w *Worker) runFiringRemediation(ctx context.Context, ev *rules.Evaluator, now func() time.Time, firing firingRule) bool {
-	op, hasOperation := firing.Rule.Operation()
-	if !hasOperation {
-		w.emitAlerts(ctx, ev, firing.Rule, firing.announce(), firing.change, firing.severity)
-		return false
-	}
+	op, _ := firing.Rule.Operation()
 	// A within window outlives its condition until the matches age out. That
 	// holds the episode open, but only a cycle that observed the condition may
 	// act, or the cure of an incident would repeat on every cooldown.

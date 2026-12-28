@@ -28,10 +28,6 @@ func (fakeStartReader) LoadAverages() (float64, float64, float64, bool) {
 }
 func (fakeStartReader) NumCPU() int         { return 1 }
 func (fakeStartReader) ClockTicks() float64 { return 100 }
-func (r fakeStartReader) ProcessStartTime(pid int) (time.Time, bool) {
-	started, ok := r.starts[pid]
-	return started, ok
-}
 func (r fakeStartReader) ProcessStart(pid int) (uint64, time.Time, bool) {
 	started, ok := r.starts[pid]
 	return r.ticks[pid], started, ok

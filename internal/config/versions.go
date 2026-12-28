@@ -143,7 +143,7 @@ func (c *Config) materializeRegistry(ctx context.Context, names []string, reg ma
 		toks := tokensFor(tmpl.Name)
 		instances := c.materializeTemplate(ctx, tmpl, body, toks, kind)
 		for _, inst := range instances {
-			if existing, ok := reg[inst.Name]; ok && existing.Name == inst.Name {
+			if existing, ok := reg[inst.Name]; ok {
 				c.recordMaterializedNameCollision(kind, tmpl, inst, existing)
 				continue
 			}

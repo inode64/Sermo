@@ -47,7 +47,7 @@ func (lvmpolldProtocol) DefaultPort() int   { return defaultPortNone }
 func (lvmpolldProtocol) RequiresUser() bool { return false }
 
 func (lvmpolldProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	c, err := newProbeTarget(cfg, defaultPortNone).openStream(ctx)
+	c, err := newProbeTarget(cfg).openStream(ctx)
 	if err != nil {
 		return Result{}, err
 	}

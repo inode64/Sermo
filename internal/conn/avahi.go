@@ -38,8 +38,8 @@ func (avahiProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 }
 
 // avahiProbe connects to the bus and queries the Avahi server object.
-func avahiProbe(ctx context.Context, cfg Config, addr string) (Result, error) {
-	conn, err := connectDBus(ctx, cfg, addr)
+func avahiProbe(ctx context.Context, cfg Config) (Result, error) {
+	conn, err := connectDBus(ctx, cfg, cfg.Socket)
 	if err != nil {
 		return Result{}, probeErr(ProtocolNameAvahi, stepConnect, err)
 	}

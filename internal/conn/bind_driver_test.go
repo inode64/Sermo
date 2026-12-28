@@ -26,7 +26,7 @@ func testExternalModuleInterfaceBinding(t *testing.T) {
 		}},
 		{"postgres-config", func(t *testing.T) {
 			t.Helper()
-			cfg, err := postgresConfig(Config{User: "u", Interface: "eth0"})
+			cfg, err := postgresConfig(Resolve(postgresProtocol{}, Config{User: "u", Interface: "eth0"}))
 			if err != nil {
 				t.Fatalf("postgresConfig: %v", err)
 			}
@@ -37,21 +37,21 @@ func testExternalModuleInterfaceBinding(t *testing.T) {
 		{"mysql-config", func(t *testing.T) {
 			t.Helper()
 			input := Config{User: "u", Password: "p", Interface: "eth0"}
-			cfg := buildMySQLConfigWithTarget(newProbeTarget(input, defaultPortMySQL))
+			cfg := buildMySQLConfigWithTarget(newProbeTarget(input))
 			if cfg.DialFunc == nil {
 				t.Fatal("mysql config must set DialFunc when interface is set")
 			}
 		}},
 		{"ldap-probe-dialer", func(t *testing.T) {
 			t.Helper()
-			d := newProbeTarget(Config{Interface: "eth0"}, defaultPortLDAP).dialerWithTimeout(time.Second)
+			d := newProbeTarget(Config{Interface: "eth0"}).dialerWithTimeout(time.Second)
 			if d.Control == nil {
 				t.Fatal("LDAP probe dialer must use BindDialer when interface is set")
 			}
 		}},
 		{"libvirt-remote-dialer", func(t *testing.T) {
 			t.Helper()
-			d := newProbeTarget(Config{Interface: "eth0"}, defaultPortLibvirt).dialerWithTimeout(time.Second)
+			d := newProbeTarget(Config{Interface: "eth0"}).dialerWithTimeout(time.Second)
 			if d.Control == nil {
 				t.Fatal("libvirt remote dialer must use BindDialer when interface is set")
 			}
@@ -66,7 +66,7 @@ func testExternalModuleInterfaceBinding(t *testing.T) {
 		}},
 		{"http-probe-base", func(t *testing.T) {
 			t.Helper()
-			client, base := httpProbeBase(Config{Host: "probe.example", Port: 8443, TLS: netutil.TLSModeSkipVerify, Interface: "eth0"}, 8080)
+			client, base := httpProbeBase(Config{Host: "probe.example", Port: 8443, TLS: netutil.TLSModeSkipVerify, Interface: "eth0"})
 			if base != "https://probe.example:8443" {
 				t.Fatalf("base = %q", base)
 			}
@@ -77,7 +77,7 @@ func testExternalModuleInterfaceBinding(t *testing.T) {
 		}},
 		{"http-probe-base-explicit-TLS", func(t *testing.T) {
 			t.Helper()
-			client, base := httpProbeBaseWithTLSMode(Config{Host: "probe.example", Interface: "eth0"}, 8080, netutil.TLSModeSkipVerify)
+			client, base := httpProbeBaseWithTLSMode(Config{Host: "probe.example", Port: 8080, Interface: "eth0"}, netutil.TLSModeSkipVerify)
 			if base != "https://probe.example:8080" {
 				t.Fatalf("base = %q", base)
 			}

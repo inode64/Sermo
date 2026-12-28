@@ -32,7 +32,7 @@ const (
 )
 
 func (nntpProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeBanner(ctx, cfg, defaultPortNNTP, nntpHandshake)
+	return probeBanner(ctx, cfg, nntpHandshake)
 }
 
 // nntpHandshake reads the greeting (200 posting allowed / 201 posting

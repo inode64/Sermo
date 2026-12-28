@@ -18,7 +18,7 @@ func TestFileWatchSizeMessageMatchesSnapshotAndHook(t *testing.T) {
 	h := &fileWatchHarness{}
 	w := h.watcher(path, false, fileCond{sizeOp: ">", sizeValue: 0.000001})
 	var latest checks.Result
-	w.publish = func(_, _ string, res checks.Result) { latest = res }
+	w.observe = func(_ context.Context, res checks.Result, _ bool) { latest = res }
 	w.runCycle(t.Context())
 	w.runCycle(t.Context())
 	if latest.OK || len(h.fired) != 1 {
@@ -85,7 +85,7 @@ func TestFileWatchHealthIncludesEveryPath(t *testing.T) {
 	}
 	w := &fileWatcher{paths: []string{fresh, stale}, cond: fileCond{olderThan: time.Hour}, now: func() time.Time { return now }}
 	var latest checks.Result
-	w.publish = func(_, _ string, res checks.Result) { latest = res }
+	w.observe = func(_ context.Context, res checks.Result, _ bool) { latest = res }
 	w.runCycle(context.Background())
 	if latest.OK {
 		t.Fatal("a fresh first path must not hide a stale second path")
@@ -123,7 +123,7 @@ func TestFileWatchHealthSummaryNamesFailingPath(t *testing.T) {
 			w.summary = "${path}: ${trigger} ${value}"
 			w.now = func() time.Time { return now }
 			var latest checks.Result
-			w.publish = func(_, _ string, res checks.Result) { latest = res }
+			w.observe = func(_ context.Context, res checks.Result, _ bool) { latest = res }
 			w.runCycle(t.Context())
 			if latest.OK || latest.Message != stale+": older_than 2h" || latest.Data[checks.DataKeyPath] != stale || latest.Data[checks.DataKeySize] != int64(20) {
 				t.Fatalf("stale path must own the diagnostic: %+v", latest)

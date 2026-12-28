@@ -10,7 +10,7 @@ import (
 	"sermo/internal/checks"
 )
 
-// dbKillBackend adds the optional query-kill capability to the shared fake.
+// dbKillBackend records every query kill that reached it.
 type dbKillBackend struct {
 	*fakeBackend
 	killed []DBQuerySession
@@ -68,16 +68,6 @@ func TestDBQueryKillEndpointRequiresStatementIdentity(t *testing.T) {
 	h.ServeHTTP(rec, postReq(testPathQuery(path, testQueryParams(APIQueryID, "7", APIQueryIdentity, "7:70"))))
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("a rejected kill status = %d, want 409", rec.Code)
-	}
-}
-
-func TestDBQueryKillEndpointWithoutCapability(t *testing.T) {
-	h := newServer(&fakeBackend{})
-	path := testServicePath("mariadb", APISegmentDBQueries, "long-queries", APIActionKill)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, postReq(testPathQuery(path, testQueryParams(APIQueryID, "7", APIQueryIdentity, "7:70"))))
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want 501", rec.Code)
 	}
 }
 

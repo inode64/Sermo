@@ -620,7 +620,6 @@ func buildFileWatch(name string, entry, checkEntry map[string]any, deps Deps, in
 		inPanic:       deps.Panic.Active,
 		runner:        OSHookRunner{Runner: deps.ExecxRunner},
 		emit:          deps.Emit,
-		publish:       publishWatchSnapshots(deps.WatchSnapshots, deps.watchConfigID),
 		recordBand:    fileBandRecorder(deps, name, checkEntry),
 		now:           deps.Now,
 		severity:      watchSeverityFor(checks.CheckTypeFile, entry, checkEntry),
@@ -628,7 +627,7 @@ func buildFileWatch(name string, entry, checkEntry map[string]any, deps Deps, in
 	}
 	watch := newStatefulWatch(name, checks.CheckTypeFile, entry, deps, interval, fw.runCycle)
 	watch.FireOnFail = true
-	watch.Publish = fw.publish
+	watch.Publish = publishWatchSnapshots(deps.WatchSnapshots, deps.watchConfigID)
 	watch.Emission = emission.Merge(entry[emission.Section], deps.GlobalEmission)
 	watch.ForceSLA = slaForced(checkEntry)
 	watch.RecordAvailability = watchAvailabilityRecorder(deps, name)

@@ -35,7 +35,9 @@ func TestRefreshRoutesAreMutations(t *testing.T) {
 
 	b := &pinnedMutationBackend{generation: 7}
 	rec := httptest.NewRecorder()
-	newServer(b).ServeHTTP(rec, postReq(path))
+	unpinned := postReq(path)
+	unpinned.Header.Del(HeaderGeneration)
+	newServer(b).ServeHTTP(rec, unpinned)
 	if rec.Code != http.StatusPreconditionRequired || len(b.refreshed) != 0 {
 		t.Fatalf("without generation: %d, refreshed %q", rec.Code, b.refreshed)
 	}

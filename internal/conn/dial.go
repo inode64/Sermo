@@ -15,29 +15,24 @@ import (
 	"sermo/internal/netutil"
 )
 
-// probeTarget is the resolved transport target of one connection probe. It
-// owns address defaulting, egress-interface binding and deadline propagation;
-// protocol probes keep ownership of their wire exchange and response parsing.
+// probeTarget is the transport target of one connection probe, whose config
+// Resolve already completed. It owns egress-interface binding and deadline
+// propagation; protocol probes keep ownership of their wire exchange and
+// response parsing.
 //
 // It deliberately has explicit stream/TCP/UDP entry points instead of a
 // transport string exposed to protocols. A stream may select a Unix socket and
 // implicit TLS, while a UDP probe must never accidentally inherit either.
 type probeTarget struct {
-	cfg         Config
-	defaultPort int
+	cfg Config
 }
 
-func newProbeTarget(cfg Config, defaultPort int) probeTarget {
-	return probeTarget{cfg: cfg, defaultPort: defaultPort}
-}
-
-func (t probeTarget) hostPort() (string, int) {
-	return t.cfg.hostPortDefaults(t.defaultPort)
+func newProbeTarget(cfg Config) probeTarget {
+	return probeTarget{cfg: cfg}
 }
 
 func (t probeTarget) address() string {
-	host, port := t.hostPort()
-	return netutil.JoinHostPort(host, port)
+	return netutil.JoinHostPort(t.cfg.Host, t.cfg.Port)
 }
 
 func (t probeTarget) dialer() *net.Dialer {
@@ -56,8 +51,7 @@ func (t probeTarget) dialerWithTimeout(timeout time.Duration) *net.Dialer {
 // openStream so callers that require TCP (for example binary protocols) cannot
 // accidentally use a configured Unix socket.
 func (t probeTarget) dialTLS(ctx context.Context) (net.Conn, error) {
-	host, port := t.hostPort()
-	addr := netutil.JoinHostPort(host, port)
+	addr := t.address()
 	d := t.dialer()
 	var (
 		c   net.Conn
@@ -66,7 +60,7 @@ func (t probeTarget) dialTLS(ctx context.Context) (net.Conn, error) {
 	if mode := netutil.NormalizeTLS(t.cfg.TLS); mode == "" {
 		c, err = d.DialContext(ctx, networkTCP, addr)
 	} else {
-		c, err = (&tls.Dialer{NetDialer: d, Config: netutil.TLSClientConfigForMode(host, mode)}).DialContext(ctx, networkTCP, addr)
+		c, err = (&tls.Dialer{NetDialer: d, Config: netutil.TLSClientConfigForMode(t.cfg.Host, mode)}).DialContext(ctx, networkTCP, addr)
 	}
 	if err != nil {
 		return nil, wrapDialError(networkTCP, addr, err)
@@ -151,12 +145,11 @@ func pickUDPAddr(network, host string, ips []net.IPAddr) (net.IPAddr, bool) {
 	return ips[0], true
 }
 
-// probeBanner dials cfg (port defaulting to defaultPort), runs handshake on the
-// connection and closes it. It folds the dial / defer-close prologue that every
-// banner protocol's Probe repeats; the protocol supplies only its default port
-// and handshake.
-func probeBanner(ctx context.Context, cfg Config, defaultPort int, handshake func(io.ReadWriter, Config) (Result, error)) (Result, error) {
-	c, err := newProbeTarget(cfg, defaultPort).openStream(ctx)
+// probeBanner dials cfg, runs handshake on the connection and closes it. It folds
+// the dial / defer-close prologue that every banner protocol's Probe repeats; the
+// protocol supplies only its handshake.
+func probeBanner(ctx context.Context, cfg Config, handshake func(io.ReadWriter, Config) (Result, error)) (Result, error) {
+	c, err := newProbeTarget(cfg).openStream(ctx)
 	if err != nil {
 		return Result{}, err
 	}
@@ -203,7 +196,7 @@ func dialUnix(ctx context.Context, socket string) (net.Conn, error) {
 // connection proves liveness; socket-only protocols that have no safe request
 // or reply exchange can use this without blocking for daemon activity.
 func probeUnixSocket(ctx context.Context, cfg Config) (Result, error) {
-	c, err := newProbeTarget(cfg, defaultPortNone).openStream(ctx)
+	c, err := newProbeTarget(cfg).openStream(ctx)
 	if err != nil {
 		return Result{}, err
 	}
@@ -340,8 +333,8 @@ func sendTextCommand(rw io.Writer, tp *textproto.Reader, command string) (int, s
 // command, reads one greeting line and parses it with parse; a foreign reply
 // (parse ok=false) fails with errFormat applied to the offending line. The
 // command→greeting skeleton shared by clamd, spamd and asterisk.
-func probeLineCommand(ctx context.Context, cfg Config, defaultPort int, command string, parse func(line string) (Result, bool), errFormat string) (Result, error) {
-	c, err := newProbeTarget(cfg, defaultPort).openStream(ctx)
+func probeLineCommand(ctx context.Context, cfg Config, command string, parse func(line string) (Result, bool), errFormat string) (Result, error) {
+	c, err := newProbeTarget(cfg).openStream(ctx)
 	if err != nil {
 		return Result{}, err
 	}
@@ -362,12 +355,11 @@ func probeLineCommand(ctx context.Context, cfg Config, defaultPort int, command 
 	return res, nil
 }
 
-// exchangeUDP dials cfg's host (defaulting to DefaultHost) and port
-// (defaulting to defaultPort) over UDP through BindDialer, applies the context
-// deadline, sends request, and returns the first reply datagram (up to
+// exchangeUDP dials cfg's host and port over UDP through BindDialer, applies the
+// context deadline, sends request, and returns the first reply datagram (up to
 // bufBytes). The round-trip shared by the datagram probes (rpcbind, nebula).
-func exchangeUDP(ctx context.Context, cfg Config, defaultPort int, request []byte, bufBytes int) ([]byte, error) {
-	c, err := newProbeTarget(cfg, defaultPort).openUDP(ctx)
+func exchangeUDP(ctx context.Context, cfg Config, request []byte, bufBytes int) ([]byte, error) {
+	c, err := newProbeTarget(cfg).openUDP(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("open UDP exchange: %w", err)
 	}

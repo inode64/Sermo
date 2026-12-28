@@ -105,7 +105,7 @@ var amqpHeader = append([]byte(amqpSignature),
 )
 
 func (amqpProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	c, err := newProbeTarget(cfg, defaultPortAMQP).openStream(ctx)
+	c, err := newProbeTarget(cfg).openStream(ctx)
 	if err != nil {
 		return Result{}, err
 	}

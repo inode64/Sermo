@@ -53,11 +53,7 @@ func (dhclientProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, probeErr(ProtocolNameDHClient, stepDHCPLeaseScan, err)
 	}
-	port := cfg.Port
-	if port == 0 {
-		port = dhcpClientPort
-	}
-	sock, err := findUDP4Socket(procnet.PathUDP, cfg.Host, port)
+	sock, err := findUDP4Socket(procnet.PathUDP, cfg.Host, cfg.Port)
 	if err != nil {
 		return Result{}, err
 	}

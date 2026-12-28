@@ -47,7 +47,7 @@ func (nebulaProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	// A random 32-bit tunnel index the node won't have (reuses the shared random
 	// uint32 helper); the recv_error echoes it back so we can match the reply.
 	index := randXID32()
-	reply, err := exchangeUDP(ctx, cfg, defaultPortNebula, nebulaMessage(index), nebulaReplyBufferBytes)
+	reply, err := exchangeUDP(ctx, cfg, nebulaMessage(index), nebulaReplyBufferBytes)
 	if err != nil {
 		return Result{}, err
 	}

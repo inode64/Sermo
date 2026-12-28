@@ -49,7 +49,7 @@ func (libvirtProtocol) DefaultPort() int   { return defaultPortLibvirt }
 func (libvirtProtocol) RequiresUser() bool { return false }
 
 func (libvirtProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	target := newProbeTarget(cfg, defaultPortLibvirt)
+	target := newProbeTarget(cfg)
 	mode, addr, uri := libvirtTransportWithTarget(target)
 	// Every probe context ends, even one without a deadline, so the dialed
 	// connection is always closed by LibvirtDialer.

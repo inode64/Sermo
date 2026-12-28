@@ -100,25 +100,19 @@ func (dbusProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	return probeBusWithDeadline(ctx, cfg, dbusProbe)
 }
 
-// probeBusWithDeadline resolves the bus address from cfg and runs probe under
-// the shared deadline backstop; the prologue every D-Bus-based probe repeats.
-// buildConnCheck pre-resolves the address into Socket; the fallback keeps a
-// direct Probe call (e.g. from a test) resolving query/default. godbus'
-// connect/call are context-aware (WithContext / CallWithContext); the outer
-// backstop covers a stuck handshake.
-func probeBusWithDeadline(ctx context.Context, cfg Config, probe func(ctx context.Context, cfg Config, addr string) (Result, error)) (Result, error) {
-	addr := cfg.Socket
-	if addr == "" {
-		addr = DBusAddress("", cfg.Query)
-	}
+// probeBusWithDeadline runs probe under the shared deadline backstop. godbus'
+// connect/call are context-aware (WithContext / CallWithContext); the backstop
+// covers a stuck handshake.
+func probeBusWithDeadline(ctx context.Context, cfg Config, probe func(context.Context, Config) (Result, error)) (Result, error) {
 	return probeWithDeadline(ctx, func(ctx context.Context) (Result, error) {
-		return probe(ctx, cfg, addr)
+		return probe(ctx, cfg)
 	})
 }
 
-// dbusProbe connects to the bus (auth + Hello), reads the bus id and closes.
-func dbusProbe(ctx context.Context, cfg Config, addr string) (Result, error) {
-	conn, err := connectDBus(ctx, cfg, addr)
+// dbusProbe connects to the bus address in cfg.Socket, which the check builder
+// takes from DBusAddress (auth + Hello), reads the bus id and closes.
+func dbusProbe(ctx context.Context, cfg Config) (Result, error) {
+	conn, err := connectDBus(ctx, cfg, cfg.Socket)
 	if err != nil {
 		return Result{}, probeErr(ProtocolNameDBus, stepConnect, err)
 	}
@@ -128,7 +122,7 @@ func dbusProbe(ctx context.Context, cfg Config, addr string) (Result, error) {
 	if err := conn.BusObject().CallWithContext(ctx, dbusGetID, dbusReadOnlyCallFlags).Store(&busID); err != nil {
 		return Result{}, probeErr(ProtocolNameDBus, stepDBusGetID, err)
 	}
-	extra := map[string]string{extraAddress: addr}
+	extra := map[string]string{extraAddress: cfg.Socket}
 	if busID != "" {
 		extra[extraBusID] = busID
 	}
@@ -324,7 +318,7 @@ func dialDBus(ctx context.Context, cfg Config, addr string) (*dbus.Conn, error) 
 	}
 	// tcpCfg is parsed from the full D-Bus address and may name a different
 	// host/port than the generic connection fields.
-	c, err := newProbeTarget(tcpCfg, defaultPortNone).openTCP(ctx)
+	c, err := newProbeTarget(tcpCfg).openTCP(ctx)
 	if err != nil {
 		return nil, err
 	}

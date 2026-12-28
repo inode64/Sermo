@@ -11,7 +11,7 @@ import (
 )
 
 func libvirtTransport(cfg Config) (mode, addr, uri string) {
-	return libvirtTransportWithTarget(newProbeTarget(cfg, defaultPortLibvirt))
+	return libvirtTransportWithTarget(newProbeTarget(Resolve(libvirtProtocol{}, cfg)))
 }
 
 func TestFormatLibvirtVersion(t *testing.T) {

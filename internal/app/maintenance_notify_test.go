@@ -44,13 +44,15 @@ func TestMaintenanceAttachedAlertsWaitForOutcome(t *testing.T) {
 			if tc.checkType == "" {
 				firing.If = map[string]any{"changed": map[string]any{"file": "/etc/example.conf"}}
 			}
+			ev := &rules.Evaluator{Cache: failedCache("trigger")}
+			w.windowState(firing.Name).FiresGradedAt(firing.Rule, true, severity.Error, t0)
 			if tc.alertOnly {
 				firing.Type = rules.RuleAlert
 				firing.Actions = firing.Actions[:1]
+				w.emitAlerts(t.Context(), ev, firing.Rule, firing.announce(), firing.change, firing.severity)
+			} else {
+				w.runFiringRemediation(t.Context(), ev, w.Now, firing)
 			}
-			ev := &rules.Evaluator{Cache: failedCache("trigger")}
-			w.windowState(firing.Name).FiresGradedAt(firing.Rule, true, severity.Error, t0)
-			w.runFiringRemediation(t.Context(), ev, w.Now, firing)
 			w.emitRuleRecovered(t.Context(), ev, firing.Rule, ruleFiringState{
 				severity: severity.Error, notified: w.windowState(firing.Name).Notified(),
 			})

@@ -166,18 +166,8 @@ type DBQueryKillRequest struct {
 	Mode     string
 }
 
-// dbQueryKiller is the optional backend capability behind the kill route.
-type dbQueryKiller interface {
-	KillDBQuery(ctx context.Context, service string, req DBQueryKillRequest) ActionResult
-}
-
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
-	s.readJSON(w, r, func(ctx context.Context, backend Backend) any {
-		if source, ok := backend.(sessionInventorySource); ok {
-			return source.Sessions(ctx)
-		}
-		return SessionInventory{}
-	})
+	s.readJSON(w, r, func(ctx context.Context, backend Backend) any { return backend.Sessions(ctx) })
 }
 
 // handleSSHSessionClose accepts only a fully identified session displayed by a
@@ -266,11 +256,6 @@ func (s *Server) handleDBQueryKill(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	killer, ok := backend.(dbQueryKiller)
-	if !ok {
-		writeError(w, http.StatusNotImplemented, "query kill is not available")
-		return
-	}
 	query := r.URL.Query()
 	id, err := strconv.ParseInt(query.Get(APIQueryID), 10, 64)
 	if err != nil || id <= 0 {
@@ -289,7 +274,7 @@ func (s *Server) handleDBQueryKill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "mode must be "+checks.DBQueryKillModeSummary)
 		return
 	}
-	s.operateAction(w, backend, func(ctx context.Context, _ Backend) ActionResult {
-		return killer.KillDBQuery(ctx, r.PathValue(apiParamName), req)
+	s.operateAction(w, backend, func(ctx context.Context, backend Backend) ActionResult {
+		return backend.KillDBQuery(ctx, r.PathValue(apiParamName), req)
 	})
 }

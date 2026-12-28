@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,12 +17,16 @@ import (
 	"sermo/internal/rules"
 )
 
-// StaticBackend serves one fixed Backend without generation tracking.
+// testGeneration is the generation of a StaticBackend, which the mutation
+// helpers postReq and req send.
+const testGeneration = 1
+
+// StaticBackend serves one fixed Backend whose configuration never reloads.
 type StaticBackend struct {
 	Backend Backend
 }
 
-func (b StaticBackend) BeginBackendRead() (Backend, uint64) { return b.Backend, 0 }
+func (b StaticBackend) BeginBackendRead() (Backend, uint64) { return b.Backend, testGeneration }
 
 // testSeriesCheck is the only check name fakeBackend serves an SLA series for,
 // so an unknown one still resolves to a 404.
@@ -85,8 +90,11 @@ type fakeBackend struct {
 	watches                     []Watch
 }
 
-func (f *fakeBackend) ServiceCount() int                         { return len(f.services) }
-func (f *fakeBackend) Services(context.Context) []Service        { return f.services }
+func (f *fakeBackend) ServiceCount() int                  { return len(f.services) }
+func (f *fakeBackend) Services(context.Context) []Service { return f.services }
+func (f *fakeBackend) ServicesAndLocks(context.Context) ([]Service, []Lock) {
+	return f.services, nil
+}
 func (f *fakeBackend) Sessions(context.Context) SessionInventory { return f.sessions }
 func (f *fakeBackend) Watches(context.Context) []Watch           { return f.watches }
 
@@ -352,6 +360,18 @@ func (f *fakeBackend) CloseEmptyTerminalSession(_ context.Context, name, check s
 	}
 	return ActionResult{OK: true, Message: "close empty terminal session source ok"}
 }
+func (f *fakeBackend) CloseSMBSession(context.Context, string, string, string) ActionResult {
+	return ActionResult{}
+}
+
+func (f *fakeBackend) KillDBQuery(context.Context, string, DBQueryKillRequest) ActionResult {
+	return ActionResult{}
+}
+
+func (f *fakeBackend) KillWatchProcess(context.Context, string, WatchProcessKillRequest) ActionResult {
+	return ActionResult{}
+}
+
 func (f *fakeBackend) CompactState(_ context.Context, before time.Time) StateCompactResult {
 	return StateCompactResult{
 		OK:     true,
@@ -451,7 +471,7 @@ func newServer(b Backend) http.Handler {
 	if !ok {
 		source = StaticBackend{Backend: b}
 	}
-	return (&Server{Backend: source}).Handler()
+	return (&Server{Backend: source, Readiness: readyWith(b.ServiceCount())}).Handler()
 }
 
 func TestDashboardSnapshotEndpoint(t *testing.T) {
@@ -558,6 +578,7 @@ func TestBackendReadResponseUsesPinnedGeneration(t *testing.T) {
 func postReq(path string) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, path, nil)
 	r.Header.Set(HeaderCSRF, "1")
+	r.Header.Set(HeaderGeneration, strconv.Itoa(testGeneration))
 	return r
 }
 
@@ -577,9 +598,7 @@ func TestTargetMutationRequiresCurrentGeneration(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			b := &pinnedMutationBackend{generation: 7}
 			req := postReq(testServicePath("web", apiActionRestart))
-			if tt.generation != "" {
-				req.Header.Set(HeaderGeneration, tt.generation)
-			}
+			req.Header.Set(HeaderGeneration, tt.generation)
 			rec := httptest.NewRecorder()
 			newServer(b).ServeHTTP(rec, req)
 			if rec.Code != tt.wantStatus {
@@ -1753,7 +1772,6 @@ func TestServerWriteTimeoutCoversOperationTimeout(t *testing.T) {
 
 func TestActionWriteTimeoutUsesReloadedSource(t *testing.T) {
 	server := &Server{
-		OperationTimeout: 10 * time.Second,
 		OperationTimeoutSource: func() time.Duration {
 			return 90 * time.Second
 		},
@@ -1783,11 +1801,7 @@ func (b *ctxCapturingBackend) Operate(ctx context.Context, name, action string, 
 
 func TestOperateContextIgnoresRequestCancel(t *testing.T) {
 	b := &ctxCapturingBackend{delay: 40 * time.Millisecond}
-	srv := &Server{
-		Backend:          StaticBackend{Backend: b},
-		OperationTimeout: 200 * time.Millisecond,
-	}
-	srv.shutdown = context.Background()
+	srv := &Server{Backend: StaticBackend{Backend: b}, shutdown: context.Background()}
 	h := srv.Handler()
 
 	req := postReq(testServicePath("web", apiActionRestart))

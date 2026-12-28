@@ -23,7 +23,7 @@ const (
 )
 
 func (cloudflaredProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	client, base := httpProbeBase(cfg, defaultPortCloudflared)
+	client, base := httpProbeBase(cfg)
 	resp, err := getHTTPProbe(ctx, client, base+cloudflaredMetricsEndpoint, maxHTTPProbeLargeBody, nil)
 	if err != nil {
 		return Result{}, err

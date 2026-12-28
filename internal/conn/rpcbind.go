@@ -141,11 +141,11 @@ func rpcAcceptStatName(code uint32) string {
 	return codeName(code, rpcAcceptStatNames, "accept_stat_%d")
 }
 
-func exchangeRPC(ctx context.Context, cfg Config, protocol string, defaultPort int, transport string, payload []byte) ([]byte, error) {
+func exchangeRPC(ctx context.Context, cfg Config, protocol, transport string, payload []byte) ([]byte, error) {
 	if transport == networkUDP {
-		return exchangeUDP(ctx, cfg, defaultPort, payload, rpcUDPReplyBufferBytes)
+		return exchangeUDP(ctx, cfg, payload, rpcUDPReplyBufferBytes)
 	}
-	connection, err := newProbeTarget(cfg, defaultPort).openTCP(ctx)
+	connection, err := newProbeTarget(cfg).openTCP(ctx)
 	if err != nil {
 		return nil, err
 	}

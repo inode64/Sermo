@@ -125,8 +125,8 @@ func TestBusFromDevicePath(t *testing.T) {
 // A device sysfs does not describe reports no bus rather than a guessed one.
 func TestDefaultBlockDeviceBusRejectsNonDeviceName(t *testing.T) {
 	for _, device := range []string{"", "../../etc", "by-id/wwn-0x5000", "."} {
-		if got := defaultBlockDeviceBus(device); got != "" {
-			t.Errorf("defaultBlockDeviceBus(%q) = %q, want no answer", device, got)
+		if got := blockDeviceBus(device); got != "" {
+			t.Errorf("blockDeviceBus(%q) = %q, want no answer", device, got)
 		}
 	}
 }

@@ -56,7 +56,7 @@ const (
 )
 
 func (openvswitchProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	c, err := newProbeTarget(cfg, defaultPortOpenVSwitch).openStream(ctx)
+	c, err := newProbeTarget(cfg).openStream(ctx)
 	if err != nil {
 		return Result{}, err
 	}

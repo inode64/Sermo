@@ -60,9 +60,8 @@ func TestAccessLogPreservesActionWriteDeadline(t *testing.T) {
 	defer log.Close()
 
 	s := &Server{
-		Backend:          StaticBackend{Backend: &fakeBackend{}},
-		AccessLog:        log,
-		OperationTimeout: time.Minute,
+		Backend:   StaticBackend{Backend: &fakeBackend{}},
+		AccessLog: log,
 	}
 	rec := &deadlineResponseRecorder{ResponseRecorder: httptest.NewRecorder()}
 	s.Handler().ServeHTTP(rec, postReq(testServicePath("web", apiActionRestart)))
@@ -92,7 +91,7 @@ func (r *afterActionDeadlineRecorder) SetWriteDeadline(time.Time) error {
 // deadline is renewed once the action returns.
 func TestOperateRenewsWriteDeadlineAfterTheAction(t *testing.T) {
 	backend := &fakeBackend{}
-	s := &Server{Backend: StaticBackend{Backend: backend}, OperationTimeout: time.Minute}
+	s := &Server{Backend: StaticBackend{Backend: backend}}
 	rec := &afterActionDeadlineRecorder{
 		ResponseRecorder: httptest.NewRecorder(),
 		actionRan:        func() bool { return len(backend.operated) > 0 },
@@ -109,8 +108,7 @@ func TestOperateRenewsWriteDeadlineAfterTheAction(t *testing.T) {
 // A preflight runs a config test for up to the operation timeout.
 func TestPreflightExtendsActionWriteDeadline(t *testing.T) {
 	s := &Server{
-		Backend:          StaticBackend{Backend: &fakeBackend{services: []Service{{Name: "web"}}}},
-		OperationTimeout: time.Minute,
+		Backend: StaticBackend{Backend: &fakeBackend{services: []Service{{Name: "web"}}}},
 	}
 	rec := &deadlineResponseRecorder{ResponseRecorder: httptest.NewRecorder()}
 	s.Handler().ServeHTTP(rec, postReq(testServicePath("web", apiSegmentPreflight)))
@@ -124,8 +122,7 @@ func TestPreflightExtendsActionWriteDeadline(t *testing.T) {
 
 func TestPanicOperationExtendsActionWriteDeadline(t *testing.T) {
 	s := &Server{
-		Backend:          StaticBackend{Backend: &fakeBackend{}},
-		OperationTimeout: time.Minute,
+		Backend: StaticBackend{Backend: &fakeBackend{}},
 	}
 	rec := &deadlineResponseRecorder{ResponseRecorder: httptest.NewRecorder()}
 	s.Handler().ServeHTTP(rec, postReq(testAPIPath(apiSegmentPanic, apiActionPanicOn)))

@@ -27,7 +27,7 @@ type recordingProto struct {
 
 func (p *recordingProto) Probe(ctx context.Context, cfg Config) (Result, error) {
 	p.config = cfg
-	p.targetAddress = newProbeTarget(cfg, p.DefaultPort()).address()
+	p.targetAddress = newProbeTarget(cfg).address()
 	return Result{}, nil
 }
 

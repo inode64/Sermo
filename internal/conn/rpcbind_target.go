@@ -72,7 +72,7 @@ func probeRPCBind(ctx context.Context, cfg Config) (Result, error) {
 		cfg.Port = port
 	}
 	xid := randXID32()
-	reply, err := exchangeRPC(ctx, cfg, ProtocolNameRPCBind, defaultPortRPCBind, target.transport, buildRPCNull(xid, target.program, target.version))
+	reply, err := exchangeRPC(ctx, cfg, ProtocolNameRPCBind, target.transport, buildRPCNull(xid, target.program, target.version))
 	if err != nil {
 		return Result{}, err
 	}
@@ -101,7 +101,7 @@ func lookupRPCPort(ctx context.Context, cfg Config, target rpcBindTarget) (int, 
 		protocol = rpcIPProtocolTCP
 	}
 	binary.BigEndian.PutUint32(mapping[2*rpcWordBytes:], protocol)
-	reply, err := exchangeRPC(ctx, cfg, ProtocolNameRPCBind, defaultPortRPCBind, target.transport, append(payload, mapping...))
+	reply, err := exchangeRPC(ctx, cfg, ProtocolNameRPCBind, target.transport, append(payload, mapping...))
 	if err != nil {
 		return 0, err
 	}

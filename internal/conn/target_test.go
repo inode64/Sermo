@@ -10,30 +10,13 @@ import (
 )
 
 func TestProbeTargetAddress(t *testing.T) {
-	tests := []struct {
-		name        string
-		cfg         Config
-		defaultPort int
-		want        string
-	}{
-		{
-			name:        "defaults host and port",
-			defaultPort: 1234,
-			want:        "127.0.0.1:1234",
-		},
-		{
-			name:        "configured IPv6 host and port",
-			cfg:         Config{Host: "2001:db8::1", Port: 4321},
-			defaultPort: 1234,
-			want:        "[2001:db8::1]:4321",
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := newProbeTarget(test.cfg, test.defaultPort).address(); got != test.want {
-				t.Errorf("address() = %q, want %q", got, test.want)
-			}
-		})
+	for want, cfg := range map[string]Config{
+		"127.0.0.1:22":       Resolve(sshProtocol{}, Config{}),
+		"[2001:db8::1]:4321": Resolve(sshProtocol{}, Config{Host: "2001:db8::1", Port: 4321}),
+	} {
+		if got := newProbeTarget(cfg).address(); got != want {
+			t.Errorf("address() = %q, want %q", got, want)
+		}
 	}
 }
 
@@ -53,7 +36,7 @@ func TestProbeTargetOpenStreamUsesSocket(t *testing.T) {
 		}
 	}()
 
-	conn, err := newProbeTarget(Config{Socket: socket}, 1234).openStream(context.Background())
+	conn, err := newProbeTarget(Config{Socket: socket}).openStream(context.Background())
 	if err != nil {
 		t.Fatalf("openStream() error = %v", err)
 	}
@@ -86,7 +69,7 @@ func TestProbeTargetOpenTCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := newProbeTarget(Config{Host: host, Port: port}, 1234).openTCP(context.Background())
+	conn, err := newProbeTarget(Config{Host: host, Port: port}).openTCP(context.Background())
 	if err != nil {
 		t.Fatalf("openTCP() error = %v", err)
 	}
@@ -97,7 +80,7 @@ func TestProbeTargetOpenTCP(t *testing.T) {
 }
 
 func TestProbeTargetDialerUsesConfiguredInterface(t *testing.T) {
-	if d := newProbeTarget(Config{Interface: "eth0"}, 1234).dialer(); d.Control == nil {
+	if d := newProbeTarget(Config{Interface: "eth0"}).dialer(); d.Control == nil {
 		t.Fatal("dialer Control is nil with an interface configured")
 	}
 }

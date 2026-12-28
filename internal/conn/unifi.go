@@ -32,7 +32,7 @@ func (unifiProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	if netutil.NormalizeTLS(cfg.TLS) == netutil.TLSModeTrue {
 		tlsMode = netutil.TLSModeTrue
 	}
-	client, base := httpProbeBaseWithTLSMode(cfg, defaultPortUniFi, tlsMode)
+	client, base := httpProbeBaseWithTLSMode(cfg, tlsMode)
 	url := base + unifiStatusEndpoint
 	var status struct {
 		Meta struct {

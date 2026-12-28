@@ -603,11 +603,12 @@ func (a App) fail(opts options, msg string) int {
 	return exitRuntimeError
 }
 
-// defaultTimeout returns the per-command outer deadline used when --timeout is
-// not given. Backend actions can legitimately take much longer than a probe.
+// defaultTimeout returns the per-command deadline used when --timeout is not
+// given. Service operations, mounts and controls take theirs from the engine
+// settings instead (manualOperationTimeout).
 func defaultTimeout(command string) time.Duration {
 	switch command {
-	case commandStart, commandStop, commandRestart, commandReload, commandResume, commandPause, commandRepair, commandMount, commandUmount, commandState:
+	case commandState:
 		return app.DefaultEngineOperationTimeout
 	case commandStatus, commandIsActive, commandMetrics:
 		// Config loading and control-target resolution are part of a live service

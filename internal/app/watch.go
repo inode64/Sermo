@@ -536,7 +536,7 @@ func (w *Watch) runRecoverHook(ctx context.Context, res checks.Result, level sev
 	}
 	env := hookEnv(w.Name, w.CheckType, res, level)
 	env[sermoEnvEvent] = eventKindRecovered
-	if err := w.RecoverHook.Run(ctx, defaultHookRunner(w.Runner), env); err != nil {
+	if err := w.RecoverHook.Run(ctx, w.Runner, env); err != nil {
 		w.emit(Event{Watch: w.Name, Kind: eventKindHookFail, Message: "recover hook: " + err.Error()})
 		return
 	}
@@ -1076,7 +1076,7 @@ func runWatchHook(ctx context.Context, hook HookSpec, runner HookRunner, emit fu
 	if len(hook.Command) == 0 {
 		return true
 	}
-	if err := hook.Run(ctx, defaultHookRunner(runner), env); err != nil {
+	if err := hook.Run(ctx, runner, env); err != nil {
 		failure := err.Error()
 		if msg != "" {
 			failure = msg + ": " + failure

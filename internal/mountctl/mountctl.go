@@ -179,7 +179,6 @@ type Controller struct {
 	Sleep          func(time.Duration)
 	Now            func() time.Time
 	CommandTimeout time.Duration
-	LockTTL        time.Duration
 	// OnLockReclaimed, when non-nil, audits a stale mount operation lock this
 	// controller reclaimed, with the reason it was stale.
 	OnLockReclaimed func(spec Spec, reason string)
@@ -474,13 +473,10 @@ func (c Controller) Blockers(ctx context.Context, spec Spec) ([]process.Process,
 }
 
 func (c Controller) withLock(spec Spec, fn func() (Result, error)) (Result, error) {
-	ttl := c.LockTTL
-	if ttl <= 0 {
-		// The lock must outlive the operation it guards: an expired lock is
-		// reclaimed from a live owner, and a mount acquired meanwhile would lose
-		// its refcount to the unmount still running.
-		ttl = max(c.OperationBudget(spec)+lockTTLMargin, defaultLockTTL)
-	}
+	// The lock must outlive the operation it guards: an expired lock is
+	// reclaimed from a live owner, and a mount acquired meanwhile would lose
+	// its refcount to the unmount still running.
+	ttl := max(c.OperationBudget(spec)+lockTTLMargin, defaultLockTTL)
 	locker := locks.NewOperationLocker(mountOpsDir(c.runtime()))
 	if c.OnLockReclaimed != nil {
 		locker.OnReclaim = func(_, reason string) { c.OnLockReclaimed(spec, reason) }

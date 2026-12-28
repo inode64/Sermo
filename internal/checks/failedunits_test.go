@@ -127,7 +127,7 @@ func TestBuildFailedUnitsCheck(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			check, errs := buildFailedUnitsCheck(base{name: "w"}, tc.entry, nil, Deps{})
+			check, errs := buildFailedUnitsCheck(base{name: "w"}, tc.entry, nil)
 			if tc.wantErr != "" {
 				if !strings.Contains(errs, tc.wantErr) {
 					t.Fatalf("errs = %q, want substring %q", errs, tc.wantErr)

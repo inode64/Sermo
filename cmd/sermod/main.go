@@ -517,7 +517,6 @@ func run(args []string) int {
 			AccessLog:              accessLog,
 			AccessLogError:         func(err error) { reportPersistence("write access log failed", err) },
 			MaxSeriesWindow:        app.EngineRetention(cfg).MaxWindow(),
-			OperationTimeout:       webHolder.MaxOperationTimeout(),
 			OperationTimeoutSource: webHolder.MaxOperationTimeout,
 			Readiness:              readiness,
 			Changes:                webChanges,

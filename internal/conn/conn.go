@@ -734,17 +734,3 @@ func queryVersion(ctx context.Context, db *sql.DB, versionQuery string) (Result,
 	}
 	return Result{Version: version}, nil
 }
-
-// hostPortDefaults returns cfg's host and port with the probe defaults applied:
-// DefaultHost when the host is empty, defaultPort when the port is zero.
-func (cfg Config) hostPortDefaults(defaultPort int) (string, int) {
-	host := cfg.Host
-	if host == "" {
-		host = DefaultHost
-	}
-	port := cfg.Port
-	if port == 0 {
-		port = defaultPort
-	}
-	return host, port
-}

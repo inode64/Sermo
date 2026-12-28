@@ -703,18 +703,18 @@ func TestCatalogServicesRestartOnLinkedAppVersionChanges(t *testing.T) {
 }
 
 // TestShippedGlobalConfigValidates validates the installed sample config as an
-// installed config. It deliberately points at /etc/sermo target directories;
-// source-tree examples are covered by TestRepoDevConfigLoadsExampleTree.
+// installed config, with the empty directories of a new installation in place of
+// the /etc/sermo ones; source-tree examples are covered by
+// TestRepoDevConfigLoadsExampleTree.
 func TestShippedGlobalConfigValidates(t *testing.T) {
 	root := repoRoot(t)
+	sample, err := os.ReadFile(filepath.Join(root, "examples", "sermo.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	global := writeConfig(t, map[string]string{"sermo.yml": strings.ReplaceAll(string(sample), "/etc/sermo/", "@ROOT@/")})
 
-	cfg, err := loadConfig(t, filepath.Join(root, "examples", "sermo.yml"),
-		WithCatalogDirs(repoCatalogDir(root)),
-		withPathDirs("services"),
-		withPathDirs("apps"),
-		withPathDirs("notifiers"),
-		withPathDirs("watches"),
-	)
+	cfg, err := loadConfig(t, global, WithCatalogDirs(repoCatalogDir(root)))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}

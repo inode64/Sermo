@@ -28,7 +28,7 @@ const (
 )
 
 func (smtpProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeBanner(ctx, cfg, defaultPortSMTP, smtpHandshake)
+	return probeBanner(ctx, cfg, smtpHandshake)
 }
 
 // smtpHandshake reads the 220 greeting, greets with EHLO (falling back to HELO),

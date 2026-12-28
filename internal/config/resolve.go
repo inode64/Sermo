@@ -1085,16 +1085,9 @@ func (c *Config) appVariables(tree map[string]any, inputs resolutionInputs) (map
 				errs = append(errs, addAppVariable(out, source, varName, name, appVars[varName])...)
 			}
 		}
-		prefixes := []string{appVariablePrefix(name)}
-		if doc.Name != name {
-			prefixes = append(prefixes, appVariablePrefix(doc.Name))
-		}
+		prefix := appVariablePrefix(name)
 		for _, varName := range varNames {
-			value := appVars[varName]
-			for _, prefix := range prefixes {
-				key := appVariableKey(prefix, varName)
-				errs = append(errs, addAppVariable(out, source, key, name, value)...)
-			}
+			errs = append(errs, addAppVariable(out, source, appVariableKey(prefix, varName), name, appVars[varName])...)
 		}
 	}
 	return out, errs

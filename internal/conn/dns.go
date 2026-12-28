@@ -112,7 +112,7 @@ var dnsRouteAddrs = func(host string) (net.Addr, net.Addr, error) {
 }
 
 func (dnsProtocol) Probe(ctx context.Context, cfg Config) (result Result, probeError error) {
-	host, port := cfg.hostPortDefaults(dnsDefaultPort)
+	host, port := cfg.Host, cfg.Port
 	if cfg.Params[ParamKeyResolvconf] == ParamValueTrue {
 		ns, err := firstNameserver(resolvConfPath)
 		if err != nil {

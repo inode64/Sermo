@@ -87,7 +87,6 @@ type smartCheck struct {
 	runner         execx.Runner
 	device         string
 	preds          []levelPred
-	deviceBus      BlockDeviceBusFunc
 	deviceIdentity BlockDeviceIdentityFunc
 	last           lastSample
 }
@@ -154,7 +153,7 @@ func (c *smartCheck) Run(ctx context.Context) Result {
 		r.Severity = severity.Warning
 	}
 	r = c.grade(r, data.values)
-	r.Data = withDeviceBus(smartResultData(c.device, health, data.SmartSample), c.deviceBus, c.device)
+	r.Data = withDeviceBus(smartResultData(c.device, health, data.SmartSample), c.device)
 	return r
 }
 

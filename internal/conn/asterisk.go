@@ -18,7 +18,7 @@ func (asteriskProtocol) RequiresUser() bool { return false }
 const asteriskGreetingPrefix = "Asterisk Call Manager/"
 
 func (asteriskProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeLineCommand(ctx, cfg, defaultPortAsterisk, "", func(line string) (Result, bool) {
+	return probeLineCommand(ctx, cfg, "", func(line string) (Result, bool) {
 		version, ok := asteriskGreetingVersion(line)
 		return Result{Version: version, Extra: map[string]string{extraBanner: line}}, ok
 	}, "not an Asterisk AMI greeting: %q")

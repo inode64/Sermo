@@ -37,7 +37,7 @@ func (mysqlProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 		// afterwards), so dial without TLS regardless of cfg.TLS.
 		plain := cfg
 		plain.TLS = ""
-		c, err := newProbeTarget(plain, defaultPortMySQL).openStream(ctx)
+		c, err := newProbeTarget(plain).openStream(ctx)
 		if err != nil {
 			return Result{}, err
 		}
@@ -57,7 +57,7 @@ func (mysqlProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 // OpenMySQLDB opens a MySQL pool whose connector retains the bound DialFunc;
 // formatting the config back to a DSN would discard that function.
 func OpenMySQLDB(cfg Config) (*sql.DB, error) {
-	target := newProbeTarget(cfg, defaultPortMySQL)
+	target := newProbeTarget(cfg)
 	connector, err := mysql.NewConnector(buildMySQLConfigWithTarget(target))
 	if err != nil {
 		return nil, fmt.Errorf("mysql connector: %w", err)

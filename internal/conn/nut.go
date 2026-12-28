@@ -86,7 +86,7 @@ func (nutProtocol) RequiresUser() bool { return false }
 
 // Probe dials upsd and runs the handshake.
 func (nutProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeBanner(ctx, cfg, defaultPortNUT, nutHandshake)
+	return probeBanner(ctx, cfg, nutHandshake)
 }
 
 // nutHandshake runs the upsd exchange over rw (split out so it is testable with a

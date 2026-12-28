@@ -25,7 +25,7 @@ const (
 )
 
 func (prometheusProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	client, base := livenessProbeBase(cfg, defaultPortPrometheus)
+	client, base := livenessProbeBase(cfg)
 	decorate := func(req *http.Request) {
 		if cfg.User != "" {
 			req.SetBasicAuth(cfg.User, cfg.Password)

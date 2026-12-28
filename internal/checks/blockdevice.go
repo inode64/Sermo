@@ -47,10 +47,6 @@ const (
 	BusVirtual = "virtual"
 )
 
-// BlockDeviceBusFunc reports the transport a block device sits on, or "" when
-// the kernel does not say. Injected for tests; the default reads sysfs.
-type BlockDeviceBusFunc func(device string) string
-
 // busMarkers maps a device-path component to the transport it proves, in the
 // order they must be tested: a USB disk's path carries the scsi host and target
 // its bridge emulates, so the outer bus has to win over the inner one. An NVMe
@@ -70,12 +66,12 @@ var busMarkers = []struct {
 	{"host", BusSCSI},
 }
 
-// defaultBlockDeviceBus classifies a device by the sysfs path the kernel links
+// blockDeviceBus classifies a device by the sysfs path the kernel links
 // it to. The link target is read, never followed: it already names every bus the
 // device hangs off, and reading it touches one entry rather than walking the
 // tree. An unknown or unreadable device reports "", which every caller renders
 // as no answer rather than inventing one.
-func defaultBlockDeviceBus(device string) string {
+func blockDeviceBus(device string) string {
 	name := blockDeviceName(device)
 	if name == "" {
 		return ""
@@ -104,12 +100,8 @@ func busFromDevicePath(target string) string {
 // withDeviceBus records the transport a device sits on alongside its readings.
 // It is a property of the device rather than of the sample, so it is resolved
 // here — one readlink per cycle — instead of on every dashboard poll.
-func withDeviceBus(data map[string]any, bus BlockDeviceBusFunc, device string) map[string]any {
-	resolve := bus
-	if resolve == nil {
-		resolve = defaultBlockDeviceBus
-	}
-	if name := resolve(device); name != "" {
+func withDeviceBus(data map[string]any, device string) map[string]any {
+	if name := blockDeviceBus(device); name != "" {
 		data[DataKeyBus] = name
 	}
 	return data

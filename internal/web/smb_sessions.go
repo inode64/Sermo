@@ -20,18 +20,9 @@ type SMBSession struct {
 	SessionUsage
 }
 
-type smbSessionCloser interface {
-	CloseSMBSession(ctx context.Context, service, check, identity string) ActionResult
-}
-
 func (s *Server) handleSMBSessionClose(w http.ResponseWriter, r *http.Request) {
 	backend, ok := s.mutationBackend(w, r)
 	if !ok {
-		return
-	}
-	closer, ok := backend.(smbSessionCloser)
-	if !ok {
-		writeError(w, http.StatusNotImplemented, "SMB session close is unavailable")
 		return
 	}
 	check, identity := r.PathValue(apiQueryCheck), r.URL.Query().Get(APIQueryIdentity)
@@ -39,7 +30,7 @@ func (s *Server) handleSMBSessionClose(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid SMB connection identity")
 		return
 	}
-	s.operateAction(w, backend, func(ctx context.Context, _ Backend) ActionResult {
-		return closer.CloseSMBSession(ctx, r.PathValue(apiParamName), check, identity)
+	s.operateAction(w, backend, func(ctx context.Context, backend Backend) ActionResult {
+		return backend.CloseSMBSession(ctx, r.PathValue(apiParamName), check, identity)
 	})
 }

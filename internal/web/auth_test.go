@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ func req(method, path, user, pass string) *http.Request {
 	r := httptest.NewRequest(method, path, nil)
 	if !isReadMethod(method) {
 		r.Header.Set(HeaderCSRF, "1")
+		r.Header.Set(HeaderGeneration, strconv.Itoa(testGeneration))
 	}
 	if user != "" || pass != "" {
 		r.SetBasicAuth(user, pass)
@@ -55,6 +57,10 @@ type fakeReadiness struct{ rep ReadyReport }
 
 func (f fakeReadiness) Report(_ context.Context) ReadyReport { return f.rep }
 
+func readyWith(services int) fakeReadiness {
+	return fakeReadiness{rep: ReadyReport{Ready: true, Status: apiStatusOK, Services: services}}
+}
+
 func TestLivezPublicEvenWithAuth(t *testing.T) {
 	// auth required for everything else, but /livez must answer without credentials
 	h := authServer(Auth{AdminCredentials: testCredentials(t, "secret")})
@@ -78,7 +84,7 @@ func TestReadyzPublicEvenWithAuth(t *testing.T) {
 	h := (&Server{
 		Backend:   StaticBackend{Backend: &fakeBackend{services: []Service{{Name: "web"}}}},
 		Auth:      Auth{AdminCredentials: testCredentials(t, "secret")},
-		Readiness: fakeReadiness{rep: ReadyReport{Ready: true, Status: apiStatusOK, Services: 1}},
+		Readiness: readyWith(1),
 	}).Handler()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, routePathReadyz, nil))
@@ -94,7 +100,7 @@ func TestVerboseHealthRequiresAuth(t *testing.T) {
 	h := (&Server{
 		Backend:   StaticBackend{Backend: &fakeBackend{services: []Service{{Name: "web"}}}},
 		Auth:      Auth{AdminCredentials: testCredentials(t, "secret")},
-		Readiness: fakeReadiness{rep: ReadyReport{Ready: true, Status: apiStatusOK, Services: 1}},
+		Readiness: readyWith(1),
 	}).Handler()
 	for _, path := range []string{
 		testFlagQuery(routePathLivez),
@@ -169,20 +175,6 @@ func TestLivezVerbose(t *testing.T) {
 	}
 	if backend.serviceReads != 0 {
 		t.Fatal("liveness collected service status instead of reading configuration")
-	}
-}
-
-func TestReadyzFallbackDoesNotCollectServices(t *testing.T) {
-	backend := &healthProbeBackend{fakeBackend: &fakeBackend{services: []Service{{Name: "web"}}}}
-	s := &Server{Backend: StaticBackend{Backend: backend}}
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, testFlagQuery(routePathReadyz), nil))
-	var got ReadyReport
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if rec.Code != http.StatusOK || !got.Ready || got.Services != 1 || backend.serviceReads != 0 {
-		t.Fatalf("readiness fallback = %+v, status=%d, service reads=%d", got, rec.Code, backend.serviceReads)
 	}
 }
 
@@ -383,6 +375,7 @@ func TestGuestListenerRejectsForeignHosts(t *testing.T) {
 				Backend:      StaticBackend{Backend: &fakeBackend{services: []Service{{Name: "web"}}}},
 				Auth:         auth,
 				Addr:         "192.0.2.10:9797",
+				Readiness:    readyWith(1),
 				AllowedHosts: []string{"sermo.internal"},
 			}).Handler()
 			serve := func(r *http.Request, host string) int {

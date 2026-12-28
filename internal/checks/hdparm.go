@@ -28,12 +28,11 @@ const (
 // error, so a failed run asks sysfs whether the device still exists at all.
 type hdparmCheck struct {
 	base
-	runner    execx.Runner
-	device    string
-	preds     []levelPred
-	deviceBus BlockDeviceBusFunc
-	probe     deviceProbe
-	last      lastSample
+	runner execx.Runner
+	device string
+	preds  []levelPred
+	probe  deviceProbe
+	last   lastSample
 }
 
 func (c *hdparmCheck) Run(ctx context.Context) Result {
@@ -69,7 +68,7 @@ func (c *hdparmCheck) Run(ctx context.Context) Result {
 
 	c.last.record("", values, start)
 	r := c.grade(c.result(ok, hdparmMessage(c.device, values), start), values)
-	r.Data = withDeviceBus(hdparmResultData(c.device, values), c.deviceBus, c.device)
+	r.Data = withDeviceBus(hdparmResultData(c.device, values), c.device)
 	return r
 }
 

@@ -113,8 +113,8 @@ func buildHdparmCheck(b base, entry map[string]any, runner execx.Runner, deps De
 		return nil, errs
 	}
 	return &hdparmCheck{
-		base: b, runner: runner, device: device, preds: preds, deviceBus: deps.BlockDeviceBus,
-		probe: deviceProbe{size: deps.BlockDeviceSizer, identity: deps.BlockDeviceIdentity},
+		base: b, runner: runner, device: device, preds: preds,
+		probe: deviceProbe{size: deps.BlockDeviceSizer},
 	}, ""
 }
 
@@ -128,7 +128,7 @@ func buildSensorsCheck(b base, entry map[string]any, deps Deps) (Check, string) 
 }
 
 // buildSmartCheck builds a drive SMART-health check (smartctl).
-func buildSmartCheck(b base, entry map[string]any, runner execx.Runner, deps Deps) (Check, string) {
+func buildSmartCheck(b base, entry map[string]any, runner execx.Runner) (Check, string) {
 	device := cfgval.AsString(entry[CheckKeyDevice])
 	if device == "" {
 		return nil, "smart check requires a device"
@@ -137,10 +137,7 @@ func buildSmartCheck(b base, entry map[string]any, runner execx.Runner, deps Dep
 	if err != nil {
 		return nil, "smart check: " + err.Error()
 	}
-	return &smartCheck{
-		base: b, runner: runner, device: device, preds: preds,
-		deviceBus: deps.BlockDeviceBus, deviceIdentity: deps.BlockDeviceIdentity,
-	}, ""
+	return &smartCheck{base: b, runner: runner, device: device, preds: preds}, ""
 }
 
 // buildRaidCheck builds a Linux md software-RAID health check.
@@ -203,12 +200,12 @@ func buildLVMCheck(b base, entry map[string]any, runner execx.Runner) (Check, st
 }
 
 // buildEdacCheck builds an ECC memory-error (EDAC) check.
-func buildEdacCheck(b base, entry map[string]any, deps Deps) (Check, string) {
+func buildEdacCheck(b base, entry map[string]any) (Check, string) {
 	preds, err := parseLevelPreds(entry, EdacPredFields)
 	if err != nil {
 		return nil, "edac check: " + err.Error()
 	}
-	return edacCheck{base: b, preds: preds, sampler: deps.EdacSampler}, ""
+	return edacCheck{base: b, preds: preds}, ""
 }
 
 // buildFdsCheck builds an open file-descriptors check.
@@ -243,8 +240,8 @@ func buildDiskIOCheck(b base, entry map[string]any, deps Deps) (Check, string) {
 		return nil, errs
 	}
 	return &diskIOCheck{
-		base: b, device: device, preds: preds, sampler: deps.DiskIOSampler, deviceBus: deps.BlockDeviceBus,
-		probe: deviceProbe{size: deps.BlockDeviceSizer, identity: deps.BlockDeviceIdentity},
+		base: b, device: device, preds: preds, sampler: deps.DiskIOSampler,
+		probe: deviceProbe{size: deps.BlockDeviceSizer},
 		state: &diskIOState{},
 	}, ""
 }

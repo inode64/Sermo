@@ -133,15 +133,9 @@ func cpuTicks(fields []string) (uint64, bool) {
 	return utime + stime, true
 }
 
-// ProcessStartTime reads field 22 of /proc/<pid>/stat and converts it to a wall
-// clock timestamp using the system boot time from /proc/stat.
-func (r OSReader) ProcessStartTime(pid int) (time.Time, bool) {
-	_, at, ok := r.ProcessStart(pid)
-	return at, ok
-}
-
-// ProcessStart reads a process's start time from a single /proc/<pid>/stat read,
-// as both raw clock ticks since boot and a wall clock timestamp.
+// ProcessStart reads a process's start time from field 22 of a single
+// /proc/<pid>/stat read, as both raw clock ticks since boot and a wall clock
+// timestamp derived from the boot time in /proc/stat.
 //
 // The two are not interchangeable. The wall clock value answers "how old is this
 // process", but it is re-derived from the boot time, which the kernel itself

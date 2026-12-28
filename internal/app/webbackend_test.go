@@ -33,7 +33,6 @@ import (
 )
 
 type fakeSLAReader struct {
-	service map[string][]state.SLAValue
 	// series is keyed by service for the service-level series and by
 	// service\x00check for one check's, the same convention check uses.
 	series map[string][]state.SLAPoint
@@ -57,10 +56,6 @@ func mustWebIdentityFilter(t *testing.T, exe, user string) process.IdentityFilte
 		t.Fatal(err)
 	}
 	return filter
-}
-
-func (f fakeSLAReader) SLAReport(service string, _ time.Time) ([]state.SLAValue, error) {
-	return f.service[service], nil
 }
 
 func (f fakeSLAReader) SLASeries(service string, _, _ time.Time) ([]state.SLAPoint, error) {

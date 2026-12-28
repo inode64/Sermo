@@ -630,7 +630,7 @@ func TestBuildHdparmCheckDeviceRequired(t *testing.T) {
 
 func TestBuildSmartCheckDeviceRequired(t *testing.T) {
 	assertRequiredField(t,
-		func(e map[string]any) (Check, string) { return buildSmartCheck(base{}, e, nil, Deps{}) },
+		func(e map[string]any) (Check, string) { return buildSmartCheck(base{}, e, nil) },
 		map[string]any{},
 		map[string]any{"device": "/dev/sda"}, "requires a device")
 }

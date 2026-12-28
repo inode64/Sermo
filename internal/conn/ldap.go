@@ -38,14 +38,13 @@ func (ldapProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 }
 
 func ldapProbe(ctx context.Context, cfg Config) (Result, error) {
-	target := newProbeTarget(cfg, defaultPortLDAP)
-	host, port := target.hostPort()
+	target := newProbeTarget(cfg)
 	timeout := netutil.TimeoutFromContext(ctx, defaultLDAPProbeTimeout)
 
-	dialURL, useTLS := buildLDAPURL(host, port, cfg.TLS)
+	dialURL, useTLS := buildLDAPURL(cfg.Host, cfg.Port, cfg.TLS)
 	opts := []ldap.DialOpt{ldap.DialWithDialer(target.dialerWithTimeout(timeout))}
 	if useTLS {
-		opts = append(opts, ldap.DialWithTLSConfig(netutil.TLSClientConfigForMode(host, cfg.TLS)))
+		opts = append(opts, ldap.DialWithTLSConfig(netutil.TLSClientConfigForMode(cfg.Host, cfg.TLS)))
 	}
 
 	l, err := ldap.DialURL(dialURL, opts...)

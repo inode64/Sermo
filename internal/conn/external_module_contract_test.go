@@ -84,7 +84,7 @@ func testExternalModuleTLSPolicy(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			client, base := httpProbeBaseWithTLSMode(Config{Host: host, Port: port}, port, test.mode)
+			client, base := httpProbeBaseWithTLSMode(Config{Host: host, Port: port}, test.mode)
 			closeHTTPClientOnCleanup(t, client)
 			_, err := getHTTPProbe(context.Background(), client, base, externalModuleContractBodyLimit, nil)
 			if test.wantErr && err == nil {

@@ -89,24 +89,15 @@ func primaryProcessForCycle(procs func() []process.Process, starts processStartR
 	}
 }
 
-// processStartIdentityReader reads a process's start tick count and wall-clock
-// start time from one /proc/<pid>/stat read (metrics.OSReader).
-type processStartIdentityReader interface {
-	ProcessStart(pid int) (uint64, time.Time, bool)
-}
-
-// readPrimaryStart reads the principal's start time and, when the reader can,
-// refreshes its StartTicks from the same read so the persisted generation and
-// the reported uptime describe one process.
+// readPrimaryStart reads the principal's start time and refreshes its StartTicks
+// from the same read, so the persisted generation and the reported uptime
+// describe one process.
 func readPrimaryStart(starts processStartReader, principal *process.Process) (time.Time, bool) {
-	if reader, ok := starts.(processStartIdentityReader); ok {
-		ticks, started, ok := reader.ProcessStart(principal.PID)
-		if ok && ticks != 0 {
-			principal.StartTicks = ticks
-		}
-		return started, ok
+	ticks, started, ok := starts.ProcessStart(principal.PID)
+	if ok && ticks != 0 {
+		principal.StartTicks = ticks
 	}
-	return starts.ProcessStartTime(principal.PID)
+	return started, ok
 }
 
 // selectPrimaryProcess chooses only an unambiguous principal identity. Systemd

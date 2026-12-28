@@ -141,7 +141,7 @@ func TestBuildDSNDropsVerifiedTLSOnSocket(t *testing.T) {
 }
 
 func mysqlDSNForTest(cfg Config) string {
-	return buildMySQLConfigWithTarget(newProbeTarget(cfg, defaultPortMySQL)).FormatDSN()
+	return buildMySQLConfigWithTarget(newProbeTarget(Resolve(mysqlProtocol{}, cfg))).FormatDSN()
 }
 
 // TestMySQLAuthenticatedProbeUsesSocket keeps the credentialed path on the

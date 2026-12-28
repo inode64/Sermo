@@ -36,7 +36,7 @@ func (ippProtocol) DefaultPort() int   { return defaultPortIPP }
 func (ippProtocol) RequiresUser() bool { return false }
 
 func (ippProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	client, base := httpProbeBase(cfg, defaultPortIPP)
+	client, base := httpProbeBase(cfg)
 	url := base + ippEndpointRoot
 	payload, err := buildIPPDefaultRequest()
 	if err != nil {

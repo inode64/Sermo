@@ -44,7 +44,6 @@ type Option func(*loadOptions)
 
 type loadOptions struct {
 	catalogDirs  []string
-	pathDirs     map[string][]string
 	serviceUnits map[string][]string
 	loadCtx      context.Context //nolint:containedctx // optional daemon-lifetime cancel for lazy catalog I/O; absent means Background.
 }
@@ -81,21 +80,18 @@ func Load(globalPath string, opts ...Option) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	applyPathDirOverride(&global, o.pathDirs)
 
 	catalogPaths := pathSpecsFromPaths([]string{defaultCatalogDir})
 	if len(o.catalogDirs) > 0 {
 		catalogPaths = pathSpecsFromPaths(absOverrideDirs(o.catalogDirs))
 	}
-	_, servicePathsOverridden := o.pathDirs[pathKeyServices]
 	servicePaths := global.ServicePaths
-	if len(servicePaths) == 0 && !servicePathsOverridden {
+	if len(servicePaths) == 0 {
 		servicePaths = pathSpecsFromPaths(defaultConfigDirs(globalPath, defaultServiceDirs))
 		global.ServicePaths = servicePaths
 	}
-	_, appPathsOverridden := o.pathDirs[pathKeyApps]
 	appPaths := global.AppPaths
-	if len(appPaths) == 0 && !appPathsOverridden {
+	if len(appPaths) == 0 {
 		appPaths = pathSpecsFromPaths(defaultConfigDirs(globalPath, defaultAppDirs))
 		global.AppPaths = appPaths
 	}
@@ -310,23 +306,6 @@ func withoutSource(err error) error {
 
 func parseGlobalConfigError(path string, err error) error {
 	return fmt.Errorf("parse global config %s: %w", path, err)
-}
-
-func applyPathDirOverride(g *Global, overrides map[string][]string) {
-	if len(overrides) == 0 {
-		return
-	}
-	apply := func(kind string, specs *[]PathSpec) {
-		dirs, ok := overrides[kind]
-		if !ok {
-			return
-		}
-		*specs = pathSpecsFromPaths(absOverrideDirs(dirs))
-	}
-	apply(pathKeyServices, &g.ServicePaths)
-	apply(pathKeyApps, &g.AppPaths)
-	apply(pathKeyNotifiers, &g.NotifierPaths)
-	apply(pathKeyWatches, &g.WatchPaths)
 }
 
 // absOverrideDirs cleans an override list, making relative entries absolute

@@ -28,7 +28,7 @@ const (
 )
 
 func (ftpProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeBanner(ctx, cfg, defaultPortFTP, ftpHandshake)
+	return probeBanner(ctx, cfg, ftpHandshake)
 }
 
 // ftpHandshake reads the 220 greeting (421 and 120 are busy verdicts), logs in

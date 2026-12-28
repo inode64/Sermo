@@ -49,7 +49,7 @@ func (cephProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	if cfg.Socket != "" {
 		return probeCephAdminSocket(ctx, cfg)
 	}
-	c, err := newProbeTarget(cfg, defaultPortCeph).openTCP(ctx)
+	c, err := newProbeTarget(cfg).openTCP(ctx)
 	if err != nil {
 		return Result{}, err
 	}
@@ -81,7 +81,7 @@ func probeCephAdminSocket(ctx context.Context, cfg Config) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("ceph admin command %q: %w", command, err)
 	}
-	c, err := newProbeTarget(cfg, defaultPortNone).openStream(ctx)
+	c, err := newProbeTarget(cfg).openStream(ctx)
 	if err != nil {
 		return Result{}, err
 	}

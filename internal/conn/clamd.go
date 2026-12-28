@@ -23,7 +23,7 @@ const (
 )
 
 func (clamdProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
-	return probeLineCommand(ctx, cfg, defaultPortClamd, clamdCommandVersion, func(line string) (Result, bool) {
+	return probeLineCommand(ctx, cfg, clamdCommandVersion, func(line string) (Result, bool) {
 		version, ok := clamdVersion(line)
 		return Result{Version: version, Extra: map[string]string{ExtraKeyVersionString: line}}, ok
 	}, "not a clamd VERSION reply: %q")

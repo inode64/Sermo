@@ -105,7 +105,7 @@ func (dhcpProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	var serverHost string
 	var serverPort int
 	if iface == "" {
-		serverHost, serverPort = newProbeTarget(cfg, dhcpServerPort).hostPort()
+		serverHost, serverPort = cfg.Host, cfg.Port
 	}
 
 	reply, err := dhcpExchange(ctx, iface, serverHost, serverPort, packet, xid)

@@ -9,8 +9,7 @@ import (
 	"testing"
 )
 
-// watchProcessKillBackend adds the optional process-kill capability to the
-// shared fake and records every request that reached it.
+// watchProcessKillBackend records every kill request that reached it.
 type watchProcessKillBackend struct {
 	*fakeBackend
 	watches []string
@@ -116,15 +115,6 @@ func TestWatchProcessKillEndpointDecodesTheWatchName(t *testing.T) {
 	}
 	if len(b.watches) != 1 || b.watches[0] != "odd name/here" || b.killed[0].PID != 77 || b.killed[0].StartTicks != 5 {
 		t.Fatalf("watches = %q killed = %+v", b.watches, b.killed)
-	}
-}
-
-func TestWatchProcessKillEndpointWithoutCapability(t *testing.T) {
-	h := newServer(&fakeBackend{})
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, postReq(testPathQuery(testWatchProcessKillPath("unowned", "4242"), testQueryParam(APIQueryStartTicks, "987654"))))
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want 501", rec.Code)
 	}
 }
 
