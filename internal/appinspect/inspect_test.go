@@ -42,6 +42,10 @@ func writeBinary(t *testing.T, mode os.FileMode) string {
 	if err := os.WriteFile(path, []byte("#!/bin/true\n"), mode); err != nil {
 		t.Fatal(err)
 	}
+	// The umask took bits off the mode above.
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
 	return path
 }
 

@@ -129,6 +129,28 @@ func TestNUTHandshakeVerError(t *testing.T) {
 	assertHandshakeFails(t, nutHandshake, "ERR UNKNOWN-COMMAND\n", Config{})
 }
 
+// VER alone proves little: any line-based peer answers an unknown command with
+// some line. The UPS list upsd frames is what tells it apart.
+func TestNUTHandshakeRefusesForeignPeer(t *testing.T) {
+	for name, replies := range map[string]string{
+		"web server": "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\n\r\n",
+		"ssh server": "SSH-2.0-OpenSSH_9.9\r\nInvalid SSH identification string.\r\n",
+		"hangs up":   "Network UPS Tools upsd 2.8.0\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertHandshakeFails(t, nutHandshake, replies, Config{})
+		})
+	}
+}
+
+// An upsd that refuses to list its devices still answered as upsd.
+func TestNUTHandshakeListRefusedStaysLiveness(t *testing.T) {
+	res, err := nutHandshake(newRW("Network UPS Tools upsd 2.8.0\nERR ACCESS-DENIED\n"), Config{})
+	if err != nil || res.Version != "2.8.0" {
+		t.Fatalf("handshake = %+v, %v; want VER liveness", res, err)
+	}
+}
+
 func TestNUTProbeAgainstFakeServer(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

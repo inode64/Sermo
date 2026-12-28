@@ -67,7 +67,7 @@ func TestRunWizardMountWritesNFSRemount(t *testing.T) {
 		t.Fatalf("written NFS mount watch has no then.remount: %v", watch)
 	}
 	for _, issue := range config.Validate(cfg) {
-		if issue.Scope == "watch mount-mnt-nas" {
+		if strings.Contains(issue.Msg, "watches.") {
 			t.Errorf("written NFS mount watch failed validation: %s", issue)
 		}
 	}

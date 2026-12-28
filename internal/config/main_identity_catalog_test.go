@@ -34,6 +34,12 @@ func TestCatalogMainIdentityFollowsInitAndDistribution(t *testing.T) {
 		{service: "named", backend: string(servicemgr.BackendSystemd), os: "gentoo", selector: process.RoleMain, user: "named"},
 		{service: "named", backend: string(servicemgr.BackendSystemd), os: "debian", selector: process.RoleMain, user: "bind"},
 		{service: "named", backend: string(servicemgr.BackendSystemd), os: "ubuntu", selector: process.RoleMain, user: "bind"},
+		{service: "apache", backend: string(servicemgr.BackendSystemd), os: "debian", selector: "workers", user: "www-data"},
+		{service: "apache", backend: string(servicemgr.BackendSystemd), os: "rhel", selector: "workers", user: "apache"},
+		{service: "apache", backend: string(servicemgr.BackendSystemd), os: "almalinux", selector: "workers", user: "apache"},
+		{service: "apache", backend: string(servicemgr.BackendSystemd), os: "centos", selector: "workers", user: "apache"},
+		{service: "apache", backend: string(servicemgr.BackendSystemd), os: "fedora", selector: "workers", user: "apache"},
+		{service: "apache", backend: string(servicemgr.BackendSystemd), os: "rocky", selector: "workers", user: "apache"},
 	} {
 		t.Run(tc.service+"/"+tc.backend+"/"+tc.os, func(t *testing.T) {
 			if tc.os != "" {

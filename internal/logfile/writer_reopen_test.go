@@ -4,12 +4,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
 // logrotate's default rename+create leaves the daemon writing into the
 // renamed file unless the writer reopens its configured path.
 func TestWriterReopenFollowsRotation(t *testing.T) {
+	// The mode of the new file is checked below, and a stricter umask lowers it.
+	umask := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(umask) })
 	dir := t.TempDir()
 	path := filepath.Join(dir, "events.log")
 	w, err := Open(path)

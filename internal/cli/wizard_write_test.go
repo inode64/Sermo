@@ -66,6 +66,10 @@ func TestEnsureConfigPathDirPreservesOperatorText(t *testing.T) {
 			if err := os.WriteFile(global, []byte(tc.input), 0o640); err != nil {
 				t.Fatal(err)
 			}
+			// The umask took bits off the mode checked below.
+			if err := os.Chmod(global, 0o640); err != nil {
+				t.Fatal(err)
+			}
 			bak, err := ensureConfigPathDir(global, "watches", "storages", filepath.Join(dir, "storages"))
 			if err != nil {
 				t.Fatalf("ensureConfigPathDir() = %v", err)

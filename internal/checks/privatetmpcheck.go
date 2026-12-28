@@ -29,7 +29,11 @@ func (c privateTmpCheck) Run(_ context.Context) Result {
 	start := time.Now()
 	lost, err := c.lost()
 	if err != nil {
-		return c.unavailableResult("cannot inspect private /tmp: "+err.Error(), start)
+		// OK keeps the failed: of the generated rule quiet: a scan that read
+		// nothing found no loss, and must not restart the service.
+		res := c.unavailableResult("cannot inspect private /tmp: "+err.Error(), start)
+		res.OK = true
+		return res
 	}
 	message := "no private /tmp lost"
 	data := map[string]any{DataKeyType: CheckTypePrivateTmp, DataKeyValue: float64(len(lost))}

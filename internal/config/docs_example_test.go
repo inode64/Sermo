@@ -21,7 +21,7 @@ func TestDocsSermoAllValidates(t *testing.T) {
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "docs", "sermo-all.yml"))
 	if err != nil {
-		t.Skipf("docs/sermo-all.yml not found: %v", err)
+		t.Fatal(err)
 	}
 	layout := materializeDocsExample(t, raw)
 	cfg, err := loadConfig(t, layout.globalPath, WithCatalogDirs(filepath.Join(root, "catalog"), layout.catalogExtra))

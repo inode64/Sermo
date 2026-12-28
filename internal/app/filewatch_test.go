@@ -85,7 +85,8 @@ func TestFileChecksumOpensAndClearsOneAlarmWithoutDirectActions(t *testing.T) {
 func TestFileWatchRecordsEachChangeOnce(t *testing.T) {
 	chmod := func(t *testing.T, path string) {
 		t.Helper()
-		if err := os.Chmod(path, 0o600); err != nil {
+		// Read-only: no umask creates the file with this mode already.
+		if err := os.Chmod(path, 0o400); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -724,8 +725,8 @@ func TestFileWatchPermissions(t *testing.T) {
 	h := &fileWatchHarness{}
 	w := h.watcher(f, false, fileCond{permChange: true})
 
-	w.runCycle(context.Background()) // adopt (0644)
-	if err := os.Chmod(f, 0o600); err != nil {
+	w.runCycle(context.Background()) // adopt (writable, whatever the umask)
+	if err := os.Chmod(f, 0o400); err != nil {
 		t.Fatal(err)
 	}
 	w.runCycle(context.Background())
@@ -733,7 +734,7 @@ func TestFileWatchPermissions(t *testing.T) {
 	if len(h.fired) != 1 {
 		t.Fatalf("permission change fired %d times, want 1", len(h.fired))
 	}
-	if got := h.fired[0]; got["SERMO_CHANGE"] != "permissions" || got["SERMO_NEW"] != "0600" {
+	if got := h.fired[0]; got["SERMO_CHANGE"] != "permissions" || got["SERMO_NEW"] != "0400" {
 		t.Fatalf("unexpected perms env: %v", got)
 	}
 }

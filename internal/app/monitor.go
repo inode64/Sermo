@@ -363,6 +363,7 @@ func (m *Monitor) retainTargetStateLocked() {
 		service, _, scoped := strings.Cut(watch, serviceWatchNameSeparator)
 		return scoped && services[service] && !built[service]
 	}
+	m.deps.WatchSnapshots.retain(keep)
 	if err := m.deps.WatchAlarms.retain(keep); err != nil {
 		m.Logger.Error("drop alarms of watches no longer run", monitorLogFieldError, err)
 	}

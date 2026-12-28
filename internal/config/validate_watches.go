@@ -48,8 +48,6 @@ func validateWatches(watches map[string]any, locksDir string, notifiers map[stri
 			add(validationRequiredFormat, checkPath)
 			continue
 		}
-		validateCheckSummary(checkPath, check, add)
-		validateWatchSkipWhenIdle(checkPath, check, add)
 		// Before the per-type switch, so net, icmp, swap, file and process are
 		// covered too.
 		typ := cfgval.String(check[checks.CheckKeyType])
@@ -233,8 +231,6 @@ func validateServiceWatch(name string, entry map[string]any, locksDir string, no
 		add(validationRequiredFormat, checkPath)
 		return
 	}
-	validateCheckSummary(checkPath, check, add)
-	validateWatchSkipWhenIdle(checkPath, check, add)
 	typ := cfgval.String(check[checks.CheckKeyType])
 	validateWatchCheckCommon(name, typ, entry, check, add)
 	if typ == "" {
@@ -280,16 +276,23 @@ func validateServiceWatch(name string, entry map[string]any, locksDir string, no
 // watch's check block never reaches validateCheckSection, and the builder drops
 // a watch whose check it cannot build.
 func validateWatchCheckCommon(name, typ string, entry, check map[string]any, add addFunc) {
-	checkPath := watchCheckPath(name)
-	validateCheckReporting(checkPath, check, add)
-	validatePositiveDurationField(check, checks.CheckKeyTimeout, checkPath+"."+checks.CheckKeyTimeout, add)
-	validateCheckBands(checkPath, typ, check, add)
-	validateWatchSLA(checkPath, typ, check, add)
+	validateWatchCheckFields(watchCheckPath(name), typ, check, add)
 	// Only the multi-metric types are built from metrics:, so on another type its
 	// conditions and hooks would never run.
 	if _, present := entry[sectionMetrics]; present && typ != "" && !checks.IsMultiMetricType(typ) {
 		add("%s is not supported on a %s watch: declare the condition in check: and the actions in then:", watchMetricsPath(name), typ)
 	}
+}
+
+// validateWatchCheckFields validates the fields a watch's check block shares with
+// each metric block of a multi-metric watch, which may override them.
+func validateWatchCheckFields(path, typ string, fields map[string]any, add addFunc) {
+	validateCheckSummary(path, fields, add)
+	validateWatchSkipWhenIdle(path, fields, add)
+	validateCheckReporting(path, fields, add)
+	validatePositiveDurationField(fields, checks.CheckKeyTimeout, path+"."+checks.CheckKeyTimeout, add)
+	validateCheckBands(path, typ, fields, add)
+	validateWatchSLA(path, typ, fields, add)
 }
 
 func validateWatchHeader(name string, entry map[string]any, add addFunc) {
@@ -877,7 +880,9 @@ func validateMetricWatchEntries(name, typ string, entry map[string]any, defaultN
 		// metric's own hook running for real.
 		rejectUnknownKeys(prefix, metric, metricBlockKeys[typ], add)
 		validateCondition(prefix, key, metric, add)
-		validateSeverityField(prefix, metric, add)
+		validateWatchCheckFields(prefix, typ, metric, add)
+		validateInterfaceFields(prefix, metric, add)
+		validatePositiveIntField(metric, checks.CheckKeyCount, prefix+"."+checks.CheckKeyCount, add)
 		validateMetricLevels(prefix, typ, key, entry, metric, add)
 		validateEmission(metric, prefix+"."+emission.Section, add)
 		validateHookBlock(prefix, metric, watchNativeActions{}, defaultNotify, add)

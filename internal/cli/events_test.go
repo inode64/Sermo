@@ -80,3 +80,34 @@ func TestEventRecoveryKeepsSeverityAsHistory(t *testing.T) {
 		})
 	}
 }
+
+// Watch names share long prefixes, so a cut one names several watches and none
+// that `sermoctl watch` accepts.
+func TestEventsTableKeepsTheTargetName(t *testing.T) {
+	var stdout bytes.Buffer
+	app := App{Stdout: &stdout}
+	app.writeEvents(options{}, "", []web.Event{
+		{Watch: "watch-unowned-processes", Kind: "firing", Message: "one"},
+		{Watch: "watch-unowned-sessions", Kind: "firing", Message: "one"},
+	})
+	for _, want := range []string{"watch-unowned-processes ", "watch-unowned-sessions "} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("events table omits target %q:\n%s", want, stdout.String())
+		}
+	}
+}
+
+// An smtp-acceptance failure joins the error of each mail server with a line
+// break, and a log check quotes lines that hold tabs.
+func TestEventsTableKeepsOneRowPerEvent(t *testing.T) {
+	var stdout bytes.Buffer
+	app := App{Stdout: &stdout}
+	app.writeEvents(options{}, "", []web.Event{
+		{Service: "mail", Kind: "error", Message: "mx1: refused\nmx2:\trefused"},
+		{Service: "web", Kind: "error", Message: "down"},
+	})
+	rows := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(rows) != 3 || !strings.HasSuffix(rows[1], "mx1: refused mx2: refused") {
+		t.Fatalf("events table does not hold one row per event:\n%s", stdout.String())
+	}
+}

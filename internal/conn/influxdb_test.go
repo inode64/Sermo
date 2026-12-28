@@ -58,13 +58,25 @@ func TestInfluxdbProbeDown(t *testing.T) {
 	assertProbeRefused(t, influxdbProtocol{}, deadPort(t))
 }
 
-// /ping answers by status alone, so a redirect must not borrow the status of
-// the page it leads to.
+func TestInfluxdbProbeRefusesAnotherServersPage(t *testing.T) {
+	assertProbeRefusesForeignPage(t, influxdbProtocol{})
+}
+
+// InfluxDB 3 answers /health in plain text and /ping with a JSON body.
+func TestInfluxdbProbePingJSONBody(t *testing.T) {
+	host, port := serveJSON(t, "/ping", `{"version":"3.0.0","revision":"abc123"}`)
+	if _, err := (influxdbProtocol{}).Probe(context.Background(), Config{Host: host, Port: port}); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+}
+
+// A redirect must not borrow the answer of wherever it leads, even one that
+// reads like InfluxDB's own.
 func TestInfluxdbProbeDoesNotFollowRedirects(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/login":
-			_, _ = io.WriteString(w, "<html>Sign in</html>")
+			_, _ = io.WriteString(w, "{}")
 		default:
 			http.Redirect(w, r, "/login", http.StatusFound)
 		}
@@ -73,6 +85,6 @@ func TestInfluxdbProbeDoesNotFollowRedirects(t *testing.T) {
 
 	host, port := serverHostPort(t, srv)
 	if _, err := (influxdbProtocol{}).Probe(context.Background(), Config{Host: host, Port: port}); err == nil {
-		t.Fatal("a redirect to a 200 login page must not read as a live InfluxDB")
+		t.Fatal("a redirect to a 200 page must not read as a live InfluxDB")
 	}
 }

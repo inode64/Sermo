@@ -141,6 +141,10 @@ func TestAppsCommand(t *testing.T) {
 		if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		// The umask took bits off the mode the output below names.
+		if err := os.Chmod(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	catalogDir := filepath.Join(root, "catalog")

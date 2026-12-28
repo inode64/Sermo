@@ -63,7 +63,8 @@ const (
 )
 
 var (
-	screenSessionLine = regexp.MustCompile(`^\s*(\d+\.\S+)\s+(?:\([^)]*\)\s+)*\(([^)]+)\)\s*$`)
+	// A session name may contain spaces (`screen -S "my work"`); a tab ends it.
+	screenSessionLine = regexp.MustCompile(`^\s*(\d+\.[^\t]+?)\s+(?:\([^)]*\)\s+)*\(([^)]+)\)\s*$`)
 	// screenSocketSummary is the closing "N Socket(s) in DIR." line screen
 	// prints only after it has read its socket directory.
 	screenSocketSummary = regexp.MustCompile(`(?m)^\s*\d+ Sockets? in \S`)

@@ -182,3 +182,33 @@ defaults: { policy: { cooldown: 5m } }
 		t.Fatal("sla of unknown service should fail")
 	}
 }
+
+// The values sit under their window whatever the length of the target name.
+func TestSLATablesAlignTheirColumns(t *testing.T) {
+	values := make([]state.SLAValue, len(state.SLAWindows))
+	for _, tc := range []struct {
+		name   string
+		write  func(App)
+		column string
+		row    int
+	}{
+		{"summary", func(a App) {
+			a.writeSLATable([]serviceWindows{{Service: "web", Windows: values}, {Service: "mysql-replication", Windows: values}})
+		}, strings.ToUpper(state.SLAWindows[0].Name), 0},
+		{"series", func(a App) {
+			a.writeSLASeriesTable("web", []state.SLAPoint{{Start: time.Unix(0, 0).UTC()}}, time.Minute)
+		}, "UP", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			tc.write(App{Stdout: &stdout})
+			rows := strings.Split(strings.TrimSpace(stdout.String()), "\n")[tc.row:]
+			column := strings.Index(rows[0], tc.column)
+			for _, row := range rows[1:] {
+				if len(row) <= column || row[column-1] != ' ' || row[column] == ' ' {
+					t.Errorf("no value under %s:\n%s", tc.column, stdout.String())
+				}
+			}
+		})
+	}
+}

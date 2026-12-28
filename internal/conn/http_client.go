@@ -28,9 +28,9 @@ func httpProbeClient(iface string, tlsConfig *tls.Config) *http.Client {
 	})
 }
 
-// livenessProbeBase is httpProbeBase for an endpoint judged by its status alone,
-// which must not borrow the status of wherever a redirect leads: an auth proxy's
-// login page answers 200 too.
+// livenessProbeBase is httpProbeBase for a liveness endpoint, which must not
+// borrow the answer of wherever a redirect leads: an auth proxy's login page
+// answers 200 too.
 func livenessProbeBase(cfg Config) (*http.Client, string) {
 	client, base := httpProbeBase(cfg)
 	return httpx.WithoutRedirects(client), base

@@ -63,6 +63,28 @@ func TestMQTTProbeAccepted(t *testing.T) {
 	assertProbeExtra(t, mqttProtocol{}, serveMQTT(t, 0), "connack", "accepted")
 }
 
+// A client that closes without DISCONNECT is a lost connection to the broker,
+// which logs it on every cycle.
+func TestMQTTProbeDisconnectsCleanly(t *testing.T) {
+	rest := make(chan []byte, 1)
+	port := serveOnce(t, func(c net.Conn) {
+		connect, err := buildMQTTConnect("", "")
+		if err != nil {
+			t.Error(err)
+		}
+		_, _ = io.ReadFull(c, connect)
+		_, _ = c.Write([]byte{0x20, 0x02, 0x00, 0x00})
+		after, _ := io.ReadAll(c)
+		rest <- after
+	})
+	if _, err := (mqttProtocol{}).Probe(context.Background(), Config{Host: "127.0.0.1", Port: port}); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if got := <-rest; !bytes.Equal(got, []byte{0xE0, 0x00}) {
+		t.Fatalf("after CONNACK the probe sent % x, want DISCONNECT (e0 00)", got)
+	}
+}
+
 func TestMQTTProbeRefused(t *testing.T) {
 	if _, err := (mqttProtocol{}).Probe(context.Background(), Config{Host: "127.0.0.1", Port: serveMQTT(t, 5)}); err == nil {
 		t.Fatal("a non-zero CONNACK return code must fail the probe")

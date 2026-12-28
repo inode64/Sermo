@@ -112,9 +112,9 @@ func nutHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 	ups := cfg.Query
 	if ups == "" {
 		// Auto-detect a single configured UPS so the common one-UPS host needs no
-		// `ups` field. Zero or several UPSes leave the check at VER liveness.
-		if names, err := nutListUPS(rw, br); err == nil && len(names) == nutSingleUPSCount {
-			ups = names[nutSingleUPSIndex]
+		// `ups` field.
+		if ups, err = nutSingleUPS(rw, br); err != nil {
+			return Result{}, err
 		}
 	}
 
@@ -155,6 +155,23 @@ func nutHandshake(rw io.ReadWriter, cfg Config) (Result, error) {
 	return res, nil
 }
 
+// nutSingleUPS returns the name of the server's only UPS. Zero or several UPSes,
+// and an upsd that refuses to list them, leave the check at VER liveness. Any
+// other reply fails: a foreign peer also answers VER with some line.
+func nutSingleUPS(rw io.ReadWriter, br *bufio.Reader) (string, error) {
+	names, err := nutListUPS(rw, br)
+	if _, refused := errors.AsType[replyError](err); refused {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", nutCmdListUPS, err)
+	}
+	if len(names) != nutSingleUPSCount {
+		return "", nil
+	}
+	return names[nutSingleUPSIndex], nil
+}
+
 // nutListUPS returns the UPS names from `LIST UPS`.
 func nutListUPS(rw io.ReadWriter, br *bufio.Reader) ([]string, error) {
 	var names []string
@@ -180,7 +197,7 @@ func nutList(rw io.ReadWriter, br *bufio.Reader, cmd, begin, end string, line fu
 		return err
 	}
 	if strings.HasPrefix(first, nutReplyERR) {
-		return errors.New(nutErr(first))
+		return replyError(nutErr(first))
 	}
 	if !strings.HasPrefix(first, begin) {
 		return fmt.Errorf("unexpected reply: %s", first)

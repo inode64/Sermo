@@ -104,6 +104,15 @@ func TestTerminalMultiplexerAdapterParsesSessions(t *testing.T) {
 			},
 		},
 		{
+			name:   "screen names with spaces",
+			config: TerminalSessionConfig{Multiplexer: TerminalMultiplexerScreen, User: "deploy", StartTicks: func(pid int) (uint64, bool) { return uint64(pid * 10), true }},
+			output: "There are screens on:\n\t120.db upgrade\t(Detached)\n\t121.db (old) copy\t(12/28/26 10:15:00)\t(Attached)\n2 Sockets in /run/screen/S-deploy.\n",
+			want: []TerminalSession{
+				{Multiplexer: TerminalMultiplexerScreen, Name: "120.db upgrade", User: "deploy", State: TerminalSessionStateDetached, Identity: "120:1200", PIDs: []int{120}},
+				{Multiplexer: TerminalMultiplexerScreen, Name: "121.db (old) copy", User: "deploy", State: TerminalSessionStateAttached, Identity: "121:1210", PIDs: []int{121}},
+			},
+		},
+		{
 			name:    "malformed tmux",
 			config:  TerminalSessionConfig{Multiplexer: TerminalMultiplexerTmux, User: "deploy"},
 			output:  "build\tunknown\t2",

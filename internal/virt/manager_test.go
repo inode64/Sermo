@@ -278,9 +278,13 @@ func TestListDomains(t *testing.T) {
 			"db01":  libvirt.DomainShutoff,
 		},
 	}
-	got, err := listDomains(context.Background(), managerFor(client, Spec{URI: DefaultURI, Socket: DefaultSocket}))
+	const uri = "lxc:///system"
+	got, err := listDomains(context.Background(), managerFor(client, Spec{URI: uri, Socket: DefaultSocket}))
 	if err != nil {
 		t.Fatalf("listDomains() error = %v", err)
+	}
+	if client.uri != uri {
+		t.Fatalf("connected to %q, want the configured %q", client.uri, uri)
 	}
 	want := []DomainSummary{{Name: "web01", Status: servicemgr.StatusActive}, {Name: "db01", Status: servicemgr.StatusInactive}}
 	if !reflect.DeepEqual(got, want) {

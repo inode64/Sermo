@@ -13,6 +13,7 @@ import (
 const (
 	mqttClientID                          = "sermo-check"
 	mqttProtocolName                      = "MQTT"
+	mqttDisconnect                        = "\xe0\x00"
 	mqttConnackNameAccepted               = "accepted"
 	mqttConnackNameBadCredentials         = "bad-username-or-password"
 	mqttConnackNameIDRejected             = "identifier-rejected"
@@ -85,6 +86,9 @@ func (mqttProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	if code != mqttConnackCodeAccepted {
 		return Result{}, fmt.Errorf("MQTT connection refused: %s", mqttConnackName(code))
 	}
+	// Best effort: to the broker, closing without DISCONNECT is a lost
+	// connection, which it logs on every cycle.
+	_, _ = io.WriteString(c, mqttDisconnect)
 	extra := map[string]string{extraConnack: mqttConnackName(code)}
 	if sessionPresent {
 		extra[extraSession] = strconv.FormatBool(true)

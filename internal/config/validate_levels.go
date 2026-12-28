@@ -55,13 +55,15 @@ func validateWatchCheckLevels(checkPath, typ string, entry, check map[string]any
 }
 
 // MetricCheckEntry is the check entry one metric block of a multi-metric
-// watch builds into: the block's condition keys (not its then/for/within/
-// clear), overridden by the shared check block, plus the metric it selects.
-// Levels grade one metric's threshold, so only the metric block's `levels`
-// count. The daemon builds each metric watch from it and validation grades
-// the same entry, so the two cannot disagree about a tier.
+// watch builds into: the shared check block, overridden by the metric block's
+// own keys (not its then/for/within/clear), plus the metric it selects. Levels
+// grade one metric's threshold, so only the metric block's `levels` count. The
+// daemon builds each metric watch from it and validation grades the same entry,
+// so the two cannot disagree about a tier.
 func MetricCheckEntry(check map[string]any, key string, metric map[string]any) map[string]any {
 	entry := map[string]any{}
+	maps.Copy(entry, check)
+	delete(entry, checks.CheckKeyLevels)
 	for k, v := range metric {
 		switch k {
 		case rules.RuleFieldThen, rules.RuleFieldFor, rules.RuleFieldWithin, rules.RuleFieldClear:
@@ -69,13 +71,7 @@ func MetricCheckEntry(check map[string]any, key string, metric map[string]any) m
 			entry[k] = v
 		}
 	}
-	maps.Copy(entry, check)
 	entry[checks.CheckKeyMetric] = key
-	if levels, ok := metric[checks.CheckKeyLevels]; ok {
-		entry[checks.CheckKeyLevels] = levels
-	} else {
-		delete(entry, checks.CheckKeyLevels)
-	}
 	return entry
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -107,7 +108,8 @@ func TestDBQueryWatchRespectsFiltersAndObserveOnly(t *testing.T) {
 		t.Fatalf("only the unfiltered statement fires: %+v", got)
 	}
 	data := f.results[len(f.results)-1].Data
-	if listed := data[checks.DataKeyDBQueries].([]checks.DBQuery); len(listed) != 2 || !listed[1].Alerted && !listed[0].Alerted {
+	listed := data[checks.DataKeyDBQueries].([]checks.DBQuery)
+	if len(listed) != 2 || slices.ContainsFunc(listed, func(q checks.DBQuery) bool { return q.Alerted != (q.User == "app") }) {
 		t.Fatalf("the snapshot lists every statement and marks the alerted one: %+v", listed)
 	}
 }

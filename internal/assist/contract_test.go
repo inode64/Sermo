@@ -172,7 +172,7 @@ func TestGeneratedMountsPassConfigValidation(t *testing.T) {
 		},
 	}
 	for _, issue := range config.Validate(cfg) {
-		if issue.Scope == "watch mount-mnt-backup" || issue.Scope == "watch mount-mnt-nas" {
+		if strings.Contains(issue.Msg, "watches.") {
 			t.Errorf("wizard-generated mount failed validation: %s", issue)
 		}
 	}

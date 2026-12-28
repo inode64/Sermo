@@ -1407,9 +1407,10 @@ host while the URL still determines the connection address and TLS hostname.
 compares that part, and `expect_json` makes the check unavailable when the
 response is larger. `expect_json` looks up
 [JSON paths](#json-paths) into nested objects. A scalar value is equality (`==`); a
-`{op, value}` mapping uses an operator. Both use the same comparison as
-`expect_body`: numeric when both sides parse as numbers (`>`, `<`, `==`, `!=`,
-…), otherwise string equality, `contains` substring matching, or a regex with
+`{op, value}` mapping uses an operator. `null` stands for the JSON null:
+`error: null` requires it and `error: {op: "!=", value: null}` refuses it. Both
+forms use the same comparison as `expect_body`: numeric when both sides parse as
+numbers (`>`, `<`, `==`, `!=`, …), otherwise string equality, `contains` substring matching, or a regex with
 `=~`.
 
 A response-body read error (including a timeout or premature disconnect) makes
@@ -2260,13 +2261,15 @@ Protocols, in the order of the table above:
   `/health` (InfluxDB 2.x / 1.8+) and verifies a JSON `status` of `pass`, reporting
   the server `version` (pair with `on_version_change`); on older servers without
   `/health` it falls back to `/ping`, which answers `204` with the version in the
-  `X-Influxdb-Version` header. A liveness/version check; to run an InfluxQL query
-  and compare a result, see the **InfluxDB query** check.
+  `X-Influxdb-Version` header. A `200` there needs that header or a JSON body, so
+  another web server's page fails. A liveness/version check; to run an InfluxQL
+  query and compare a result, see the **InfluxDB query** check.
 - `prometheus` (alias `prom`) — a Prometheus server. Default port 9090; `tls`
   supported (https). GETs `/api/v1/status/buildinfo` and requires HTTP 200 with
   a JSON `success` status, reporting the server `version` (pair with `on_version_change`); on older
-  servers it falls back to `/-/healthy` (liveness only). An optional `user`/
-  `password` is sent as HTTP Basic auth (for a reverse proxy fronting the API).
+  servers it falls back to `/-/healthy` (liveness only), whose text must say
+  `Healthy`. An optional `user`/`password` is sent as HTTP Basic auth (for a
+  reverse proxy fronting the API).
 - `cloudflared` (alias `cloudflare-tunnel`) — Cloudflare Tunnel's local metrics
   endpoint. Default port 60123; `tls` supported (https, plaintext by default).
   GETs `/metrics`, requires HTTP 200, and verifies that the Prometheus text
@@ -2287,7 +2290,8 @@ Protocols, in the order of the table above:
   the UPS to verify access (`USERNAME`/`PASSWORD` alone are not checked by upsd).
 
   Set **`ups`** to the device name (or omit it when the server has a single UPS —
-  it is auto-detected) to read its variables into the result, where you alert on
+  it is auto-detected; an answer to `LIST UPS` that is not upsd's fails the
+  check) to read its variables into the result, where you alert on
   them with `expect` or on state changes with `on_change`. Exposed variables
   (when present): `ups.status` (the power/battery state — `OL` online, `OB` on
   battery, `LB` low battery, `RB` replace battery, `CHRG`/`DISCHRG` …), `ups.load`,
@@ -2485,7 +2489,8 @@ Protocols, in the order of the table above:
   without a `user`, so configuration validation rejects one). Return code 3
   (`server-unavailable`) is [busy](#busy-servers); any other refused CONNACK
   (e.g. `not-authorized`, `bad-username-or-password`) fails the check with the
-  reason; result data: the `connack` status.
+  reason; result data: the `connack` status. The probe ends with `DISCONNECT`, so
+  the broker does not log a lost connection.
 - `amqp` (alias `rabbitmq`) — default port 5672 (TCP); no auth. Sends the AMQP
   0-9-1 protocol header and verifies the broker's unprompted Connection.Start
   method. Reports the broker `version` plus best-effort `product`, `platform`
@@ -4944,7 +4949,8 @@ these gaps. The explicit `failed` operator retains its check-failure contract: a
 unavailable probe counts as a failure for ordinary rules (for example, an HTTP
 probe timeout), but a skipped probe does not, nor an unavailable one that still
 states no failure (a library inventory left incomplete that found no stale
-mapping): that one stays unknown. Guards still reject unavailable
+mapping, or a `private_tmp` scan that could not read the mounts): that one stays
+unknown. Guards still reject unavailable
 probes even under `failed`. A valid sample that simply does not satisfy its
 predicate remains an ordinary false result. For `process:` leaves and `type: process`
 checks, an incomplete process table or a `user` that does not resolve (for

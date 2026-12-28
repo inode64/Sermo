@@ -143,7 +143,6 @@ func severityLabel(level severity.Level) string {
 
 const (
 	eventsTableTimestampWidth = 19
-	eventsTableTargetWidth    = 15
 	// Wide enough for the longest severity ("critical").
 	eventsTableSeverityWidth = 8
 	eventsTableMessageWidth  = 60

@@ -112,7 +112,6 @@ func eventTableFields(e web.Event) eventTableRow {
 	if target == "" {
 		target = "-"
 	}
-	target = eventTableValue(target, eventsTableTargetWidth)
 
 	level := eventTableValue(e.Severity, eventsTableSeverityWidth)
 	if level == "" || e.Kind == eventKindRecovered || e.Kind == eventKindDryRun || e.Action != "" {
@@ -220,6 +219,9 @@ func eventTableValue(value string, width int) string {
 }
 
 func eventTableMessage(message string) string {
+	// Joined errors and quoted log lines hold line breaks and tabs, which would
+	// end the row or open another column.
+	message = strings.Join(strings.Fields(message), " ")
 	// The message column is capped for terminal readability; tabwriter sizes
 	// the rest to content.
 	if utf8.RuneCountInString(message) > eventsTableMessageWidth {

@@ -1078,7 +1078,7 @@ func (w *Worker) runFiringRemediation(ctx context.Context, ev *rules.Evaluator, 
 		// A reload or a stop cut the alert above. An operation that cannot begin
 		// would only spend the cooldown of the one the next live cycle runs.
 		w.renewal.finish(w.Service, renewal, false)
-		return true
+		return false
 	}
 	completedMaintenance = w.executeRemediation(ctx, now, firing, action, renewal, true)
 	return true
@@ -1102,6 +1102,12 @@ func (w *Worker) remediationSuppression(ctx context.Context, ev *rules.Evaluator
 		return "operation marker unreadable: remediation waits for a good read", false
 	}
 	block, err := rules.Guard(ctx, w.Rules, action, ev)
+	if ctx.Err() != nil {
+		// A reload or a stop ended the cycle, perhaps under a probe of this very
+		// guard: it gave no answer, and the next live cycle consults it again.
+		w.leaveToNextCycle(firing)
+		return "", true
+	}
 	// A guard is consulted on every cycle its rule keeps firing, so an
 	// unevaluable guard repeats for as long as the underlying probe stays
 	// broken. Same emission policy as the rule's own condition error.
@@ -1134,6 +1140,18 @@ func (w *Worker) remediationSuppression(ctx context.Context, ev *rules.Evaluator
 		return reason, false
 	}
 	return "", false
+}
+
+// leaveToNextCycle returns the opening or the escalation of a rule that this
+// cycle neither announced nor acted on, so that the next one finds it again.
+func (w *Worker) leaveToNextCycle(firing firingRule) {
+	switch {
+	case firing.escalated:
+		w.announceAgain(firing.Name)
+	case firing.rising:
+		// Nobody heard of this episode, so it owes no recovery.
+		w.windowState(firing.Name).EndEpisode()
+	}
 }
 
 // staleDaemonBinary reports the cycle's stale-binary reading when the daemon's

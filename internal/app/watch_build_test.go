@@ -1106,22 +1106,18 @@ func TestBuildWatchesWarnsCountDeltaBeyondItsOwnWindow(t *testing.T) {
 func TestBuildWatchesDoesNotWarnRateDeltaBehindWindow(t *testing.T) {
 	cfg := cfgWithWatches(map[string]any{
 		"watch-swap": map[string]any{
-			"check": map[string]any{
-				"type": "swap",
-				"metrics": map[string]any{
-					"io": map[string]any{
-						"delta": map[string]any{"op": ">", "value": 1000},
-						"for":   map[string]any{"cycles": 10},
-					},
+			"check": map[string]any{"type": "swap"},
+			"metrics": map[string]any{
+				"io": map[string]any{
+					"delta": map[string]any{"op": ">", "value": 1000},
+					"for":   map[string]any{"cycles": 10},
 				},
 			},
 		},
 	})
-	_, warns := BuildWatches(cfg, Deps{DefaultTimeout: time.Second}, 30*time.Second)
-	for _, w := range warns {
-		if strings.Contains(w, "can never be satisfied") {
-			t.Errorf("rate-shaped delta must not be flagged: %s", w)
-		}
+	watches, warns := BuildWatches(cfg, Deps{DefaultTimeout: time.Second}, 30*time.Second)
+	if len(watches) != 1 || len(warns) != 0 {
+		t.Errorf("built %d watches with warnings %v, want the rate-shaped delta accepted as it is", len(watches), warns)
 	}
 }
 

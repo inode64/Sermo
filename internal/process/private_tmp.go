@@ -3,6 +3,7 @@ package process
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"syscall"
@@ -72,6 +73,11 @@ func (s privateTmpScanner) lost(d Discoverer, procs []Process) ([]LostPrivateTmp
 			continue
 		}
 		namespace, err := s.readLink(PIDPath(p.PID, ProcFileMountNamespace))
+		if errors.Is(err, fs.ErrPermission) {
+			// The kernel also answers EACCES for a process reaped between the
+			// lookup and the read; a second lookup no longer finds that one.
+			namespace, err = s.readLink(PIDPath(p.PID, ProcFileMountNamespace))
+		}
 		if processGone(err) {
 			continue
 		}

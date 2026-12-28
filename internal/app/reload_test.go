@@ -11,6 +11,7 @@ import (
 	"sermo/internal/notify"
 	"sermo/internal/operation"
 	"sermo/internal/rules"
+	"sermo/internal/servicemgr"
 	"sermo/internal/severity"
 )
 
@@ -466,6 +467,52 @@ func TestReloadRunsTheRemediationItKeptFromStarting(t *testing.T) {
 	fresh.RunCycle(t.Context())
 	if len(h.ops) != 1 || len(ops.msgs) != 1 {
 		t.Fatalf("operations = %v, messages = %+v; want the restart and its alert once", h.ops, ops.msgs)
+	}
+}
+
+// A guard whose probe the reload aborts gave no answer: that is no error of the
+// guard, and the rules that were firing are news for the next generation.
+func TestReloadLeavesTheRulesOfAnAbortedGuardToTheNextCycle(t *testing.T) {
+	tree := remediationTree("restart-if-down", "http", "restart")
+	ruleSet := tree["rules"].(map[string]any)
+	ruleSet["restart-if-down"].(map[string]any)["dry_run"] = true
+	ruleSet["not-while-inactive"] = map[string]any{
+		"type": "guard", "blocks": []any{"restart"},
+		"if":   map[string]any{"service": map[string]any{"state": "inactive"}},
+		"then": map[string]any{"action": "block", "message": "inactive"},
+	}
+	h := &workerHarness{cache: failedCache("http")}
+	ctx, reload := context.WithCancel(t.Context())
+	w := h.worker(tree, rules.Policy{}, nil)
+	w.CheckDeps.Status = func(ctx context.Context) (servicemgr.Status, error) {
+		reload()
+		return servicemgr.StatusUnknown, ctx.Err()
+	}
+	w.RunCycle(ctx)
+	if len(h.events) != 0 {
+		t.Fatalf("events of the cancelled cycle = %+v, want none", h.events)
+	}
+	fresh := h.worker(tree, rules.Policy{}, nil)
+	applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{w}))
+	fresh.RunCycle(t.Context())
+	fresh.RunCycle(t.Context())
+	if h.countEvents(eventKindDryRun) != 1 {
+		t.Fatalf("events = %+v, want the rehearsed restart once", h.events)
+	}
+}
+
+// The rules behind the one whose alert the reload cut were not withheld by it:
+// it never acted.
+func TestReloadWithholdsNoRuleForAnActionItKeptFromStarting(t *testing.T) {
+	h := &workerHarness{cache: failedCache("http")}
+	tree := alertThenRestartTree("http")
+	tree["rules"].(map[string]any)["z-restart"] = remediationTree("z-restart", "http", "restart")["rules"].(map[string]any)["z-restart"]
+	ctx, reload := context.WithCancel(t.Context())
+	w := h.worker(tree, rules.Policy{}, nil)
+	w.Notifiers, w.GlobalNotify = map[string]notify.Notifier{"ops": &cutNotifier{name: "ops", reload: reload}}, []string{"ops"}
+	w.RunCycle(ctx)
+	if len(h.ops) != 0 || h.countEvents(eventKindSuppressed) != 0 {
+		t.Fatalf("operations = %v, events = %+v; want nothing done and nothing withheld", h.ops, h.events)
 	}
 }
 

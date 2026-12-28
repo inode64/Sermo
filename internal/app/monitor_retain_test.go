@@ -81,6 +81,45 @@ func TestMonitorGenerationDropsReadingsOfServicesItDoesNotRun(t *testing.T) {
 	}
 }
 
+// A db_queries watch restores its open incidents from its reading, so that goes
+// with the watch: configured again, it does not announce the end of statements
+// from before it was removed.
+func TestMonitorGenerationDropsReadingsOfWatchesItDoesNotRun(t *testing.T) {
+	store := openRuleStateStore(t)
+	snapshots, err := NewPersistentWatchSnapshots(store, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]bool{"queries": true, "gone": false, "web:queries": false, "unresolved:queries": true, "disabled:queries": false}
+	for watch := range kept {
+		f := newDBQueryFixture(t)
+		f.w.name = watch
+		f.w.publish = publishWatchSnapshots(snapshots, "config")
+		f.queries = []checks.DBQuery{mariaQuery(7, 70, 4000, "app")}
+		f.cycle()
+	}
+	cfg := &config.Config{Services: map[string]*config.Document{
+		"web":        {Name: "web", Body: map[string]any{}},
+		"unresolved": {Name: "unresolved", Body: map[string]any{}},
+		"disabled":   {Name: "disabled", Body: map[string]any{"enabled": false}},
+	}}
+	mon := NewMonitor(cfg, Deps{WatchSnapshots: snapshots}, Scheduler{}, nil, nil, nil, []*Worker{{Service: "web"}}, []*Watch{{Name: "queries"}})
+	mon.Logger = slog.Default()
+	mon.retainTargetStateLocked()
+
+	restarted, err := NewPersistentWatchSnapshots(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, registry := range map[string]*WatchSnapshots{"reload": snapshots, "restart": restarted} {
+		for watch, want := range kept {
+			if got := len(restoreDBQueries(registry, watch)) == 1; got != want {
+				t.Errorf("%s: %s restores its incident = %v, want %v", name, watch, got, want)
+			}
+		}
+	}
+}
+
 // A service or watch the generation does not run loses its persisted episode,
 // window and pacing, so configuring it again later opens a fresh episode; one
 // the config still enables keeps them across a daemon restart, even when its

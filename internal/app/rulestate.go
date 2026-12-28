@@ -92,23 +92,23 @@ func (w *Worker) readUnreadWindows() {
 		return
 	}
 	w.windowStore = nil
-	for name, recovery := range heldFromRecords(records, stored) {
-		if window := w.windows[name]; window == nil || !window.Firing() {
+	w.adoptStored(stored, heldFromRecords(records, stored))
+}
+
+// adoptStored takes over the stored windows and the recoveries they still owe.
+// The episodes that opened while they could not be read are the current ones.
+func (w *Worker) adoptStored(stored map[string]*rules.WindowState, held map[string]heldRecovery) {
+	for name, recovery := range held {
+		if !w.windows[name].Firing() {
 			w.holdRecovery(name, recovery)
 		}
 	}
-	w.windows = overlayOpenWindows(stored, w.windows)
-}
-
-// overlayOpenWindows returns stored with the episodes that opened while it could
-// not be read, which are the current ones.
-func overlayOpenWindows(stored, current map[string]*rules.WindowState) map[string]*rules.WindowState {
-	for name, window := range current {
+	for name, window := range w.windows {
 		if window.Firing() {
 			stored[name] = window
 		}
 	}
-	return stored
+	w.windows = stored
 }
 
 // ruleStatePersister returns the worker's PersistState. Nil windows are the ones

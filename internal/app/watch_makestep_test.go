@@ -169,7 +169,7 @@ func TestWatchMakeStepIdleWhenTheCheckPasses(t *testing.T) {
 	w.Check = stubCheck{name: "clock", ok: true, data: map[string]any{checks.DataKeyOffsetSeconds: 0.001}}
 
 	w.RunCycle(context.Background())
-	if len(steps.sockets) != 0 {
-		t.Fatalf("a passing clock check must not step, calls = %v", steps.sockets)
+	if len(steps.sockets) != 0 || len(events) != 0 {
+		t.Fatalf("a passing clock check must not even consider a step, calls = %v, events = %v", steps.sockets, events)
 	}
 }

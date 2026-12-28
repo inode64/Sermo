@@ -1,6 +1,7 @@
 package conn
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -22,6 +23,9 @@ const (
 	promBuildInfoEndpoint = "/api/v1/status/buildinfo"
 	promHealthyEndpoint   = "/-/healthy"
 	promStatusSuccess     = "success"
+	// promHealthyWord is common to the replies of every release and mode
+	// ("Prometheus is Healthy.", "Prometheus Agent is Healthy.").
+	promHealthyWord = "Healthy"
 )
 
 func (prometheusProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
@@ -82,6 +86,10 @@ func promHealthy(ctx context.Context, client *http.Client, base string, decorate
 	}
 	if resp.status != http.StatusOK {
 		return Result{}, fmt.Errorf("prometheus: %s HTTP status %d", promHealthyEndpoint, resp.status)
+	}
+	// Another web application on the port answers any path with a 200 page.
+	if !bytes.Contains(resp.body, []byte(promHealthyWord)) {
+		return Result{}, fmt.Errorf("prometheus: %s did not answer as Prometheus", promHealthyEndpoint)
 	}
 	return Result{}, nil
 }

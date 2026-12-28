@@ -3821,7 +3821,8 @@ watches:
 
 Each metric's block takes its condition, `then`, `for`/`within`, `clear`,
 `emission` and the check fields that may differ per metric, such as `severity`,
-`levels` or `timeout`; `icmp` and `swap` work the same way. What applies to the
+`levels` or `timeout`, which override the ones in `check:` for that metric;
+`icmp` and `swap` work the same way. What applies to the
 whole watch (`enabled`, `monitor`, `interval`, `dry_run`, `policy`) goes at the
 top of the watch and is an error inside a metric.
 
@@ -4606,9 +4607,10 @@ than Sermo's own, and fails when the kernel reports the root of the `/tmp` or
 `/var/tmp` mount as a `/systemd-private-…` directory ending in `//deleted`. A
 child process that the kernel places in another unit's control group, such as
 those inside an LXC container that the service starts, is not inspected: its
-directories belong to the systemd that runs there. Like
-`stale_binary` it is a state sensor that does not reduce health or SLA; its
-rule is graded `warning`. Under OpenRC, and for a unit without `PrivateTmp`, it
+directories belong to the systemd that runs there. When the mounts of a process
+cannot be read, the check is unavailable and the rule neither alerts nor
+restarts. Like `stale_binary` it is a state sensor that does not reduce health
+or SLA; its rule is graded `warning`. Under OpenRC, and for a unit without `PrivateTmp`, it
 finds no private mount and stays OK. It inspects the service's own processes, so
 it exists only in services, not as a host watch.
 

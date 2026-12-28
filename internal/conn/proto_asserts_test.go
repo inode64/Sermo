@@ -120,6 +120,20 @@ func assertProbeRefused(t *testing.T, proto Protocol, port int) {
 	}
 }
 
+// assertProbeRefusesForeignPage probes proto against another web application on
+// its port, one that answers every path with its own 200 page.
+func assertProbeRefusesForeignPage(t *testing.T, proto Protocol) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "<html>Sign in</html>")
+	}))
+	t.Cleanup(srv.Close)
+	host, port := serverHostPort(t, srv)
+	if res, err := proto.Probe(context.Background(), Config{Host: host, Port: port}); err == nil {
+		t.Fatalf("a 200 login page read as healthy: %+v", res)
+	}
+}
+
 // handshakeFn is the shared signature of the line-greeting protocol handshakes
 // (ftp/pop/imap/smtp/nut/redis).
 type handshakeFn func(rwc io.ReadWriter, cfg Config) (Result, error)

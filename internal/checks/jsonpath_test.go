@@ -85,6 +85,37 @@ func TestJSONLookup(t *testing.T) {
 	}
 }
 
+// A YAML null expects the JSON null, alone or under an operator; an {op} with
+// no value still compares with the empty string.
+func TestParseJSONAssertionsComparesWithNull(t *testing.T) {
+	for name, tc := range map[string]struct {
+		expected any
+		doc      string
+		holds    bool
+	}{
+		"null is null":         {nil, `{"error": null}`, true},
+		"text is not null":     {nil, `{"error": "disk full"}`, false},
+		"empty is not null":    {nil, `{"error": ""}`, false},
+		"differs, null":        {map[string]any{"op": "!=", "value": nil}, `{"error": null}`, false},
+		"differs, text":        {map[string]any{"op": "!=", "value": nil}, `{"error": "disk full"}`, true},
+		"no value, empty text": {map[string]any{"op": "=="}, `{"error": ""}`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertions, warn := parseJSONAssertions(map[string]any{"error": tc.expected})
+			if warn != "" {
+				t.Fatal(warn)
+			}
+			var doc any
+			if err := json.Unmarshal([]byte(tc.doc), &doc); err != nil {
+				t.Fatal(err)
+			}
+			if failure := jsonAssertionFailure(doc, assertions); (failure == "") != tc.holds {
+				t.Fatalf("failure = %q, want holds=%v", failure, tc.holds)
+			}
+		})
+	}
+}
+
 func TestParseJSONAssertionsRejectsABadPath(t *testing.T) {
 	if _, warn := parseJSONAssertions(map[string]any{"a..b": 1}); !strings.Contains(warn, `expect_json: JSON path "a..b" has an empty key`) {
 		t.Fatalf("warn = %q", warn)

@@ -26,7 +26,8 @@ type snapshotPersistence struct {
 	mu      sync.Mutex
 	stored  map[string]map[string]storedSnapshot
 	// dropMissing deletes a stored row its group no longer publishes: a service
-	// publishes its whole check set every cycle, a watch one slot at a time.
+	// publishes its whole check set every cycle, a watch one slot at a time. A
+	// group without any reading loses its rows either way (see retain).
 	dropMissing bool
 	write       func(map[string]state.CheckSnapshotDelta) error
 }
@@ -136,7 +137,7 @@ func (p *snapshotPersistence) deltaLocked(group string, snaps map[string]CheckSn
 		delta.Upsert[name] = state.CheckSnapshotRecord(snap)
 		rows[name] = row
 	}
-	if p.dropMissing {
+	if p.dropMissing || len(snaps) == 0 {
 		for name := range stored {
 			if _, ok := snaps[name]; !ok {
 				delta.Delete = append(delta.Delete, name)
@@ -157,6 +158,25 @@ func (p *snapshotPersistence) flush(mu *sync.RWMutex, published map[string]map[s
 	groups := slices.Sorted(maps.Keys(published))
 	mu.RUnlock()
 	return p.persist(groups, current, true)
+}
+
+// retain drops the groups keep rejects from published and deletes their rows; mu
+// is the registry lock guarding published. A nil persistence (no store) only
+// drops them.
+func (p *snapshotPersistence) retain(mu *sync.RWMutex, published map[string]map[string]CheckSnapshot, keep func(string) bool, current func(string) map[string]CheckSnapshot) error {
+	var dropped []string
+	mu.Lock()
+	for group := range published {
+		if !keep(group) {
+			delete(published, group)
+			dropped = append(dropped, group)
+		}
+	}
+	mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	return p.persist(dropped, current, false)
 }
 
 // storedSnapshot is the row the store holds for one reading: the snapshot

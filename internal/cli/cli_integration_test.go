@@ -214,7 +214,10 @@ rules:
 		t.Fatalf("stdout = %q", stdout.String())
 	}
 	// The guard blocks before any backend action: no stop/start must occur.
-	if log := calls(t, logPath); strings.Contains(log, "stop -- svc.service") || strings.Contains(log, "start -- svc.service") {
-		t.Fatalf("guard-blocked restart must not touch the backend, calls=\n%s", log)
+	log := calls(t, logPath)
+	for line := range strings.Lines(log) {
+		if strings.HasPrefix(line, "stop ") || strings.HasPrefix(line, "start ") {
+			t.Fatalf("guard-blocked restart must not touch the backend, calls=\n%s", log)
+		}
 	}
 }

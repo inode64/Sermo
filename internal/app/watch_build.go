@@ -408,9 +408,8 @@ func configuredVolumeExpander(deps Deps) VolumeExpander {
 
 // buildMetricWatches expands one multi-metric watch entry (net/icmp/swap) into
 // one Watch per metric, each with its own check, window and actions. The per-metric
-// check entry is the watch's base check fields plus metric:<key> plus the
-// metric block's condition keys (everything except then/for/within). Builder-set
-// keys (type, host/interface, count, metric) take precedence over the block.
+// check entry is the watch's base check fields, overridden by the metric block's
+// own (everything except then/for/within/clear), plus metric:<key>.
 func buildMetricWatches(name string, entry, checkEntry map[string]any, deps Deps, interval time.Duration) ([]*Watch, []string) {
 	watchMetrics, ok := entry[config.SectionMetrics].(map[string]any)
 	if !ok || len(watchMetrics) == 0 {
@@ -425,8 +424,8 @@ func buildMetricWatches(name string, entry, checkEntry map[string]any, deps Deps
 			continue
 		}
 		ce := config.MetricCheckEntry(checkEntry, key, mEntry)
-		// Severity is the one key the base check must not win: the point of
-		// declaring it per metric is to overrule the watch for this metric alone.
+		// The watch entry declares a severity too, which the merged check entry
+		// does not see.
 		level := watchSeverityFor(cfgval.AsString(checkEntry[checks.CheckKeyType]), entry, checkEntry, mEntry)
 		ce = withSeverity(ce, checks.DeclaredSeverity(entry, checkEntry, mEntry))
 

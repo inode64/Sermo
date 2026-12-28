@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -417,5 +418,24 @@ func TestValidateRuleSeverity(t *testing.T) {
 	guard["blocks"] = []any{"restart"}
 	if issues := collect(guard); !strings.Contains(strings.Join(issues, "\n"), "not supported on a guard rule") {
 		t.Fatalf("guard severity: %v", issues)
+	}
+}
+
+// The metric block narrows the shared check block, so its own value wins. The
+// check block's levels never reach a metric: they grade one threshold.
+func TestMetricCheckEntryPrefersTheMetricBlock(t *testing.T) {
+	check := map[string]any{"type": "icmp", "host": "192.0.2.1", "timeout": "5s", "count": 3, "levels": map[string]any{"warning": 1}}
+	entry := MetricCheckEntry(check, "latency", map[string]any{
+		"timeout": "20s", "threshold": map[string]any{"op": ">", "value": 200}, "for": map[string]any{"cycles": 3},
+	})
+	want := map[string]any{
+		"type": "icmp", "host": "192.0.2.1", "timeout": "20s", "count": 3, "metric": "latency",
+		"threshold": map[string]any{"op": ">", "value": 200},
+	}
+	if !reflect.DeepEqual(entry, want) {
+		t.Fatalf("entry = %v, want %v", entry, want)
+	}
+	if check["timeout"] != "5s" || check["levels"] == nil {
+		t.Fatalf("the shared check block changed: %v", check)
 	}
 }

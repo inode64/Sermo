@@ -164,8 +164,9 @@ func (w *Worker) ruleConditions() map[string]ruleCondition {
 	return out
 }
 
-// adoptWindows takes over the old generation's windows. A window counts matches
-// of one condition, so a rule whose condition changed starts counting again.
+// adoptWindows takes over the old generation's windows and held recoveries. A
+// window counts matches of one condition, so a rule whose condition changed starts
+// counting again.
 func (w *Worker) adoptWindows(snap workerSnapshot) {
 	windows := keepRuleState(w.Rules, snap.windows)
 	for name, condition := range w.ruleConditions() {
@@ -173,14 +174,15 @@ func (w *Worker) adoptWindows(snap workerSnapshot) {
 			forgetMatches(window)
 		}
 	}
+	stored, held := w.windows, w.restoredRules
+	w.windows, w.restoredRules = windows, keepRuleState(w.Rules, snap.restoredRules)
 	switch {
 	case !snap.windowsUnread:
 		w.windowStore = nil
 	case w.windowStore == nil:
-		// This generation read the stored windows the old one could not.
-		windows = overlayOpenWindows(w.windows, windows)
+		// This generation read what the old one could not.
+		w.adoptStored(stored, held)
 	}
-	w.windows = windows
 }
 
 // forgetMatches drops the matches a window counted for another condition. Only
@@ -244,7 +246,6 @@ func applyWorkerState(workers []*Worker, saved map[string]workerSnapshot) {
 		w.checkEpisodes = snap.checkEpisodes
 		w.owedStart = snap.owedStart
 		w.refusedRemediations = keepRuleState(w.Rules, snap.refusedRemediations)
-		w.restoredRules = keepRuleState(w.Rules, snap.restoredRules)
 	}
 }
 

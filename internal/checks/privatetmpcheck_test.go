@@ -19,9 +19,11 @@ func TestPrivateTmpCheck(t *testing.T) {
 		ok, unavail bool
 		message     string
 	}{
-		"intact":     {ok: true, message: "no private /tmp lost"},
-		"lost":       {lost: lost, message: "private /tmp of pid 3821 deleted on the host (/systemd-private-1a-php-fpm@8.4.service-GD5BVE/tmp//deleted); " + PrivateTmpRestartHint},
-		"scan error": {err: errors.New("permission denied"), unavail: true, message: "cannot inspect private /tmp: permission denied"},
+		"intact": {ok: true, message: "no private /tmp lost"},
+		"lost":   {lost: lost, message: "private /tmp of pid 3821 deleted on the host (/systemd-private-1a-php-fpm@8.4.service-GD5BVE/tmp//deleted); " + PrivateTmpRestartHint},
+		// The generated rule restarts on failed:, which an unavailable result
+		// satisfies unless it keeps OK.
+		"scan error": {err: errors.New("permission denied"), ok: true, unavail: true, message: "cannot inspect private /tmp: permission denied"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			check, issue := buildPrivateTmpCheck(base{name: "private-tmp"}, Deps{PrivateTmp: func() ([]process.LostPrivateTmp, error) { return tc.lost, tc.err }})

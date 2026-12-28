@@ -1382,6 +1382,31 @@ func TestValidateRejectsUnknownHookAndMetricKeys(t *testing.T) {
 	}})
 }
 
+// A metric's block overrides the check's own fields, so it is held to the same
+// rules: the builder would drop the metric, or ignore the field, without them.
+func TestValidateMetricBlockCheckFields(t *testing.T) {
+	assertWatchIssues(t, map[string]any{"watches": map[string]any{
+		"ping": map[string]any{
+			"check": map[string]any{"type": "icmp", "host": "192.0.2.1", "interface": []any{"eth0", "eth1"}},
+			"metrics": map[string]any{"state": map[string]any{
+				"expect": "down", "then": map[string]any{"hook": map[string]any{"command": []any{"/x"}}},
+				"timeout": 5, "count": 0, "interface_match": "every", "reports": "broken", "unit": "",
+				"summary": 3, "sla": "no", "bands": 3, "skip_when_idle": 3, "severity": "loud",
+			}},
+		},
+	}},
+		"watches.ping.metrics.state.timeout",
+		"watches.ping.metrics.state.count must be a positive integer",
+		`watches.ping.metrics.state.interface_match "every" must be`,
+		`watches.ping.metrics.state.reports "broken" must be one of`,
+		"watches.ping.metrics.state.unit must be a non-empty string",
+		"watches.ping.metrics.state.summary must be a string",
+		"watches.ping.metrics.state.sla",
+		"watches.ping.metrics.state.bands",
+		"watches.ping.metrics.state.skip_when_idle must be",
+		`watches.ping.metrics.state.severity "loud" must be one of`)
+}
+
 // The metrics block and the checks behind it are only built for net, icmp and
 // swap, and a path selection is checked wherever a check can choose one.
 func TestValidateWatchMetricsBlockNeedsAMultiMetricCheck(t *testing.T) {

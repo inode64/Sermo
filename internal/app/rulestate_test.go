@@ -296,6 +296,27 @@ func TestReloadCarriesUnreadRuleWindows(t *testing.T) {
 	}
 }
 
+// The recovery a stored window owes survives the reload of a daemon that never
+// read it.
+func TestReloadKeepsTheOwedRecoveryItRead(t *testing.T) {
+	store, now := openAlertStore(t), t0
+	if err := store.SetRuleWindowStates("web", map[string]state.RuleWindowRecord{
+		"warn-down": {Severity: "error", NotifiedSeverity: "error"},
+	}); err != nil {
+		t.Fatalf("SetRuleWindowStates: %v", err)
+	}
+	h := &workerHarness{cache: map[string]checks.Result{"http": {Check: "http", OK: true}}}
+	old := ruleStateWorker(t, h, store, &now)
+	old.RunCycle(t.Context())
+	store.windowsErr = nil
+	fresh := ruleStateWorker(t, h, store, &now)
+	applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{old}))
+	fresh.RunCycle(t.Context())
+	if got := h.ruleRecoveries("warn-down"); got != 1 {
+		t.Fatalf("recoveries = %d, want the owed one: %+v", got, h.events)
+	}
+}
+
 // A stop leaves the recovery it cut, and the one a cycle without a verdict holds,
 // to the next daemon: whoever heard the alert hears its end, once.
 func TestRestartSendsTheRecoveryTheStopKept(t *testing.T) {

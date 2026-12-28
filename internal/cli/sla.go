@@ -190,15 +190,17 @@ func (a App) writeSLATable(reports []serviceWindows) {
 	for _, window := range state.SLAWindows {
 		cols = append(cols, strings.ToUpper(window.Name))
 	}
-	fmt.Fprintln(a.Stdout, strings.Join(cols, "\t"))
+	tw := newTabWriter(a.Stdout)
+	fmt.Fprintln(tw, strings.Join(cols, "\t"))
 	for _, report := range reports {
 		row := make([]string, 0, len(report.Windows)+1)
 		row = append(row, report.Service)
 		for _, window := range report.Windows {
 			row = append(row, window.PercentText())
 		}
-		fmt.Fprintln(a.Stdout, strings.Join(row, "\t"))
+		fmt.Fprintln(tw, strings.Join(row, "\t"))
 	}
+	_ = tw.Flush()
 }
 
 func (a App) writeSLASeriesTable(service string, points []state.SLAPoint, step time.Duration) {
@@ -209,11 +211,13 @@ func (a App) writeSLASeriesTable(service string, points []state.SLAPoint, step t
 	// The bucket span depends on the archive the window resolved to, so state it
 	// rather than letting the reader assume the per-minute rows this used to print.
 	fmt.Fprintf(a.Stdout, "resolution: %s per row\n", step)
-	fmt.Fprintln(a.Stdout, "TIME\tUP\tTOTAL\tSLA\tAFFECTED_MIN")
+	tw := newTabWriter(a.Stdout)
+	fmt.Fprintln(tw, "TIME\tUP\tTOTAL\tSLA\tAFFECTED_MIN")
 	for _, p := range points {
-		fmt.Fprintf(a.Stdout, "%s\t%d\t%d\t%s\t%d\n",
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%d\n",
 			p.Start.Format(time.RFC3339), p.Up, p.Total, p.PercentText(), p.DownBuckets)
 	}
+	_ = tw.Flush()
 }
 
 func (a App) writeSLASeriesJSON(service string, window time.Duration, points []state.SLAPoint) {

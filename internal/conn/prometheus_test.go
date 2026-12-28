@@ -64,13 +64,17 @@ func TestPrometheusProbeDown(t *testing.T) {
 	assertProbeRefused(t, prometheusProtocol{}, deadPort(t))
 }
 
-// /-/healthy answers by status alone, so a redirect (an auth proxy sending the
-// probe to its login page) must not borrow the status of wherever it leads.
+func TestPrometheusProbeRefusesAnotherServersPage(t *testing.T) {
+	assertProbeRefusesForeignPage(t, prometheusProtocol{})
+}
+
+// A redirect must not borrow the answer of wherever it leads, even one that
+// reads like Prometheus's own.
 func TestPrometheusProbeDoesNotFollowRedirects(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/login":
-			_, _ = io.WriteString(w, "<html>Sign in</html>")
+			_, _ = io.WriteString(w, "Another Server is Healthy.\n")
 		default:
 			http.Redirect(w, r, "/login", http.StatusFound)
 		}
@@ -79,6 +83,6 @@ func TestPrometheusProbeDoesNotFollowRedirects(t *testing.T) {
 
 	host, port := serverHostPort(t, srv)
 	if _, err := (prometheusProtocol{}).Probe(context.Background(), Config{Host: host, Port: port}); err == nil {
-		t.Fatal("a redirect to a 200 login page must not read as a healthy Prometheus")
+		t.Fatal("a redirect to a 200 page must not read as a healthy Prometheus")
 	}
 }

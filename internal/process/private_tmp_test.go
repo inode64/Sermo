@@ -158,6 +158,42 @@ func TestLostPrivateTmpInSkipsAProcessExitingMidScan(t *testing.T) {
 	}
 }
 
+// A process reaped while its namespace link is read answers EACCES once and is
+// missing afterwards; a denial that lasts still fails the scan.
+func TestLostPrivateTmpInTellsAReapedProcessFromADenial(t *testing.T) {
+	for name, tc := range map[string]struct {
+		second error
+		fails  bool
+	}{
+		"reaped": {second: syscall.ENOENT},
+		"denied": {second: syscall.EACCES, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reads := 0
+			s := privateTmpScanner{
+				readLink: func(path string) (string, error) {
+					switch path {
+					case "/proc/self/ns/mnt":
+						return "mnt:[1]", nil
+					case "/proc/10/ns/mnt":
+						reads++
+						if reads == 1 {
+							return "", &fs.PathError{Op: "readlink", Path: path, Err: syscall.EACCES}
+						}
+						return "", &fs.PathError{Op: "readlink", Path: path, Err: tc.second}
+					}
+					return "mnt:[2]", nil
+				},
+				readFile: func(string) ([]byte, error) { return []byte(lostPrivateTmpMountInfo), nil },
+			}
+			got, err := s.lost(Discoverer{}, []Process{{PID: 10}, {PID: 11}})
+			if (err != nil) != tc.fails || !tc.fails && (len(got) != 1 || got[0].PID != 11) {
+				t.Fatalf("lost() = %+v, %v; want fails=%v or only pid 11", got, err, tc.fails)
+			}
+		})
+	}
+}
+
 // An unreadable namespace or mount table proves nothing, so the scan fails
 // instead of reporting a clean unit.
 func TestLostPrivateTmpInReadErrors(t *testing.T) {

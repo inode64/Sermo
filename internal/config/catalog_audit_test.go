@@ -25,8 +25,8 @@ import (
 // kafka's nested variables and rabbitmq's incomplete kill_only_if once shipped
 // broken) cannot regress unnoticed.
 
-// repoRoot returns the repository root, skipping the test when the catalog is
-// not present (e.g. a vendored build of just this package).
+// repoRoot returns the repository root. A missing catalog fails the test: a skip
+// would turn off every audit below without a word.
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -34,7 +34,7 @@ func repoRoot(t *testing.T) string {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "catalog")); err != nil {
-		t.Skipf("catalog dir not found: %v", err)
+		t.Fatalf("catalog dir not found: %v", err)
 	}
 	return root
 }
@@ -1991,6 +1991,15 @@ func TestCatalogPHPFPMVersionedConfigTestUsesConfigFile(t *testing.T) {
 	if ruleEntries, ok := body["rules"].(map[string]any); ok {
 		if _, ok := ruleEntries["restart-if-tcp-failed"]; ok {
 			t.Fatal("php-fpm must not remediate on the optional tcp check by default")
+		}
+	}
+	for name, raw := range nested(t, body, "watches") {
+		watch, _ := raw.(map[string]any)
+		check, _ := watch["check"].(map[string]any)
+		then, _ := watch["then"].(map[string]any)
+		isTCP := cfgval.String(check["type"]) == checks.CheckTypeTCP
+		if action := cfgval.String(then["action"]); isTCP && action != "" && action != string(rules.ActionAlert) {
+			t.Fatalf("php-fpm watch %s runs %s on the optional tcp check by default", name, action)
 		}
 	}
 }

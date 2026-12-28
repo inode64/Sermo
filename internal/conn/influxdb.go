@@ -2,6 +2,7 @@ package conn
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 )
@@ -81,6 +82,11 @@ func influxPing(ctx context.Context, client *http.Client, base string) (Result, 
 		return Result{}, fmt.Errorf("influxdb: %s HTTP status %d", influxPingEndpoint, resp.status)
 	}
 	version := resp.header.Get(influxHeaderVersion)
+	// InfluxDB names itself in the header or, in 3.x, in a JSON body. Another
+	// web application on the port answers any path with a 200 page.
+	if resp.status == http.StatusOK && version == "" && !json.Valid(resp.body) {
+		return Result{}, fmt.Errorf("influxdb: %s did not answer as InfluxDB", influxPingEndpoint)
+	}
 	extra := map[string]string{}
 	if version != "" {
 		extra[ExtraKeyVersionString] = version

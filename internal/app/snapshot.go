@@ -128,19 +128,8 @@ func (s *Snapshots) retain(keep func(service string) bool) {
 	if s == nil {
 		return
 	}
-	var dropped []string
-	s.mu.Lock()
-	for service := range s.byService {
-		if !keep(service) {
-			delete(s.byService, service)
-			dropped = append(dropped, service)
-		}
-	}
-	s.mu.Unlock()
-	if s.persistence != nil {
-		if err := s.persistence.persist(dropped, s.Get, false); err != nil {
-			s.reportStoreError(err)
-		}
+	if err := s.persistence.retain(&s.mu, s.byService, keep, s.Get); err != nil {
+		s.reportStoreError(err)
 	}
 }
 
@@ -221,6 +210,17 @@ func (s *WatchSnapshots) Flush() {
 		return
 	}
 	if err := s.persistence.flush(&s.mu, s.byWatch, s.slots); err != nil {
+		s.reportStoreError(err)
+	}
+}
+
+// retain drops the readings of watches the configuration no longer builds, like
+// Snapshots.retain: a db_queries watch restores its open incidents from them.
+func (s *WatchSnapshots) retain(keep func(watch string) bool) {
+	if s == nil {
+		return
+	}
+	if err := s.persistence.retain(&s.mu, s.byWatch, keep, s.slots); err != nil {
 		s.reportStoreError(err)
 	}
 }

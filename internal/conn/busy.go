@@ -95,8 +95,9 @@ func busyResult(res Result, b Busy) Result {
 	return res
 }
 
-// replyError is a server's negative reply (Redis "-ERR …", POP "-ERR …"), kept
-// typed so a handshake can tell the server's refusal from a transport error.
+// replyError is a server's negative reply (Redis "-ERR …", POP "-ERR …", upsd
+// "ERR …"), kept typed so a handshake can tell the server's refusal from a
+// transport error.
 type replyError string
 
 func (e replyError) Error() string { return string(e) }

@@ -640,7 +640,9 @@ func TestStopFinishesWithoutItsReader(t *testing.T) {
 	defer writer.Close()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestStopFinishesWithoutItsReader$")
 	cmd.Dir = filepath.Dir(global)
-	cmd.Env = append(os.Environ(), envStopWithoutReader+"=1")
+	// The child leaves through os.Exit, which skips the cleanup of its own
+	// temporary directories.
+	cmd.Env = append(os.Environ(), envStopWithoutReader+"=1", "GOTMPDIR="+t.TempDir())
 	cmd.Stdout = writer
 	if err := cmd.Run(); err != nil {
 		t.Errorf("stop with a closed standard output: %v", err)

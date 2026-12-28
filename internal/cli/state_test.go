@@ -29,7 +29,8 @@ defaults: { policy: { cooldown: 5m } }
 		t.Fatalf("open state: %v", err)
 	}
 	old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	recent := time.Date(2026, 6, 13, 12, 0, 0, 0, time.UTC)
+	// Inside the retention of the day archive, which counts from today.
+	recent := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, -6, 0).Add(12 * time.Hour)
 	for _, at := range []time.Time{old, recent} {
 		if err := store.RecordSLA("web", true, at); err != nil {
 			t.Fatalf("RecordSLA(%s): %v", at, err)

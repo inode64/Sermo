@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"sermo/internal/execx"
+	"sermo/internal/execx/execxtest"
 )
 
 func TestServicesCommand(t *testing.T) {
@@ -66,7 +70,10 @@ defaults: { policy: { cooldown: 5m } }
 	global := filepath.Join(root, "sermo.yml")
 
 	var out bytes.Buffer
-	app := hermeticApp(t, App{Env: func(string) string { return "" }, Stdout: &out, Stderr: &bytes.Buffer{}, LoadConfig: testLoadConfigWithCatalog(catalogDir)})
+	app := hermeticApp(t, App{
+		Env: func(string) string { return "" }, Stdout: &out, Stderr: &bytes.Buffer{}, LoadConfig: testLoadConfigWithCatalog(catalogDir),
+		Runner: execxtest.Fixed(execx.Result{ExitCode: 127}, nil),
+	})
 	if code := app.Run(context.Background(), []string{"--config", global, "services", "catalog"}); code != exitSuccess {
 		t.Fatalf("services exit = %d", code)
 	}
@@ -77,7 +84,9 @@ defaults: { policy: { cooldown: 5m } }
 	if !strings.Contains(got, "Nginx") || !strings.Contains(got, "ok") {
 		t.Errorf("services should list the installed service Nginx:\n%s", got)
 	}
-	if !strings.Contains(got, "Linked Service") || strings.Contains(got, "Linked Service  -  error") {
+	_, linkedRow, _ := strings.Cut(got, "Linked Service")
+	linkedRow, _, _ = strings.Cut(linkedRow, "\n")
+	if !slices.Equal(strings.Fields(linkedRow), []string{"-", "ok"}) {
 		t.Errorf("services should list app-linked services without failing on version probe errors:\n%s", got)
 	}
 	if strings.Contains(got, "git") {

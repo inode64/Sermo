@@ -42,8 +42,25 @@ variables:
   port: 80
   tls_port: 443
   health_path: /
+# The workers' account. One that does not exist on the host leaves a stop
+# without proof that every worker ended, so a restart never starts it again.
 os:
   gentoo:
+    variables:
+      user: apache
+  almalinux:
+    variables:
+      user: apache
+  centos:
+    variables:
+      user: apache
+  fedora:
+    variables:
+      user: apache
+  rhel:
+    variables:
+      user: apache
+  rocky:
     variables:
       user: apache
 preflight:
