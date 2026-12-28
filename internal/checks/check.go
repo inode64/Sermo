@@ -128,6 +128,10 @@ type Result struct {
 	// expect_exit, so Observation reads it as failing. Unavailable stays set for
 	// rules and guards, whose comparison got no answer from it.
 	Died bool `json:"-"`
+	// EndpointFailed marks an unavailable health probe whose endpoint did not
+	// answer, or did not answer as its protocol requires. A watch fires on it;
+	// rules, guards and services keep reading Unavailable.
+	EndpointFailed bool `json:"-"`
 	// ActionBlocked retains advisory evidence for alerts while preventing it
 	// from driving operations or watch hooks, including through negation.
 	ActionBlocked bool `json:"action_blocked,omitempty"`
@@ -479,6 +483,15 @@ func (b base) result(ok bool, message string, start time.Time) Result {
 func (b base) unavailableResult(message string, start time.Time) Result {
 	res := b.result(false, message, start)
 	res.Unavailable = true
+	return res
+}
+
+// probeFailure builds the unavailable result of a network probe that err cut
+// short. A condition or verdictless check never blames the endpoint: it has no
+// reading to compare, whatever the reason.
+func (b base) probeFailure(message string, err error, start time.Time) Result {
+	res := b.unavailableResult(message, start)
+	res.EndpointFailed = !b.condition && !VerdictlessMode(b.reports) && endpointFailed(err)
 	return res
 }
 

@@ -236,6 +236,27 @@ func portClosedBy(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EHOSTUNREACH) || (ok && timeout.Timeout())
 }
 
+// endpointFailed reports whether err, which cut a network probe short, speaks of
+// the endpoint: it refused, stayed silent, hung up or answered something the
+// protocol does not allow. A name this host cannot resolve, a socket it cannot
+// open or a file it cannot read say nothing about the endpoint.
+func endpointFailed(err error) bool {
+	if portClosedBy(err) {
+		return true
+	}
+	if _, lookup := errors.AsType[*net.DNSError](err); lookup || errors.Is(err, context.Canceled) {
+		return false
+	}
+	// A Unix socket nobody created has no server behind it.
+	if op, ok := errors.AsType[*net.OpError](err); ok && (op.Op == "dial" || op.Op == "listen") {
+		return errors.Is(err, syscall.ENOENT)
+	}
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno == syscall.ECONNRESET || errno == syscall.ECONNABORTED || errno == syscall.EPIPE
+	}
+	return true
+}
+
 func portState(open bool) string {
 	if open {
 		return PortStateOpen

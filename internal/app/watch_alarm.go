@@ -211,7 +211,7 @@ func (w *Watch) observeAlarm(res checks.Result, firing bool, level severity.Leve
 		return
 	}
 	w.observeAlarmSlot(state.WatchAlarmSlot{
-		Active: firing, Unavailable: res.Observation() == checks.ObservationUnavailable,
+		Active: firing, Unavailable: res.Observation() == checks.ObservationUnavailable && !res.EndpointFailed,
 		Severity: level.Resolved().String(), Health: cfgval.String(res.Data[checks.DataKeyHealth]),
 	})
 }

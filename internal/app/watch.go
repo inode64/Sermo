@@ -200,8 +200,8 @@ type Watch struct {
 	stateDirty     bool                     // a failed write must retry even if readings return to persistedState
 	persistedState state.WatchRuntimeRecord // immutable snapshot; replaced after successful persistence
 	unavailable    bool
-	// unavailableStreak counts the consecutive unavailable cycles not yet
-	// announced, and unavailableSince dates the first of them.
+	// unavailableStreak counts the consecutive unavailable cycles, and
+	// unavailableSince dates the first of them.
 	unavailableStreak int
 	unavailableSince  time.Time
 	// everAvailable records that the check produced a reading at least once,
@@ -330,14 +330,15 @@ const watchUnavailableRetryDelay = 2 * time.Second
 // failed lookup or a dropped packet (a DNS server slow for a moment) leaves the
 // cycle available. What still fails counts toward the unavailable cycles that
 // updateAvailability needs before it announces anything. A watch already known
-// to be unavailable is not re-run, nor one that never produced a reading: a
-// rate's first, baseline-less sample is unavailable by design.
+// to be unavailable is not re-run, nor one already firing whose endpoint keeps
+// failing, nor one that never produced a reading: a rate's first, baseline-less
+// sample is unavailable by design.
 func (w *Watch) confirmedResult(ctx context.Context, res checks.Result) checks.Result {
 	if res.Observation() != checks.ObservationUnavailable {
 		w.everAvailable = true
 		return res
 	}
-	if w.unavailable || !w.everAvailable {
+	if w.unavailable || !w.everAvailable || w.firing && res.EndpointFailed {
 		return res
 	}
 	if process.Wait(ctx, w.Sleep, watchUnavailableRetryDelay) != nil {
@@ -379,20 +380,36 @@ func (w *Watch) unavailabilityConfirmed(now time.Time) bool {
 	return w.unavailableStreak >= cycles && !now.Before(w.unavailableSince.Add(hold))
 }
 
+// endpointFailureUnconfirmed reports whether a watch that is not firing yet has
+// seen its endpoint fail in too few cycles to act on it. A window of its own
+// already sets how long the watch waits, so each such cycle counts in it.
+func (w *Watch) endpointFailureUnconfirmed() bool {
+	ownWindow := w.Window.For != nil || w.Window.Within != nil
+	return !ownWindow && !w.firing && w.unavailableStreak < minUnavailableCycles
+}
+
 // updateAvailability keeps an unavailable observation out of condition windows
-// and, critically, out of automatic actions. It emits only on edges, once the
+// and, critically, out of automatic actions, unless the endpoint itself failed:
+// that is what the watch is there to act on. It emits only on edges, once the
 // streak is confirmed, and stores the edge state with the rest of the watch
 // runtime record. Until then the alarm keeps what it showed: a cycle that came
 // back before the confirmation leaves no trace beyond its own reading.
 func (w *Watch) updateAvailability(res checks.Result) bool {
 	observation := res.Observation()
-	if observation == checks.ObservationUnavailable {
+	now := w.clock()
+	switch {
+	case observation != checks.ObservationUnavailable:
+		w.unavailableStreak = 0
+	case w.unavailableStreak == 0:
+		w.unavailableStreak, w.unavailableSince = 1, now
+	default:
+		w.unavailableStreak++
+	}
+	if res.EndpointFailed && w.endpointFailureUnconfirmed() {
+		return true
+	}
+	if observation == checks.ObservationUnavailable && !res.EndpointFailed {
 		if !w.unavailable {
-			now := w.clock()
-			if w.unavailableStreak == 0 {
-				w.unavailableSince = now
-			}
-			w.unavailableStreak++
 			if !w.unavailabilityConfirmed(now) {
 				return true
 			}
@@ -402,7 +419,6 @@ func (w *Watch) updateAvailability(res checks.Result) bool {
 		w.observeAlarm(res, true, w.resultSeverity(res))
 		return true
 	}
-	w.unavailableStreak = 0
 	if w.unavailable {
 		w.unavailable = false
 		if observation == checks.ObservationSkipped {
@@ -1213,7 +1229,7 @@ func envKey(k string) string {
 //
 // It sits after the unavailable and observe-only gates on purpose, so the three
 // things that are not downtime never enter the series: a check that could not
-// run at all, a startup cycle that only observed, and — through
+// look at its endpoint, a startup cycle that only observed, and — through
 // CountsTowardHealth — a verdictless or advisory result. A watch reporting
 // `reports: state` is a sensor, and one marked `severity: warning` is an
 // advisory; neither is an outage, exactly as in a service.

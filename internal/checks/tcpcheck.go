@@ -33,7 +33,7 @@ func (c tcpCheck) Run(ctx context.Context) Result {
 		return fmt.Errorf("dial %s: %w", addr, e)
 	})
 	if err != nil {
-		r := c.unavailableResult(err.Error(), start)
+		r := c.probeFailure(err.Error(), err, start)
 		r.Data = c.resultData(perIface)
 		return r
 	}

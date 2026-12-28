@@ -1414,7 +1414,9 @@ numbers (`>`, `<`, `==`, `!=`, …), otherwise string equality, `contains` subst
 `=~`.
 
 A response-body read error (including a timeout or premature disconnect) makes
-the check unavailable; a matching partial body does not count as success.
+the check unavailable, and a watch
+[fires on it](configuration.md#an-endpoint-that-fails); a matching partial body
+does not count as success.
 
 By default the check follows HTTP redirects using Go's standard client policy.
 Set `follow_redirects: false` when the redirect itself is the health signal, for
@@ -1505,9 +1507,9 @@ checks:
 All the assertions above (status, body, JSON, latency, methods, and certificate
 inspection) work the same over HTTP/3. The QUIC transport **never falls back to
 TCP**, so a server that does not speak HTTP/3 — or a blocked UDP/443 — makes the
-check unavailable: a `failed:` rule fires, and a host watch records an `error`
-event without running its hook. That is how you monitor that HTTP/3 stays
-available. The negotiated protocol is reported in result data as
+check fail: a `failed:` rule fires, and so does a host watch, with its hook and
+notification. That is how you monitor that HTTP/3 stays available. The
+negotiated protocol is reported in result data as
 `protocol` (e.g. `HTTP/3.0`; for normal checks it is `HTTP/2.0` or `HTTP/1.1`).
 HTTP/3 requires an `https` URL and cannot be combined with `proxy` (both rejected
 at config validation). It can be combined with `interface`; the standalone
@@ -1757,7 +1759,8 @@ reports such an answer as **busy**:
   `suppressed` event saying so, so a hook cannot restart a saturated server.
 
 A server that does not answer at all — connection refused, timeout, a closed
-socket — is not busy, and a restart rule still fires for it.
+socket — is not busy: a restart rule still fires for it, and so does a
+[watch](configuration.md#an-endpoint-that-fails).
 
 | Protocol | Busy answers |
 |---|---|
@@ -1947,9 +1950,9 @@ Protocols, in the order of the table above:
   rcodes are a **protocol verdict**: the server answered and rejected the lookup,
   so the check **fails** (firing, then recovered once the server answers again)
   with the rcode kept in its result data — never an *unavailable* observation.
-  A timeout or a transport error is unavailable, like any probe that could not
-  look. A resolver that refuses a client's address (`allow-query`/
-  `allow-recursion` ACLs) or that cannot validate a domain (DNSSEC → `SERVFAIL`)
+  A timeout or a transport error is unavailable for rules and guards, and a watch
+  [fires on it](configuration.md#an-endpoint-that-fails). A resolver that refuses
+  a client's address (`allow-query`/`allow-recursion` ACLs) or that cannot validate a domain (DNSSEC → `SERVFAIL`)
   therefore shows as a failing watch, not as a broken check.
   Result data: the `rcode`, `qtype`, answer count and the resolved `addresses`
   (the answer's A/AAAA records, sorted and comma-joined), plus the header flags
@@ -3546,8 +3549,11 @@ above is the authority, locked to the code by test. A **condition** check's
 so in rules `active: {check: x}` fires on it and as a watch the hook fires on
 it. A **health** check is the opposite (`OK == true` is healthy), so as a watch
 it fires the hook on **failure**; every connection-protocol check is
-health-style. A target that does not answer is neither: the observation is
-[unavailable](#unavailable-and-busy-observations) and a watch runs no hook on it.
+health-style. A target that does not answer gives neither verdict: the
+observation is [unavailable](#unavailable-and-busy-observations) for rules and
+guards. A watch on a health check
+[fires when its endpoint fails](configuration.md#an-endpoint-that-fails); one on
+a condition check runs no hook.
 
 ### Edge sensors: a `for:` window suppresses them
 
@@ -4803,7 +4809,8 @@ is: it neither
 recovers it nor advances its clear window. A `clear: {duration}` window starts
 again at the next observed false, since the condition was not seen false for
 all of it; a watch holds its episode the same way on an unavailable or skipped
-result. A connection-usage alert therefore
+result, unless the [endpoint itself failed](configuration.md#an-endpoint-that-fails),
+which keeps it firing. A connection-usage alert therefore
 stays open while the saturated server also refuses the monitor's own
 connection. A rule with an operation is not held: an unknown cycle reads as
 false, so it never acts on what it could not observe. That cycle is no recovery

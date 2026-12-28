@@ -107,7 +107,7 @@ func (c connCheck) Run(ctx context.Context) Result {
 	res, elapsed, perIface, err := c.probeResult(ctx)
 	addr := targetAddress(c.resultTarget(res))
 	if err != nil {
-		r := c.base.unavailableResult(fmt.Sprintf("%s %s: %v", c.proto.Name(), addr, err), start)
+		r := c.base.probeFailure(fmt.Sprintf("%s %s: %v", c.proto.Name(), addr, err), err, start)
 		r.Data = c.resultData(0, perIface, res)
 		delete(r.Data, DataKeyLatencyMS)
 		return r

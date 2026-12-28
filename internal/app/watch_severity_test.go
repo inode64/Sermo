@@ -414,7 +414,7 @@ func TestWatchEscalatesAndHoldsWithinEpisode(t *testing.T) {
 // error, opens no alarm and owes no recovery, so nothing reaches a notifier.
 func TestWatchKeepsASingleUnavailableCycleSilent(t *testing.T) {
 	ok := checks.Result{Check: "nfs", OK: true, Message: "nfs 192.168.0.243:2049 ok"}
-	gone := checks.Result{Check: "nfs", Unavailable: true, Message: "dial tcp 192.168.0.243:2049: i/o timeout"}
+	gone := checks.Result{Check: "nfs", Unavailable: true, Message: "lookup nas.example: i/o timeout"}
 	alarms := NewWatchAlarms(openRuleStateStore(t), nil)
 	var events []Event
 	w := &Watch{
@@ -437,7 +437,7 @@ func TestWatchKeepsASingleUnavailableCycleSilent(t *testing.T) {
 // A watch that waits before firing waits as long before saying it cannot tell:
 // its `for:` window, in cycles or in time, sets how long the outage must last.
 func TestWatchAnnouncesUnavailabilityAfterItsForWindow(t *testing.T) {
-	gone := checks.Result{Check: "nfs", Unavailable: true, Message: "dial tcp 192.168.0.243:2049: i/o timeout"}
+	gone := checks.Result{Check: "nfs", Unavailable: true, Message: "lookup nas.example: i/o timeout"}
 	for _, tc := range []struct {
 		name   string
 		window rules.Rule
@@ -474,7 +474,7 @@ func TestWatchAnnouncesUnavailabilityAfterItsForWindow(t *testing.T) {
 // A reload is not a pause: the outage it falls in keeps its count and its start,
 // or reloads closer together than the window would hide it for good.
 func TestReloadKeepsAnUnannouncedUnavailability(t *testing.T) {
-	gone := checks.Result{Check: "nfs", Unavailable: true, Message: "dial tcp 192.168.0.243:2049: i/o timeout"}
+	gone := checks.Result{Check: "nfs", Unavailable: true, Message: "lookup nas.example: i/o timeout"}
 	for _, tc := range []struct {
 		name   string
 		window rules.Rule
@@ -512,7 +512,7 @@ func TestReloadKeepsAnUnannouncedUnavailability(t *testing.T) {
 // Cycles on either side of a pause are not consecutive, and the paused time is
 // not time the check was seen failing: the outage is counted from the resume.
 func TestWatchPauseInterruptsAnUnannouncedUnavailability(t *testing.T) {
-	gone := checks.Result{Check: "nfs", Unavailable: true, Message: "dial tcp 192.168.0.243:2049: i/o timeout"}
+	gone := checks.Result{Check: "nfs", Unavailable: true, Message: "lookup nas.example: i/o timeout"}
 	for _, tc := range []struct {
 		name   string
 		window rules.Rule

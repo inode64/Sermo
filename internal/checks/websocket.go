@@ -99,7 +99,7 @@ func (c *websocketCheck) handshake(ctx context.Context, iface string, start time
 	addr := net.JoinHostPort(c.host, c.port)
 	nc, err := conn.BindDialer(iface).DialContext(ctx, conn.TransportTCP, addr)
 	if err != nil {
-		return c.unavailableResult(fmt.Sprintf("websocket %s: %v", netutil.RedactURL(c.rawURL), netutil.URLErrorCause(err)), start)
+		return c.probeFailure(fmt.Sprintf("websocket %s: %v", netutil.RedactURL(c.rawURL), netutil.URLErrorCause(err)), err, start)
 	}
 	defer func() { _ = nc.Close() }()
 	conn.ApplyDeadline(ctx, nc)
@@ -107,19 +107,19 @@ func (c *websocketCheck) handshake(ctx context.Context, iface string, start time
 	if websocketSecure(c.scheme) {
 		tlsConn := tls.Client(nc, netutil.TLSClientConfigForMode(c.host, c.tls))
 		if err := tlsConn.HandshakeContext(ctx); err != nil {
-			return c.unavailableResult(fmt.Sprintf("websocket %s: TLS: %v", netutil.RedactURL(c.rawURL), netutil.URLErrorCause(err)), start)
+			return c.probeFailure(fmt.Sprintf("websocket %s: TLS: %v", netutil.RedactURL(c.rawURL), netutil.URLErrorCause(err)), err, start)
 		}
 		nc = tlsConn
 	}
 
 	key := wsKey()
 	if _, err := nc.Write([]byte(c.handshakeRequest(key))); err != nil {
-		return c.unavailableResult(fmt.Sprintf("websocket %s: %v", netutil.RedactURL(c.rawURL), netutil.URLErrorCause(err)), start)
+		return c.probeFailure(fmt.Sprintf("websocket %s: %v", netutil.RedactURL(c.rawURL), netutil.URLErrorCause(err)), err, start)
 	}
 
 	resp, err := http.ReadResponse(bufio.NewReader(nc), &http.Request{Method: http.MethodGet})
 	if err != nil {
-		return c.unavailableResult(fmt.Sprintf("websocket %s: %v", netutil.RedactURL(c.rawURL), netutil.URLErrorCause(err)), start)
+		return c.probeFailure(fmt.Sprintf("websocket %s: %v", netutil.RedactURL(c.rawURL), netutil.URLErrorCause(err)), err, start)
 	}
 	defer func() { _ = resp.Body.Close() }()
 

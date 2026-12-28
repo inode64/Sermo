@@ -151,8 +151,8 @@ func TestWatchPublishesUnavailableResultWhenCheckPanics(t *testing.T) {
 
 func TestWatchUnavailableEmitsOneErrorAndNeverRunsActions(t *testing.T) {
 	check := &scriptedCheck{results: []checks.Result{
-		{Check: "http", Unavailable: true, Message: "request timed out"},
-		{Check: "http", Unavailable: true, Message: "request timed out"},
+		{Check: "http", Unavailable: true, Message: "lookup app.example: i/o timeout"},
+		{Check: "http", Unavailable: true, Message: "lookup app.example: i/o timeout"},
 		{Check: "http", OK: true, Message: "status 200"},
 	}}
 	var events []Event
@@ -750,7 +750,7 @@ func TestWatchDoesNotRepeatEpisodeAfterRestart(t *testing.T) {
 
 func TestWatchDoesNotRepeatUnavailableErrorAfterRestart(t *testing.T) {
 	store := openRuleStateStore(t)
-	unavailable := checks.Result{Check: "http", Unavailable: true, Message: "request timed out"}
+	unavailable := checks.Result{Check: "http", Unavailable: true, Message: "lookup app.example: i/o timeout"}
 	var firstEvents []Event
 	first := &Watch{
 		Name: "http", CheckType: checks.CheckTypeHTTP,

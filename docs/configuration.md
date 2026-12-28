@@ -89,6 +89,7 @@ file’s `kind:` declaration.
   - [firewall_rules — loaded firewall rules](#firewall_rules--loaded-firewall-rules)
   - [zombies — defunct processes](#zombies--defunct-processes)
   - [Check summaries](#check-summaries)
+  - [Checks that cannot observe](#checks-that-cannot-observe)
   - [file — file/directory attributes and freshness](#file--filedirectory-attributes-and-freshness)
   - [stale_binary — service running a replaced binary](#stale_binary--service-running-a-replaced-binary)
   - [private_tmp — systemd private /tmp deleted under a running unit](#private_tmp--systemd-private-tmp-deleted-under-a-running-unit)
@@ -3467,11 +3468,9 @@ condition checks, **failure** for health checks
 (`http`/`firewall_rules`/`cert`/…), so e.g. an `http` watch alerts when the
 answer has the wrong status, a `firewall_rules` watch alerts when the loaded rule
 count is below `min_rules`, and a `cert` watch alerts when the certificate is
-invalid or expiring. An endpoint that does not answer (connection refused,
-timeout) is an unavailable observation instead: the watch records an `error`
-event, which `event_notify` delivers, and runs neither its hook nor its
-`then.notify`. To act on an endpoint that is down, use a service rule with
-[`failed`](rules.md#rules). The multi-metric (`net`, `icmp`, `swap`) watch shape below (a
+invalid or expiring. A `tcp`, `http`, `websocket` or connection-protocol watch
+also fires when its [endpoint fails](#an-endpoint-that-fails): refused, timed
+out, hung up. The multi-metric (`net`, `icmp`, `swap`) watch shape below (a
 `metrics:` map, one hook per metric) and the multi-target (`file`, `process`)
 types are watch-only; the single-metric form of `net`/`icmp`/`swap` (an explicit
 `metric:` field) also works as a service check-only watch or explicit `checks:`
@@ -4259,25 +4258,6 @@ and, since the observation produced no data, leave `${value}` on screen. The sam
 goes for a [busy](rules.md#busy-servers) server and for a `skipped` cycle, such
 as the first sample of a check that compares two.
 
-A health `command` killed by a signal is not unavailable: it ran and did not
-exit with `expect_exit`, so the watch fails and runs its actions.
-
-Unavailable observations are unhealthy, but they never satisfy a watch
-condition and never run watch actions. One cycle without a reading is a
-measurement that failed (a probe timing out on a loaded host, a dropped packet),
-not news: the watch announces the loss only once observation has stayed
-unavailable for two consecutive cycles, and for its whole `for:` window when
-that is longer (`for: { cycles: 3 }` waits three cycles, `for: { duration: 5m }`
-five minutes). A pause starts that count again; a configuration reload does not.
-It then emits one `error` event, and one `recovered` event when a
-valid sample returns; a cycle that answers before that leaves no event at all.
-This edge state survives daemon restarts and configuration reloads. Within a
-cycle, a watch that had observed before probes once more, two seconds later,
-before counting it as unavailable, so a single lookup timeout does not even
-start the count. A `process` watch that scans for PIDs, a `process_policy` and an
-`unowned_processes` watch show the same unavailable state when the process list
-cannot be read, but record no `error` event.
-
 ```yaml
 check:
   type: file
@@ -4307,6 +4287,68 @@ check:
   value: ${db_cleanup_record_limit}
   summary: "Retry DB has ${value} records (limit ${check.value}); cleanup age ${db_cleanup_age}"
 ```
+
+### Checks that cannot observe
+
+A health `command` killed by a signal is not unavailable: it ran and did not
+exit with `expect_exit`, so the watch fails and runs its actions.
+
+#### An endpoint that fails
+
+A `tcp`, `http`, `websocket` or connection-protocol (`mysql`, `redis`, `smtp`,
+`dns`, …) watch is there to say that its endpoint is down, so it fires, runs its
+hook and sends its `then.notify` when the endpoint:
+
+- refuses the connection, is unreachable, or does not answer before the timeout;
+- closes the connection halfway, or its Unix socket does not exist;
+- answers something the probe cannot accept: a rejected certificate, a foreign
+  protocol, a refused login.
+
+One lost probe is not an outage. Without a window of its own, the watch fires on
+the second consecutive cycle that fails this way; with `for:` or `within:`, each
+such cycle counts in the window. The second probe two seconds later, described
+below, applies here too. A watch that keeps an
+[availability series](cli.md#availability) records these cycles as downtime.
+
+```yaml
+name: api-port
+check: { type: tcp, host: 192.0.2.10, port: 443 }
+for: { cycles: 3 }          # default: two consecutive cycles
+then:
+  notify: [ops]
+  hook: { command: [/usr/local/bin/failover] }
+```
+
+The notification goes out once per outage, but the hook runs on every firing
+cycle until the endpoint answers: write it so that running it again is harmless.
+
+A server too busy to answer in time looks like a dead one, so a hook that
+restarts it needs a `for:` longer than its load peaks. One that says it is
+[busy](rules.md#busy-servers) never runs the hook.
+
+What this host could not even try stays an unavailable observation, without
+actions, because it proves nothing about the endpoint: a name that does not
+resolve, no route, an `interface` that cannot be bound, a file it cannot read. So
+does a check with nothing to judge (`reports: state`, or a condition such as a
+`sql` threshold) and `cert`, which grades the certificate and not the server.
+
+#### Unavailable observations
+
+Unavailable observations are unhealthy, but they never satisfy a watch
+condition and never run watch actions. One cycle without a reading is a
+measurement that failed (a probe timing out on a loaded host, a dropped packet),
+not news: the watch announces the loss only once observation has stayed
+unavailable for two consecutive cycles, and for its whole `for:` window when
+that is longer (`for: { cycles: 3 }` waits three cycles, `for: { duration: 5m }`
+five minutes). A pause starts that count again; a configuration reload does not.
+It then emits one `error` event, and one `recovered` event when a
+valid sample returns; a cycle that answers before that leaves no event at all.
+This edge state survives daemon restarts and configuration reloads. Within a
+cycle, a watch that had observed before probes once more, two seconds later,
+before counting it as unavailable, so a single lookup timeout does not even
+start the count. A `process` watch that scans for PIDs, a `process_policy` and an
+`unowned_processes` watch show the same unavailable state when the process list
+cannot be read, but record no `error` event.
 
 ### `file` — file/directory attributes and freshness
 

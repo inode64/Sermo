@@ -61,6 +61,11 @@ policy state in `internal/rules/state.go`.
   The explicit `failed` operator retains its probe-failure semantics for
   unavailable checks in ordinary rules; skipped checks never count as failures,
   nor does an unavailable result that keeps OK (a `cert` endpoint out of reach).
+- A network health probe whose endpoint failed (`checks.Result.EndpointFailed`:
+  refused, silent, hung up, foreign reply) stays unavailable for rules and
+  guards, but a watch fires on it from the second consecutive cycle, or as its
+  own window says. A fault of this host (name lookup, no route, interface, local
+  file) and a condition, verdictless or `cert` check never set it.
 - A busy check (`checks.Result.Busy`: the server answered it cannot serve now)
   is a failure for alerts and unknown for any rule with an operation; guards
   fail closed on it. The worker evaluates every rule with `EvalRule`, which

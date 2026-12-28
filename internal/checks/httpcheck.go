@@ -86,7 +86,7 @@ func (c *httpCheck) Run(ctx context.Context) Result {
 	resp, err := httpx.Do(client, req)
 	elapsed := time.Since(start)
 	if err != nil {
-		return c.unavailableResult(fmt.Sprintf("%s %s: %v", c.method, netutil.RedactURL(c.url), netutil.URLErrorCause(err)), start)
+		return c.probeFailure(fmt.Sprintf("%s %s: %v", c.method, netutil.RedactURL(c.url), netutil.URLErrorCause(err)), err, start)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	verifyError := c.consumeCertificateVerification(resp)
@@ -103,7 +103,7 @@ func (c *httpCheck) Run(ctx context.Context) Result {
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
 	if err != nil {
-		return c.unavailableResult(fmt.Sprintf("read response body: %v", err), start)
+		return c.probeFailure(fmt.Sprintf("read response body: %v", err), err, start)
 	}
 	if msg := c.bodyFailure(resp.StatusCode, data[:min(len(data), maxHTTPBody)]); msg != "" {
 		return c.failure(resp, elapsed, msg, start)

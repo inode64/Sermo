@@ -537,7 +537,7 @@ resets its `for:` window. A watch whose check is busy runs none of its
 actions either — no hook, expand, makestep, remount or drain_output — so a
 hook cannot restart the server behind Sermo's back. Alerts and `event_notify` still report
 the failure, and guards still fail closed. A server that does not answer at all — refused,
-timed out, closed — is not busy, and its restart rule fires as before. The
+timed out, closed — is not busy, and its restart rule or watch fires as before. The
 codes each protocol reports as busy are listed in
 [rules](rules.md#busy-servers).
 
