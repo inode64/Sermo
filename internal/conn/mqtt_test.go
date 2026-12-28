@@ -9,7 +9,7 @@ import (
 )
 
 func TestBuildMQTTConnect(t *testing.T) {
-	pkt, err := buildMQTTConnect("sermo-check", "", "")
+	pkt, err := buildMQTTConnect("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestBuildMQTTConnect(t *testing.T) {
 	}
 
 	// With credentials, the username/password flags are set.
-	auth, err := buildMQTTConnect("c", "user", "pass")
+	auth, err := buildMQTTConnect("user", "pass")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestMQTTProbeRefused(t *testing.T) {
 }
 
 func TestBuildMQTTConnectRejectsPasswordWithoutUser(t *testing.T) {
-	if _, err := buildMQTTConnect("c", "", "secret"); err == nil {
+	if _, err := buildMQTTConnect("", "secret"); err == nil {
 		t.Fatal("a password without a user must be rejected before it reaches the broker")
 	}
 }

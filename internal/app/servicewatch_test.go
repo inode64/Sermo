@@ -271,26 +271,6 @@ func TestServiceWatchMetricPrimesBeforeFiring(t *testing.T) {
 	}
 }
 
-// TestServiceWatchesMetricNoSource warns when a metric watch is declared but no
-// metric source factory is available.
-func TestServiceWatchesMetricNoSource(t *testing.T) {
-	tree := map[string]any{
-		"watches": map[string]any{
-			"m": map[string]any{
-				"check": map[string]any{"type": "metric", "name": "memory", "op": ">", "value": "80%"},
-				"then":  map[string]any{"notify": []any{"ops"}},
-			},
-		},
-	}
-	watches, warns := serviceWatches("svc", tree, checks.Deps{}, nil, monitorTestDeps(), time.Minute)
-	if len(watches) != 0 {
-		t.Fatalf("metric watch with no source should not build, got %d", len(watches))
-	}
-	if len(warns) != 1 || !strings.Contains(warns[0], "metric source unavailable") {
-		t.Fatalf("warnings = %v, want one containing 'metric source unavailable'", warns)
-	}
-}
-
 // TestServiceWatchesReservedNames rejects watch names that collide with the
 // synthesized version/config monitors.
 func TestServiceWatchesReservedNames(t *testing.T) {

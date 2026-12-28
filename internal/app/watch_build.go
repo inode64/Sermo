@@ -246,10 +246,6 @@ func serviceWatches(service string, tree map[string]any, checkDeps checks.Deps, 
 		// stay isolated from the engine's sampling and from other watches.
 		entryDeps := checkDeps
 		if isMetricWatch(entry) {
-			if newMetricSource == nil {
-				warnings = append(warnings, serviceSubjectPrefix+service+watchUnderServiceSubject+wn+": metric source unavailable")
-				continue
-			}
 			entryDeps.Metrics = newMetricSource()
 		}
 		sd := deps

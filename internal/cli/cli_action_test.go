@@ -570,7 +570,7 @@ checks:
 	}
 	store := openTestStateStore(t, global)
 	defer func() { _ = store.Close() }()
-	events, err := store.RecentEventsBefore(0, 10)
+	events, err := store.RecentEventsSince(0, 10, time.Time{})
 	if err != nil {
 		t.Fatalf("recent events: %v", err)
 	}
@@ -1094,7 +1094,7 @@ func TestExplicitActionTimeoutBoundsEngineBudget(t *testing.T) {
 		}
 		store := openTestStateStore(t, global)
 		defer func() { _ = store.Close() }()
-		events, err := store.RecentEventsBefore(0, 10)
+		events, err := store.RecentEventsSince(0, 10, time.Time{})
 		if err != nil || len(events) != 1 {
 			t.Fatalf("timeout audit events = %+v, err = %v; want exactly one", events, err)
 		}
@@ -1338,7 +1338,7 @@ func TestOperationSessionPersistsOneOperationEvent(t *testing.T) {
 
 		store := openTestStateStore(t, global)
 		defer func() { _ = store.Close() }()
-		events, err := store.RecentEventsBefore(0, 10)
+		events, err := store.RecentEventsSince(0, 10, time.Time{})
 		if err != nil {
 			t.Fatalf("recent events: %v", err)
 		}

@@ -43,7 +43,7 @@ const (
 // deliberately stopped service.
 func ServiceStateNeedsAttention(state string) bool {
 	switch state {
-	case TargetStateFailed, TargetStateWarning, TargetStateStale, TargetStateRestartRequired:
+	case TargetStateFailed, TargetStateWarning, TargetStateRestartRequired:
 		return true
 	default:
 		return false

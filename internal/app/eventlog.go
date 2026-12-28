@@ -25,7 +25,7 @@ type LoggedEvent struct {
 // repopulate the web UI after a daemon restart.
 type EventStore interface {
 	RecordEvent(record state.EventRecord) (int64, error)
-	RecentEventsBefore(beforeID int64, limit int) ([]state.EventRecord, error)
+	RecentEventsSince(beforeID int64, limit int, cutoff time.Time) ([]state.EventRecord, error)
 	// RecentEventsForColumn returns one target's events, filtered on the
 	// event_log column naming that dimension (state.EventColumnService and
 	// friends).
@@ -265,15 +265,7 @@ func (l *EventLog) pageSince(beforeID int64, limit int, cutoff time.Time) []Logg
 		return nil
 	}
 	if l.store != nil {
-		var records []state.EventRecord
-		var err error
-		if timed, ok := l.store.(interface {
-			RecentEventsSince(beforeID int64, limit int, cutoff time.Time) ([]state.EventRecord, error)
-		}); ok && !cutoff.IsZero() {
-			records, err = timed.RecentEventsSince(beforeID, limit, cutoff)
-		} else {
-			records, err = l.store.RecentEventsBefore(beforeID, limit)
-		}
+		records, err := l.store.RecentEventsSince(beforeID, limit, cutoff)
 		if err == nil {
 			return loggedEventsFromRecords(records)
 		}
@@ -370,7 +362,7 @@ func (l *EventLog) rebuildIndexesLocked() {
 }
 
 func (l *EventLog) loadRecentFromStore() error {
-	records, err := l.store.RecentEventsBefore(0, l.size)
+	records, err := l.store.RecentEventsSince(0, l.size, time.Time{})
 	if err != nil {
 		return fmt.Errorf("load recent events: %w", err)
 	}

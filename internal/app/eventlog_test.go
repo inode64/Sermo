@@ -331,7 +331,7 @@ func (s *stubEventStore) RecordEvent(rec state.EventRecord) (int64, error) {
 	return rec.ID, nil
 }
 
-func (s *stubEventStore) RecentEventsBefore(_ int64, limit int) ([]state.EventRecord, error) {
+func (s *stubEventStore) RecentEventsSince(_ int64, limit int, _ time.Time) ([]state.EventRecord, error) {
 	return s.newest(func(state.EventRecord) bool { return true }, limit), nil
 }
 

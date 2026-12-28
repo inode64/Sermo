@@ -310,7 +310,7 @@ func TestStoreEventAppDimensionRoundTrip(t *testing.T) {
 	if _, err := s.RecordEvent(EventRecord{App: "salt-minion", Kind: "firing", Message: "error: exit 1", Output: "stderr:\nImportError: no module"}); err != nil {
 		t.Fatalf("RecordEvent app: %v", err)
 	}
-	recs, err := s.RecentEventsBefore(0, 0)
+	recs, err := s.RecentEventsSince(0, 0, time.Time{})
 	if err != nil {
 		t.Fatalf("RecentEvents: %v", err)
 	}

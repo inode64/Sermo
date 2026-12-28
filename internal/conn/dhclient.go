@@ -109,11 +109,7 @@ func findUDP4Socket(path, host string, port int) (udpSocket, error) {
 	} else if ok {
 		return sock, nil
 	}
-	want := "*"
-	if host != "" {
-		want = host
-	}
-	return udpSocket{}, fmt.Errorf("dhclient: no UDP socket bound on %s:%d", want, port)
+	return udpSocket{}, fmt.Errorf("dhclient: no UDP socket bound on %s:%d", host, port)
 }
 
 func parseUDP4SocketTable(r io.Reader, host string, port int) (udpSocket, bool, error) {
@@ -124,7 +120,7 @@ func parseUDP4SocketTable(r io.Reader, host string, port int) (udpSocket, bool, 
 		if err != nil {
 			return false, fmt.Errorf("decode UDP address: %w", err)
 		}
-		if p != port || (host != "" && addr != host) {
+		if p != port || addr != host {
 			return true, nil
 		}
 		socket = udpSocket{localAddress: addr, port: p, state: fields[procnet.StateIndex], inode: fields[procnet.InodeIndex]}

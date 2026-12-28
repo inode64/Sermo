@@ -64,7 +64,7 @@ func (mqttProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	}
 	defer func() { _ = c.Close() }()
 
-	connect, err := buildMQTTConnect(mqttClientID, cfg.User, cfg.Password)
+	connect, err := buildMQTTConnect(cfg.User, cfg.Password)
 	if err != nil {
 		return Result{}, err
 	}
@@ -104,7 +104,7 @@ func ValidateMQTTCredentials(user, password string) error {
 
 // buildMQTTConnect builds an MQTT 3.1.1 CONNECT packet with a clean session and
 // optional username/password.
-func buildMQTTConnect(clientID, user, pass string) ([]byte, error) {
+func buildMQTTConnect(user, pass string) ([]byte, error) {
 	if err := ValidateMQTTCredentials(user, pass); err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func buildMQTTConnect(clientID, user, pass string) ([]byte, error) {
 	vh.WriteByte(flags)
 	vh.WriteByte(byte(mqttKeepAliveSeconds >> mqttStringLengthShift))
 	vh.WriteByte(byte(mqttKeepAliveSeconds))
-	for _, field := range []string{clientID, user, pass} {
+	for _, field := range []string{mqttClientID, user, pass} {
 		if field == "" {
 			continue
 		}

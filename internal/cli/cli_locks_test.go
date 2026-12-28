@@ -379,7 +379,7 @@ defaults:
 			}
 			store := openTestStateStore(t, global)
 			defer func() { _ = store.Close() }()
-			events, err := store.RecentEventsBefore(0, 10)
+			events, err := store.RecentEventsSince(0, 10, time.Time{})
 			if err != nil {
 				t.Fatal(err)
 			}

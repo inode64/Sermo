@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"sermo/internal/checks"
-	"sermo/internal/config"
 	"sermo/internal/execx/execxtest"
 	"sermo/internal/metrics"
 	"sermo/internal/severity"
@@ -232,76 +231,6 @@ func TestWorkerCheckSetUsesCurrentCycleMetrics(t *testing.T) {
 	setMetrics(nil)
 	if res := built[0].Check.Run(context.Background()); res.OK {
 		t.Fatalf("nil cycle metrics should not fire: %+v", res)
-	}
-}
-
-// A check starved by a host stall keeps its previous result for one cycle, as
-// a reused rather than fresh observation; a second starved cycle in a row is
-// reported, and a check that runs again clears the grace.
-func TestWorkerCheckRunnerGracesOneStarvedCycle(t *testing.T) {
-	starved := checks.Result{Check: "scripted", Unavailable: true, NotStarted: true, Message: "check not started: wait for check slot: context deadline exceeded"}
-	healthy := checks.Result{Check: "scripted", OK: true, Message: "ok"}
-	check := &scriptedCheck{results: []checks.Result{healthy, starved, starved, healthy, starved}}
-	worker := &Worker{}
-	run := workerCheckRunner(worker, []checks.Built{{Check: check}}, nil, 1, nil, func(checks.MetricReader) {})
-	cycle := func() checks.Result {
-		t.Helper()
-		worker.cycle++
-		return run(t.Context(), checks.Deps{})["scripted"]
-	}
-
-	cycle()
-	if got := cycle(); !got.OK || worker.cycleRan["scripted"] {
-		t.Fatalf("first starved cycle = %+v, ran = %v; want the previous result reused", got, worker.cycleRan)
-	}
-	if got := cycle(); !got.NotStarted || !worker.cycleRan["scripted"] {
-		t.Fatalf("second starved cycle = %+v, ran = %v; want it reported", got, worker.cycleRan)
-	}
-	cycle()
-	if got := cycle(); !got.OK || worker.cycleRan["scripted"] {
-		t.Fatalf("starved cycle after a recovery = %+v, ran = %v; want a fresh grace", got, worker.cycleRan)
-	}
-}
-
-type renamedCheck struct {
-	checks.Check
-	name string
-}
-
-func (c renamedCheck) Name() string { return c.name }
-
-// A starved check had its attempt this cycle: neither a waiting refusal nor a
-// gate that opened runs it again before the next one, which would spend its
-// grace and a second wait for a slot in the same stall.
-func TestWorkerCheckRunnerDoesNotRepeatAStarvedCheckInItsCycle(t *testing.T) {
-	const name = config.ConfigurationCheckName
-	starved := checks.Result{Check: name, Unavailable: true, NotStarted: true}
-	healthy := checks.Result{Check: name, OK: true}
-	for _, tc := range []struct {
-		name  string
-		setup func(*Worker)
-	}{
-		{name: "refusal waiting", setup: func(w *Worker) {
-			w.refusedRemediations = map[string]remediationRefusal{"restart": {configPreflight: true, retryAt: t0.Add(time.Hour)}}
-		}},
-		{name: "gate reopened", setup: func(w *Worker) { w.Gates = map[string]CheckGate{name: {}} }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			check := &scriptedCheck{results: []checks.Result{healthy, starved, healthy}}
-			worker := &Worker{Now: func() time.Time { return t0 }}
-			run := workerCheckRunner(worker, []checks.Built{{Check: renamedCheck{Check: check, name: name}}}, nil, 1, nil, func(checks.MetricReader) {})
-			worker.cycle++
-			cache := run(t.Context(), checks.Deps{})
-			tc.setup(worker)
-			if len(worker.Gates) > 0 {
-				cache[name] = checks.Result{Check: name, OK: true, Skipped: true}
-			}
-			worker.cycle++
-			run(t.Context(), checks.Deps{})
-			if check.calls != 2 || worker.cycleRan[name] || !worker.configurationRecheckAt.IsZero() {
-				t.Fatalf("runs = %d, ran = %v, recheck at = %v; want one attempt in the starved cycle and no recheck spent", check.calls, worker.cycleRan, worker.configurationRecheckAt)
-			}
-		})
 	}
 }
 

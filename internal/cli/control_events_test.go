@@ -27,7 +27,7 @@ func lastEvent(t *testing.T, stateDir string) state.EventRecord {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	events, err := store.RecentEventsBefore(0, 1)
+	events, err := store.RecentEventsSince(0, 1, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}

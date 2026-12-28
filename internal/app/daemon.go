@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -375,12 +374,6 @@ type Deps struct {
 func BuildWorkers(ctx context.Context, cfg *config.Config, deps Deps, collector *metrics.Collector) ([]*Worker, []*Watch, []string) {
 	deps = deps.withCheckLimiter()
 	var warnings []string
-	if collector == nil {
-		collector = metrics.New(metrics.OSReader{})
-		if deps.SystemFreshness > 0 {
-			collector.SystemFreshness = deps.SystemFreshness
-		}
-	}
 	resolver := servicemgr.NewUnitResolver()
 	resolver.Manager = deps.Manager
 	if deps.ExecxRunner != nil {
@@ -895,32 +888,15 @@ func unruledEpisodes(episodes map[string]checkEpisode, ruled, busyReported map[s
 // the cached result so the cache stays complete), or every check when the
 // worker asks for a refresh, then any gate-triggered extras, recording
 // measurements as results land.
-//
-// A check the shared budget starved (a host stall holding every slot) keeps
-// its previous result for that one cycle, as a reused result rather than a
-// fresh observation: the stall says nothing about this service. A second
-// starved cycle in a row reports it unavailable, so a lasting stall is still
-// seen.
 func workerCheckRunner(worker *Worker, built []checks.Built, every map[string]int, maxParallel int, recordMeasurement func(checks.Result), setCycleMetrics func(checks.MetricReader)) func(context.Context, checks.Deps) map[string]checks.Result {
 	cache := map[string]checks.Result{}
-	graced := map[string]bool{}
-	// runAndCache returns the checks that kept their previous result.
-	runAndCache := func(ctx context.Context, due []checks.Built, ran map[string]bool) (reused []string) {
+	runAndCache := func(ctx context.Context, due []checks.Built) {
 		for _, r := range checks.Run(ctx, due, maxParallel) {
-			if !r.NotStarted {
-				delete(graced, r.Check)
-			} else if _, prior := cache[r.Check]; prior && !graced[r.Check] {
-				graced[r.Check] = true
-				delete(ran, r.Check)
-				reused = append(reused, r.Check)
-				continue
-			}
 			cache[r.Check] = r
 			if recordMeasurement != nil {
 				recordMeasurement(r)
 			}
 		}
-		return reused
 	}
 	return func(ctx context.Context, d checks.Deps) map[string]checks.Result {
 		setCycleMetrics(d.Metrics)
@@ -933,18 +909,13 @@ func workerCheckRunner(worker *Worker, built []checks.Built, every map[string]in
 			ran[b.Check.Name()] = true
 		}
 		worker.cycleRan = ran
-		candidates := built
-		if reused := runAndCache(ctx, due, ran); len(reused) > 0 {
-			// ran no longer lists them, but they had this cycle's attempt: a
-			// second one would wait in the same stall and spend their grace.
-			candidates = slices.DeleteFunc(slices.Clone(built), func(b checks.Built) bool { return slices.Contains(reused, b.Check.Name()) })
-		}
-		extra := worker.gatedChecksDue(candidates, cache)
-		extra = append(extra, worker.configurationRecheckDue(candidates, clockOrNow(worker.Now)())...)
+		runAndCache(ctx, due)
+		extra := worker.gatedChecksDue(built, cache)
+		extra = append(extra, worker.configurationRecheckDue(built, clockOrNow(worker.Now)())...)
 		for _, b := range extra {
 			ran[b.Check.Name()] = true
 		}
-		runAndCache(ctx, extra, ran)
+		runAndCache(ctx, extra)
 		return cache
 	}
 }
@@ -968,9 +939,6 @@ func watchMetricSourceFactory(service string, discoverer process.Discoverer, sel
 				snap = wc.SampleSystem()
 			} else {
 				snap = wc.SampleService(service, discoverPIDs(discoverer, selectors))
-			}
-			if snap == nil {
-				return metrics.Reading{}, false
 			}
 			r, ok := snap[metric]
 			return r, ok

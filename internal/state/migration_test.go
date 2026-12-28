@@ -228,7 +228,7 @@ func TestSeverityMigrationBackfillsEventsAndIncidents(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 
-	events, err := s.RecentEventsBefore(0, 0)
+	events, err := s.RecentEventsSince(0, 0, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestSeverityStateRoundTrips(t *testing.T) {
 	if _, err := s.RecordEvent(EventRecord{Watch: "disk", Kind: "firing", Severity: "critical"}); err != nil {
 		t.Fatal(err)
 	}
-	if events, _ := s.RecentEventsBefore(0, 1); len(events) != 1 || events[0].Severity != "critical" {
+	if events, _ := s.RecentEventsSince(0, 1, time.Time{}); len(events) != 1 || events[0].Severity != "critical" {
 		t.Fatalf("event severity = %+v", events)
 	}
 	if err := s.SetEventNotifyState(EventNotifyRecord{IncidentKey: "k", Notifier: "ops", Phase: "firing", Active: true, Severity: "warning"}); err != nil {

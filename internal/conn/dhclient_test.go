@@ -91,7 +91,7 @@ func TestReadDHClientLeaseResolvesTheInterface(t *testing.T) {
 
 func TestUDP4SocketTableRejectsMalformedAddressBeforeFiltering(t *testing.T) {
 	const row = "0: INVALID:0035 00000000:0000 07 0 0 0 0 0 1234\n"
-	if _, found, err := parseUDP4SocketTable(strings.NewReader(row), "", 68); err == nil || found {
+	if _, found, err := parseUDP4SocketTable(strings.NewReader(row), dhclientDefaultHost, 68); err == nil || found {
 		t.Fatalf("malformed address on another port: found=%v err=%v", found, err)
 	}
 }

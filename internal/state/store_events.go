@@ -54,15 +54,11 @@ func (s *Store) RecordEvent(e EventRecord) (int64, error) {
 const eventSelectPrefix = `SELECT id, at, service, watch, app, kind, rule, action, status, message, output, severity
 		   FROM event_log`
 
-// RecentEventsBefore returns persisted events newest first. beforeID <= 0
-// starts at the newest event; otherwise only rows with a smaller ID are read.
-// A non-positive limit returns all matching events.
-func (s *Store) RecentEventsBefore(beforeID int64, limit int) ([]EventRecord, error) {
-	return s.RecentEventsSince(beforeID, limit, time.Time{})
-}
-
-// RecentEventsSince keeps the ID cursor stable even when timestamps arrive
-// out of order. A zero cutoff includes the entire retained history.
+// RecentEventsSince returns persisted events newest first. beforeID <= 0 starts
+// at the newest event; otherwise only rows with a smaller ID are read, which
+// keeps the cursor stable even when timestamps arrive out of order. A zero cutoff
+// includes the entire retained history, and a non-positive limit returns all
+// matching events.
 func (s *Store) RecentEventsSince(beforeID int64, limit int, cutoff time.Time) ([]EventRecord, error) {
 	if limit <= 0 {
 		limit = -1

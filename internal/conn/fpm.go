@@ -28,7 +28,7 @@ const (
 )
 
 const (
-	fpmDefaultPingPath   = "/ping"
+	fpmPingPath          = "/ping"
 	maxFCGIResponseBytes = units.BytesPerMiB
 	fpmStatusFormatJSON  = "json"
 )
@@ -109,7 +109,7 @@ func (fpmProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 		return Result{}, err
 	}
 	defer func() { _ = c.Close() }()
-	res, err := fpmHandshake(c, fpmDefaultPingPath)
+	res, err := fpmHandshake(c)
 	if err != nil {
 		return res, err
 	}
@@ -127,9 +127,9 @@ func (fpmProtocol) Probe(ctx context.Context, cfg Config) (Result, error) {
 	return res, nil
 }
 
-// fpmHandshake requests pingPath and verifies the response contains "pong".
-func fpmHandshake(rw io.ReadWriter, pingPath string) (Result, error) {
-	stdout, stderr, err := fpmRequest(rw, pingPath, "")
+// fpmHandshake requests the ping path and verifies the response contains "pong".
+func fpmHandshake(rw io.ReadWriter) (Result, error) {
+	stdout, stderr, err := fpmRequest(rw, fpmPingPath, "")
 	if err != nil {
 		return Result{}, err
 	}
@@ -138,7 +138,7 @@ func fpmHandshake(rw io.ReadWriter, pingPath string) (Result, error) {
 		if detail == "" {
 			detail = strings.TrimSpace(stderr)
 		}
-		return Result{}, fmt.Errorf("php-fpm did not answer pong on %s (enable ping.path): %s", pingPath, detail)
+		return Result{}, fmt.Errorf("php-fpm did not answer pong on %s (enable ping.path): %s", fpmPingPath, detail)
 	}
 	return Result{Extra: map[string]string{extraPing: respPong}}, nil
 }

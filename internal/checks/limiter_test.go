@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -53,7 +54,7 @@ func TestLimiterGuacdHandshakes(t *testing.T) {
 		if !((<-first).OK && (<-queued).OK && (<-other).OK) || overlapped || !independent {
 			t.Fatalf("same target overlapped = %t, independent target ran = %t", overlapped, independent)
 		}
-		if r := <-expired; !r.NotStarted || !r.Unavailable || starved.Load() != 0 {
+		if r := <-expired; !notStarted(r) || !r.Unavailable || starved.Load() != 0 {
 			t.Fatalf("expired = %+v, budget starvation notices = %d", r, starved.Load())
 		}
 	})
@@ -185,6 +186,9 @@ func TestLimiterReleasesAfterPanic(t *testing.T) {
 	}
 }
 
+// notStarted reports a check refused before its probe ran.
+func notStarted(res Result) bool { return strings.HasPrefix(res.Message, "check not started: ") }
+
 // A host stall that holds every slot starves the checks queued behind it; the
 // daemon reports that once, while a reload or shutdown cancelling the wait is
 // not starvation.
@@ -202,7 +206,7 @@ func TestLimiterReportsStarvationOnlyForAnExpiredWait(t *testing.T) {
 		waitCtx, cancelWait := context.WithTimeout(t.Context(), time.Millisecond)
 		res := Execute(waitCtx, check)
 		cancelWait()
-		if !res.NotStarted || !res.Unavailable || res.OK || starved.Load() != 1 {
+		if !notStarted(res) || !res.Unavailable || res.OK || starved.Load() != 1 {
 			t.Fatalf("expired wait = %+v, starved = %d; want one starved, not-started result", res, starved.Load())
 		}
 
@@ -211,7 +215,7 @@ func TestLimiterReportsStarvationOnlyForAnExpiredWait(t *testing.T) {
 		go func() { done <- Execute(cancelled, check) }()
 		synctest.Wait()
 		cancel()
-		if res := <-done; !res.NotStarted || starved.Load() != 1 {
+		if res := <-done; !notStarted(res) || starved.Load() != 1 {
 			t.Fatalf("cancelled wait = %+v, starved = %d; want not started without starvation", res, starved.Load())
 		}
 	})

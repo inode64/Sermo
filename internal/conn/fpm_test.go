@@ -24,7 +24,7 @@ func TestFPMHandshakePong(t *testing.T) {
 	resp := fcgiResponse(t, "Content-type: text/plain\r\nStatus: 200 OK\r\n\r\npong")
 	conn := rw{in: strings.NewReader(resp), out: &bytes.Buffer{}}
 
-	res, err := fpmHandshake(conn, "/ping")
+	res, err := fpmHandshake(conn)
 	if err != nil {
 		t.Fatalf("handshake: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestFPMHandshakeNotPong(t *testing.T) {
 	// ping.path not enabled -> FPM returns an access-denied page, no "pong".
 	resp := fcgiResponse(t, "Status: 404 Not Found\r\n\r\nAccess denied.")
 	conn := rw{in: strings.NewReader(resp), out: &bytes.Buffer{}}
-	if _, err := fpmHandshake(conn, "/ping"); err == nil {
+	if _, err := fpmHandshake(conn); err == nil {
 		t.Fatal("a response without pong must fail (ping.path likely not enabled)")
 	}
 }
