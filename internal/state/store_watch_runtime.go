@@ -15,10 +15,12 @@ type WatchRuntimeRecord struct {
 	// NotifyOwed marks an open episode whose last notification a reload or a
 	// stop cut short: the next live cycle sends it.
 	NotifyOwed bool
-	// Severity is the open episode's high-water mark ("" outside an episode);
-	// it owns the severity column the way Firing owns firing.
+	// Severity is the open episode's high-water mark; it owns the severity
+	// column the way Firing owns firing. On a closed one it is the grade its
+	// recovery hook is still owed at, "" when nothing is.
 	Severity string
-	// NotifiedSeverity is the gravest level the open episode notified at.
+	// NotifiedSeverity is the gravest level the open episode notified at, or the
+	// one a closed episode's recovery is still to be notified at.
 	NotifiedSeverity string
 	// TransitionSeverity is the gravest failing RAID/LVM transition a
 	// notify_on watch delivered since its last healthy one.

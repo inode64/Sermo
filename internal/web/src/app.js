@@ -516,15 +516,17 @@ async function loadMe() {
   // who can act.
   document.body.classList.toggle("can-act", !!me.can_act);
   const readOnly = me.auth && me.role !== "admin";
-  $("#me").innerHTML = readOnly ? '<a class="role-badge" href="login" title="Log in to operate services">read-only · log in</a>' : "";
+  // Rendered in place: a refresh reads the identity again, and a replaced
+  // button would lose the keyboard focus.
+  litRender(readOnly ? tpl`<a class="role-badge" href="login" title="Log in to operate services">read-only · log in</a>` : nothing, $("#me"));
   // Only a /login session can be ended (me.session): the server cannot make a
   // browser forget a cached Basic credential, so it offers no logout for one.
   const session = $("#menu-session");
   if (session) {
     session.hidden = !me.session;
-    session.innerHTML = me.session
-      ? `<button type="button" class="menu-item" data-logout>Log out <span class="muted">${esc(me.role || "")}</span></button>`
-      : "";
+    litRender(me.session
+      ? tpl`<button type="button" class="menu-item" data-logout>Log out <span class="muted">${me.role || ""}</span></button>`
+      : nothing, session);
   }
 }
 

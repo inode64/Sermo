@@ -29,6 +29,8 @@ type watchSnapshot struct {
 	unavailable     bool
 	lastNotifyAt    time.Time
 	notifyOwed      bool
+	recoveryOwed    owedRecovery
+	transitionsOwed []owedTransition
 	legacyNotified  bool
 	transitionHeard severity.Level
 	settled         bool
@@ -58,6 +60,8 @@ func captureWatchState(watches []*Watch) map[watchStateKey]watchSnapshot {
 			unavailable:     w.unavailable,
 			lastNotifyAt:    w.lastNotifyAt,
 			notifyOwed:      w.notifyOwed,
+			recoveryOwed:    w.recoveryOwed,
+			transitionsOwed: w.transitionsOwed,
 			legacyNotified:  w.legacyNotified,
 			transitionHeard: w.transitionHeard,
 			settled:         w.settled,
@@ -95,6 +99,7 @@ func applyWatchState(watches []*Watch, saved map[watchStateKey]watchSnapshot) {
 		w.unavailableStreak = snap.unavailableStreak
 		w.unavailableSince = snap.unavailableSince
 		w.lastNotifyAt, w.notifyOwed = snap.lastNotifyAt, snap.notifyOwed
+		w.recoveryOwed, w.transitionsOwed = snap.recoveryOwed, snap.transitionsOwed
 		w.legacyNotified = snap.legacyNotified
 		w.transitionHeard = snap.transitionHeard
 		w.settled = snap.settled

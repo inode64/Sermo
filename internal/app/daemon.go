@@ -630,7 +630,7 @@ func buildWorker(ctx context.Context, name, unit string, tree map[string]any, de
 	// The same memoized discovery: one mount table per namespace, read only on
 	// the private-tmp check's own interval.
 	checkDeps.PrivateTmp = func() ([]process.LostPrivateTmp, error) {
-		return process.LostPrivateTmpIn(processesForCycle())
+		return discoverer.LostPrivateTmpIn(processesForCycle())
 	}
 	// Strays come from the same memoized discovery: classification already ran
 	// inside Discover, so the check costs one slice filter per cycle.
@@ -687,7 +687,7 @@ func buildWorker(ctx context.Context, name, unit string, tree map[string]any, de
 	preflightSection, _ := tree[config.SectionPreflight].(map[string]any)
 	preflightBuilt, preflightWarnings := checks.Build(preflightSection, checkDeps)
 	warnings = append(warnings, preflightWarnings...)
-	remediationState, windowStates, stateWarnings := loadRuleState(deps.RuleState, name, ruleSet)
+	remediationState, windowStates, heldRecoveries, stateWarnings := loadRuleState(deps.RuleState, name, ruleSet)
 	warnings = append(warnings, stateWarnings...)
 
 	configID := serviceSnapshotConfigID(tree)
@@ -734,6 +734,7 @@ func buildWorker(ctx context.Context, name, unit string, tree map[string]any, de
 		Now:                  deps.Now,
 		Emit:                 deps.Emit,
 		windows:              windowStates,
+		restoredRules:        heldRecoveries,
 		libBaseline:          libBaseline,
 		checkEpisodes:        unruledEpisodes(checkEpisodesFromSnapshots(deps.Snapshots, name, catalog.types, configID), reportedChecks, busyReportedChecks),
 		artifactSamples:      deps.ArtifactSamples,

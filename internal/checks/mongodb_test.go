@@ -119,6 +119,8 @@ func TestBuildMongoCheckErrors(t *testing.T) {
 		{"type": "mongodb-query", "database": "app", "collection": "j", "pipeline": `[{"$count":"n"}]`, "op": ">", "value": "0"},      // pipeline without result
 		{"type": "mongodb-query", "database": "app", "collection": "j", "filter": `{bad json`, "op": "<", "value": "1"},               // invalid filter JSON
 		{"type": "mongodb-query", "op": "<", "value": "1"},                                                                            // nothing to query
+		// filter beside a command
+		{"type": "mongodb-query", "command": `{"count":"j"}`, "filter": `{"a":1}`, "result": "n", "op": ">", "value": "0"},
 		// filter beside a pipeline
 		{"type": "mongodb-query", "database": "app", "collection": "j", "filter": `{"a":1}`, "pipeline": `[{"$count":"n"}]`, "result": "n", "op": ">", "value": "0"},
 	}

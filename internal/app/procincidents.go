@@ -56,8 +56,9 @@ type pidIncidents struct {
 	loadFailed  bool
 	active      bool
 	activeDirty bool
-	// announced records that the open incident notified someone live, so the
-	// aggregate recovery goes out only for an incident its notifiers heard.
+	// announced records that the incident notified someone live, so the
+	// aggregate recovery goes out only for an incident its notifiers heard. It
+	// outlasts the incident until they hear that too.
 	announced bool
 	state     map[pidIncidentKey]pidIncidentState
 	// bootID names the running kernel boot (nil or "": unknown). The announced
@@ -117,7 +118,7 @@ func (t *pidIncidents) loadActive() {
 	// newer than the stored one.
 	if found && !t.activeDirty {
 		t.active = rec.Firing
-		t.announced = rec.Firing && rec.NotifiedSeverity != ""
+		t.announced = rec.NotifiedSeverity != ""
 		t.restoreOffenders(rec.Offenders)
 	}
 }
@@ -189,22 +190,26 @@ func (t *pidIncidents) persistActive() {
 
 // settle updates the aggregate incident for this cycle's offender count. It
 // reports a recovery (the incident was open and no offender remains) and
-// whether that incident had been announced live, so the caller can emit the
-// recovered event and decide whether to notify it.
-func (t *pidIncidents) settle(offenders int) (recovered, announced bool) {
+// whether its notifiers are still to be told, so the caller can emit the
+// recovered event and notify it, now or on the cycle after one that was cut.
+func (t *pidIncidents) settle(offenders int) (recovered, owed bool) {
 	t.loadActive()
-	if offenders == 0 && t.active {
-		announced = t.announced
-		t.active, t.announced = false, false
-		recovered, t.activeDirty = true, true
-	}
-	if offenders > 0 && !t.active {
-		t.active, t.activeDirty = true, true
+	switch {
+	case offenders == 0 && t.active:
+		t.active, t.activeDirty, recovered = false, true, true
+	case offenders > 0 && !t.active:
+		t.active, t.announced, t.activeDirty = true, false, true
 	}
 	if t.activeDirty {
 		t.persistActive()
 	}
-	return recovered, announced
+	return recovered, offenders == 0 && t.announced
+}
+
+// recoveryTold records that the notifiers of a closed incident heard its end.
+func (t *pidIncidents) recoveryTold() {
+	t.announced = false
+	t.persistActive()
 }
 
 // announce records that a live notification went out for the open incident.
@@ -441,17 +446,20 @@ func (s *setProcessWatch) notify(ctx context.Context, message string, env map[st
 
 // settle updates the aggregate incident for this cycle's finding count and,
 // when the last finding cleared, emits the recovered event and notifies it if
-// the incident had been announced live.
+// the incident had been announced live. A delivery a reload or a stop cut goes
+// out on the next cycle without findings.
 func (s *setProcessWatch) settle(ctx context.Context, findings int, message string, extra map[string]string) {
-	recovered, announced := s.incidents.settle(findings)
-	if !recovered {
+	recovered, owed := s.incidents.settle(findings)
+	if recovered {
+		s.emitEvent(Event{Watch: s.name, Kind: eventKindRecovered, Severity: s.severity, Message: message})
+	}
+	if !owed {
 		return
 	}
-	s.emitEvent(Event{Watch: s.name, Kind: eventKindRecovered, Severity: s.severity, Message: message})
-	if announced {
-		env := s.env(message, extra)
-		env[sermoEnvEvent] = eventKindRecovered
-		s.notify(ctx, recoveredMessagePrefix+message, env)
+	env := s.env(message, extra)
+	env[sermoEnvEvent] = eventKindRecovered
+	if s.notify(ctx, recoveredMessagePrefix+message, env) {
+		s.incidents.recoveryTold()
 	}
 }
 

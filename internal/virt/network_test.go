@@ -248,7 +248,7 @@ func TestNetworkManagerStopRefusesAttachedGuests(t *testing.T) {
 }
 
 func TestNetworkManagerStopGuardsOverGuardSocket(t *testing.T) {
-	client := &fakeNetworkClient{netXML: testNetXML}
+	client := &fakeNetworkClient{active: 1, netXML: testNetXML}
 	if err := networkManagerWith(client).Stop(context.Background(), "libvirt-net-default"); err != nil {
 		t.Fatalf("Stop() error = %v", err)
 	}
@@ -286,14 +286,36 @@ func TestNetworkManagerStopDestroysIdleNetwork(t *testing.T) {
 }
 
 // libvirt refuses to destroy an inactive network. A restart stops first, so that
-// refusal would keep a network that is down from ever being started.
+// refusal, or one because of the guests that lost the network and still name it,
+// would keep a network that is down from ever being started.
 func TestNetworkManagerStopLeavesAnInactiveNetworkAlone(t *testing.T) {
-	client := &fakeNetworkClient{netXML: testNetXML}
+	client := &fakeNetworkClient{
+		netXML:  testNetXML,
+		domains: []libvirt.Domain{{Name: "guest1"}},
+		states:  map[string]libvirt.DomainState{"guest1": libvirt.DomainRunning},
+		domXML:  map[string]string{"guest1": domOnNetworkXML},
+	}
 	if err := networkManagerWith(client).Stop(t.Context(), "libvirt-net-default"); err != nil {
 		t.Fatalf("Stop() error = %v", err)
 	}
 	if slicesContains(client.calls, "net-destroy") {
 		t.Fatalf("calls = %v, want no destroy of an inactive network", client.calls)
+	}
+}
+
+// Stopping the daemon leaves its networks up, and Status reads them inactive
+// until it runs again: a stop that trusted Status would report a network gone
+// that still is there.
+func TestNetworkManagerStopDialsAnIdleDaemon(t *testing.T) {
+	client := &fakeNetworkClient{active: 1, netXML: testNetXML}
+	m := networkManagerWith(client)
+	m.Spec.SkipWhenIdle = "virtnetworkd"
+	m.UnitIdle = func(context.Context, string) bool { return true }
+	if err := m.Stop(t.Context(), "libvirt-net-default"); err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
+	if !slicesContains(client.calls, "net-destroy") {
+		t.Fatalf("calls = %v, want net-destroy", client.calls)
 	}
 }
 
@@ -331,6 +353,7 @@ func TestNetworkManagerStopFailsClosedOnUnverifiableGuests(t *testing.T) {
 
 func TestNetworkManagerUnparseableDomainCountsAsAttached(t *testing.T) {
 	client := &fakeNetworkClient{
+		active:  1,
 		netXML:  testNetXML,
 		domains: []libvirt.Domain{{Name: "guest1"}},
 		states:  map[string]libvirt.DomainState{"guest1": libvirt.DomainRunning},

@@ -108,8 +108,12 @@ func (b *WebBackend) operationActiveByService() map[string]bool {
 // ServicesAndLocks renders both dashboard sections from the same request-local
 // lock reports. Operations continue to scan their own current lock state.
 func (b *WebBackend) ServicesAndLocks(ctx context.Context) ([]web.Service, []web.Lock) {
-	reports := b.lockReportsByService()
-	return b.servicesWithLockReports(ctx, reports), b.locksFromReports(reports)
+	reports, err := b.lockReportsByService()
+	services := b.servicesWithLockReports(ctx, reports)
+	if err != nil {
+		return services, nil
+	}
+	return services, b.locksFromReports(reports)
 }
 
 // enabledServiceNames lists the services a fleet-wide lock scan covers, in
@@ -125,28 +129,29 @@ func (b *WebBackend) enabledServiceNames() []string {
 	return names
 }
 
-func (b *WebBackend) lockReportsByService() map[string]locks.Report {
-	if b.cfg == nil {
-		return nil
-	}
+func (b *WebBackend) lockReportsByService() (map[string]locks.Report, error) {
 	names := b.enabledServiceNames()
-	if len(names) == 0 {
-		return nil
+	if b.cfg == nil || len(names) == 0 {
+		return map[string]locks.Report{}, nil
 	}
 	reports, err := locksScanner(b.cfg).ScanServices(names)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("scan runtime locks: %w", err)
 	}
-	return reports
+	return reports, nil
 }
 
 // Locks returns the active and stale runtime locks across services.
-func (b *WebBackend) Locks(_ context.Context) []web.Lock {
-	return b.locksFromReports(b.lockReportsByService())
+func (b *WebBackend) Locks(_ context.Context) ([]web.Lock, error) {
+	reports, err := b.lockReportsByService()
+	if err != nil {
+		return nil, err
+	}
+	return b.locksFromReports(reports), nil
 }
 
 func (b *WebBackend) locksFromReports(reports map[string]locks.Report) []web.Lock {
-	var out []web.Lock
+	out := []web.Lock{} // nil is a scan that failed
 	now := b.webNow()
 	for _, name := range b.order {
 		if _, ok := b.enabledEntry(name); !ok {

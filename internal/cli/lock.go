@@ -39,9 +39,6 @@ func (a App) runLock(ctx context.Context, opts options) int {
 	// for however long it takes; this flush covers acquire.
 	defer a.flushLockReclaims(ctx, cfg, reclaims)
 
-	if opts.inactive && opts.args[0] != commandLockRelease {
-		return a.commandUsageError(commandLock, "--inactive is only supported by "+commandLock+" "+commandLockRelease)
-	}
 	switch opts.args[0] {
 	case commandLockAcquire:
 		return a.runLockAcquire(opts, cfg, locker, opts.args[1:])

@@ -1002,11 +1002,18 @@ watches:
       type: http
       url: "http://127.0.0.1/health"   # runs every cycle (30s)
   version:
+    interval: 30m                       # runs every 60 cycles (30m / 30s)
     check:
       type: command
       command: ["/usr/bin/nginx", "-v"]
-      interval: 30m                     # runs every 60 cycles (30m / 30s)
 ```
+
+A watch takes its own settings (`interval`, `for`, `clear`, `then`, `policy`,
+`dry_run`, `monitor`, `enabled`) beside `check`. Nothing reads them inside the
+`check` block, and `sermoctl config validate` warns about the ones it finds
+there. Two cases differ: the `for` of a `process` check is the age of the process,
+and a service watch without `then`, or with a service action, also reads
+`interval` and `enabled` inside `check`.
 
 A per-check `interval` **cannot be shorter than the resolution** and should be a
 **multiple** of it. If it isn't, the daemon rounds it to the nearest multiple
@@ -1596,8 +1603,9 @@ Read-only endpoints:
 - `GET /api/dashboard?since=24h` — aggregate snapshot used by the Web UI for
   frequently refreshed service, host and daemon panels. Its `generation` field
   and the `X-Sermo-Generation` header on dashboard data responses prevent the UI from
-  combining data across a concurrent daemon reload. Individual endpoints below
-  remain available and are used as a browser fallback.
+  combining data across a concurrent daemon reload. `locks` is left out when the
+  locks directory cannot be read, and is an empty list when there are none.
+  Individual endpoints below remain available and are used as a browser fallback.
 - `GET /api/services` — **configured runtime** service list (the service
   files under `paths.services`): name, `state` (`disabled`, `stopped`,
   `started`, `paused`, `starting`, `active`, `collecting`, `monitored`,
@@ -1688,7 +1696,8 @@ Read-only endpoints:
   threads.
 - `GET /api/host` — current host-level CPU, memory and load metrics.
 - `GET /api/locks` — named runtime locks with TTL, owner status, age, blocked
-  actions and release eligibility.
+  actions and release eligibility. Answers HTTP 500 when the locks directory
+  cannot be read.
 - `GET /api/activity` — recent activity summary used by the dashboard:
   `errors` counts the recent errors still standing and `error_targets` names
   what they are about. An error stops counting once a later event shows that
@@ -2637,7 +2646,9 @@ its opening summary is delivered is dropped without an orphan recovery; a
 one-shot notice waits for the summary even when its rule recovers. If a
 newer event is waiting for a receipt lookup, its summary entry waits for that
 lookup as well. Other incidents remain eligible for delivery. Queued
-summaries are memory-only and can be lost on restart. These budgets apply to
+summaries are memory-only and can be lost on restart, and so can an alert this
+route had queued or was sending when `sermod` stopped: the incident continues after
+the restart without being announced again. These budgets apply to
 services, watches, apps, one-shot notices and reminders on this route; per-site
 `then.notify`/rule notifications are independent. To avoid duplicate messages,
 use a single route to each channel (for example, `event_notify` plus explicit
@@ -2903,9 +2914,9 @@ its own `emission:` block:
 
 Watch episodes, `for`/`within` progress, reminder timing and automatic-action
 pacing survive daemon restarts; an unchanged active condition is not emitted or
-notified again merely because `sermod` restarted. An alert whose notification a
-reload or a stop interrupts is sent again by the daemon that goes on; a notifier
-that had already accepted it can therefore receive it twice.
+notified again merely because `sermod` restarted. An alert or a recovery whose
+notification a reload or a stop interrupts is sent again by the daemon that goes
+on; a notifier that had already accepted it can therefore receive it twice.
 
 ```yaml
 emission:
@@ -3397,7 +3408,9 @@ For a `raid` watch, `then.notify_on` filters when its normal `then.notify`
 targets receive delivery: `on_degraded`, `on_recovering`, `on_good`, or
 `on_array_change`. Define as many named notifiers and templates as needed; every
 selected notifier receives the structured RAID fields. It cannot be combined
-with `then.notify_interval`.
+with `then.notify_interval`. Transitions, like those of an `lvm` watch, compare two
+samples of the running configuration: a change that happens while `sermod` is
+stopped or reloading, or whose delivery a stop cuts, is not notified.
 
 ### Manual RAID reconstruction control
 
@@ -4506,13 +4519,11 @@ The packaged profiles that veto the restart are `docker` (restarting the daemon
 stops every container without live-restore), `lxcfs` (stopping it unmounts the
 `/proc` view that running containers use), `pve-container` (it reboots the
 guest), `watchdog-mux` (it feeds the watchdog that fences a Proxmox node),
-`ovs-vswitchd`, `ovsdb-server`, `ovsdb-client`, `virtlogd` and `virtlockd` (they
-hold the log pipes and the disk locks of the running guests; `sermoctl reload`
-re-executes them in place and keeps both), `pmlogger_farm` and `pmie_farm`
+`ovs-vswitchd`, `ovsdb-server`, `ovsdb-client`, `pmlogger_farm` and `pmie_farm`
 (`pmlogger` and `pmie` are `BindsTo=` their farm, so restarting the farm alone
 stops them; their own restart renews the farm); every other profile restarts.
 The flag governs this trigger only: a version change in `restart_on_change.apps`
-still restarts, so the OVS and libvirt profiles list no app there, while `docker`
+still restarts, so the OVS profiles list no app there, while `docker`
 does. A manual `sermoctl restart`, and remediation that restarts the service
 after a real failure, are unaffected. It inherits from `defaults:` like
 `dry_run`, so a whole host can opt out at once, and the host's per-service file
@@ -4592,7 +4603,10 @@ namespace and new directories. A service with a `delegated: true` selector only
 alerts. It takes no fields and runs every 5 minutes. It reads
 `/proc/<pid>/mountinfo` of one process per mount namespace of the service other
 than Sermo's own, and fails when the kernel reports the root of the `/tmp` or
-`/var/tmp` mount as a `/systemd-private-…` directory ending in `//deleted`. Like
+`/var/tmp` mount as a `/systemd-private-…` directory ending in `//deleted`. A
+child process that the kernel places in another unit's control group, such as
+those inside an LXC container that the service starts, is not inspected: its
+directories belong to the systemd that runs there. Like
 `stale_binary` it is a state sensor that does not reduce health or SLA; its
 rule is graded `warning`. Under OpenRC, and for a unit without `PrivateTmp`, it
 finds no private mount and stays OK. It inspects the service's own processes, so

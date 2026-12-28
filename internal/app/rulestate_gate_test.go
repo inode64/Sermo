@@ -55,16 +55,16 @@ func TestRuleStatePersisterRewritesAfterPartialFailure(t *testing.T) {
 		"restart-on-fail": windowStateFromRecord(state.RuleWindowRecord{Consecutive: 1, TrueSince: at}),
 	}
 
-	persist(&rules.RemediationState{}, baseline) // primes last=(baseline)
+	persist(&rules.RemediationState{}, baseline, nil) // primes last=(baseline)
 	store.failWindowSet = true
 	changed := map[string]*rules.WindowState{
 		"restart-on-fail": windowStateFromRecord(state.RuleWindowRecord{Consecutive: 2, TrueSince: at}),
 	}
-	persist(&rules.RemediationState{}, changed) // window write fails → gate must drop
+	persist(&rules.RemediationState{}, changed, nil) // window write fails → gate must drop
 	store.failWindowSet = false
 	beforeReversion := store.windowSets
 
-	persist(&rules.RemediationState{}, baseline) // reverts to last cached value
+	persist(&rules.RemediationState{}, baseline, nil) // reverts to last cached value
 	if store.windowSets != beforeReversion+1 {
 		t.Fatalf("post-failure reversion wrote %d window sets, want a forced rewrite (+1)", store.windowSets-beforeReversion)
 	}
@@ -83,16 +83,16 @@ func TestRuleStatePersisterSkipsUnchangedState(t *testing.T) {
 		"restart-on-fail": windowStateFromRecord(state.RuleWindowRecord{Consecutive: 2, TrueSince: at}),
 	}
 
-	persist(remediation, windows)
+	persist(remediation, windows, nil)
 	if store.remediationSets != 1 || store.windowSets != 1 {
 		t.Fatalf("first persist wrote %d/%d, want 1/1", store.remediationSets, store.windowSets)
 	}
-	persist(remediation, windows)
+	persist(remediation, windows, nil)
 	if store.remediationSets != 1 || store.windowSets != 1 {
 		t.Fatalf("unchanged persist wrote %d/%d, want still 1/1", store.remediationSets, store.windowSets)
 	}
 	windows["restart-on-fail"] = windowStateFromRecord(state.RuleWindowRecord{Consecutive: 3, TrueSince: at})
-	persist(remediation, windows)
+	persist(remediation, windows, nil)
 	if store.remediationSets != 2 || store.windowSets != 2 {
 		t.Fatalf("changed persist wrote %d/%d, want 2/2", store.remediationSets, store.windowSets)
 	}

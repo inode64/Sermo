@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sermo/internal/checks"
+	"sermo/internal/notify"
 	"sermo/internal/operation"
 	"sermo/internal/rules"
 	"sermo/internal/state"
@@ -72,7 +73,7 @@ func TestUnreadRemediationStateHoldsRemediationUntilItIsRead(t *testing.T) {
 	}
 	tree := remediationTree("restart-if-down", "http", "restart")
 	ruleSet, _ := rules.ParseRules(tree)
-	remediation, windows, warnings := loadRuleState(store, "web", ruleSet)
+	remediation, windows, _, warnings := loadRuleState(store, "web", ruleSet)
 	if len(warnings) != 1 {
 		t.Fatalf("warnings = %v, want the failed read", warnings)
 	}
@@ -184,7 +185,7 @@ func TestWorkerPersistsDurationRuleState(t *testing.T) {
 func loadRuleStateForTest(t *testing.T, store *state.Store, tree map[string]any) (*rules.RemediationState, map[string]*rules.WindowState) {
 	t.Helper()
 	ruleSet, _ := rules.ParseRules(tree)
-	remediation, windows, warnings := loadRuleState(store, "web", ruleSet)
+	remediation, windows, _, warnings := loadRuleState(store, "web", ruleSet)
 	if len(warnings) != 0 {
 		t.Fatalf("load warnings: %v", warnings)
 	}
@@ -290,6 +291,56 @@ func TestReloadCarriesUnreadRuleWindows(t *testing.T) {
 			fresh.RunCycle(t.Context())
 			if got := h.countEvents(eventKindAlert); got != 0 {
 				t.Fatalf("alerts = %d, want the stored episode continued: %+v", got, h.events)
+			}
+		})
+	}
+}
+
+// A stop leaves the recovery it cut, and the one a cycle without a verdict holds,
+// to the next daemon: whoever heard the alert hears its end, once.
+func TestRestartSendsTheRecoveryTheStopKept(t *testing.T) {
+	healthy := map[string]checks.Result{"http": {Check: "http", OK: true}}
+	for name, tc := range map[string]struct {
+		tree map[string]any
+		last map[string]checks.Result // readings of the cycle before the stop
+		cut  bool
+	}{
+		"cut":  {tree: alertRuleTree(nil), last: healthy, cut: true},
+		"held": {tree: alertThenRestartTree("http"), last: undecidedHTTPCycles()["busy"]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := openRuleStateStore(t)
+			h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{Status: operation.ResultPreflightFailed}}
+			ops := &cutNotifier{name: "ops"}
+			for _, rule := range tc.tree["rules"].(map[string]any) {
+				rule.(map[string]any)["clear"] = map[string]any{"cycles": 1}
+			}
+			daemon := func() *Worker {
+				ruleSet, _ := rules.ParseRules(tc.tree)
+				remediation, windows, held, _ := loadRuleState(store, "web", ruleSet)
+				w := h.worker(tc.tree, rules.Policy{Cooldown: time.Minute}, remediation)
+				w.windows, w.restoredRules = windows, held
+				w.PersistState = ruleStatePersister(store, w.Emit, w.Service, w.Rules)
+				w.Notifiers, w.GlobalNotify = map[string]notify.Notifier{"ops": ops}, []string{"ops"}
+				return w
+			}
+			old := daemon()
+			old.RunCycle(t.Context())
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			if tc.cut {
+				ops.reload = stop
+			}
+			h.cache = tc.last
+			old.RunCycle(ctx)
+
+			h.cache = healthy
+			next := daemon()
+			next.RunCycle(t.Context())
+			next = daemon()
+			next.RunCycle(t.Context())
+			if len(ops.msgs) != 2 || ops.msgs[1].Fields[sermoEnvEvent] != eventKindRecovered {
+				t.Fatalf("messages = %q, want the alert and its recovery once", subjects(ops.msgs))
 			}
 		})
 	}

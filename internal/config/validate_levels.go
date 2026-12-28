@@ -89,9 +89,10 @@ func validateMetricLevels(prefix, typ, key string, entry, metric map[string]any,
 }
 
 // Warnings returns the advisory findings of a configuration that Validate
-// accepts. It reports ignored levels, policy settings that limit nothing, watches
-// excluded by the configured runtime environment and disabled entries that name
-// nothing. The daemon logs these and config validate prints them.
+// accepts. It reports ignored levels, policy settings that limit nothing, watch
+// settings written inside check, watches excluded by the configured runtime
+// environment and disabled entries that name nothing. The daemon logs these and
+// config validate prints them.
 func Warnings(cfg *Config) []Issue {
 	var issues []Issue
 	warn := func(scope, path, typ string, entry map[string]any, declared severity.Level) {
@@ -118,6 +119,7 @@ func Warnings(cfg *Config) []Issue {
 			warn(globalScope, path, typ, check, declared)
 		})
 		issues = append(issues, watchPolicyWarnings(globalScope, name, entry)...)
+		issues = append(issues, misplacedWatchSettings(globalScope, name, entry, false)...)
 	}
 	inputs := cfg.newResolutionInputs()
 	for _, name := range cfg.ServiceNames {
@@ -133,7 +135,8 @@ func Warnings(cfg *Config) []Issue {
 		for _, path := range disabledWithoutBase(merged) {
 			issues = append(issues, Issue{Scope: scope, Msg: path + " is disabled but the service inherits no such entry; check its name"})
 		}
-		serviceLevelWarnings(resolved.Tree, promotedWatchChecks(merged, resolved.Tree), func(path, typ string, entry map[string]any, declared severity.Level) {
+		promoted := promotedWatchChecks(merged, resolved.Tree)
+		serviceLevelWarnings(resolved.Tree, promoted, func(path, typ string, entry map[string]any, declared severity.Level) {
 			warn(scope, path, typ, entry, declared)
 		})
 		issues = append(issues, policyWindowWarnings(scope, policyPathMaxActionsWindow, resolved.Tree)...)
@@ -141,7 +144,13 @@ func Warnings(cfg *Config) []Issue {
 		for _, watch := range slices.Sorted(maps.Keys(serviceWatches)) {
 			if entry, ok := serviceWatches[watch].(map[string]any); ok && !cfgval.Disabled(entry) {
 				issues = append(issues, watchPolicyWarnings(scope, watch, entry)...)
+				issues = append(issues, misplacedWatchSettings(scope, watch, entry, false)...)
 			}
+		}
+		declared := SectionMap(merged, sectionWatches)
+		for _, watch := range slices.Sorted(maps.Keys(promoted)) {
+			entry, _ := declared[watch].(map[string]any)
+			issues = append(issues, misplacedWatchSettings(scope, watch, entry, true)...)
 		}
 	}
 	return issues
@@ -161,6 +170,30 @@ func watchPolicyWarnings(scope, name string, entry map[string]any) []Issue {
 			watchFieldPath(name, sectionPolicy), strings.Join(paced, ", "))}}
 	}
 	return policyWindowWarnings(scope, watchPath(name)+"."+policyPathMaxActionsWindow, entry)
+}
+
+// misplacedWatchSettings reports the settings of a watch written inside its check
+// block, where nothing reads them: the watch would fire on the first cycle, or
+// act for real, against what the operator wrote. A promoted service watch became
+// an entry of checks:, which has an interval and an enabled of its own.
+func misplacedWatchSettings(scope, name string, entry map[string]any, promoted bool) []Issue {
+	check, _ := entry[WatchKeyCheck].(map[string]any)
+	misplaced := []string{rules.RuleFieldClear, rules.RuleFieldThen, keyDryRun, keyMonitor, sectionPolicy}
+	if !promoted {
+		misplaced = append(misplaced, keyInterval, keyEnabled)
+	}
+	if cfgval.String(check[checks.CheckKeyType]) != checks.CheckTypeProcess {
+		// A process check has a for of its own, the age of the process.
+		misplaced = append(misplaced, rules.RuleFieldFor)
+	}
+	slices.Sort(misplaced)
+	var issues []Issue
+	for _, key := range misplaced {
+		if check[key] != nil {
+			issues = append(issues, Issue{Scope: scope, Msg: fmt.Sprintf("%s has no effect: write %s beside check, not inside it", watchCheckFieldPath(name, key), key)})
+		}
+	}
+	return issues
 }
 
 // policyWindowWarnings reports a max_actions_window without the max_actions it

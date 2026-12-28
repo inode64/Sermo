@@ -165,6 +165,20 @@ func TestSensorsPredicatesAreIndependentAlarms(t *testing.T) {
 	}
 }
 
+// A board whose temperature input is faulty still reports its voltages. They say
+// nothing about the temperature, so the check has no verdict, but they stay
+// readable.
+func TestSensorsWithoutAPredicateReadingIsUnavailable(t *testing.T) {
+	readings := []SensorReading{{Chip: "nct6775", Kind: sensorKindIn, Label: "Vcore", Value: 1.1}}
+	res := sensorsWith(readings, "", levelPred{sensorTemp, ">", 80}).Run(t.Context())
+	if !res.Unavailable || res.OK {
+		t.Fatalf("no temperature reading: %+v, want unavailable", res)
+	}
+	if got := res.Data[sensorVoltage]; got != 1.1 {
+		t.Errorf("voltage = %v, want the 1.1 V that was read", got)
+	}
+}
+
 // A level ORs its predicates as the base does: a tier that also names a fan
 // predicate still escalates an overheating core whose fan spins normally.
 func TestSensorsLevelsOrTheirPredicates(t *testing.T) {

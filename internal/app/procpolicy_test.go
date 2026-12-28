@@ -358,6 +358,37 @@ func TestProcessPolicyWatcherSampleFailurePublishesFailure(t *testing.T) {
 	}
 }
 
+// The recovery of an announced incident that a reload or a restart cut goes out
+// from the daemon that takes over, once.
+func TestProcessPolicyWatcherFinishesTheRecoveryAReloadOrRestartCut(t *testing.T) {
+	allow := map[string]any{"postgres": map[string]any{checks.CheckKeyExe: "/usr/lib64/postgresql-18/bin/postgres"}}
+	rogue := ProcInfo{PID: 42, UID: 70, Exe: "/usr/bin/bash", ExeOK: true, StartTicks: 100}
+	for _, restart := range []bool{false, true} {
+		store := openRuleStateStore(t)
+		ops := &cutNotifier{name: "ops"}
+		build := func(cycles ...[]ProcInfo) *processPolicyWatcher {
+			w, _, _ := testProcessPolicyWatcher(t, &fakeProcSampler{cycles: cycles}, allow)
+			w.notifiers, w.incidents.stateStore = []notify.Notifier{ops}, store
+			return w
+		}
+		old := build([]ProcInfo{rogue}, []ProcInfo{})
+		old.runCycle(t.Context())
+		ctx, stop := context.WithCancel(t.Context())
+		ops.reload = stop
+		old.runCycle(ctx)
+
+		next := build([]ProcInfo{}, []ProcInfo{})
+		if !restart {
+			next.adoptEdgeMemory(old.edgeMemory())
+		}
+		next.runCycle(t.Context())
+		next.runCycle(t.Context())
+		if len(ops.msgs) != 2 || ops.msgs[1].Fields[sermoEnvEvent] != eventKindRecovered {
+			t.Errorf("restart=%t: notifications = %q, want the finding and its recovery once", restart, subjects(ops.msgs))
+		}
+	}
+}
+
 func TestBuildProcessPolicyWatchRejectsActions(t *testing.T) {
 	entry := map[string]any{
 		"check": map[string]any{

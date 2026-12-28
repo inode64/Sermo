@@ -307,7 +307,10 @@ func TestWebBackendLocksContext(t *testing.T) {
 		cfg:     &config.Config{Global: config.Global{Runtime: runtime}},
 	}
 
-	lockViews := b.Locks(context.Background())
+	lockViews, err := b.Locks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 	byName := map[string]struct {
 		state       string
 		owner       string
@@ -371,7 +374,10 @@ func TestWebBackendLocksSeveralServices(t *testing.T) {
 		cfg: &config.Config{Global: config.Global{Runtime: runtime}},
 	}
 
-	lockViews := b.Locks(context.Background())
+	lockViews, err := b.Locks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 	got := map[string]string{}
 	for _, lk := range lockViews {
 		got[lk.Service] = lk.Name
@@ -497,6 +503,35 @@ func TestWebBackendKeepsTheMarkerOfAnOperationStillRunning(t *testing.T) {
 	b.Services(context.Background())
 	if _, found, err := store.OperationSettling("db"); err != nil || found {
 		t.Fatalf("abandoned marker: found=%v err=%v", found, err)
+	}
+}
+
+func TestWebBackendTellsUnreadLocksFromNone(t *testing.T) {
+	runtime := t.TempDir()
+	b := &WebBackend{
+		cfg:     &config.Config{Global: config.Global{Runtime: runtime}},
+		order:   []string{"mysql"},
+		entries: map[string]*webEntry{"mysql": {noResidentProcess: true}},
+	}
+	if lockViews, err := b.Locks(t.Context()); err != nil || lockViews == nil || len(lockViews) != 0 {
+		t.Fatalf("no locks directory: locks = %#v, %v; want an empty list", lockViews, err)
+	}
+	if _, lockViews := b.ServicesAndLocks(t.Context()); lockViews == nil {
+		t.Fatal("no locks directory: the dashboard's locks read as a failed scan")
+	}
+
+	locksDir := locks.RuntimeLocksDir(runtime)
+	if err := os.MkdirAll(filepath.Dir(locksDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(locksDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if lockViews, err := b.Locks(t.Context()); err == nil {
+		t.Fatalf("unreadable locks directory: locks = %#v without an error", lockViews)
+	}
+	if services, lockViews := b.ServicesAndLocks(t.Context()); len(services) != 1 || lockViews != nil {
+		t.Fatalf("unreadable locks directory: services = %+v locks = %#v", services, lockViews)
 	}
 }
 

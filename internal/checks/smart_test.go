@@ -217,6 +217,34 @@ func TestSmartCheckReportsMissingDevice(t *testing.T) {
 	}
 }
 
+// smartUnread is the report of a drive that identified itself and then failed
+// the read of its SMART data: no smart_status, no attribute.
+const smartUnread = `{
+  "smartctl": {
+    "messages": [ { "string": "Read SMART Data failed: Connection timed out", "severity": "error" } ],
+    "exit_status": 4
+  },
+  "model_name": "WDC WD20EFRX-68EUZN0",
+  "temperature": { "current": 41 }
+}`
+
+func TestSmartReportWithNothingToJudgeIsUnavailable(t *testing.T) {
+	check := smartWith(smartUnread, levelPred{fieldReallocated, ">", 0})
+	res := check.Run(t.Context())
+	if !res.Unavailable || res.OK || !strings.Contains(res.Message, "Read SMART Data failed") {
+		t.Fatalf("result = %+v, want unavailable with smartctl's reason", res)
+	}
+	if res.Data[DataKeyModel] != "WDC WD20EFRX-68EUZN0" || res.Data[fieldTemperature] != 41.0 {
+		t.Errorf("data = %v, want the identity and the temperature of the report", res.Data)
+	}
+
+	// A reading a predicate can judge is a verdict of its own.
+	check = smartWith(smartUnread, levelPred{fieldTemperature, ">", 40})
+	if res := check.Run(t.Context()); !res.OK || res.Unavailable {
+		t.Errorf("result = %+v, want the temperature predicate to fire", res)
+	}
+}
+
 // smartATAFull is a real `smartctl -i -H -A -c -l selftest -j` report, trimmed to
 // the fields Sermo reads. Captured from a SATA disk in service.
 const smartATAFull = `{

@@ -312,6 +312,49 @@ watches:
 // selector under a misspelt name is reported: the entry it meant stays active, and
 // a rule that restarts the service with it. It is no error, because a deployed file
 // may disable an entry that a newer catalog removed.
+// Nothing reads the settings of a watch inside its check block, except the ones
+// an entry of checks: has too, which a promoted service watch becomes.
+func TestWarningsReportWatchSettingsInsideCheck(t *testing.T) {
+	const (
+		load = `type: load, load1: { op: ">", value: 4 }`
+		hook = "then: { hook: { command: [/x] } }"
+	)
+	cfg := loadCatalog(t, map[string]string{
+		"sermo.yml": baseGlobal + `
+watches:
+  inside: { check: { ` + load + `, for: { cycles: 5 }, interval: 5m, dry_run: true }, ` + hook + ` }
+  beside: { check: { ` + load + ` }, for: { cycles: 5 }, interval: 5m, dry_run: true, ` + hook + ` }
+  aged: { check: { type: process, name: rsync, for: 2h }, ` + hook + ` }
+  gone: { enabled: false, check: { ` + load + `, interval: 5m }, ` + hook + ` }
+`,
+		"services/svc.yml": `
+name: svc
+service: svc
+watches:
+  hooked: { check: { ` + load + `, interval: 5m }, ` + hook + ` }
+  checked: { check: { ` + load + `, interval: 5m } }
+  acting: { check: { type: tcp, host: 127.0.0.1, port: 80, interval: 5m, for: { cycles: 3 } }, then: { action: restart } }
+`,
+	})
+	if issues := Validate(cfg); len(issues) != 0 {
+		t.Fatalf("Validate() issues = %v, want none", issues)
+	}
+	var got []string
+	for _, warning := range Warnings(cfg) {
+		got = append(got, warning.Scope+": "+warning.Msg)
+	}
+	want := []string{
+		"global: watches.inside.check.dry_run has no effect: write dry_run beside check, not inside it",
+		"global: watches.inside.check.for has no effect: write for beside check, not inside it",
+		"global: watches.inside.check.interval has no effect: write interval beside check, not inside it",
+		"svc: watches.hooked.check.interval has no effect: write interval beside check, not inside it",
+		"svc: watches.acting.check.for has no effect: write for beside check, not inside it",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Warnings() = %q, want %q", got, want)
+	}
+}
+
 func TestWarningsReportDisabledEntryWithoutBase(t *testing.T) {
 	cfg := loadCatalog(t, map[string]string{
 		"sermo.yml": baseGlobal,

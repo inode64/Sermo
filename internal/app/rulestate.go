@@ -15,10 +15,10 @@ const (
 	ruleWindowStateSource  = "rule-windows"
 )
 
-func loadRuleState(store RuleStateStore, service string, ruleSet []rules.Rule) (*rules.RemediationState, map[string]*rules.WindowState, []string) {
+func loadRuleState(store RuleStateStore, service string, ruleSet []rules.Rule) (*rules.RemediationState, map[string]*rules.WindowState, map[string]heldRecovery, []string) {
 	remediation := &rules.RemediationState{}
 	if store == nil {
-		return remediation, nil, nil
+		return remediation, nil, nil, nil
 	}
 
 	var warnings []string
@@ -33,7 +33,8 @@ func loadRuleState(store RuleStateStore, service string, ruleSet []rules.Rule) (
 	if err != nil {
 		warnings = append(warnings, "load rule window state: "+err.Error())
 	}
-	return remediation, windowsFromRecords(records, ruleSet), warnings
+	windows := windowsFromRecords(records, ruleSet)
+	return remediation, windows, heldFromRecords(records, windows), warnings
 }
 
 // windowsFromRecords returns the stored windows of the rules in ruleSet, nil when
@@ -55,6 +56,29 @@ func windowsFromRecords(records map[string]state.RuleWindowRecord, ruleSet []rul
 	return windows
 }
 
+// heldFromRecords returns the recoveries still owed to someone: a closed window
+// that names the level its episode notified at (see holdInRecords).
+func heldFromRecords(records map[string]state.RuleWindowRecord, windows map[string]*rules.WindowState) map[string]heldRecovery {
+	held := map[string]heldRecovery{}
+	for name := range windows {
+		if rec := records[name]; !rec.Firing && rec.NotifiedSeverity != "" {
+			held[name] = heldRecovery{severity: severity.Level(rec.Severity), notified: severity.Level(rec.NotifiedSeverity), cut: true}
+		}
+	}
+	return held
+}
+
+// holdInRecords marks the closed windows whose incident still has notifiers to
+// tell, so that a daemon that stops first leaves the recovery to the next one.
+func holdInRecords(records map[string]state.RuleWindowRecord, held map[string]heldRecovery) {
+	for name, recovery := range held {
+		if rec, ok := records[name]; ok && !rec.Firing && recovery.notified.Valid() {
+			rec.Severity, rec.NotifiedSeverity = recovery.severity.String(), recovery.notified.String()
+			records[name] = rec
+		}
+	}
+}
+
 // readUnreadWindows retries the read of the stored windows that failed at
 // startup, before a rule counts on them.
 func (w *Worker) readUnreadWindows() {
@@ -68,6 +92,11 @@ func (w *Worker) readUnreadWindows() {
 		return
 	}
 	w.windowStore = nil
+	for name, recovery := range heldFromRecords(records, stored) {
+		if window := w.windows[name]; window == nil || !window.Firing() {
+			w.holdRecovery(name, recovery)
+		}
+	}
 	w.windows = overlayOpenWindows(stored, w.windows)
 }
 
@@ -84,7 +113,7 @@ func overlayOpenWindows(stored, current map[string]*rules.WindowState) map[strin
 
 // ruleStatePersister returns the worker's PersistState. Nil windows are the ones
 // not read yet: writing before a good read would erase the stored ones.
-func ruleStatePersister(store RuleStateStore, emit func(Event), service string, ruleSet []rules.Rule) func(*rules.RemediationState, map[string]*rules.WindowState) {
+func ruleStatePersister(store RuleStateStore, emit func(Event), service string, ruleSet []rules.Rule) func(*rules.RemediationState, map[string]*rules.WindowState, map[string]heldRecovery) {
 	if store == nil {
 		return nil
 	}
@@ -95,7 +124,7 @@ func ruleStatePersister(store RuleStateStore, emit func(Event), service string, 
 	var lastPrimed bool
 	var lastRemediation state.RemediationRecord
 	var lastWindows map[string]state.RuleWindowRecord
-	return func(remediation *rules.RemediationState, windows map[string]*rules.WindowState) {
+	return func(remediation *rules.RemediationState, windows map[string]*rules.WindowState, held map[string]heldRecovery) {
 		// Writing before a good read would erase the stored cooldown.
 		if remediation != nil && remediation.Unread {
 			rec, _, err := store.RemediationState(service)
@@ -116,6 +145,7 @@ func ruleStatePersister(store RuleStateStore, emit func(Event), service string, 
 			}
 			records[name] = ruleWindowRecord(window)
 		}
+		holdInRecords(records, held)
 		if lastPrimed && remediationRecordsEqual(remediationRecord, lastRemediation) && ruleWindowMapsEqual(records, lastWindows) {
 			return
 		}

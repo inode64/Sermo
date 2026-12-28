@@ -38,9 +38,10 @@ type WindowRecord struct {
 type RuleWindowRecord struct {
 	WindowRecord
 	Firing bool
-	// Severity is the open episode's high-water mark ("" outside an episode).
+	// Severity is the open episode's high-water mark.
 	Severity string
-	// NotifiedSeverity is the gravest level the open episode notified at.
+	// NotifiedSeverity is the gravest level the open episode notified at. A closed
+	// one keeps both while its recovery is still owed, and "" otherwise.
 	NotifiedSeverity string
 }
 

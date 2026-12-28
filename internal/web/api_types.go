@@ -795,7 +795,8 @@ type LiveReport struct {
 
 // DashboardSnapshot combines the frequently refreshed, inexpensive dashboard
 // sections. Existing section endpoints remain available for API clients and as
-// a browser fallback when this aggregate request fails.
+// a browser fallback when this aggregate request fails. Locks is left out when
+// the runtime locks could not be read, which is not an empty list.
 type DashboardSnapshot struct {
 	// Generation identifies the daemon configuration generation that supplied
 	// this snapshot. The UI uses it to reject follow-up data from another
@@ -806,7 +807,7 @@ type DashboardSnapshot struct {
 	Notifiers     []Notifier       `json:"notifiers"`
 	Daemon        DaemonInfo       `json:"daemon"`
 	DaemonMetrics DaemonMetrics    `json:"daemon_metrics"`
-	Locks         []Lock           `json:"locks"`
+	Locks         []Lock           `json:"locks,omitzero"`
 	Activity      ActivitySummary  `json:"activity"`
 	Ready         ReadyReport      `json:"ready"`
 	Live          LiveReport       `json:"live"`
@@ -881,7 +882,8 @@ type Backend interface {
 	// with `enabled: false` in their YAML so they remain visible for activation).
 	Services(ctx context.Context) []Service
 	// ServicesAndLocks returns Services and Locks from one scan of the runtime
-	// locks, so the dashboard's two sections agree.
+	// locks, so the dashboard's two sections agree. The locks are nil when that
+	// scan failed, and never when there are none.
 	ServicesAndLocks(ctx context.Context) ([]Service, []Lock)
 	// Sessions returns the interactive sessions and the running database
 	// statements of every configured source.
@@ -1006,7 +1008,8 @@ type Backend interface {
 	// HostMetrics returns current system-level metrics (memory, cpu, load averages).
 	HostMetrics(ctx context.Context) []HostMetric
 	// Locks returns runtime locks (active, expired, stale) across all services.
-	Locks(ctx context.Context) []Lock
+	// The error is a locks directory that could not be read.
+	Locks(ctx context.Context) ([]Lock, error)
 	// ReleaseLock explicitly removes an inactive named runtime lock.
 	ReleaseLock(ctx context.Context, service, name string) ActionResult
 	// ActivitySummary returns a quick overview of recent daemon activity

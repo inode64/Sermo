@@ -42,8 +42,17 @@ type LostPrivateTmp struct {
 // for it, and a process in the host's namespace has no PrivateTmp to lose. A
 // process that exits during the scan is skipped; any other read error is
 // returned, because the scan then proves nothing.
-func LostPrivateTmpIn(procs []Process) ([]LostPrivateTmp, error) {
-	return privateTmpScanner{readLink: hostfs.Readlink, readFile: hostfs.ReadFile}.lost(procs)
+func (d Discoverer) LostPrivateTmpIn(procs []Process) ([]LostPrivateTmp, error) {
+	return privateTmpScanner{readLink: hostfs.Readlink, readFile: hostfs.ReadFile}.lost(d, procs)
+}
+
+// foreignDescendant reports a process that belongs to the service by parentage
+// alone while the kernel puts it in another unit's group: a container's guest
+// descends from the container manager, but the guest's own init runs it. A
+// daemon that a pidfile names stays the service's own wherever it runs, as
+// under a target that pulls in the unit of the daemon.
+func (d Discoverer) foreignDescendant(p Process) bool {
+	return p.Source == SourceChild && d.foreignProcess(Identity{PID: p.PID, Cgroup: p.Cgroup})
 }
 
 type privateTmpScanner struct {
@@ -51,7 +60,7 @@ type privateTmpScanner struct {
 	readFile func(string) ([]byte, error)
 }
 
-func (s privateTmpScanner) lost(procs []Process) ([]LostPrivateTmp, error) {
+func (s privateTmpScanner) lost(d Discoverer, procs []Process) ([]LostPrivateTmp, error) {
 	own, err := s.readLink(SelfPath(ProcFileMountNamespace))
 	if err != nil {
 		return nil, fmt.Errorf("read own mount namespace: %w", err)
@@ -59,7 +68,7 @@ func (s privateTmpScanner) lost(procs []Process) ([]LostPrivateTmp, error) {
 	seen := map[string]bool{own: true}
 	var lost []LostPrivateTmp
 	for _, p := range procs {
-		if p.Delegated || p.External {
+		if p.Delegated || p.External || d.foreignDescendant(p) {
 			continue
 		}
 		namespace, err := s.readLink(PIDPath(p.PID, ProcFileMountNamespace))

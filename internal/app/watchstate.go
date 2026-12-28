@@ -41,6 +41,9 @@ func (w *Watch) loadRuntimeState() {
 	// kept quiet, not a record from before severities were kept.
 	w.legacyNotified = rec.Firing && rec.Severity == "" && rec.NotifiedSeverity == "" && !rec.LastNotifyAt.IsZero()
 	w.transitionHeard = severity.Level(rec.TransitionSeverity)
+	if !rec.Firing {
+		w.recoveryOwed = owedRecovery{hook: severity.Level(rec.Severity), notify: severity.Level(rec.NotifiedSeverity)}
+	}
 	w.state = *watchWindowStateFromRecord(rec)
 	w.stateRestored = true
 }
@@ -87,6 +90,11 @@ func (w *Watch) runtimeRecord() state.WatchRuntimeRecord {
 		NotifiedSeverity:   w.state.Notified().String(),
 		TransitionSeverity: w.transitionHeard.String(),
 		Policy:             remediationToRecord(&w.policyState),
+	}
+	if !w.firing {
+		// A closed episode has no grade of its own: the columns hold the ones its
+		// recovery is still owed at.
+		rec.Severity, rec.NotifiedSeverity = w.recoveryOwed.hook.String(), w.recoveryOwed.notify.String()
 	}
 	if w.Window.For != nil || w.Window.Within != nil || w.Window.Clear != nil {
 		rec.Window = ruleWindowRecord(&w.state).WindowRecord

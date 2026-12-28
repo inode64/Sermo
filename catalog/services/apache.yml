@@ -130,6 +130,11 @@ watches:
       cert_verify: false
       expires_in_days: 21
       timeout: 5s
+    # An optional check reports nothing by itself.
+    then:
+      action: alert
+      message: >-
+        ${display_name} certificate on port ${tls_port} is invalid, expired or about to expire (days left: ${check.value})
   restart-if-http-failed:
     check:
       type: http

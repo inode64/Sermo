@@ -4,9 +4,11 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"sermo/internal/checks"
 	"sermo/internal/notify"
+	"sermo/internal/severity"
 )
 
 // fakeNotifier records the messages it is asked to send (and can fail on demand).
@@ -62,6 +64,87 @@ func TestWatchSendsTheNotificationAReloadOrRestartCut(t *testing.T) {
 		if !slices.Equal(sent, []int{1, 1, 1, 2}) {
 			t.Errorf("restart=%t: notifications after each cycle = %v, want the alert once and then its recovery", restart, sent)
 		}
+	}
+}
+
+// A reload or a restart that cuts the end of an episode leaves its recovery owed:
+// the daemon that goes on runs the hook and tells the notifiers, each once.
+func TestWatchFinishesTheRecoveryAReloadOrRestartCut(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		for _, cut := range []string{"hook", "notification"} {
+			store := openRuleStateStore(t)
+			ops := &cutNotifier{name: "ops"}
+			var stopHook context.CancelFunc
+			hooks := 0
+			runner := HookRunnerFunc(func(ctx context.Context, _ []string, _ map[string]string, _ time.Duration) error {
+				if stopHook != nil {
+					stopHook()
+					stopHook = nil
+					return ctx.Err()
+				}
+				hooks++
+				return nil
+			})
+			build := func(results ...checks.Result) *Watch {
+				return &Watch{
+					Name: "root", CheckType: checks.CheckTypeStorage, Check: &scriptedCheck{results: results}, Runner: runner,
+					RecoverHook: HookSpec{Command: []string{"/usr/local/bin/recovered"}},
+					Notifiers:   []notify.Notifier{ops}, StateStore: store, Emit: func(Event) {},
+				}
+			}
+			healthy := checks.Result{Check: "root", Message: "40% used"}
+			old := build(checks.Result{Check: "root", OK: true, Message: "95% used"}, healthy)
+			old.RunCycle(t.Context())
+			ctx, stop := context.WithCancel(t.Context())
+			if cut == "hook" {
+				stopHook = stop
+			} else {
+				ops.reload = stop
+			}
+			old.RunCycle(ctx)
+
+			next := build(healthy, healthy)
+			if !restart {
+				applyWatchState([]*Watch{next}, captureWatchState([]*Watch{old}))
+			}
+			next.RunCycle(t.Context())
+			next.RunCycle(t.Context())
+			if hooks != 1 || len(ops.msgs) != 2 || ops.msgs[1].Fields[sermoEnvEvent] != eventKindRecovered {
+				t.Errorf("restart=%t, %s cut: hook ran %d times and notifiers heard %q; want the hook once, the alert and its recovery", restart, cut, hooks, subjects(ops.msgs))
+			}
+		}
+	}
+}
+
+// A RAID transition is reported by one sample only, so a delivery the reload cut
+// goes out from the next generation, and no recovery precedes it.
+func TestReloadSendsTheRaidTransitionItCut(t *testing.T) {
+	transition := func(event string) map[string]any {
+		return map[string]any{checks.DataKeyRaidTransitions: []checks.RaidTransition{{Event: event, Array: "md0"}}}
+	}
+	ops := &cutNotifier{name: "ops"}
+	build := func(results ...checks.Result) *Watch {
+		return &Watch{
+			Name: "raid-md0", CheckType: checks.CheckTypeRAID, FireOnFail: true, Check: &scriptedCheck{results: results},
+			Notifiers: []notify.Notifier{ops}, Emit: func(Event) {},
+			RaidNotifyEvents: map[string]bool{checks.RaidNotifyOnDegraded: true, checks.RaidNotifyOnGood: true},
+		}
+	}
+	degraded := checks.Result{Check: "raid", Severity: severity.Critical}
+	ctx, reload := context.WithCancel(t.Context())
+	ops.reload = reload
+	old := build(checks.Result{Check: "raid", Severity: severity.Critical, Data: transition(checks.RaidNotifyOnDegraded)})
+	old.RunCycle(ctx)
+
+	next := build(degraded, degraded, checks.Result{Check: "raid", OK: true, Data: transition(checks.RaidNotifyOnGood)})
+	applyWatchState([]*Watch{next}, captureWatchState([]*Watch{old}))
+	var sent []int
+	for range 3 {
+		next.RunCycle(t.Context())
+		sent = append(sent, len(ops.msgs))
+	}
+	if !slices.Equal(sent, []int{1, 1, 2}) {
+		t.Fatalf("notifications after each cycle = %v (%q), want the degraded array once and then its recovery", sent, subjects(ops.msgs))
 	}
 }
 

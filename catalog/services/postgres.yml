@@ -55,12 +55,21 @@ variables:
   standby_delay_error_seconds: 1800
   data_dir: /var/lib/postgresql/${version}/data
   config_dir: /var/lib/postgresql/${version}/data
+# Debian and Ubuntu run each cluster in its own instance of the template unit,
+# postgresql@VERSION-CLUSTER. Their postgresql.service runs nothing itself: a
+# service on it would read a stopped cluster as active.
 os:
   debian:
+    service:
+      systemd:
+        - postgresql@${version}-main
     variables:
       data_dir: /var/lib/postgresql/${version}/main
       config_dir: /etc/postgresql/${version}/main
   ubuntu:
+    service:
+      systemd:
+        - postgresql@${version}-main
     variables:
       data_dir: /var/lib/postgresql/${version}/main
       config_dir: /etc/postgresql/${version}/main
@@ -158,6 +167,10 @@ watches:
         - /usr/bin/pg_basebackup
         - /usr/bin/pg_dump
         - /usr/bin/pg_dumpall
+        # Debian's commands in /usr/bin are a wrapper that runs these.
+        - /usr/lib/postgresql/${version}/bin/pg_basebackup
+        - /usr/lib/postgresql/${version}/bin/pg_dump
+        - /usr/lib/postgresql/${version}/bin/pg_dumpall
         - /usr/bin/pgbackrest
         - /usr/local/bin/pgbackrest
         - /usr/bin/wal-g-pg

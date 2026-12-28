@@ -3124,6 +3124,81 @@ func TestPostgresCatalogDeclaresPostmasterPidfile(t *testing.T) {
 	}
 }
 
+// Debian and Ubuntu install each PostgreSQL and PHP version in its own
+// directory. PostgreSQL runs from the instance of a template unit there:
+// postgresql.service stays active whether or not a cluster runs.
+func TestCatalogVersionedProfilesFollowDebianLayout(t *testing.T) {
+	for _, osID := range []string{"debian", "ubuntu"} {
+		t.Run(osID, func(t *testing.T) {
+			old := detectedOS
+			detectedOS = osID
+			t.Cleanup(func() { detectedOS = old })
+
+			postgres := resolveCatalogService(t, "postgres-16", backendSystemd).Tree
+			if got := cfgval.StringList(nested(t, postgres, ServiceKeyService)[backendSystemd]); !slices.Equal(got, []string{"postgresql@16-main"}) {
+				t.Fatalf("postgres-16 systemd units = %v, want only postgresql@16-main", got)
+			}
+			const server = "/usr/lib/postgresql/16/bin/postgres"
+			if got := nested(t, postgres, process.SectionProcesses, "postgres")[process.SelectorKeyExe]; got != server {
+				t.Fatalf("postgres-16 exe = %v, want %s", got, server)
+			}
+			if got := cfgval.StringList(nested(t, postgres, "preflight", "config")[checks.CheckKeyCommand]); len(got) == 0 || got[0] != server {
+				t.Fatalf("postgres-16 config test = %v, want %s", got, server)
+			}
+			dumps := cfgval.StringList(nested(t, postgres, SectionChecks, "backup")[checks.CheckKeyExeAny])
+			if !slices.Contains(dumps, "/usr/lib/postgresql/16/bin/pg_dump") {
+				t.Fatalf("postgres-16 backup guard selectors = %v, want the pg_dump that the wrapper runs", dumps)
+			}
+
+			fpm := resolveCatalogService(t, "php-fpm8.4", backendSystemd).Tree
+			if got := cfgval.StringList(nested(t, fpm, "preflight", "config")[checks.CheckKeyCommand]); !slices.Contains(got, "/etc/php/8.4/fpm/php-fpm.conf") {
+				t.Fatalf("php-fpm8.4 config test = %v, want /etc/php/8.4/fpm/php-fpm.conf", got)
+			}
+			if got := cfgval.String(fpm["pidfile"]); got != "/run/php/php8.4-fpm.pid" {
+				t.Fatalf("php-fpm8.4 pidfile = %q, want /run/php/php8.4-fpm.pid", got)
+			}
+		})
+	}
+}
+
+// An optional check moves no availability and announces nothing, so a
+// certificate that only an optional check reads would expire in silence.
+func TestCatalogOptionalCertificateChecksAlert(t *testing.T) {
+	found := 0
+	walkCatalogDocs(t, filepath.Join(repoRoot(t), "catalog", "services"), func(path string, body map[string]any) {
+		watches, _ := body[sectionWatches].(map[string]any)
+		for name, raw := range watches {
+			watch, _ := raw.(map[string]any)
+			check, _ := watch[WatchKeyCheck].(map[string]any)
+			if cfgval.String(check[checks.CheckKeyType]) != checks.CheckTypeCert || !cfgval.Bool(check["optional"]) {
+				continue
+			}
+			found++
+			then, _ := watch["then"].(map[string]any)
+			if cfgval.String(then["action"]) != "alert" {
+				t.Errorf("%s: optional certificate watch %s raises no alert", filepath.Base(path), name)
+			}
+		}
+	})
+	if found == 0 {
+		t.Fatal("no catalog profile ships an optional certificate check")
+	}
+}
+
+// The bridge ships with its frontend disabled: without a listener the HTTP
+// probe says nothing about it, and restarting it opens no port.
+func TestZigbee2MQTTRestartNeedsAListeningFrontend(t *testing.T) {
+	tree := resolveCatalogService(t, "zigbee2mqtt", backendSystemd).Tree
+	required := cfgval.StringList(nested(t, tree, SectionChecks, "restart-if-http-failed")["requires"])
+	if !slices.Equal(required, []string{"port"}) {
+		t.Fatalf("restart-if-http-failed requires = %v, want port", required)
+	}
+	port := nested(t, tree, SectionChecks, "port")
+	if port[checks.CheckKeyType] != checks.CheckTypeTCP || !cfgval.Bool(port["optional"]) {
+		t.Fatalf("port check = %v, want an optional tcp check", port)
+	}
+}
+
 func TestUbuntuCatalogOverrides(t *testing.T) {
 	old := detectedOS
 	detectedOS = "ubuntu"

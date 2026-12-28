@@ -668,8 +668,8 @@ func (s *Server) mutationBackend(w http.ResponseWriter, r *http.Request) (Backen
 
 // readJSON collects a read response from one backend generation and labels the
 // encoded result with that same generation. These reads always answer 200: they
-// observe the current snapshot and cannot fail, unlike the stored history the
-// series handlers read.
+// observe the current snapshot and cannot fail, unlike the runtime locks and the
+// stored history the series handlers read.
 func (s *Server) readJSON(w http.ResponseWriter, r *http.Request, read func(context.Context, Backend) any) {
 	backend, generation, ok := s.backendRead(w)
 	if !ok {

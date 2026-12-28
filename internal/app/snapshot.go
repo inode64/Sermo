@@ -121,6 +121,29 @@ func (s *Snapshots) Flush() {
 	}
 }
 
+// retain drops the readings of services the configuration no longer runs, so one
+// configured again opens its check episodes from scratch. One whose stored rows
+// cannot be deleted is dropped again at the next reload or start.
+func (s *Snapshots) retain(keep func(service string) bool) {
+	if s == nil {
+		return
+	}
+	var dropped []string
+	s.mu.Lock()
+	for service := range s.byService {
+		if !keep(service) {
+			delete(s.byService, service)
+			dropped = append(dropped, service)
+		}
+	}
+	s.mu.Unlock()
+	if s.persistence != nil {
+		if err := s.persistence.persist(dropped, s.Get, false); err != nil {
+			s.reportStoreError(err)
+		}
+	}
+}
+
 // Get returns a service's last check snapshot (check name -> result), or nil if it
 // has not been observed yet. The returned map is immutable (publishConfigured
 // swaps whole maps), so the caller may read it without copying.

@@ -17,9 +17,10 @@ or `--help` for the command index, and use `sermoctl help COMMAND` or
 ```
 
 Global flags may be placed before or after the command. Command-specific flags
-are shown by `sermoctl help COMMAND`; one that the command does not take, such
-as `sermoctl panic on --for 1h`, is a usage error (exit `64`), and so is a flag
-with an empty value (`--config ""`).
+are shown by `sermoctl help COMMAND`; one that the command or its subcommand
+does not take, such as `sermoctl panic on --for 1h` or `sermoctl lock release
+mysql --ttl 1h`, is a usage error (exit `64`), and so is a flag with an empty
+value (`--config ""`).
 
 ## Shell completion
 

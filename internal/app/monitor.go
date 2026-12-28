@@ -319,7 +319,7 @@ func (m *Monitor) startGenerationLocked(ctx context.Context, firstBoot bool) {
 	}
 }
 
-// retainTargetStateLocked drops the persisted rule and watch state of the
+// retainTargetStateLocked drops the persisted rule, check and watch state of the
 // services, watches and watch metrics this generation does not run, so one
 // configured again later opens a fresh episode instead of inheriting an old
 // firing flag, window start, cooldown or silenced alarm. A service the config
@@ -346,6 +346,7 @@ func (m *Monitor) retainTargetStateLocked() {
 			m.Logger.Error("drop rule state of services no longer run", monitorLogFieldError, err)
 		}
 	}
+	m.deps.Snapshots.retain(func(service string) bool { return services[service] })
 	watches := make(map[string]bool, len(m.watches))
 	slots := make(map[[2]string]bool, len(m.watches))
 	for _, w := range m.watches {

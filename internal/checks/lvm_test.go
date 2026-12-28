@@ -315,6 +315,27 @@ func TestLVMCommandFailureIsUnavailableNotAbsent(t *testing.T) {
 	}
 }
 
+// A watch of every volume group cannot call the host healthy while lvs failed to
+// read one of them, but a fault in the rows it did read is still a fault.
+func TestLVMWatchOfEveryGroupNeedsACompleteReport(t *testing.T) {
+	for _, tc := range []struct {
+		name, attr      string
+		wantUnavailable bool
+	}{
+		{name: "healthy rows", attr: "-wi-a-----", wantUnavailable: true},
+		{name: "partial volume", attr: "-wi-a---p-"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := fmt.Sprintf(`{"report":[{"lv":[{"vg_name":"vg0","lv_name":"root","lv_attr":%q,"vg_free":"100","vg_size":"1000"}]}]}`, tc.attr)
+			runner := execxtest.Queued(execx.Result{Stdout: report, Stderr: "  Cannot process volume group vg1\n", ExitCode: 5})
+			check := &lvmCheck{name: "lvm", timeout: time.Second, runner: runner}
+			if result := check.Run(t.Context()); result.OK || result.Unavailable != tc.wantUnavailable {
+				t.Fatalf("result = %+v, want a failure with unavailable = %v", result, tc.wantUnavailable)
+			}
+		})
+	}
+}
+
 // lvs formats percentages with the host locale; the check pins the C locale and
 // never reads "85,50" as 85.
 func TestLVMPinsTheCLocaleAndRejectsPartialNumbers(t *testing.T) {

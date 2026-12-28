@@ -48,9 +48,21 @@ watches:
     check:
       type: service
       expect: active
+  # The frontend is disabled unless configuration.yaml enables it. With nothing
+  # listening on the port there is no answer to judge, and a restart would not
+  # open it.
+  port:
+    check:
+      type: tcp
+      host: 127.0.0.1
+      port: ${port}
+      timeout: 3s
+      optional: true
   restart-if-http-failed:
     check:
       type: http
+      requires:
+        - port
       url: http://127.0.0.1:${port}/
       expect_status:
         op: <

@@ -90,10 +90,7 @@ func (c *lvmCheck) Run(ctx context.Context) Result {
 		// lvs still prints a report when it cannot read a volume group; a
 		// target missing from it is unknown, not absent. Rows that were read
 		// are judged even if another group failed.
-		if line := output.FirstNonEmptyLine(res.Stderr); line != "" {
-			return c.unavailableResult("lvm: "+line, start)
-		}
-		return c.unavailableResult(fmt.Sprintf("lvm: %s exited %d", lvsCommand, res.ExitCode), start)
+		return c.incompleteReport(res, start)
 	}
 	if len(rows) == 0 {
 		return c.finish(start, lvmRow{}, lvmRow{}, LVMHealthError, "absent", map[string]float64{}, "lvm target absent")
@@ -110,9 +107,22 @@ func (c *lvmCheck) Run(ctx context.Context) Result {
 		}
 		reasons = append(reasons, "capacity_threshold")
 	}
+	if health == LVMHealthOK && c.volumeGroup == "" && res.ExitCode != execx.ExitCodeSuccess {
+		// Every group is in scope, so the one lvs could not read may hold the fault.
+		return c.incompleteReport(res, start)
+	}
 	vg, lv := c.resultTarget(scan.target)
 	message := fmt.Sprintf("lvm %s health=%s", lvmTargetLabel(vg, lv), health)
 	return c.finish(start, scan.target, scan.state, health, strings.Join(reasons, ","), scan.values, message)
+}
+
+// incompleteReport is the observation of a run in which lvs failed to read part
+// of what the watch covers.
+func (c *lvmCheck) incompleteReport(res execx.Result, start time.Time) Result {
+	if line := output.FirstNonEmptyLine(res.Stderr); line != "" {
+		return c.unavailableResult("lvm: "+line, start)
+	}
+	return c.unavailableResult(fmt.Sprintf("lvm: %s exited %d", lvsCommand, res.ExitCode), start)
 }
 
 // selectRows returns every `lvs -a` row in the watch's scope. A volume-group

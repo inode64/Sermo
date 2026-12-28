@@ -136,6 +136,8 @@ func systemdUnitFileExists(probe Probe, unit string) bool {
 	}
 	for _, dir := range []string{
 		"/etc/systemd/system", systemdRuntimeDir, "/run/systemd/generator",
+		// The units that systemd generates from SysV init scripts.
+		"/run/systemd/generator.late",
 		"/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system",
 	} {
 		for _, file := range files {

@@ -112,8 +112,8 @@ func (a App) listCategory(ctx context.Context, opts options, l catalogListing) i
 // refresh brings the daemon's state, events and dashboard up to date.
 func (a App) runListingRefresh(ctx context.Context, opts options, l catalogListing) int {
 	label := l.usage + " " + commandArgRefresh
-	if len(opts.args) > 1 || opts.long {
-		return a.commandUsageError(l.jsonKey, label+" takes no arguments or --long")
+	if len(opts.args) > 1 {
+		return a.commandUsageError(l.jsonKey, label+" takes no arguments")
 	}
 	return a.runDaemonRefresh(ctx, opts, label, web.RefreshPath(l.refreshPath))
 }

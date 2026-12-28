@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"net"
 	"path/filepath"
 	"testing"
 	"time"
@@ -414,6 +415,57 @@ func TestReloadSendsAgainTheMessageItCut(t *testing.T) {
 				t.Fatalf("messages = %+v, want one alert and one recovery", ops.msgs)
 			}
 		})
+	}
+}
+
+// A reload that cuts the cycle's first message ends its evaluation: the probe it
+// aborts for the next rule is no reading of a healthy target.
+func TestReloadRaisesNoAlertFromAProbeItAborted(t *testing.T) {
+	target, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = target.Close() })
+	tree := alertRuleTree(nil)
+	tree["rules"].(map[string]any)["z-probe"] = map[string]any{
+		"type": "alert",
+		"if":   map[string]any{"failed": map[string]any{"tcp": map[string]any{"host": "127.0.0.1", "port": target.Addr().(*net.TCPAddr).Port}}},
+		"then": map[string]any{"action": "alert", "message": "target is down"},
+	}
+	h := &workerHarness{cache: failedCache("http")}
+	ctx, reload := context.WithCancel(t.Context())
+	w := h.worker(tree, rules.Policy{}, nil)
+	w.CheckDeps.DefaultTimeout = time.Minute
+	w.Notifiers, w.GlobalNotify = map[string]notify.Notifier{"ops": &cutNotifier{name: "ops", reload: reload}}, []string{"ops"}
+	w.RunCycle(ctx)
+	if h.countEvents(eventKindAlert) != 1 {
+		t.Fatalf("events = %+v, want only the alert of warn-down", h.events)
+	}
+}
+
+// A remediation whose alert the reload cut has not begun: the next generation
+// runs it, without the cooldown of an attempt that did nothing.
+func TestReloadRunsTheRemediationItKeptFromStarting(t *testing.T) {
+	h := &workerHarness{cache: failedCache("http"), opResult: operation.Result{Status: operation.ResultOK}}
+	tree, policy := alertThenRestartTree("http"), rules.Policy{Cooldown: 30 * time.Minute}
+	ops := &cutNotifier{name: "ops"}
+	generation := func() *Worker {
+		w := h.worker(tree, policy, nil)
+		w.Notifiers, w.GlobalNotify = map[string]notify.Notifier{"ops": ops}, []string{"ops"}
+		return w
+	}
+	ctx, reload := context.WithCancel(t.Context())
+	ops.reload = reload
+	w := generation()
+	w.RunCycle(ctx)
+	if len(h.ops) != 0 {
+		t.Fatalf("operations of the cancelled cycle = %v, want none", h.ops)
+	}
+	fresh := generation()
+	applyWorkerState([]*Worker{fresh}, captureWorkerState([]*Worker{w}))
+	fresh.RunCycle(t.Context())
+	if len(h.ops) != 1 || len(ops.msgs) != 1 {
+		t.Fatalf("operations = %v, messages = %+v; want the restart and its alert once", h.ops, ops.msgs)
 	}
 }
 

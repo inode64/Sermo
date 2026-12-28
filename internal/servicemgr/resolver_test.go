@@ -133,6 +133,7 @@ func TestResolveSystemdWithoutAnswerLooksForTheUnitFile(t *testing.T) {
 		{name: "packaged", file: "/usr/lib/systemd/system/httpd.service", want: "httpd.service"},
 		{name: "administrator", file: "/etc/systemd/system/httpd.service", want: "httpd.service"},
 		{name: "template", file: "/usr/lib/systemd/system/httpd@.service", want: "httpd@main.service"},
+		{name: "SysV script", file: "/run/systemd/generator.late/httpd.service", want: "httpd.service"},
 		{name: "none installed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

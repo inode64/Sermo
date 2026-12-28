@@ -161,8 +161,8 @@ func buildMongoCheck(b base, entry map[string]any) (Check, string) {
 // siblings, it also returns why the entry cannot be used, or "".
 func (c mongoCheck) withCommand(entry map[string]any) (mongoCheck, string) {
 	resultPath := cfgval.AsString(entry[CheckKeyResult])
-	if c.collection != "" || cfgval.AsString(entry[CheckKeyPipeline]) != "" {
-		return c, "command cannot be combined with collection/pipeline"
+	if c.collection != "" || cfgval.AsString(entry[CheckKeyFilter]) != "" || cfgval.AsString(entry[CheckKeyPipeline]) != "" {
+		return c, "command cannot be combined with collection/filter/pipeline"
 	}
 	if resultPath == "" {
 		return c, "command requires a result path"

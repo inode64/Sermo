@@ -495,33 +495,30 @@ func (a App) prepareOptions(args []string) (options, int, bool) {
 	return opts, exitSuccess, false
 }
 
-// misplaced describes a flag, or a command after `--`, given to a command that
-// would ignore it; it is empty when there is none. The help of a command decides
-// which flags it takes; the cases before it name the subcommand that does.
+// misplaced describes a flag, or a command after `--`, given to a command or
+// subcommand that would ignore it; it is empty when there is none. The help of a
+// command decides which flags each of its subcommands takes.
 func (o options) misplaced() string {
 	switch {
-	case o.command != commandLock && o.inactive:
-		return "--inactive is only supported by " + commandLock + " " + commandLockRelease
-	case o.command != commandSessions && o.connection:
-		return "--connection is only supported by " + commandSessions + " kill"
-	case o.command != commandWatch && o.escalate:
-		return "--escalate is only supported by " + commandWatch + " " + commandWatchKill
-	case o.command != commandWatch && o.expandBy != "":
-		return "--by is only supported by " + commandWatch + " " + commandWatchExpand
 	case o.since != 0 && (o.command != commandSLA || !o.series):
 		return "--since is only supported by " + commandSLA + " --series"
-	case o.muteForSet && o.service() != commandMute && (o.command == commandWatch || o.command == commandNotifier):
-		return "--for is only supported by " + o.command + " " + commandMute
 	case len(o.commandArgs) > 0 && !o.wrapsCommand():
 		return "a command after -- is only supported by " + commandLock + " SERVICE"
 	}
+	usage, _ := lookupCommandUsage(o.command)
+	form := usage.form(o.service())
 	for _, flag := range o.given {
 		if slices.Contains(globalFlags(), flag) {
 			continue
 		}
-		if commands := commandsWithFlag(flag); !slices.Contains(commands, o.command) {
-			return flag + " is only supported by " + strings.Join(commands, ", ")
+		forms := formsWithFlag([]commandUsage{usage}, flag)
+		if slices.Contains(forms, form) {
+			continue
 		}
+		if len(forms) == 0 {
+			forms = formsWithFlag(commandUsages, flag)
+		}
+		return flag + " is only supported by " + strings.Join(forms, ", ")
 	}
 	return ""
 }

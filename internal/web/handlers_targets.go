@@ -66,7 +66,16 @@ func (s *Server) handleLibraries(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLocks(w http.ResponseWriter, r *http.Request) {
-	s.readJSON(w, r, func(ctx context.Context, backend Backend) any { return backend.Locks(ctx) })
+	backend, generation, ok := s.backendRead(w)
+	if !ok {
+		return
+	}
+	locks, err := backend.Locks(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeBackendJSON(w, http.StatusOK, locks, generation)
 }
 
 func (s *Server) handleLockRelease(w http.ResponseWriter, r *http.Request) {

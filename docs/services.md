@@ -1038,7 +1038,8 @@ network operations:
   active, such as one the daemon autostarted when the start woke it, is left
   as it is.
 - `stop` destroys the network (`NetworkDestroy`); one already inactive needs no
-  destroy, so stopping or restarting it does not fail. It **hard-refuses while any
+  destroy, so stopping or restarting it does not fail, even with a live guest
+  that still names it. While the network is active it **hard-refuses while any
   live guest has an interface on the network** (matched by source network name
   or by the network's bridge, and counting paused and crashed guests: their
   taps stay attached; only a shut-off guest is free). Destroying such a network
@@ -2164,6 +2165,11 @@ as the catalog identifier. `%v` may sit anywhere in the name (`db%vsql` →
 `db4.8sql`). Note: `%v` is substituted only in the name; inside the body always
 use `${version}` (e.g. in `service` or `apps`).
 
+On Debian and Ubuntu the packaged `postgres` profile manages the cluster named
+`main` (`postgresql@16-main`), because `postgresql.service` is active there even
+when no cluster runs. For another cluster, set `service`, `variables.data_dir`
+and `variables.config_dir` in the configured service.
+
 Prefer application discovery in `catalog/apps` when the installed binary path
 identifies the version or instance. A versioned or instanced service that links a
 matching app, such as `apps: ["postgres-${version}"]` or
@@ -2790,8 +2796,11 @@ becomes an error above 98 %, and `alert-if-connections-near-limit` warns at
 80 % of the server's connection limit and becomes an error at 95 % (see
 [saturated servers](#saturated-servers)). A stopped service or missing daemon is `critical`;
 a certificate inside its renewal window is a `warning` and an expired one is
-`critical`. Override the base threshold and the level together on an instance
-that needs different numbers, for example
+`critical`. The `apache`, `exim` and `postfix` profiles alert with those grades
+too, but their certificate check is optional, because the server may offer no
+implicit TLS: the service itself reads at most `warning`, and a port that does
+not answer raises no alert. Override the base threshold and the level together
+on an instance that needs different numbers, for example
 `levels: { error: { op: ">", value: 70% } }` beside `value: 50%`.
 
 MySQL and MariaDB validate the selected `variables.config` with

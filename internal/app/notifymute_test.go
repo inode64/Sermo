@@ -114,6 +114,34 @@ func TestReminderDueDuringAMuteWaitsForItsEnd(t *testing.T) {
 	}
 }
 
+// A reminder a reload cut is still one of an incident its notifiers know: owed or
+// not, it waits for the mute to end.
+func TestReminderAReloadCutWaitsForTheMuteToEnd(t *testing.T) {
+	const interval = time.Hour
+	now := t0
+	clock := func() time.Time { return now }
+	ops := &cutNotifier{name: "ops"}
+	mutes := fakeMuteStore{rows: map[string]state.NotificationMuteRecord{}}
+	w := &Watch{
+		Name: "root", CheckType: checks.CheckTypeStorage, Check: stubCheck{name: "root", ok: true}, NotifyInterval: interval,
+		Notifiers: []notify.Notifier{ops}, Now: clock, Emit: func(Event) {}, notifyMuted: notifyMuteGate(mutes, clock, "ops-watch"),
+	}
+	w.RunCycle(t.Context())
+	now = now.Add(interval)
+	ctx, reload := context.WithCancel(t.Context())
+	ops.reload = reload
+	w.RunCycle(ctx)
+
+	now = now.Add(time.Minute)
+	mutes.rows["ops-watch"] = state.NotificationMuteRecord{Until: now.Add(time.Minute)}
+	w.RunCycle(t.Context())
+	now = now.Add(2 * time.Minute)
+	w.RunCycle(t.Context())
+	if len(ops.msgs) != 2 {
+		t.Fatalf("notifications = %q, want the alert and, after the mute, the reminder", subjects(ops.msgs))
+	}
+}
+
 func TestApplyNotificationMuteBoundsAndUnmute(t *testing.T) {
 	store := openMuteTestStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)

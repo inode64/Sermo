@@ -750,7 +750,7 @@ test("an attention line shows its target whatever the panel was filtered to", as
   await expect(page.locator('#watch-filters [data-filter="failed"]')).toHaveAttribute("aria-pressed", "true");
 });
 
-// The daemon encodes an empty list as null.
+// The daemon encodes an empty list of mounts or notifiers as null.
 test("the last lock, mount and notifier leave the page when the daemon lists none", async ({ page }) => {
   let lists = { locks: [{ service: "web", name: "backup", reason: "backup", state: "active", owner_status: "live", blocked_actions: ["restart"] }] };
   await page.route("**/api/dashboard**", (route) => route.fulfill({ json: { ...dashboard, ...lists } }));
@@ -758,7 +758,14 @@ test("the last lock, mount and notifier leave the page when the daemon lists non
   await expect(page.locator("#locks-rows")).toContainText("backup");
   await expect(page.locator("#attention")).toContainText("1 active lock");
 
-  lists = { locks: null, mounts: null, notifiers: null };
+  // Locks that could not be read are left out: the last ones stay.
+  lists = { locks: undefined };
+  await refreshDashboard(page);
+  await expect(page.locator("#err")).toContainText("stale: locks");
+  await expect(page.locator("#locks-rows")).toContainText("backup");
+  await expect(page.locator("#attention")).toContainText("1 active lock");
+
+  lists = { locks: [], mounts: null, notifiers: null };
   await refreshDashboard(page);
   for (const section of ["locks", "mounts", "notifiers"]) await expect(page.locator(`#${section}-section`)).toBeHidden();
   await expect(page.locator("#attention")).not.toContainText("active lock");
@@ -4118,6 +4125,21 @@ test("an admin logged in on the form can log out", async ({ page }) => {
   await logout.click();
   await page.waitForURL(/\/login$/, { timeout: 15000 });
   expect(logoutPosted).toBe(true);
+});
+
+// The change stream refreshes at any moment, with no click to move the focus.
+test("a refresh leaves the focus on the log out button", async ({ page }) => {
+  await page.route("**/api/whoami", (route) => route.fulfill({ json: { can_act: true, role: "admin", auth: true, session: true } }));
+  await page.reload();
+  await page.locator("#menu-toggle").click();
+  const logout = page.locator("#menu-session [data-logout]");
+  await logout.focus();
+  await logout.evaluate((button) => { button.dataset.kept = "1"; });
+  const events = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/events");
+  await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await events;
+  await expect(logout).toBeFocused();
+  await expect(logout).toHaveAttribute("data-kept", "1");
 });
 
 test("a session that ends where guests may read takes its controls away", async ({ page }) => {

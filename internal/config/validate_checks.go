@@ -1592,13 +1592,14 @@ func validateMongoFields(prefix string, fields map[string]any, add addFunc) {
 
 	collection := cfgval.String(fields[checks.CheckKeyCollection])
 	command := cfgval.String(fields[checks.CheckKeyCommand])
+	filter := cfgval.String(fields[checks.CheckKeyFilter])
 	pipeline := cfgval.String(fields[checks.CheckKeyPipeline])
 	result := cfgval.String(fields[checks.CheckKeyResult])
 
 	switch {
 	case command != "":
-		if collection != "" || pipeline != "" {
-			add("%s: command cannot be combined with collection/pipeline", prefix)
+		if collection != "" || filter != "" || pipeline != "" {
+			add("%s: command cannot be combined with collection/filter/pipeline", prefix)
 		}
 		if result == "" {
 			add("%s.result is required with command", prefix)
@@ -1606,7 +1607,6 @@ func validateMongoFields(prefix string, fields map[string]any, add addFunc) {
 		validateMongoJSON(prefix, checks.CheckKeyCommand, command, add)
 	case collection != "":
 		requireCheckField(prefix, checks.CheckKeyDatabase, "a collection query", fields, add)
-		filter := cfgval.String(fields[checks.CheckKeyFilter])
 		if filter != "" {
 			validateMongoJSON(prefix, checks.CheckKeyFilter, filter, add)
 		}

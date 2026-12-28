@@ -127,7 +127,7 @@ func TestUsageNamesDeclaredFlags(t *testing.T) {
 	}
 	flags.VisitAll(func(flag *pflag.Flag) {
 		name := "--" + flag.Name
-		if !slices.Contains(globalFlags(), name) && len(commandsWithFlag(name)) == 0 {
+		if !slices.Contains(globalFlags(), name) && len(formsWithFlag(commandUsages, name)) == 0 {
 			t.Errorf("sermoctl declares %s, which no help names", name)
 		}
 	})

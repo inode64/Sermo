@@ -3,6 +3,13 @@ display_name: "PostgreSQL ${version}"
 category: database
 variables:
   binary: "/usr/lib64/postgresql-${version}/bin/postgres"
+os:
+  debian:
+    variables:
+      binary: "/usr/lib/postgresql/${version}/bin/postgres"
+  ubuntu:
+    variables:
+      binary: "/usr/lib/postgresql/${version}/bin/postgres"
 preflight:
   binary: { type: binary, path: "${binary}" }
   version: { type: command, command: ["${binary}", "--version"], timeout: 10s }

@@ -40,9 +40,6 @@ func (a App) runSessions(ctx context.Context, opts options) int {
 	if len(args) > 0 && args[0] == commandSessionsKill {
 		return a.runSessionsKill(ctx, opts)
 	}
-	if opts.connection {
-		return a.commandUsageError(commandSessions, "--connection is only supported by sessions kill")
-	}
 	if len(args) > 0 && args[0] == commandSessionsClose {
 		return a.runSessionsClose(ctx, opts)
 	}

@@ -769,6 +769,43 @@ func TestDBQueryWatchRepeatsAnAlertAReloadCut(t *testing.T) {
 	}
 }
 
+// A recovery a reload or a restart cut goes out from the daemon that takes over,
+// whether the statement ended or only stopped matching. One that matches again
+// before that is announced again.
+func TestDBQueryWatchFinishesTheRecoveryAReloadCut(t *testing.T) {
+	const matching, idle = 600, 1
+	for _, tc := range []struct {
+		name          string
+		during, after []checks.DBQuery
+		want          string // SERMO_EVENT of the message after the reload
+	}{
+		{name: "ended", want: eventKindRecovered},
+		{name: "cleared", during: []checks.DBQuery{mariaQuery(8, 80, idle, "app")}, after: []checks.DBQuery{mariaQuery(8, 80, idle, "app")}, want: eventKindRecovered},
+		{name: "matches again", during: []checks.DBQuery{mariaQuery(8, 80, idle, "app")}, after: []checks.DBQuery{mariaQuery(8, 80, matching, "app")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDBQueryFixture(t)
+			ops := &cutNotifier{name: "ops"}
+			f.w.notifiers = []notify.Notifier{ops}
+			f.queries = []checks.DBQuery{mariaQuery(8, 80, matching, "app")}
+			f.cycle()
+			ctx, reload := context.WithCancel(t.Context())
+			ops.reload, f.queries = reload, tc.during
+			f.w.runCycle(ctx)
+			published, _ := f.results[len(f.results)-1].Data[checks.DataKeyDBQueryIncidents].([]checks.DBQuery)
+
+			next := newDBQueryFixture(t)
+			next.w.notifiers, next.queries = []notify.Notifier{ops}, tc.after
+			next.w.restore = func() []checks.DBQuery { return published }
+			next.cycle()
+			next.cycle()
+			if len(ops.msgs) != 2 || ops.msgs[1].Fields[sermoEnvEvent] != tc.want {
+				t.Fatalf("notifications = %q, want the alert and one more message with event %q", subjects(ops.msgs), tc.want)
+			}
+		})
+	}
+}
+
 func TestDBQueryWatchAnnouncementUsesTheDispatchDecision(t *testing.T) {
 	for _, tt := range []struct {
 		name          string

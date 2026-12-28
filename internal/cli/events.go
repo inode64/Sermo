@@ -33,8 +33,7 @@ const (
 func (a App) runEvents(ctx context.Context, opts options) int {
 	args := opts.args
 	if len(args) > 0 && args[0] == commandArgClear {
-		// A clear that ignored the limit would delete everything.
-		if len(args) > 1 || opts.eventLimit != 0 {
+		if len(args) > 1 {
 			return a.commandUsageError(commandEvents, "events clear accepts only optional --before TIME")
 		}
 		return a.runEventsClear(ctx, opts, commandEvents)

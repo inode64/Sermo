@@ -101,8 +101,8 @@ type Worker struct {
 	// restoredRules holds the rules whose incident is still open although
 	// their window is closed: an event_notify incident whose window did not
 	// survive into this generation (see restoreIncidents), a remediation
-	// episode an undecided cycle ended, or one whose message a reload cut (see
-	// announceAgain). Each recovers at the next observed false.
+	// episode an undecided cycle ended, or one whose message a reload or a stop
+	// cut (see announceAgain). Each recovers at the next observed false.
 	restoredRules map[string]heldRecovery
 
 	// Checks produces this cycle's named-check cache.
@@ -188,7 +188,7 @@ type Worker struct {
 	// PersistState stores remediation policy state and rule-window progress after
 	// an observed cycle; nil windows are stored ones not read yet. Nil keeps state
 	// in memory for this process only.
-	PersistState func(*rules.RemediationState, map[string]*rules.WindowState)
+	PersistState func(*rules.RemediationState, map[string]*rules.WindowState, map[string]heldRecovery)
 	Now          func() time.Time
 	Emit         func(Event)
 
@@ -1074,6 +1074,12 @@ func (w *Worker) runFiringRemediation(ctx context.Context, ev *rules.Evaluator, 
 	} else {
 		w.emitAlerts(ctx, ev, firing.Rule, announce, firing.change, firing.severity)
 	}
+	if ctx.Err() != nil {
+		// A reload or a stop cut the alert above. An operation that cannot begin
+		// would only spend the cooldown of the one the next live cycle runs.
+		w.renewal.finish(w.Service, renewal, false)
+		return true
+	}
 	completedMaintenance = w.executeRemediation(ctx, now, firing, action, renewal, true)
 	return true
 }
@@ -1436,8 +1442,7 @@ func (w *Worker) emitAlertsWithOutput(ctx context.Context, r rules.Rule, announc
 func (w *Worker) announceAgain(rule string) {
 	window := w.windowState(rule)
 	held := heldRecovery{severity: window.Severity(), notified: window.Notified(), cut: true}
-	// Stored closed, the episode opens again after a restart too, which keeps
-	// no held recovery.
+	// Stored closed, the episode opens again after a restart too.
 	window.EndEpisode()
 	w.holdRecovery(rule, held)
 }
@@ -1515,6 +1520,12 @@ func (w *Worker) fires(ctx context.Context, ev *rules.Evaluator, r rules.Rule, a
 		return ruleFiringState{}
 	}
 	cond, err := w.evalRule(ctx, ev, r, evals)
+	if ctx.Err() != nil {
+		// A reload or a stop ended the cycle, perhaps under a probe of this very
+		// condition: what it aborted is no reading, and the next live cycle
+		// evaluates the rule again.
+		return ruleFiringState{undecided: true}
+	}
 	if err != nil {
 		// Honor the rule's emission policy here too: an unevaluable condition
 		// persists for as long as the host stays broken, and emitting it every
@@ -1603,8 +1614,9 @@ func (w *Worker) fires(ctx context.Context, ev *rules.Evaluator, r rules.Rule, a
 // the grade it holds and the gravest level it notified anyone at.
 type heldRecovery struct {
 	severity, notified severity.Level
-	// cut reports that a reload cancelled the incident's last message, so it is
-	// announced again if the condition still holds.
+	// cut reports that a reload or a stop cancelled the incident's last message,
+	// so it is announced again if the condition still holds. A stored one always
+	// counts as cut: repeating the alert is better than losing it.
 	cut bool
 }
 
@@ -1937,7 +1949,7 @@ func (w *Worker) persistRuleState() {
 	} else if windows == nil {
 		windows = map[string]*rules.WindowState{} // read, and none left
 	}
-	w.PersistState(w.State, windows)
+	w.PersistState(w.State, windows, w.restoredRules)
 }
 
 func (w *Worker) emit(e Event) {

@@ -732,7 +732,8 @@ func (b *WebBackend) ServiceCount() int { return len(b.order) }
 
 // Services returns the web view of every configured service.
 func (b *WebBackend) Services(ctx context.Context) []web.Service {
-	return b.servicesWithLockReports(ctx, b.lockReportsByService())
+	reports, _ := b.lockReportsByService()
+	return b.servicesWithLockReports(ctx, reports)
 }
 
 func (b *WebBackend) servicesWithLockReports(ctx context.Context, reports map[string]locks.Report) []web.Service {

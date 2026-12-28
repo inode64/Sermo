@@ -29,9 +29,6 @@ func (a App) runWatch(ctx context.Context, opts options) int {
 	if len(opts.args) == 0 {
 		return a.commandUsageError(commandWatch, "watch requires subcommand status, monitor, unmonitor, mute, unmute, silence, probe, refresh, kill, pause, resume, expand or replication-start")
 	}
-	if opts.expandBy != "" && opts.args[0] != commandWatchExpand {
-		return a.commandUsageError(commandWatch, "--by is only supported by "+commandWatch+" "+commandWatchExpand)
-	}
 	switch opts.args[0] {
 	case commandStatus:
 		return a.runWatchStatus(ctx, opts)

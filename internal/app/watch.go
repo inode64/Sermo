@@ -193,7 +193,8 @@ type Watch struct {
 	firing         bool
 	lastNotifyAt   time.Time // when a notification was last dispatched this firing episode
 	notifyOwed     bool      // a reload or a stop cut the episode's last notification short
-	settled        bool      // true after the startup observation cycle completed
+	recoveryOwed   owedRecovery
+	settled        bool // true after the startup observation cycle completed
 	stateLoaded    bool
 	stateRestored  bool
 	stateDirty     bool                     // a failed write must retry even if readings return to persistedState
@@ -216,6 +217,21 @@ type Watch struct {
 	// transitionHeard is the gravest failing RAID/LVM transition delivered
 	// since the last healthy one; it persists with the runtime record.
 	transitionHeard severity.Level
+	// transitionsOwed are the RAID/LVM transitions whose notification a reload
+	// cut short.
+	transitionsOwed []owedTransition
+}
+
+// owedRecovery is what a reload or a stop kept the recovery of a closed episode
+// from doing: the grade each part goes out at, unset when nothing is owed.
+type owedRecovery struct {
+	hook, notify severity.Level
+}
+
+// owedTransition is one RAID/LVM transition nobody was told about yet.
+type owedTransition struct {
+	label   string
+	changed checks.Result
 }
 
 const watchEnvAssignSeparator = "="
@@ -320,6 +336,7 @@ func (w *Watch) runCheckCycle(ctx context.Context, res checks.Result, observeOnl
 	w.recordAvailabilitySample(res)
 	step, firing := w.evaluateFiring(ctx, res)
 	ctx = captureWatchAlarmDelivery(ctx)
+	w.deliverOwedTransitions(ctx)
 	w.dispatchRaidTransitions(ctx, res)
 	w.dispatchLVMTransition(ctx, res)
 	if !firing {
@@ -463,14 +480,19 @@ func (w *Watch) evaluateFiring(ctx context.Context, res checks.Result) (watchSte
 	episode := w.state.FiresGradedAt(w.Window, fired, w.resultSeverity(res), w.clock())
 	w.observeAlarm(res, episode.Firing, episode.Severity)
 	if !episode.Firing {
-		w.recover(ctx, res, cmp.Or(episode.Severity, legacy), announced)
+		if w.firing {
+			w.recover(ctx, res, cmp.Or(episode.Severity, legacy), announced)
+		} else if !fired {
+			w.finishRecovery(ctx, res)
+		}
 		if !w.DryRun {
 			w.Policy.RecoverAfterCooldown(&w.policyState, w.clock())
 		}
 		return watchStep{}, false
 	}
 	step := watchStep{wasFiring: w.firing, level: episode.Severity}
-	w.firing = true
+	// A recovery still owed is moot: the condition is back.
+	w.firing, w.recoveryOwed = true, owedRecovery{}
 	if !fired {
 		// A clear window is holding the episode open: the condition is not met
 		// this cycle, so hooks/notify/expand must not run on it.
@@ -494,53 +516,69 @@ func (w *Watch) adoptLegacyNotification(level severity.Level) {
 // recover closes the firing episode at level, the gravest severity it
 // reached; announced is the gravest level it notified at.
 func (w *Watch) recover(ctx context.Context, res checks.Result, level, announced severity.Level) {
-	if !w.firing {
-		return
-	}
 	w.firing = false
 	w.observeAlarm(res, false, level)
-	ctx = captureWatchAlarmDelivery(ctx)
 	w.lastNotifyAt, w.notifyOwed = time.Time{}, false
 	w.emit(Event{Watch: w.Name, Kind: eventKindRecovered, Severity: level, Message: res.Message})
-	w.runRecoverHook(ctx, res, level)
-	w.notifyRecovery(ctx, res, announced)
+	w.recoveryOwed = owedRecovery{hook: level, notify: announced}
+	w.finishRecovery(ctx, res)
+}
+
+// finishRecovery runs what the last recovery still owes: all of it on the cycle
+// that closed the episode, and on a later healthy one the part a reload or a stop
+// cut short.
+func (w *Watch) finishRecovery(ctx context.Context, res checks.Result) {
+	ctx = captureWatchAlarmDelivery(ctx)
+	if level := w.recoveryOwed.hook; level.Valid() {
+		if !w.runRecoverHook(ctx, res, level) {
+			return
+		}
+		w.recoveryOwed.hook = ""
+	}
+	if w.notifyRecovery(ctx, res, w.recoveryOwed.notify) {
+		w.recoveryOwed.notify = ""
+	}
 }
 
 // notifyRecovery tells the watch's notifiers that an announced episode ended,
 // at announced — the gravest level it delivered — so exactly the notifiers
 // that heard the incident hear it is over. An episode that notified no one,
-// or a RAID/LVM watch announcing its own transitions (on_good), sends nothing.
-func (w *Watch) notifyRecovery(ctx context.Context, res checks.Result, announced severity.Level) {
+// or a RAID/LVM watch announcing its own transitions (on_good), sends nothing. It
+// reports false when a reload or a stop cut the delivery.
+func (w *Watch) notifyRecovery(ctx context.Context, res checks.Result, announced severity.Level) bool {
 	if !announced.Valid() || len(w.Notifiers) == 0 || len(w.RaidNotifyEvents) > 0 || (w.InPanic != nil && w.InPanic()) {
-		return
+		return true
 	}
 	env := hookEnv(w.Name, w.CheckType, res, announced)
 	env[sermoEnvEvent] = eventKindRecovered
 	msg := watchMessage(w.Name, recoveredMessagePrefix+res.Message, env)
-	dispatchNotifyFiltered(ctx, w.Notifiers, msg, w.Name, w.emit, dryRunFilter(w.DryRun))
+	_, cut := dispatchNotifyFiltered(ctx, w.Notifiers, msg, w.Name, w.emit, dryRunFilter(w.DryRun))
+	return !cut
 }
 
 // runRecoverHook executes the recovery-edge hook, honoring the same dry-run and
-// panic gates the firing-side actions honor.
-func (w *Watch) runRecoverHook(ctx context.Context, res checks.Result, level severity.Level) {
+// panic gates the firing-side actions honor. It reports false when a reload or a
+// stop cut the hook.
+func (w *Watch) runRecoverHook(ctx context.Context, res checks.Result, level severity.Level) bool {
 	if len(w.RecoverHook.Command) == 0 || res.ActionBlocked {
-		return
+		return true
 	}
 	if w.DryRun {
 		w.emit(Event{Watch: w.Name, Kind: eventKindDryRun, Message: "dry-run: recover hook " + strings.Join(w.RecoverHook.Command, " ")})
-		return
+		return true
 	}
 	if w.InPanic != nil && w.InPanic() {
 		w.emit(Event{Watch: w.Name, Kind: eventKindPanicSuppressed, Message: "panic mode: recover hook suppressed"})
-		return
+		return true
 	}
 	env := hookEnv(w.Name, w.CheckType, res, level)
 	env[sermoEnvEvent] = eventKindRecovered
 	if err := w.RecoverHook.Run(ctx, w.Runner, env); err != nil {
 		w.emit(Event{Watch: w.Name, Kind: eventKindHookFail, Message: "recover hook: " + err.Error()})
-		return
+		return ctx.Err() == nil
 	}
 	w.emit(Event{Watch: w.Name, Kind: eventKindHook, Message: "recover hook: " + res.Message})
+	return true
 }
 
 func (w *Watch) dispatchFiringActions(ctx context.Context, res checks.Result, step watchStep) {
@@ -675,8 +713,21 @@ func (w *Watch) deliverTransition(ctx context.Context, label string, changed che
 		w.emit(Event{Watch: w.Name, Kind: eventKindPanicSuppressed, Message: "panic mode: " + label + " notification suppressed: " + changed.Message})
 		return
 	}
+	if _, cut := dispatchNotify(ctx, w.Notifiers, msg, w.Name, w.emit); cut {
+		w.transitionsOwed = append(w.transitionsOwed, owedTransition{label: label, changed: changed})
+		return
+	}
 	w.noteTransition(ctx, changed, level)
-	dispatchNotify(ctx, w.Notifiers, msg, w.Name, w.emit)
+}
+
+// deliverOwedTransitions sends the transitions whose notification a reload cut:
+// the check compares samples, so it never reports them again.
+func (w *Watch) deliverOwedTransitions(ctx context.Context) {
+	owed := w.transitionsOwed
+	w.transitionsOwed = nil
+	for _, transition := range owed {
+		w.deliverTransition(ctx, transition.label, transition.changed)
+	}
 }
 
 // transitionSeverity grades a RAID/LVM lifecycle notification: the result's
@@ -702,7 +753,7 @@ func transitionEnv(name, checkType string, res checks.Result, level severity.Lev
 	return env
 }
 
-// noteTransition records a live RAID/LVM notification about to be delivered:
+// noteTransition records a live RAID/LVM notification that was delivered:
 // a failing one raises the level the next healthy transition reports at, unless
 // a mute or a silenced alarm keeps it from everyone, and a healthy one closes the
 // incident.
@@ -823,13 +874,13 @@ func (w *Watch) shouldNotify(step watchStep, muted bool) bool {
 	if w.emissionPolicy().Notify == emission.ModeEveryCycle {
 		return true
 	}
-	if !step.wasFiring || step.escalated || w.notifyOwed {
+	if !step.wasFiring || step.escalated {
 		return true
 	}
 	if muted && w.state.Notified().Valid() {
 		return false
 	}
-	return w.NotifyInterval > 0 && w.clock().Sub(w.lastNotifyAt) >= w.NotifyInterval
+	return w.notifyOwed || w.NotifyInterval > 0 && w.clock().Sub(w.lastNotifyAt) >= w.NotifyInterval
 }
 
 func (w *Watch) shouldEmitFiring(wasFiring bool) bool {

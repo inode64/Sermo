@@ -196,15 +196,47 @@ func usageFlags(usage commandUsage) []string {
 	return slices.Compact(names)
 }
 
-// commandsWithFlag lists the commands whose help names flag.
-func commandsWithFlag(flag string) []string {
-	var names []string
-	for _, usage := range commandUsages {
-		if slices.Contains(usageFlags(usage), flag) {
-			names = append(names, usage.Name)
+// lineForm is the command of a usage line with its subcommand, when the line
+// names one before any argument or flag.
+func lineForm(line string) string {
+	// The first two words are sermoctl and the command.
+	words := strings.Fields(line)[1:]
+	if len(words) > 1 && !isPlaceholder(words[1]) && !strings.ContainsAny(words[1][:1], "[-") {
+		return words[0] + " " + words[1]
+	}
+	return words[0]
+}
+
+// form is the command followed by its first argument when the usage names that
+// argument as a subcommand, and the command alone otherwise.
+func (u commandUsage) form(argument string) string {
+	form := u.Name + " " + argument
+	if slices.ContainsFunc(u.Usage, func(line string) bool { return lineForm(line) == form }) {
+		return form
+	}
+	return u.Name
+}
+
+// formsWithFlag lists the forms of the commands that take flag: the ones whose
+// usage line names it, or every form of a command that names it only among its
+// flags.
+func formsWithFlag(usages []commandUsage, flag string) []string {
+	var forms []string
+	for _, usage := range usages {
+		if !slices.Contains(usageFlags(usage), flag) {
+			continue
+		}
+		lines := slices.DeleteFunc(slices.Clone(usage.Usage), func(line string) bool {
+			return !slices.Contains(usageFlags(commandUsage{Usage: []string{line}}), flag)
+		})
+		if len(lines) == 0 {
+			lines = usage.Usage
+		}
+		for _, line := range lines {
+			forms = append(forms, lineForm(line))
 		}
 	}
-	return names
+	return slices.Compact(forms)
 }
 
 // usageWord is a positional word of a usage line: the choices that `|`

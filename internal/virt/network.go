@@ -181,7 +181,16 @@ func (m NetworkManager) Status(ctx context.Context, service string) (servicemgr.
 	if m.WaitsForTrigger(ctx) {
 		return m.serviceStatus(service, servicemgr.StatusInactive), nil
 	}
-	status, err := runWithSession(ctx, m.Spec.URI, m.sessionClient(m.Spec.Socket), func(c NetworkClient) (servicemgr.Status, error) {
+	status, err := m.dialStatus(ctx)
+	if err != nil {
+		return servicemgr.ServiceStatus{}, err
+	}
+	return m.serviceStatus(service, status), nil
+}
+
+// dialStatus asks the network daemon itself, waking it when it sleeps.
+func (m NetworkManager) dialStatus(ctx context.Context) (servicemgr.Status, error) {
+	return runWithSession(ctx, m.Spec.URI, m.sessionClient(m.Spec.Socket), func(c NetworkClient) (servicemgr.Status, error) {
 		net, err := lookupNetwork(c, m.Spec.Network)
 		if err != nil {
 			return "", err
@@ -195,10 +204,6 @@ func (m NetworkManager) Status(ctx context.Context, service string) (servicemgr.
 		}
 		return servicemgr.StatusInactive, nil
 	})
-	if err != nil {
-		return servicemgr.ServiceStatus{}, err
-	}
-	return m.serviceStatus(service, status), nil
 }
 
 func (m NetworkManager) serviceStatus(service string, status servicemgr.Status) servicemgr.ServiceStatus {
@@ -226,9 +231,14 @@ func (m NetworkManager) Start(ctx context.Context, _ string) error {
 // attached: they would lose connectivity and stay detached after a new start.
 // The attachment check runs over the guard session (domain APIs), which on
 // modular libvirt is a different daemon than the network session. A network
-// already inactive needs no destroy, which libvirt would reject: failing there
-// would keep a restart from ever starting it.
+// already inactive needs no destroy, which libvirt would reject, and its guests
+// have no connection left to lose: failing there would keep a restart from ever
+// starting it. Only the daemon can say so, because a network outlives a daemon
+// that was stopped and Status then reads it inactive.
 func (m NetworkManager) Stop(ctx context.Context, _ string) error {
+	if status, err := m.dialStatus(ctx); err == nil && status == servicemgr.StatusInactive {
+		return nil
+	}
 	bridge, err := runWithSession(ctx, m.Spec.URI, m.sessionClient(m.Spec.Socket), func(c NetworkClient) (string, error) {
 		net, err := lookupNetwork(c, m.Spec.Network)
 		if err != nil {
@@ -257,12 +267,7 @@ func (m NetworkManager) Stop(ctx context.Context, _ string) error {
 		return fmt.Errorf("network %q has live guest interface(s) attached (%s); stopping it would cut guest connectivity",
 			m.Spec.Network, strings.Join(guests, ", "))
 	}
-	return m.networkAction(ctx, networkActionStop, func(c NetworkClient, net libvirt.Network) error {
-		if active, err := c.NetworkIsActive(net); err == nil && active == 0 {
-			return nil
-		}
-		return c.NetworkDestroy(net)
-	})
+	return m.networkAction(ctx, networkActionStop, NetworkClient.NetworkDestroy)
 }
 
 // Reload is not meaningful for a virtual network. SupportsReload and

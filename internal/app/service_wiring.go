@@ -144,7 +144,7 @@ func BuildServiceRuntime(ctx context.Context, cfg ServiceRuntimeConfig) ServiceR
 		},
 		PrivateTmp: func() ([]process.LostPrivateTmp, error) {
 			procs, _ := discoverer.Discover(selectors)
-			return process.LostPrivateTmpIn(procs)
+			return discoverer.LostPrivateTmpIn(procs)
 		},
 		StaleLibraries: serviceStaleLibraries(discoverer, selectors),
 		TerminalOutput: serviceTerminalOutput(discoverer, selectors, process.ScanTerminalOutput),

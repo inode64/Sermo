@@ -94,8 +94,10 @@ func (c sensorsCheck) Run(_ context.Context) Result {
 
 	summary := SummarizeSensors(readings, c.chip, c.label)
 	values := sensorValueMap(summary)
-	if len(values) == 0 {
-		return c.unavailableResult("sensors: no matching inputs", start)
+	if !anyPredRead(c.preds, values) {
+		r := c.unavailableResult("sensors: no matching input for any predicate", start)
+		r.Data = sensorsResultData(summary, c.chip, c.label)
+		return r
 	}
 
 	// Each predicate is an independent alarm, as in smart: a chip filter that

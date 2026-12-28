@@ -3084,8 +3084,9 @@ checks:
   `command` extract a scalar at the dotted **`result`** path (a collection count
   needs no `result`). `filter`/`pipeline`/`command` accept relaxed **extended
   JSON** (so `$oid`, `$date`, etc. work). `filter` belongs to a count and cannot
-  be combined with a `pipeline`, which selects with its own `$match` stage. A
-  collection query requires a `database`; `command` defaults to `admin`.
+  be combined with a `command`, nor with a `pipeline`, which selects with its own
+  `$match` stage. A collection query requires a `database`; `command` defaults to
+  `admin`.
 - **Operators** behave exactly as the `sql` check's (`>` `>=` `<` `<=` numeric;
   `==`/`!=` numeric-or-string; `contains` substring; `=~` RE2 regexp).
 - **Auth:** with a `user`, credentials are checked against `auth_source` (default
@@ -4079,7 +4080,8 @@ time and graphed** in the service detail so gradual degradation is visible.
   message names it (`temp 99 > 85`). Optional `chip` and `label` substrings
   narrow which inputs count, for every kind: a predicate whose kind has no
   matching input (`fan` under `chip: coretemp`, which exposes no fans) never
-  holds and leaves the others in force. An input that measures nothing is
+  holds and leaves the others in force. When no predicate has a reading, the
+  result is unavailable. An input that measures nothing is
   left out: a channel its driver disabled (`_enable` 0) or flags faulty (`_fault`
   1), and a temperature outside -55..125 °C — the saturated 127 or -128 °C an
   unused probe input (a board's AUXTIN) reports.
@@ -4116,7 +4118,10 @@ time and graphed** in the service detail so gradual degradation is visible.
   [Severity](#severity-severity)). The `health` reading keeps saying `PASSED`
   beside the amber row, which is exactly the situation it describes. A missing
   transport-specific field never suppresses another field, so an ATA drive can
-  alert on `pending_sectors` while omitting NVMe-only `media_errors`.
+  alert on `pending_sectors` while omitting NVMe-only `media_errors`. A report
+  with neither a verdict nor a reading for any configured predicate (the drive
+  failed the SMART read, or a virtual disk or USB bridge has no SMART) makes the
+  result unavailable, with the reason `smartctl` gave.
 
   Every sample also carries what the drive **is** — `model`, `serial_number`,
   `firmware`, `wwn`, `capacity_bytes` and `rotation_rate` — plus `power_cycles`
@@ -4243,7 +4248,9 @@ time and graphed** in the service detail so gradual degradation is visible.
   same on every host locale. When `lvs` exits non-zero and the target is not in
   its report (a locked or unreadable volume group), the result is unavailable
   with the first line of its stderr, not `absent`; rows it did print for the
-  target are still judged when another group fails.
+  target are still judged when another group fails. A watch without
+  `volume_group` covers every group, so when `lvs` exits non-zero it reports the
+  faults found in the rows it got, and is unavailable if there are none.
 
   ```yaml
   watches:
@@ -4801,7 +4808,7 @@ use them. A stored window that is damaged starts over.
 
 That state belongs to a service the configuration runs. When `sermod` starts
 or reloads without a service (removed, or `enabled: false`), it deletes the
-service's persisted windows, episodes, cooldown and backoff, and does the same
+service's persisted windows, episodes, check readings, cooldown and backoff, and does the same
 for a watch it no longer builds, with its silenced alarm, and for a metric
 removed from a watch's `metrics:`. Configuring the service, watch or metric
 again later starts it from scratch, so it alerts on its next failure instead of
@@ -4815,10 +4822,12 @@ over. An episode that is already open stays open until its condition is observed
 false. A `sermod` restart does not compare the configuration: it continues the
 stored windows of every rule and watch it still has.
 
-A reload does not wait for a rule's alert or recovery, or a watch's alert, that
-is being sent: it cancels the delivery, and the new configuration sends the
-message again. A notifier that had already accepted it can therefore receive it
-twice.
+A reload or a stop does not wait for a rule's or a watch's alert or recovery that
+is being sent: it cancels the delivery, and the daemon that goes on sends the
+message again, as long as it still applies: a recovery is dropped if the condition
+is back first. A notifier that had already accepted it can therefore receive it
+twice. A recovery hook that was cut runs again from the start. The notice of a
+completed maintenance operation is not sent again; its event is in the history.
 
 A restored window start, clear start or action time later than the clock
 (the clock went back between two runs) is discarded. The window or cooldown

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -121,6 +122,14 @@ func (c *smartCheck) Run(ctx context.Context) Result {
 	}
 	if data.usageError {
 		return c.unreadableResult(prefix+": "+smartctlFailure(data.failure, res.Stderr), start)
+	}
+
+	if !data.healthKnown && !anyPredRead(c.preds, data.values) {
+		// The drive answered, but with nothing to judge it by, and silence is no
+		// evidence of health.
+		r := c.unreadableResult(prefix+" health="+smartHealthUnknown+": "+smartctlFailure(data.failure, res.Stderr), start)
+		maps.Copy(r.Data, smartResultData(c.device, smartHealthUnknown, data.SmartSample))
+		return r
 	}
 
 	verdictFailed := data.healthKnown && !data.passed // default alert condition: health FAILED

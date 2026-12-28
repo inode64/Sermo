@@ -206,6 +206,11 @@ watches:
       cert_verify: false
       expires_in_days: 21
       timeout: 5s
+    # An optional check reports nothing by itself.
+    then:
+      action: alert
+      message: >-
+        ${display_name} certificate on port ${tls_port} is invalid, expired or about to expire (days left: ${check.value})
   # split_spool_directory (the common production setting) puts every msglog
   # file under 62 hashed subdirectories, so a flat count reads 0 forever.
   alert-if-msglog-backlog-high:

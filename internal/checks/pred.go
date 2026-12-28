@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"sermo/internal/cfgval"
@@ -387,6 +388,15 @@ func holdingLevelPreds(preds []levelPred, values map[string]float64) []string {
 		}
 	}
 	return held
+}
+
+// anyPredRead reports whether values holds the reading of at least one predicate.
+// Without any, a check that ORs its predicates has judged nothing.
+func anyPredRead(preds []levelPred, values map[string]float64) bool {
+	return slices.ContainsFunc(preds, func(p levelPred) bool {
+		_, known := values[p.field]
+		return known
+	})
 }
 
 // firstPredValue returns the first predicate's reading — the breaching number a

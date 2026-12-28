@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"syscall"
 	"testing"
+
+	"sermo/internal/servicemgr"
 )
 
 // mountinfo as a php-fpm unit saw it after its /tmp/systemd-private-* directory
@@ -69,12 +71,62 @@ func TestLostPrivateTmpIn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			clear(reads)
-			got, err := s.lost(tc.procs)
+			got, err := s.lost(Discoverer{}, tc.procs)
 			if err != nil || !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("lost() = %+v, %v; want %+v", got, err, tc.want)
 			}
 			if reads["/proc/11/mountinfo"] != 0 || reads["/proc/20/mountinfo"] != 0 {
 				t.Fatalf("read a namespace twice or the host's: %v", reads)
+			}
+		})
+	}
+}
+
+// The processes of a container's guest descend from the container's service, but
+// the guest's own systemd made their private /tmp: restarting the service for
+// one would reboot the guest. Nothing else that runs in another group, or in one
+// that cannot be told, may hide a loss.
+func TestLostPrivateTmpInSkipsAContainerGuest(t *testing.T) {
+	const unit = "pve-container@101.service"
+	const unitCgroup = "0::/system.slice/system-pve\\x2dcontainer.slice/" + unit
+	s := privateTmpScanner{
+		readLink: func(path string) (string, error) {
+			if path == "/proc/200/ns/mnt" {
+				return "mnt:[2]", nil
+			}
+			return "mnt:[1]", nil
+		},
+		readFile: func(string) ([]byte, error) { return []byte(lostPrivateTmpMountInfo), nil },
+	}
+	for name, tc := range map[string]struct {
+		cgroup string
+		seeds  []int
+		want   int
+	}{
+		"guest's service":           {cgroup: "0::/lxc/101/ns/system.slice/nginx.service", seeds: []int{100}},
+		"guest's init":              {cgroup: "0::/lxc/101/ns/init.scope", seeds: []int{100}},
+		"child in the unit's group": {cgroup: unitCgroup, seeds: []int{100}, want: 1},
+		"unknown group":             {seeds: []int{100}, want: 1},
+		// What the backend names is the service's own process wherever it runs.
+		"named daemon in another unit": {cgroup: "0::/system.slice/other.service", seeds: []int{100, 200}, want: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := Discoverer{
+				Reader: fakeReader{ids: map[int]Identity{
+					100: {PID: 100, PPID: 1, Exe: "/usr/bin/lxc-start", ExeOK: true, Cgroup: unitCgroup},
+					200: {PID: 200, PPID: 100, UID: 100000, Exe: "/usr/sbin/nginx", ExeOK: true, Cgroup: tc.cgroup},
+				}},
+				ResolveUser:      fakeUsers(nil),
+				BackendPIDs:      func() []int { return tc.seeds },
+				ProcessOwnership: func(id Identity) (bool, bool) { return servicemgr.CgroupOwnership(id.Cgroup, unit) },
+			}
+			procs, _ := d.Discover(nil)
+			if len(procs) != 2 {
+				t.Fatalf("Discover() = %+v, want both processes", procs)
+			}
+			got, err := s.lost(d, procs)
+			if err != nil || len(got) != tc.want {
+				t.Fatalf("lost() = %+v, %v; want %d", got, err, tc.want)
 			}
 		})
 	}
@@ -99,7 +151,7 @@ func TestLostPrivateTmpInSkipsAProcessExitingMidScan(t *testing.T) {
 				return []byte(lostPrivateTmpMountInfo), nil
 			},
 		}
-		got, err := s.lost([]Process{{PID: 10}, {PID: 11}})
+		got, err := s.lost(Discoverer{}, []Process{{PID: 10}, {PID: 11}})
 		if err != nil || len(got) != 1 || got[0].PID != 11 {
 			t.Fatalf("lost() with %v = %+v, %v; want only pid 11", exited, got, err)
 		}
@@ -129,7 +181,7 @@ func TestLostPrivateTmpInReadErrors(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got, err := s.lost([]Process{{PID: 10}}); err == nil {
+			if got, err := s.lost(Discoverer{}, []Process{{PID: 10}}); err == nil {
 				t.Fatalf("lost() = %+v, want an error", got)
 			}
 		})

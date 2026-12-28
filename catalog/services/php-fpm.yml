@@ -61,6 +61,16 @@ os:
   gentoo:
     variables:
       user: apache
+  debian:
+    variables:
+      config: /etc/php/${version}/fpm/php-fpm.conf
+    pidfile:
+      path: /run/php/php${version}-fpm.pid
+  ubuntu:
+    variables:
+      config: /etc/php/${version}/fpm/php-fpm.conf
+    pidfile:
+      path: /run/php/php${version}-fpm.pid
 pidfile:
   optional: true
   path:

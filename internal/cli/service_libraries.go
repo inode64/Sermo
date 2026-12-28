@@ -27,9 +27,6 @@ type serviceLibraries struct {
 // This command deliberately bypasses cached daemon results: deployment must
 // exercise the candidate's scanner against the host before installing it.
 func (a App) runServiceLibraries(ctx context.Context, opts options) int {
-	if len(opts.notifyNames) > 0 {
-		return a.commandUsageError(commandServices, "services libraries does not send notifications")
-	}
 	cfg, code := a.loadConfig(opts)
 	if cfg == nil {
 		return code

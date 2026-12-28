@@ -18,11 +18,13 @@ checks:
   date: { type: mongodb-query, database: app, collection: jobs, pipeline: '[{"$match":{"at":{"$date":"yesterday"}}}]', result: n, op: "<", value: 1 }
   trailing: { type: mongodb-query, command: '{"ping":1} {"ping":2}', result: ok, op: "==", value: 1 }
   both: { type: mongodb-query, database: app, collection: jobs, filter: '{"a":1}', pipeline: '[{"$count":"n"}]', result: n, op: "<", value: 1 }
+  filtered: { type: mongodb-query, command: '{"count":"jobs"}', filter: '{"a":1}', result: n, op: "<", value: 1 }
 `,
 		`checks.numeric value "many" must be numeric for op <`,
 		"checks.regex value is not a valid regexp",
 		"checks.oid.filter: parse mongodb document",
 		"checks.date.pipeline: parse mongodb pipeline",
 		"checks.trailing.command must be a JSON object",
-		"checks.both: filter cannot be combined with pipeline")
+		"checks.both: filter cannot be combined with pipeline",
+		"checks.filtered: command cannot be combined with collection/filter/pipeline")
 }

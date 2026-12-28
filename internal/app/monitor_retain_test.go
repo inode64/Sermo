@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"sermo/internal/checks"
 	"sermo/internal/config"
 	"sermo/internal/state"
 )
@@ -42,6 +43,40 @@ func TestMonitorStoppedDuringStartKeepsStoredState(t *testing.T) {
 		}
 		if (len(incidents) == 1) != stopped || found != stopped {
 			t.Errorf("stopped=%t: open incidents = %q, stored episode kept = %t, want both kept only after a stop", stopped, incidents, found)
+		}
+	}
+}
+
+// The readings of a service the configuration no longer runs are its check
+// episodes at the next start, so they go too: enabled again, its first failure
+// is announced.
+func TestMonitorGenerationDropsReadingsOfServicesItDoesNotRun(t *testing.T) {
+	store := openRuleStateStore(t)
+	types := map[string]string{"http": checks.CheckTypeHTTP}
+	snapshots, err := NewPersistentSnapshots(store, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, service := range []string{"web", "disabled"} {
+		snapshots.publishConfigured(service, failedCache("http"), map[string]bool{"http": true}, types, "config")
+	}
+	cfg := &config.Config{Services: map[string]*config.Document{
+		"web":      {Name: "web", Body: map[string]any{}},
+		"disabled": {Name: "disabled", Body: map[string]any{"enabled": false}},
+	}}
+	mon := NewMonitor(cfg, Deps{Snapshots: snapshots}, Scheduler{}, nil, nil, nil, nil, nil)
+	mon.Logger = slog.Default()
+	mon.retainTargetStateLocked()
+
+	restarted, err := NewPersistentSnapshots(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, registry := range map[string]*Snapshots{"reload": snapshots, "restart": restarted} {
+		for service, want := range map[string]int{"web": 1, "disabled": 0} {
+			if got := len(checkEpisodesFromSnapshots(registry, service, types, "config")); got != want {
+				t.Errorf("%s: %s inherits %d check episodes, want %d", name, service, got, want)
+			}
 		}
 	}
 }

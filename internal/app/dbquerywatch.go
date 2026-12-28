@@ -303,8 +303,9 @@ func (w *dbQueryWatcher) runCycle(ctx context.Context) {
 					// the same connection confirms that this one ended.
 					continue
 				}
-				w.recover(ctx, key, st, dbQueryChangeEnded)
-				delete(w.state, key)
+				if !w.recover(ctx, key, st, dbQueryChangeEnded) {
+					delete(w.state, key)
+				}
 			}
 		}
 		w.autoKill(ctx, now, seen)
@@ -336,7 +337,7 @@ func (w *dbQueryWatcher) updateStatement(ctx context.Context, q *checks.DBQuery,
 	replaced := st != nil && !st.query.SameStatement(*q)
 	if replaced {
 		if !observe {
-			w.recover(ctx, key, st, dbQueryChangeEnded)
+			observe = w.recover(ctx, key, st, dbQueryChangeEnded)
 		}
 		st = nil
 	}
@@ -358,8 +359,10 @@ func (w *dbQueryWatcher) updateStatement(ctx context.Context, q *checks.DBQuery,
 			q.Announced, q.AlertOwed = w.fire(ctx, key, *q)
 		} else if q.Alerted && !matched && ready {
 			st.query = *q
-			w.recover(ctx, key, st, dbQueryChangeCleared)
-			q.Alerted, q.Announced, q.AlertOwed = false, false, false
+			// Owed, the recovery goes out again, or the alert does if the
+			// statement matches again first.
+			observe = w.recover(ctx, key, st, dbQueryChangeCleared)
+			q.Alerted, q.Announced, q.AlertOwed = observe, observe && q.Announced, observe
 		}
 	}
 	if !observe {
@@ -367,7 +370,8 @@ func (w *dbQueryWatcher) updateStatement(ctx context.Context, q *checks.DBQuery,
 	}
 	st.query = *q
 	if !observe || !replaced {
-		// A replacement during observation leaves the old incident pending.
+		// A replacement during observation, or whose recovery was cut, leaves the
+		// old incident pending.
 		// The next live cycle recovers it before tracking the replacement.
 		w.state[key] = st
 	}
@@ -455,9 +459,11 @@ func (w *dbQueryWatcher) fire(ctx context.Context, key string, q checks.DBQuery)
 	return w.dispatch(ctx, check, message, w.env(q, change, message), w.notifiers)
 }
 
-func (w *dbQueryWatcher) recover(ctx context.Context, key string, st *dbQueryState, change string) {
+// recover ends one statement's incident. It reports whether a reload or a stop cut
+// it, which leaves the incident to the next live cycle.
+func (w *dbQueryWatcher) recover(ctx context.Context, key string, st *dbQueryState, change string) bool {
 	if !st.query.Alerted {
-		return
+		return false
 	}
 	message := dbQueryRecoverMessage(st.query)
 	if change == dbQueryChangeCleared {
@@ -474,7 +480,8 @@ func (w *dbQueryWatcher) recover(ctx context.Context, key string, st *dbQuerySta
 	}
 	env := w.env(st.query, change, message)
 	env[sermoEnvEvent] = eventKindRecovered
-	w.dispatch(ctx, check, recoveredMessagePrefix+message, env, heard)
+	_, owed := w.dispatch(ctx, check, recoveredMessagePrefix+message, env, heard)
+	return owed
 }
 
 // dispatch runs the watch's hook and these notifiers for one statement. It

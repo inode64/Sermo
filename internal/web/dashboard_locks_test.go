@@ -2,6 +2,9 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -21,6 +24,38 @@ func TestDashboardUsesCombinedServiceLockRead(t *testing.T) {
 	snapshot := CollectDashboardSnapshot(context.Background(), backend, time.Hour)
 	if backend.reads != 1 || len(snapshot.Services) != 1 || snapshot.Services[0].Name != "shared" || len(snapshot.Locks) != 1 {
 		t.Fatalf("combined reads=%d snapshot=%+v", backend.reads, snapshot)
+	}
+}
+
+// A reader that takes a failed scan for an empty list drops the lock that is
+// blocking a service from its view.
+func TestUnreadLocksAreNotServedAsAnEmptyList(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		locks         []Lock
+		wantStatus    int
+		wantDashboard string
+	}{
+		{"none", []Lock{}, http.StatusOK, "[]"},
+		{"unread", nil, http.StatusInternalServerError, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newServer(&fakeBackend{locks: tc.locks})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, testAPIPath(apiSegmentLocks), nil))
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("locks = %d %s, want %d", rec.Code, rec.Body.String(), tc.wantStatus)
+			}
+			rec = httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, testAPIPath(apiSegmentDashboard), nil))
+			var snapshot map[string]json.RawMessage
+			if err := json.Unmarshal(rec.Body.Bytes(), &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(snapshot["locks"]); got != tc.wantDashboard {
+				t.Fatalf("dashboard locks = %q, want %q", got, tc.wantDashboard)
+			}
+		})
 	}
 }
 

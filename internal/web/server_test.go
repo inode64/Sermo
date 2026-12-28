@@ -82,6 +82,7 @@ type fakeBackend struct {
 	metricSince                 time.Duration
 	preflightCalled             string
 	events                      []Event
+	locks                       []Lock // nil is a scan that failed
 	releasedLocks               []string
 	releaseOK                   bool
 	notifierTested              string
@@ -93,7 +94,7 @@ type fakeBackend struct {
 func (f *fakeBackend) ServiceCount() int                  { return len(f.services) }
 func (f *fakeBackend) Services(context.Context) []Service { return f.services }
 func (f *fakeBackend) ServicesAndLocks(context.Context) ([]Service, []Lock) {
-	return f.services, nil
+	return f.services, f.locks
 }
 func (f *fakeBackend) Sessions(context.Context) SessionInventory { return f.sessions }
 func (f *fakeBackend) Watches(context.Context) []Watch           { return f.watches }
@@ -166,7 +167,12 @@ func (f *fakeBackend) DaemonMetrics(context.Context, time.Duration) DaemonMetric
 		CPU:     MetricSeries{Check: "sermod", Metric: "cpu", Unit: "%", Points: []MetricPoint{{Start: "2026-06-07T10:00:00Z", N: 1, Avg: 1.5, Min: 1.5, Max: 1.5}}},
 	}
 }
-func (f *fakeBackend) Locks(context.Context) []Lock { return nil }
+func (f *fakeBackend) Locks(context.Context) ([]Lock, error) {
+	if f.locks == nil {
+		return nil, errors.New("scan runtime locks: permission denied")
+	}
+	return f.locks, nil
+}
 func (f *fakeBackend) ReleaseLock(_ context.Context, service, name string) ActionResult {
 	f.releasedLocks = append(f.releasedLocks, service+"."+name)
 	if !f.releaseOK {
