@@ -314,7 +314,7 @@ func TestBuildGlusterClusterCheckRejectsInvalidConfiguration(t *testing.T) {
 		want  string
 	}{
 		{name: "empty", entry: map[string]any{}, want: "requires peers and/or volumes"},
-		{name: "unsafe volume", entry: map[string]any{CheckKeyVolumes: map[string]any{"bad/name": map[string]any{CheckKeyBricks: 1}}}, want: "unsafe name"},
+		{name: "unsafe volume", entry: map[string]any{CheckKeyVolumes: map[string]any{"bad/name": map[string]any{CheckKeyBricks: 1}}}, want: `volume name "bad/name" is unsafe`},
 		{name: "bad heal limit", entry: map[string]any{CheckKeyVolumes: map[string]any{"images": map[string]any{CheckKeyBricks: 1, CheckKeyMaxHealEntries: -1}}}, want: "non-negative integer"},
 	}
 	for _, test := range tests {
@@ -338,8 +338,8 @@ func TestGlusterClusterVolumeSchema(t *testing.T) {
 		{name: "volume empty", value: "", valid: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := IsGlusterVolumeName(test.value); got != test.valid {
-				t.Errorf("IsGlusterVolumeName(%q) = %t, want %t", test.value, got, test.valid)
+			if got := isGlusterVolumeName(test.value); got != test.valid {
+				t.Errorf("isGlusterVolumeName(%q) = %t, want %t", test.value, got, test.valid)
 			}
 		})
 	}
@@ -355,8 +355,8 @@ func TestGlusterClusterVolumeSchema(t *testing.T) {
 		{field: "unexpected", valid: false},
 	} {
 		t.Run("field "+test.field, func(t *testing.T) {
-			if got := IsGlusterClusterVolumeField(test.field); got != test.valid {
-				t.Errorf("IsGlusterClusterVolumeField(%q) = %t, want %t", test.field, got, test.valid)
+			if got := isGlusterClusterVolumeField(test.field); got != test.valid {
+				t.Errorf("isGlusterClusterVolumeField(%q) = %t, want %t", test.field, got, test.valid)
 			}
 		})
 	}

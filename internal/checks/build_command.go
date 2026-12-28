@@ -43,9 +43,9 @@ func buildCommandCheck(b base, entry map[string]any, runner execx.Runner) (Check
 	if warn != "" {
 		return nil, "command check " + warn
 	}
-	increases, window, warn := parseFieldIncreases(entry, ParseJSONPath)
-	if warn != "" {
-		return nil, "command check " + warn
+	increases, window, err := parseFieldIncreases(entry, ParseJSONPath)
+	if err != nil {
+		return nil, "command check " + err.Error()
 	}
 	ifExists, warn := parseIfExists(entry)
 	if warn != "" {

@@ -814,7 +814,7 @@ func (w *fileWatcher) dispatch(ctx context.Context, hook HookSpec, msg string, e
 		dryRun:      w.dryRun,
 		emit:        w.emitEvent,
 		dryRunLabel: watchDryRunMessage(w.hook, w.notifiers),
-		panicLabel:  "panic mode: hook/notify suppressed",
+		panicLabel:  panicHookNotifySuppressed,
 		severity:    w.severity,
 	}, msg, env)
 }

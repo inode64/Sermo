@@ -565,6 +565,14 @@ func (s *Server) operate(w http.ResponseWriter, backend Backend, do func(context
 	writeActionResult(w, ok, res)
 }
 
+// operateAction is operate for the mutations whose outcome is an ActionResult.
+func (s *Server) operateAction(w http.ResponseWriter, backend Backend, run func(context.Context, Backend) ActionResult) {
+	s.operate(w, backend, func(ctx context.Context, backend Backend) (bool, any) {
+		res := run(ctx, backend)
+		return res.OK, res
+	})
+}
+
 // Listen binds s.Addr. The caller learns of a bind failure before it reports
 // the dashboard as listening, then hands the listener to Run.
 func (s *Server) Listen(ctx context.Context) (net.Listener, error) {

@@ -29,7 +29,7 @@ const (
 	restartNoticeLoadErrKey        = restartNoticeRule + "-load"
 	restartNoticeSaveErrKey        = restartNoticeRule + "-save"
 
-	sermoEnvEvent              = sermoEnvPrefix + "EVENT"
+	sermoEnvEvent              = notify.FieldEvent
 	sermoEnvRestartService     = sermoEnvPrefix + "RESTART_SERVICE"
 	sermoEnvRestartUnit        = sermoEnvPrefix + "RESTART_UNIT"
 	sermoEnvRestartProcess     = sermoEnvPrefix + "RESTART_PROCESS"

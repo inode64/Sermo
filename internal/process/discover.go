@@ -1027,12 +1027,7 @@ func (d Discoverer) StrictMatchPID(pid int, selectors []Selector) (Process, bool
 // known is false when no selector declares an executable, so identity cannot
 // be judged and the caller keeps its liveness-only answer.
 func (d Discoverer) ClaimsPID(pid int, selectors []Selector) (claimed, known bool) {
-	for i := range selectors {
-		if selectors[i].Type == SelectorCommandMatch && selectors[i].Exe != "" {
-			known = true
-			break
-		}
-	}
+	known = hasExeSelector(selectors)
 	if !known || pid <= 0 {
 		return false, known
 	}

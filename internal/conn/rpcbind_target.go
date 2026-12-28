@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+
+	"sermo/internal/cfgval"
 )
 
 // RPC target selectors use protocol numbers, not daemon-specific command names.
@@ -16,7 +18,6 @@ const (
 	rpcMappingBytes     = 16
 	rpcIPProtocolTCP    = 6
 	rpcIPProtocolUDP    = 17
-	rpcMaxPort          = 65535
 )
 
 type rpcBindTarget struct {
@@ -114,9 +115,9 @@ func lookupRPCPort(ctx context.Context, cfg Config, target rpcBindTarget) (int, 
 	if len(body) != rpcWordBytes {
 		return 0, errors.New("RPC port lookup has an invalid result length")
 	}
-	port := binary.BigEndian.Uint32(body)
-	if port == 0 || port > rpcMaxPort {
+	port := int(binary.BigEndian.Uint32(body))
+	if !cfgval.ValidTCPPort(port) {
 		return 0, fmt.Errorf("RPC program %d version %d has no valid %s port", target.program, target.version, target.transport)
 	}
-	return int(port), nil
+	return port, nil
 }

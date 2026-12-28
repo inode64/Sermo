@@ -178,30 +178,37 @@ func buildStraysCheck(b base, entry map[string]any, deps Deps) (Check, string) {
 	if deps.Strays == nil {
 		return nil, "strays check needs process discovery, unavailable here"
 	}
-	check := straysCheck{base: b, strays: deps.Strays}
+	check, err := parseStraysBounds(entry)
+	if err != nil {
+		return nil, "strays check " + err.Error()
+	}
+	check.base, check.strays = b, deps.Strays
+	return check, ""
+}
+
+// ValidateStraysBounds applies the builder's grammar of a strays check's bounds.
+func ValidateStraysBounds(entry map[string]any) error {
+	_, err := parseStraysBounds(entry)
+	return err
+}
+
+func parseStraysBounds(entry map[string]any) (straysCheck, error) {
+	var check straysCheck
+	window, err := growthSpan(entry)
+	errs := []error{err}
 	if raw, present := entry[CheckKeyMax]; present {
 		n, ok := cfgval.Int(raw)
 		if !ok || n < 0 {
-			return nil, "strays check max must be a non-negative integer"
+			errs = append(errs, errors.New(CheckKeyMax+" must be a non-negative integer"))
 		}
 		check.max, check.hasMax = float64(n), true
 	}
-	raw, hasIncrease := entry[CheckKeyMaxIncrease]
-	if !hasIncrease {
-		if _, hasWindow := entry[CheckKeyWithin]; hasWindow {
-			return nil, "strays check within requires max_increase"
+	if raw, present := entry[CheckKeyMaxIncrease]; present {
+		n, ok := cfgval.Int(raw)
+		if !ok || n < 1 {
+			errs = append(errs, errors.New(CheckKeyMaxIncrease+" must be a positive integer"))
 		}
-		return check, ""
+		check.maxIncrease, check.window, check.state = float64(n), window, &counterWindow{}
 	}
-	n, ok := cfgval.Int(raw)
-	if !ok || n < 1 {
-		return nil, "strays check max_increase must be a positive integer"
-	}
-	window := cfgval.Duration(entry[CheckKeyWithin])
-	if window <= 0 {
-		return nil, "strays check max_increase requires within as a positive duration"
-	}
-	check.maxIncrease, check.window = float64(n), window
-	check.state = &counterWindow{}
-	return check, ""
+	return check, errors.Join(errs...)
 }

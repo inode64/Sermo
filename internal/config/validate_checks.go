@@ -363,12 +363,12 @@ func validateCommandFields(path string, entry map[string]any, validateAnalyzeFie
 	}
 	validateVersionMatcherField(path, entry[checks.CheckKeyVersionMatch], add)
 	validateJSONExpectations(path, entry, add)
-	validateMaxIncrease(path, entry, checks.ParseJSONPath, add)
+	validateParsedFields(path, checks.ValidateMaxIncrease(entry, checks.ParseJSONPath), add)
 	if validateAnalyzeFields {
-		validateParsedCommandFields(path, checks.ValidateAnalyzer(entry), add)
+		validateParsedFields(path, checks.ValidateAnalyzer(entry), add)
 	}
-	validateParsedCommandFields(path, checks.ValidateCommandExports(entry), add)
-	validateParsedCommandFields(path, checks.ValidateCommandIfExists(entry), add)
+	validateParsedFields(path, checks.ValidateCommandExports(entry), add)
+	validateParsedFields(path, checks.ValidateCommandIfExists(entry), add)
 }
 
 // validateCheckArgv validates a check's command: a non-empty list of strings.
@@ -676,42 +676,7 @@ func validateConnExpectations(prefix string, fields map[string]any, add addFunc)
 		}
 	}
 	validateExpectLatency(prefix, fields, add)
-	validateMaxIncrease(prefix, fields, nil, add)
-}
-
-// validateMaxIncrease validates max_increase (field -> non-negative integer) and
-// its within span, shared by the connection and command checks: growth is
-// measured over wall-clock time, so each requires the other. compile, when set,
-// validates each field as the check's lookup path (a command's JSON path).
-func validateMaxIncrease(prefix string, fields map[string]any, compile func(string) ([]string, error), add addFunc) {
-	raw, hasIncrease := fields[checks.CheckKeyMaxIncrease]
-	_, hasWindow := fields[checks.CheckKeyWithin]
-	if !hasIncrease {
-		if hasWindow {
-			add("%s.%s is only accepted with %s", prefix, checks.CheckKeyWithin, checks.CheckKeyMaxIncrease)
-		}
-		return
-	}
-	m, ok := raw.(map[string]any)
-	if !ok || len(m) == 0 {
-		add("%s.%s must be a mapping of field -> non-negative integer", prefix, checks.CheckKeyMaxIncrease)
-	} else {
-		for _, field := range slices.Sorted(maps.Keys(m)) {
-			if compile != nil {
-				if _, err := compile(field); err != nil {
-					add("%s.%s: %v", prefix, checks.CheckKeyMaxIncrease, err)
-				}
-			}
-			if n, ok := cfgval.Int(m[field]); !ok || n < 0 {
-				add("%s.%s.%s must be a non-negative integer", prefix, checks.CheckKeyMaxIncrease, field)
-			}
-		}
-	}
-	if !hasWindow {
-		add("%s.%s requires %s, the wall-clock span the growth is measured over", prefix, checks.CheckKeyMaxIncrease, checks.CheckKeyWithin)
-	} else if !isPositiveDuration(cfgval.String(fields[checks.CheckKeyWithin])) {
-		add("%s.%s must be a valid positive duration", prefix, checks.CheckKeyWithin)
-	}
+	validateParsedFields(prefix, checks.ValidateMaxIncrease(fields, nil), add)
 }
 
 func validateExpectLatency(prefix string, fields map[string]any, add addFunc) {
@@ -917,9 +882,9 @@ func validateCheckSummary(path string, entry map[string]any, add addFunc) {
 	}
 }
 
-// validateParsedCommandFields keeps every parser diagnostic attached to the
-// command's dotted configuration path.
-func validateParsedCommandFields(path string, err error, add addFunc) {
+// validateParsedFields keeps every parser diagnostic, which starts with the name
+// of a field, attached to the dotted configuration path of its entry.
+func validateParsedFields(path string, err error, add addFunc) {
 	if err == nil {
 		return
 	}
@@ -1034,85 +999,11 @@ var singleShotCheckValidators = map[string]singleShotCheckValidator{
 }
 
 func validateGlusterClusterCheck(path string, entry map[string]any, add addFunc) {
-	hasPeers := validateGlusterPeers(path, entry[checks.CheckKeyPeers], add)
-	hasVolumes := validateGlusterVolumes(path, entry[checks.CheckKeyVolumes], add)
-	if !hasPeers && !hasVolumes {
+	if entry[checks.CheckKeyPeers] == nil && entry[checks.CheckKeyVolumes] == nil {
 		add("%s requires %s and/or %s", path, checks.CheckKeyPeers, checks.CheckKeyVolumes)
-	}
-}
-
-func validateGlusterPeers(path string, raw any, add addFunc) bool {
-	if raw == nil {
-		return false
-	}
-	peers, err := cfgval.StrictStringArray(raw)
-	if err != nil || len(peers) == 0 {
-		add("%s.%s must be a non-empty list of names", path, checks.CheckKeyPeers)
-		return false
-	}
-	seen := make(map[string]struct{}, len(peers))
-	for _, peer := range peers {
-		peer = strings.TrimSpace(peer)
-		if peer == "" {
-			add("%s.%s must not contain empty names", path, checks.CheckKeyPeers)
-			continue
-		}
-		if _, exists := seen[peer]; exists {
-			add("%s.%s must not contain duplicate name %q", path, checks.CheckKeyPeers, peer)
-		}
-		seen[peer] = struct{}{}
-	}
-	return true
-}
-
-func validateGlusterVolumes(path string, raw any, add addFunc) bool {
-	if raw == nil {
-		return false
-	}
-	volumes, ok := raw.(map[string]any)
-	if !ok || len(volumes) == 0 {
-		add("%s.%s must be a non-empty mapping", path, checks.CheckKeyVolumes)
-		return false
-	}
-	for _, name := range slices.Sorted(maps.Keys(volumes)) {
-		volumePath := path + "." + checks.CheckKeyVolumes + "." + name
-		if !checks.IsGlusterVolumeName(name) {
-			add("%s volume name %q is unsafe", path+"."+checks.CheckKeyVolumes, name)
-		}
-		entry, ok := volumes[name].(map[string]any)
-		if !ok {
-			add(validationMappingFormat, volumePath)
-			continue
-		}
-		for _, key := range slices.Sorted(maps.Keys(entry)) {
-			if !checks.IsGlusterClusterVolumeField(key) {
-				add(validationNotSupportedFormat, volumePath+"."+key)
-			}
-		}
-		bricks, ok := cfgval.Int(entry[checks.CheckKeyBricks])
-		if !ok || bricks <= 0 {
-			add("%s.%s is required and must be a positive integer", volumePath, checks.CheckKeyBricks)
-		}
-		if selfHeal, present := entry[checks.CheckKeySelfHeal]; present {
-			if _, ok := selfHeal.(bool); !ok {
-				add(validationBooleanFormat, volumePath+"."+checks.CheckKeySelfHeal)
-			}
-		}
-		validateGlusterLimit(volumePath, entry, checks.CheckKeyMaxHealEntries, add)
-		validateGlusterLimit(volumePath, entry, checks.CheckKeyMaxSplitBrainEntries, add)
-	}
-	return true
-}
-
-func validateGlusterLimit(path string, entry map[string]any, key string, add addFunc) {
-	value, present := entry[key]
-	if !present {
 		return
 	}
-	limit, ok := cfgval.Int(value)
-	if !ok || limit < 0 {
-		add("%s.%s must be a non-negative integer", path, key)
-	}
+	validateParsedFields(path, checks.ValidateGlusterClusterCheck(entry), add)
 }
 
 func singleShotNoLock(validate func(string, map[string]any, addFunc)) singleShotCheckValidator {
@@ -1283,29 +1174,9 @@ func validateSSHIdleCheck(path string, entry map[string]any, _ string, add addFu
 }
 
 func validateTerminalSessionsCheck(path string, entry map[string]any, _ string, add addFunc) {
-	multiplexer := cfgval.String(entry[checks.CheckKeyMultiplexer])
-	if !checks.IsTerminalMultiplexer(multiplexer) {
-		add("%s.%s must be %s", path, checks.CheckKeyMultiplexer, checks.TerminalMultiplexerSummary)
-	}
-	binary := cfgval.String(entry[checks.CheckKeyBinary])
-	if binary == "" {
-		add("%s.%s is required for a terminal_sessions check", path, checks.CheckKeyBinary)
-	} else if !filepath.IsAbs(binary) {
-		add("%s.%s path %q must be absolute", path, checks.CheckKeyBinary, binary)
-	}
-	if cfgval.String(entry[checks.CheckKeyUser]) == "" {
-		add("%s.%s is required for a terminal_sessions check", path, checks.CheckKeyUser)
-	}
-	if socket, present := entry[checks.CheckKeySocket]; present {
-		socketPath := cfgval.String(socket)
-		switch {
-		case socketPath == "":
-			add("%s.%s must be a non-empty absolute path", path, checks.CheckKeySocket)
-		case multiplexer != checks.TerminalMultiplexerTmux:
-			add("%s.%s is only supported for tmux", path, checks.CheckKeySocket)
-		case !filepath.IsAbs(socketPath):
-			add("%s.%s path %q must be absolute", path, checks.CheckKeySocket, socketPath)
-		}
+	validateParsedFields(path, checks.TerminalSessionConfigFromEntry(entry).Validate(), add)
+	if socket, present := entry[checks.CheckKeySocket]; present && cfgval.String(socket) == "" {
+		add("%s.%s must be a non-empty absolute path", path, checks.CheckKeySocket)
 	}
 	validateThresholdPreds(path, entry, checks.TerminalSessionPredFields, add)
 }
@@ -1383,25 +1254,7 @@ func validateStraysCheck(path string, entry map[string]any, add addFunc) {
 			add("%s.%s is not accepted; use %s to raise the failing bound (op/value would invert the check's polarity)", path, key, checks.CheckKeyMax)
 		}
 	}
-	if raw, present := entry[checks.CheckKeyMax]; present {
-		if n, ok := cfgval.Int(raw); !ok || n < 0 {
-			add("%s.%s must be a non-negative integer", path, checks.CheckKeyMax)
-		}
-	}
-	_, hasIncrease := entry[checks.CheckKeyMaxIncrease]
-	_, hasWindow := entry[checks.CheckKeyWithin]
-	if hasIncrease {
-		if n, ok := cfgval.Int(entry[checks.CheckKeyMaxIncrease]); !ok || n < 1 {
-			add("%s.%s must be a positive integer", path, checks.CheckKeyMaxIncrease)
-		}
-		if !hasWindow {
-			add("%s.%s requires %s, the wall-clock span the growth is measured over", path, checks.CheckKeyMaxIncrease, checks.CheckKeyWithin)
-		} else if !isPositiveDuration(cfgval.String(entry[checks.CheckKeyWithin])) {
-			add("%s.%s must be a valid positive duration", path, checks.CheckKeyWithin)
-		}
-	} else if hasWindow {
-		add("%s.%s is only accepted with %s", path, checks.CheckKeyWithin, checks.CheckKeyMaxIncrease)
-	}
+	validateParsedFields(path, checks.ValidateStraysBounds(entry), add)
 }
 
 func validateProcessCheck(path string, entry map[string]any, _ string, add addFunc) {

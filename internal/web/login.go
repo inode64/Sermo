@@ -110,7 +110,7 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	// own origin is the cross-site check: a page elsewhere must not be able to
 	// log a browser into this dashboard.
 	if !s.sameOriginForm(r) {
-		writeJSON(w, http.StatusForbidden, ActionResult{OK: false, Message: loginMessageOrigin})
+		writeError(w, http.StatusForbidden, loginMessageOrigin)
 		return
 	}
 	client := s.clientAddress(r)

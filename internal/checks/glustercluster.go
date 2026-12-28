@@ -402,13 +402,17 @@ func (node glusterVolumeNodeXML) label() string {
 	return node.Hostname + ":" + node.Path
 }
 
+// ValidateGlusterClusterCheck applies the builder's grammar of the expected peers
+// and volumes.
+func ValidateGlusterClusterCheck(entry map[string]any) error {
+	_, _, err := parseGlusterClusterConfig(entry)
+	return err
+}
+
 func parseGlusterClusterConfig(entry map[string]any) ([]string, map[string]glusterVolumeExpectation, error) {
-	peers, err := parseGlusterPeers(entry[CheckKeyPeers])
-	if err != nil {
-		return nil, nil, err
-	}
-	volumes, err := parseGlusterVolumes(entry[CheckKeyVolumes])
-	if err != nil {
+	peers, peersErr := parseGlusterPeers(entry[CheckKeyPeers])
+	volumes, volumesErr := parseGlusterVolumes(entry[CheckKeyVolumes])
+	if err := errors.Join(peersErr, volumesErr); err != nil {
 		return nil, nil, err
 	}
 	if len(peers) == 0 && len(volumes) == 0 {
@@ -431,11 +435,13 @@ func parseGlusterPeers(raw any) ([]string, error) {
 			return nil, errors.New("peers must not contain empty names")
 		}
 	}
-	normalized := strutil.SortedUnique(peers)
-	if len(normalized) != len(peers) {
-		return nil, errors.New("peers must not contain duplicate names")
+	slices.Sort(peers)
+	for i := 1; i < len(peers); i++ {
+		if peers[i] == peers[i-1] {
+			return nil, fmt.Errorf("peers must not contain duplicate name %q", peers[i])
+		}
 	}
-	return normalized, nil
+	return peers, nil
 }
 
 func parseGlusterVolumes(raw any) (map[string]glusterVolumeExpectation, error) {
@@ -447,53 +453,46 @@ func parseGlusterVolumes(raw any) (map[string]glusterVolumeExpectation, error) {
 		return nil, errors.New("volumes must be a non-empty mapping")
 	}
 	volumes := make(map[string]glusterVolumeExpectation, len(entries))
+	var errs []error
 	for _, name := range slices.Sorted(maps.Keys(entries)) {
-		if !IsGlusterVolumeName(name) {
-			return nil, fmt.Errorf("volume %q has an unsafe name", name)
+		if !isGlusterVolumeName(name) {
+			errs = append(errs, fmt.Errorf("volumes volume name %q is unsafe", name))
 		}
-		rawExpectation, ok := entries[name].(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("volume %s must be a mapping", name)
-		}
-		for _, key := range slices.Sorted(maps.Keys(rawExpectation)) {
-			if !IsGlusterClusterVolumeField(key) {
-				return nil, fmt.Errorf("volume %s field %s is not supported", name, key)
-			}
-		}
-		bricks, ok := cfgval.Int(rawExpectation[CheckKeyBricks])
-		if !ok || bricks <= 0 {
-			return nil, fmt.Errorf("volume %s requires positive bricks", name)
-		}
-		expectation := glusterVolumeExpectation{bricks: bricks}
-		if rawSelfHeal, present := rawExpectation[CheckKeySelfHeal]; present {
-			value, ok := rawSelfHeal.(bool)
-			if !ok {
-				return nil, fmt.Errorf("volume %s self_heal must be a boolean", name)
-			}
-			expectation.selfHeal = value
-		}
-		maxHealEntries, hasMaxHealEntries, err := parseGlusterLimit(name, CheckKeyMaxHealEntries, rawExpectation)
-		if err != nil {
-			return nil, err
-		}
-		if hasMaxHealEntries {
-			expectation.maxHealEntries = &maxHealEntries
-		}
-		maxSplitBrainEntries, hasMaxSplitBrainEntries, err := parseGlusterLimit(name, CheckKeyMaxSplitBrainEntries, rawExpectation)
-		if err != nil {
-			return nil, err
-		}
-		if hasMaxSplitBrainEntries {
-			expectation.maxSplitBrainEntries = &maxSplitBrainEntries
-		}
+		expectation, err := parseGlusterVolume("volumes."+name, entries[name])
+		errs = append(errs, err)
 		volumes[name] = expectation
 	}
-	return volumes, nil
+	return volumes, errors.Join(errs...)
 }
 
-// IsGlusterClusterVolumeField reports whether key is accepted by one volume
-// entry in a gluster_cluster check.
-func IsGlusterClusterVolumeField(key string) bool {
+func parseGlusterVolume(path string, raw any) (glusterVolumeExpectation, error) {
+	entry, ok := raw.(map[string]any)
+	if !ok {
+		return glusterVolumeExpectation{}, fmt.Errorf("%s must be a mapping", path)
+	}
+	var errs []error
+	for _, key := range slices.Sorted(maps.Keys(entry)) {
+		if !isGlusterClusterVolumeField(key) {
+			errs = append(errs, fmt.Errorf("%s.%s is not supported", path, key))
+		}
+	}
+	bricks, ok := cfgval.Int(entry[CheckKeyBricks])
+	if !ok || bricks <= 0 {
+		errs = append(errs, fmt.Errorf("%s.bricks is required and must be a positive integer", path))
+	}
+	selfHeal, isBool := entry[CheckKeySelfHeal].(bool)
+	if _, present := entry[CheckKeySelfHeal]; present && !isBool {
+		errs = append(errs, fmt.Errorf("%s.self_heal must be a boolean", path))
+	}
+	maxHealEntries, healErr := parseGlusterLimit(path, CheckKeyMaxHealEntries, entry)
+	maxSplitBrainEntries, splitBrainErr := parseGlusterLimit(path, CheckKeyMaxSplitBrainEntries, entry)
+	errs = append(errs, healErr, splitBrainErr)
+	return glusterVolumeExpectation{
+		bricks: bricks, selfHeal: selfHeal, maxHealEntries: maxHealEntries, maxSplitBrainEntries: maxSplitBrainEntries,
+	}, errors.Join(errs...)
+}
+
+func isGlusterClusterVolumeField(key string) bool {
 	switch key {
 	case CheckKeyBricks, CheckKeySelfHeal, CheckKeyMaxHealEntries, CheckKeyMaxSplitBrainEntries:
 		return true
@@ -502,21 +501,21 @@ func IsGlusterClusterVolumeField(key string) bool {
 	}
 }
 
-func parseGlusterLimit(volume, key string, entry map[string]any) (limit int, present bool, err error) {
-	raw, present := entry[key]
-	if !present {
-		return 0, false, nil
+// parseGlusterLimit reads an optional limit; nil means that the entry sets none.
+func parseGlusterLimit(path, key string, entry map[string]any) (limit *int, err error) {
+	if raw, present := entry[key]; present {
+		n, ok := cfgval.Int(raw)
+		if !ok || n < 0 {
+			return nil, fmt.Errorf("%s.%s must be a non-negative integer", path, key)
+		}
+		limit = &n
 	}
-	limit, ok := cfgval.Int(raw)
-	if !ok || limit < 0 {
-		return 0, true, fmt.Errorf("volume %s %s must be a non-negative integer", volume, key)
-	}
-	return limit, true, nil
+	return limit, nil
 }
 
-// IsGlusterVolumeName reports whether name is safe to pass as one argv element
+// isGlusterVolumeName reports whether name is safe to pass as one argv element
 // to the local Gluster CLI.
-func IsGlusterVolumeName(name string) bool {
+func isGlusterVolumeName(name string) bool {
 	if name == "" {
 		return false
 	}

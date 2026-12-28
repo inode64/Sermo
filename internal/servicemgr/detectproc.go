@@ -195,7 +195,7 @@ func UnitKeepsProcess(ctx context.Context, runner execx.Runner, backend Backend,
 		return false
 	}
 	remain, err := runSystemctlShow(ctx, runner, defaultDetectTimeout, systemctlPropertyRemainAfter, unit)
-	return err != nil || strings.TrimSpace(remain.Stdout) != systemdPropertyYes
+	return err != nil || strings.TrimSpace(remain.Stdout) != systemdValueYes
 }
 
 // UnitWaitsForTrigger reports whether a systemd service that is not running only

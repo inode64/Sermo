@@ -173,7 +173,7 @@ func historyCutoff(r *http.Request) (time.Time, error) {
 func (s *Server) handleEventsClear(w http.ResponseWriter, r *http.Request) {
 	before, err := historyCutoff(r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, ActionResult{OK: false, Message: err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	backend, _, ok := s.backendRead(w)
@@ -182,7 +182,7 @@ func (s *Server) handleEventsClear(w http.ResponseWriter, r *http.Request) {
 	}
 	n, err := backend.PruneEvents(r.Context(), before)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, ActionResult{OK: false, Message: err.Error()})
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

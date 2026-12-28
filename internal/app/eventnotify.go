@@ -22,12 +22,11 @@ import (
 )
 
 const (
-	eventNotifyQueueSize      = 256
-	eventNotifyTimeout        = 15 * time.Second
-	eventNotifyScanInterval   = time.Minute
-	eventNotifyLogInterval    = time.Minute
-	eventNotifyErrorInterval  = 24 * time.Hour
-	eventNotifyPhaseRecovered = "recovered"
+	eventNotifyQueueSize     = 256
+	eventNotifyTimeout       = 15 * time.Second
+	eventNotifyScanInterval  = time.Minute
+	eventNotifyLogInterval   = time.Minute
+	eventNotifyErrorInterval = 24 * time.Hour
 )
 
 // Incident key dimensions and the category of incidents a recovery closes.
@@ -557,7 +556,7 @@ func (n *EventNotifier) closeUnannounced(target string, rec state.EventNotifyRec
 	if b := n.bursts[target]; b != nil {
 		delete(b.pending, rec.IncidentKey)
 	}
-	rec.Active, rec.Phase = false, eventNotifyPhaseRecovered
+	rec.Active, rec.Phase = false, eventKindRecovered
 	n.save(rec)
 }
 
@@ -749,8 +748,6 @@ func eventNotifyIdentity(e Event) (key string, active bool, phase string) {
 	category := eventNotifyCategoryHealth
 	phase = e.Kind
 	switch e.Kind {
-	case eventKindRecovered:
-		phase = eventNotifyPhaseRecovered
 	case eventKindDryRun, eventKindSuppressed, eventKindAction:
 		phase = eventKindFiring
 	case eventKindError, eventKindHookFail, eventKindExpandFailed, eventKindKillFailed, eventKindMakeStepFailed, eventKindRemountFailed, eventKindOutputDrainFailed:
@@ -771,7 +768,7 @@ func eventNotifyIdentity(e Event) (key string, active bool, phase string) {
 			category += ":" + e.Action
 		}
 	}
-	active = category == eventNotifyCategoryHealth && phase != eventNotifyPhaseRecovered
+	active = category == eventNotifyCategoryHealth && phase != eventKindRecovered
 	return formatEventNotifyKey(dimension, name, e.Rule, eventNotifyCheck(e), category), active, phase
 }
 

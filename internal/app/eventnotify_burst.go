@@ -149,7 +149,7 @@ func (n *EventNotifier) reconcilePending(target, key string, e Event, rec state.
 		return
 	}
 	if (e.Kind == eventKindRecovered && (!found || !rec.Active)) ||
-		(e.Kind != eventKindRecovered && pending.record.Phase == eventNotifyPhaseRecovered) {
+		(e.Kind != eventKindRecovered && pending.record.Phase == eventKindRecovered) {
 		delete(b.pending, key)
 	}
 }
@@ -200,7 +200,7 @@ func (n *EventNotifier) summaryKeys(b *eventNotifyBurst, target notify.Notifier)
 		}
 		// A recovery belongs to the channels that heard the incident, even if a
 		// reload raised their severity filter in the meantime.
-		if pending.record.Phase != eventNotifyPhaseRecovered && !notify.Accepts(target, pending.message.Severity) {
+		if pending.record.Phase != eventKindRecovered && !notify.Accepts(target, pending.message.Severity) {
 			delete(b.pending, key)
 			continue
 		}

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"sermo/internal/cfgval"
 	"sermo/internal/execx"
 	"sermo/internal/hostfs"
 	"sermo/internal/metrics"
@@ -24,8 +25,8 @@ const (
 	TerminalMultiplexerTmux = "tmux"
 	// TerminalMultiplexerScreen selects the GNU screen client protocol.
 	TerminalMultiplexerScreen = "screen"
-	// TerminalMultiplexerSummary is the user-facing list of supported values.
-	TerminalMultiplexerSummary = TerminalMultiplexerTmux + " or " + TerminalMultiplexerScreen
+	// terminalMultiplexerSummary is the user-facing list of supported values.
+	terminalMultiplexerSummary = TerminalMultiplexerTmux + " or " + TerminalMultiplexerScreen
 	// TerminalSessionStateAttached reports a session with at least one attached client.
 	TerminalSessionStateAttached = "attached"
 	// TerminalSessionStateDetached reports a session without an attached client.
@@ -120,36 +121,42 @@ type terminalMultiplexerAdapter struct {
 	parseSessions     func(TerminalSessionConfig, string) ([]TerminalSession, error)
 }
 
-// Validate confirms that a terminal-session query has an explicit, bounded
-// target. It is shared by the builder and test-only direct sampler use.
-func (c TerminalSessionConfig) Validate() error {
-	if !IsTerminalMultiplexer(c.Multiplexer) {
-		return fmt.Errorf("multiplexer must be %s", TerminalMultiplexerSummary)
+// TerminalSessionConfigFromEntry reads the target of one terminal_sessions check.
+func TerminalSessionConfigFromEntry(entry map[string]any) TerminalSessionConfig {
+	return TerminalSessionConfig{
+		Multiplexer: cfgval.String(entry[CheckKeyMultiplexer]),
+		Binary:      cfgval.String(entry[CheckKeyBinary]),
+		User:        cfgval.String(entry[CheckKeyUser]),
+		Socket:      cfgval.String(entry[CheckKeySocket]),
 	}
-	if c.Binary == "" {
-		return errors.New("binary is required")
-	}
-	if !filepath.IsAbs(c.Binary) {
-		return fmt.Errorf("binary path %q must be absolute", c.Binary)
-	}
-	if c.User == "" {
-		return errors.New("user is required")
-	}
-	if c.Socket == "" {
-		return nil
-	}
-	if c.Multiplexer != TerminalMultiplexerTmux {
-		return errors.New("socket is only supported for tmux")
-	}
-	if !filepath.IsAbs(c.Socket) {
-		return fmt.Errorf("socket path %q must be absolute", c.Socket)
-	}
-	return nil
 }
 
-// IsTerminalMultiplexer reports whether name is a terminal multiplexer Sermo
+// Validate confirms that a terminal-session query has an explicit, bounded
+// target.
+func (c TerminalSessionConfig) Validate() error {
+	var errs []error
+	if !isTerminalMultiplexer(c.Multiplexer) {
+		errs = append(errs, fmt.Errorf("multiplexer must be %s", terminalMultiplexerSummary))
+	}
+	if c.Binary == "" {
+		errs = append(errs, errors.New("binary is required for a terminal_sessions check"))
+	} else if !filepath.IsAbs(c.Binary) {
+		errs = append(errs, fmt.Errorf("binary path %q must be absolute", c.Binary))
+	}
+	if c.User == "" {
+		errs = append(errs, errors.New("user is required for a terminal_sessions check"))
+	}
+	if c.Socket != "" && c.Multiplexer != TerminalMultiplexerTmux {
+		errs = append(errs, errors.New("socket is only supported for tmux"))
+	} else if c.Socket != "" && !filepath.IsAbs(c.Socket) {
+		errs = append(errs, fmt.Errorf("socket path %q must be absolute", c.Socket))
+	}
+	return errors.Join(errs...)
+}
+
+// isTerminalMultiplexer reports whether name is a terminal multiplexer Sermo
 // can enumerate through its read-only client command.
-func IsTerminalMultiplexer(name string) bool {
+func isTerminalMultiplexer(name string) bool {
 	_, ok := terminalMultiplexerAdapterFor(name)
 	return ok
 }
@@ -185,7 +192,7 @@ func TerminalSessionsFromData(data map[string]any) []TerminalSession {
 	for _, session := range decoded {
 		// A row is a session only with a known multiplexer, a name, an owner and
 		// a state the UI can show; counts never go negative.
-		if !IsTerminalMultiplexer(session.Multiplexer) || session.Name == "" || session.User == "" || !isTerminalSessionState(session.State) {
+		if !isTerminalMultiplexer(session.Multiplexer) || session.Name == "" || session.User == "" || !isTerminalSessionState(session.State) {
 			continue
 		}
 		session.Windows = max(session.Windows, 0)

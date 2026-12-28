@@ -1,10 +1,8 @@
 package config
 
 import (
-	"cmp"
 	"maps"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -91,40 +89,8 @@ func variablePathRef(raw any) (string, bool) {
 
 func selectResourcePath(typ string, raw any) (selected string, ok bool) {
 	candidates := cfgval.StringList(raw)
-	if len(candidates) == 0 {
-		return "", false
-	}
-	var firstAny string
-	for _, candidate := range candidates {
-		path := expandEnvString(candidate)
-		if path == "" {
-			continue
-		}
-		if firstAny == "" {
-			firstAny = path
-		}
-		// A glob candidate offers whatever it matches, lexically first; the
-		// fallback prefers a literal, whose failure message names a real path.
-		if cfgval.IsGlobPattern(path) {
-			matches, err := filepath.Glob(path)
-			if err != nil {
-				continue
-			}
-			for _, match := range matches {
-				if resourceCandidateMatches(typ, match) {
-					return match, true
-				}
-			}
-			continue
-		}
-		if selected == "" {
-			selected = path
-		}
-		if resourceCandidateMatches(typ, path) {
-			return path, true
-		}
-	}
-	return cmp.Or(selected, firstAny), true
+	selected, _ = selectCandidatePath(candidates, func(path string) bool { return resourceCandidateMatches(typ, path) })
+	return selected, len(candidates) > 0
 }
 
 func resourceCandidateMatches(typ, path string) bool {

@@ -118,7 +118,6 @@ const (
 	systemdResultSuccess = "success"
 	systemdTypeForking   = "forking"
 	systemdTypeOneshot   = "oneshot"
-	systemdPropertyYes   = "yes"
 )
 
 // The failed-unit listing (ListFailedUnits). `--plain` drops the status bullet

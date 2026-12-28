@@ -124,7 +124,7 @@ type ClientOptions struct {
 func NewClient(opts ClientOptions) *http.Client {
 	client := &http.Client{Timeout: opts.Timeout}
 	if opts.NoRedirects {
-		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = WithoutRedirects(client)
 	}
 	if opts.DialContext == nil && opts.TLS == nil && opts.Proxy == nil && !opts.DisableKeepAlives {
 		return client
@@ -142,6 +142,14 @@ func NewClient(opts ClientOptions) *http.Client {
 	tr.DisableKeepAlives = opts.DisableKeepAlives
 	client.Transport = tr
 	return client
+}
+
+// WithoutRedirects returns a copy of client that hands back a redirect as the
+// response instead of following it. The copy leaves a shared client as it was.
+func WithoutRedirects(client *http.Client) *http.Client {
+	copied := *client
+	copied.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &copied
 }
 
 // NewProbeClient builds the client every health probe must use: it never keeps

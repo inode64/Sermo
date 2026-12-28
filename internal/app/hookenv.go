@@ -3,16 +3,19 @@ package app
 import (
 	"strconv"
 	"time"
+
+	"sermo/internal/notify"
 )
 
 const (
 	sermoEnvPrefix = "SERMO_"
 
-	sermoEnvService = sermoEnvPrefix + "SERVICE"
+	// The fields a transport reads back from a message keep its names.
+	sermoEnvService = notify.FieldService
 	sermoEnvRule    = sermoEnvPrefix + "RULE"
-	sermoEnvApp     = sermoEnvPrefix + "APP"
+	sermoEnvApp     = notify.FieldApp
 
-	sermoEnvWatch      = sermoEnvPrefix + "WATCH"
+	sermoEnvWatch      = notify.FieldWatch
 	sermoEnvCheckType  = sermoEnvPrefix + "CHECK_TYPE"
 	sermoEnvMessage    = sermoEnvPrefix + "MESSAGE"
 	sermoEnvSeverity   = sermoEnvPrefix + "SEVERITY"

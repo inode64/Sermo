@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"sermo/internal/notify"
 	"sermo/internal/web"
@@ -62,11 +63,7 @@ func (b *WebBackend) TestNotifier(ctx context.Context, name string) web.ActionRe
 	if !ok {
 		return refuse("notifier " + name + " is unavailable")
 	}
-	timeout := b.defaultTimeout
-	if timeout <= 0 {
-		timeout = DefaultEngineCheckTimeout
-	}
-	sendCtx, cancel := context.WithTimeout(ctx, timeout)
+	sendCtx, cancel := context.WithTimeout(ctx, cmp.Or(b.defaultTimeout, DefaultEngineCheckTimeout))
 	defer cancel()
 	err := n.Send(sendCtx, notify.TestMessage())
 	msg := ReportNotifierTest(emit, name, err)

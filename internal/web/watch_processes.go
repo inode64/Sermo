@@ -56,8 +56,7 @@ func (s *Server) handleWatchProcessKill(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	s.operate(w, backend, func(ctx context.Context, _ Backend) (bool, any) {
-		res := killer.KillWatchProcess(ctx, r.PathValue(apiParamName), req)
-		return res.OK, res
+	s.operateAction(w, backend, func(ctx context.Context, _ Backend) ActionResult {
+		return killer.KillWatchProcess(ctx, r.PathValue(apiParamName), req)
 	})
 }

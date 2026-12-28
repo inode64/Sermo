@@ -204,15 +204,12 @@ func (b *WebBackend) mountSpec(name string) (mountctl.Spec, bool, string) {
 }
 
 func configuredMountSpecs(cfg *config.Config) []mountctl.Spec {
-	storages, errs := cfg.ResolveStorages()
+	storages, errs := cfg.StorageMounts()
 	if len(errs) > 0 {
 		return nil
 	}
 	specs := make([]mountctl.Spec, 0, len(storages))
 	for _, storage := range storages {
-		if _, ok := storage.Tree[config.StorageKeyMount].(map[string]any); !ok {
-			continue
-		}
 		specs = append(specs, mountctl.SpecFromStorageTree(storage.Name, storage.Tree))
 	}
 	return specs

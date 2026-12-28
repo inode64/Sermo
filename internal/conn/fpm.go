@@ -64,7 +64,6 @@ const (
 	fpmExtraMaxListenQueue     = "max_listen_queue"
 	fpmExtraSlowRequests       = "slow_requests"
 	fpmExtraTotalProcesses     = "total_processes"
-	fpmExtraUptimeSeconds      = "uptime_seconds"
 )
 
 const (
@@ -230,7 +229,7 @@ func mergeFPMStatus(extra map[string]string, stdout string) {
 		fpmExtraMaxChildrenReached: s.MaxChildrenReached,
 		fpmExtraSlowRequests:       s.SlowRequests,
 		fpmExtraAcceptedConn:       s.AcceptedConn,
-		fpmExtraUptimeSeconds:      s.StartSince,
+		extraUptime:                s.StartSince,
 	} {
 		extra[k] = strconv.Itoa(v)
 	}

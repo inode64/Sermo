@@ -163,15 +163,6 @@ func New(c Config) Engine {
 		Sleep:       sleep,
 	}
 
-	operationTimeout := resolveTimeout(c.OperationTimeout, killPolicy)
-	// The operation lock must outlive the operation it guards. A long
-	// graceful stop can run past a fixed default and expire the lock
-	// mid-flight, letting a second operation run concurrently on the same
-	// service (whose SIGKILL could then hit the freshly restarted PID).
-	// Derive the TTL from the effective operation timeout — which already
-	// accounts for stop_policy escalation — plus a margin.
-	ttl := max(operationTimeout+lockTTLMargin, defaultLockTTL)
-
 	guard := guardClosure(tree, deps, c.MetricSample, c.Changed)
 	return Engine{
 		Service:       c.Service,
@@ -188,7 +179,6 @@ func New(c Config) Engine {
 			}
 			return release, nil
 		},
-		LockTTL: ttl,
 		NamedLocks: func() ([]locks.Lock, error) {
 			report, err := c.Scanner.Scan(c.Service)
 			if err != nil {
@@ -222,7 +212,7 @@ func New(c Config) Engine {
 		Reaper:              reaper,
 		KillPolicy:          killPolicy,
 		Sleep:               sleep,
-		OperationTimeout:    operationTimeout,
+		OperationTimeout:    resolveTimeout(c.OperationTimeout, killPolicy),
 		Emit:                c.Emit,
 	}
 }

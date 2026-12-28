@@ -1467,9 +1467,6 @@ function policyStateClass(state) {
     case policyStateCooldown:
     case policyStateRateLimit:
     case policyStateBlocked: return "inactive";
-    case targetStateDisabled:
-    case targetStatePaused:
-    case policyStatePending: return healthStatusMuted;
     default: return healthStatusMuted;
   }
 }
@@ -2297,10 +2294,6 @@ function serviceStateReason(s) {
     return "advisory check failing";
   }
   return "no process attributed";
-}
-
-function serviceStateCell(s) {
-  return tpl`${serviceStateBadge(s)}`;
 }
 
 function serviceSurfaceOf(s) {
@@ -3836,10 +3829,6 @@ function slaIncidentPoints(points, startMs, endMs) {
     .sort((a, b) => a.t - b.t);
 }
 
-function slaIncidentTime(t) {
-  return fmtTime(new Date(t).toISOString());
-}
-
 // slaAffectedMinutes counts the one-minute buckets that saw a failure, summing over
 // the incident points already selected for this window. It reads down_buckets rather
 // than counting those points: past the per-minute retention one point covers hours
@@ -3876,8 +3865,8 @@ function renderSLAIncidentList(incidents) {
   const shown = incidents.slice(-10);
   const hidden = incidents.length - shown.length;
   const chips = shown.map((o) => {
-    const tip = `Incident ${fmtTime(new Date(o.t).toISOString())} · ${fmtSLAPct(o.pct)} · ${Number(o.p.up || 0)}/${Number(o.p.total || 0)}`;
-    return `<span class="sla-incident" title="${esc(tip)}">${esc(slaIncidentTime(o.t))}</span>`;
+    const tip = `Incident ${fmtTime(o.t)} · ${fmtSLAPct(o.pct)} · ${Number(o.p.up || 0)}/${Number(o.p.total || 0)}`;
+    return `<span class="sla-incident" title="${esc(tip)}">${esc(fmtTime(o.t))}</span>`;
   }).join("");
   const more = hidden > 0 ? `<span class="muted">+${hidden} earlier</span>` : "";
   return `<div class="sla-incident-list"><span class="muted">Incidents</span>${chips}${more}</div>`;
@@ -5231,7 +5220,7 @@ function serviceGeneralDetail(d, processGeneral) {
   // other field that also exists as a column is deduplicated — see colDupWide.
   return tpl`<div class="runtime-grid">
       <div><span class="muted">Name</span><br><b>${displayName(d)}</b></div>
-      <div><span class="muted">State</span><br>${serviceStateCell(d)}</div>
+      <div><span class="muted">State</span><br>${serviceStateBadge(d)}</div>
       <div><span class="muted">Category</span><br>${categoryBadge(categoryOf(d, defaultCategoryService))}</div>
       <div><span class="muted">Unit</span><br>${unitCell(d)}</div>
       <div><span class="muted">Backend</span><br>${d.backend || "—"}</div>
@@ -5751,11 +5740,15 @@ function watchActionAriaLabel(w, action) {
   return actionAriaLabel("watch", w, action);
 }
 
+function findReading(w, field) {
+  return ((w && w.readings) || []).find((x) => x && x.field === field);
+}
+
 // readingValue returns the formatted value of a named live reading (as shipped
 // in /api/watches) for display in a type-specific column, or "—" when absent.
-// Used by the Certificate and Disk I/O panels. Field names match checkreadings.go.
+// Field names match checkreadings.go.
 function readingValue(w, field) {
-  const r = ((w && w.readings) || []).find((x) => x && x.field === field);
+  const r = findReading(w, field);
   if (!r) return "—";
   if (r.error) return tpl`<span class="bad">${r.error}</span>`;
   if (r.warning) return tpl`<span class="inactive">${r.warning}</span>`;
@@ -5763,10 +5756,6 @@ function readingValue(w, field) {
 }
 
 // readingRaw returns a reading's raw string value (no error markup) for sorting.
-function findReading(w, field) {
-  return ((w && w.readings) || []).find((x) => x && x.field === field);
-}
-
 function readingRaw(w, field) {
   const r = findReading(w, field);
   return r && r.value != null ? String(r.value) : "";
@@ -5946,10 +5935,6 @@ function storageMountCell(w) {
   return mount ? tpl`<code>${mount}</code>` : mutedDash;
 }
 
-function typedReadingCell(w, field) {
-  return readingValue(w, field);
-}
-
 function meterColumn(key, label, format) {
   return {
     key, label,
@@ -5987,19 +5972,33 @@ function swapColumn(key, label, format) {
 }
 
 function textReadingColumn(key, label) {
-  return { key, label, cell: (w) => typedReadingCell(w, key), sort: (w) => readingRaw(w, key).toLowerCase() };
+  return { key, label, cell: (w) => readingValue(w, key), sort: (w) => readingRaw(w, key).toLowerCase() };
 }
 
 function numericReadingColumn(key, label) {
-  return { key, label, cell: (w) => typedReadingCell(w, key), sort: (w) => readingSortValue(w, key) };
+  return { key, label, cell: (w) => readingValue(w, key), sort: (w) => readingSortValue(w, key) };
 }
 
 const fileAgeColumn = {
   key: "age",
   label: "Age",
-  cell: (w) => typedReadingCell(w, "age"),
+  cell: (w) => readingValue(w, "age"),
   sort: (w) => parseDurationSeconds(readingRaw(w, "age")),
 };
+
+const healthColumn = {
+  key: "health", label: "Health", cell: watchHealthCell, sort: (w) => readingRaw(w, "health").toLowerCase(),
+};
+
+const hardwareRAIDColumns = [
+  healthColumn,
+  numericReadingColumn("raid_volumes", "Volumes"),
+  numericReadingColumn("raid_drives", "Drives"),
+  numericReadingColumn("raid_progress_pct", "RAID progress"),
+  numericReadingColumn("temperature", "Max temperature"),
+  numericReadingColumn("raid_media_errors", "Media errors"),
+  numericReadingColumn("raid_smart_alerts", "SMART alerts"),
+];
 
 // watchTypeProfiles is the single presentation owner for every host-watch
 // subtype. A profile owns its useful live columns, sortable values and optional
@@ -6047,7 +6046,7 @@ const watchTypeProfiles = {
   lvm: {
     label: "LVM",
     columns: [
-      { key: "health", label: "Health", cell: watchHealthCell, sort: (w) => readingRaw(w, "health").toLowerCase() },
+      healthColumn,
       textReadingColumn("volume_group", "VG"),
       textReadingColumn("logical_volume", "LV"),
       numericReadingColumn("vg_size_bytes", "VG size"),
@@ -6060,7 +6059,7 @@ const watchTypeProfiles = {
     columns: [
       textReadingColumn("device", "Device"),
       textReadingColumn("bus", "Interface"),
-      { key: "health", label: "Health", cell: watchHealthCell, sort: (w) => readingRaw(w, "health").toLowerCase() },
+      healthColumn,
       numericReadingColumn("temperature", "Temperature"),
       numericReadingColumn("wear", "Wear"),
       // A drive that has started remapping sectors is spending its spare pool;
@@ -6069,30 +6068,8 @@ const watchTypeProfiles = {
       numericReadingColumn("power_on_hours", "Power-on time"),
     ],
   },
-  storcli: {
-    label: "MegaRAID hardware",
-    columns: [
-      { key: "health", label: "Health", cell: watchHealthCell, sort: (w) => readingRaw(w, "health").toLowerCase() },
-      numericReadingColumn("raid_volumes", "Volumes"),
-      numericReadingColumn("raid_drives", "Drives"),
-	  numericReadingColumn("raid_progress_pct", "RAID progress"),
-      numericReadingColumn("temperature", "Max temperature"),
-      numericReadingColumn("raid_media_errors", "Media errors"),
-      numericReadingColumn("raid_smart_alerts", "SMART alerts"),
-    ],
-  },
-  ssacli: {
-    label: "HPE Smart Array hardware",
-    columns: [
-      { key: "health", label: "Health", cell: watchHealthCell, sort: (w) => readingRaw(w, "health").toLowerCase() },
-      numericReadingColumn("raid_volumes", "Volumes"),
-      numericReadingColumn("raid_drives", "Drives"),
-	  numericReadingColumn("raid_progress_pct", "RAID progress"),
-      numericReadingColumn("temperature", "Max temperature"),
-      numericReadingColumn("raid_media_errors", "Media errors"),
-      numericReadingColumn("raid_smart_alerts", "SMART alerts"),
-    ],
-  },
+  storcli: { label: "MegaRAID hardware", columns: hardwareRAIDColumns },
+  ssacli: { label: "HPE Smart Array hardware", columns: hardwareRAIDColumns },
   diskio: {
     label: "Disk I/O",
     columns: [
@@ -6113,7 +6090,7 @@ const watchTypeProfiles = {
     columns: [
       textReadingColumn("source", "Source"),
       numericReadingColumn("days_left", "Days left"),
-      { key: "expires", label: "Expires", cell: (w) => typedReadingCell(w, "not_after"), sort: (w) => readingRaw(w, "not_after") },
+      { key: "expires", label: "Expires", cell: (w) => readingValue(w, "not_after"), sort: (w) => readingRaw(w, "not_after") },
       textReadingColumn("issuer", "Issuer"),
     ],
   },
@@ -6666,15 +6643,7 @@ function mountUsersCell(m) {
 }
 
 function mountUserNames(m) {
-  const seen = new Set();
-  const users = [];
-  for (const p of mountBlockers(m)) {
-    const user = p.user || `uid ${p.uid ?? "?"}`;
-    if (seen.has(user)) continue;
-    seen.add(user);
-    users.push(user);
-  }
-  return users;
+  return [...new Set(mountBlockers(m).map(mountBlockerUser))];
 }
 
 function mountOperationReason(op) {
@@ -8217,21 +8186,13 @@ function servicePreflightDisabledReason(d) {
   return "";
 }
 
-function servicePreflightHintId(name) {
-  return `svc-${name}-preflight-hint`;
-}
-
 function servicePreflightButton(d) {
   if (!me.can_act) return tpl`<span class="muted">admin only</span>`;
   const disabled = servicePreflightDisabled(d);
   const reason = servicePreflightDisabledReason(d);
-  const hintId = servicePreflightHintId(d.name);
-  const hint = disabled && reason
-    ? tpl`<span id="${hintId}" class="visually-hidden">${reason}</span>`
-    : nothing;
-  const describedBy = disabled && reason ? hintId : nothing;
+  const hintId = actionHintID("svc", d.name, "preflight");
   const svcName = displayName(d) || d.name || "";
-  return tpl`${hint}<button ?disabled=${disabled} data-preflight-service="${d.name}" aria-label="Run preflight checks for ${svcName}" aria-describedby="${describedBy}">run</button>`;
+  return tpl`${actionHint(hintId, disabled, reason)}<button ?disabled=${disabled} data-preflight-service="${d.name}" aria-label="Run preflight checks for ${svcName}" aria-describedby="${actionDescribedBy(hintId, disabled, reason)}">run</button>`;
 }
 
 async function confirmAction(name, action, generation = dashboardGeneration) {
@@ -8360,7 +8321,7 @@ function renderActionConfirm() {
     ${cascadeLine}
     <div class="modal-grid">
       <div class="muted">Unit</div><div><code>${d.unit || ""}</code></div>
-      <div class="muted">State</div><div>${serviceStateCell(d)}</div>
+      <div class="muted">State</div><div>${serviceStateBadge(d)}</div>
       <div class="muted">Named locks</div><div>${lockLine}</div>
       <div class="muted">Guards</div><div><span class="muted">evaluated by the operation engine before ${ctx.action || "action"}</span></div>
       <div class="muted">Preflight</div><div>${preState}</div>
@@ -8595,7 +8556,7 @@ function metricChartDataTable(pts, unit, startMs, span, cols) {
   const rows = shown.map((o) => {
     const t = new Date(startMs + (o.i + 0.5) * (span / cols));
     const b = o.b;
-    return `<tr><td>${esc(fmtTime(t.toISOString()))}</td><td>${esc(fmtMetricValue(b.sum / b.n, unit))}</td><td>${esc(fmtMetricValue(b.min, unit))}</td><td>${esc(fmtMetricValue(b.max, unit))}</td></tr>`;
+    return `<tr><td>${esc(fmtTime(t))}</td><td>${esc(fmtMetricValue(b.sum / b.n, unit))}</td><td>${esc(fmtMetricValue(b.min, unit))}</td><td>${esc(fmtMetricValue(b.max, unit))}</td></tr>`;
   }).join("");
   return `<table class="chart-data visually-hidden"><caption>Chart data</caption><thead><tr><th scope="col">Time</th><th scope="col">Avg</th><th scope="col">Min</th><th scope="col">Max</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -8606,7 +8567,7 @@ function slaChartDataTable(observed) {
   const rows = shown.map((o) => {
     const up = Number(o.p.up || 0);
     const total = Number(o.p.total || 0);
-    return `<tr><td>${esc(fmtTime(new Date(o.t).toISOString()))}</td><td>${esc(fmtSLAPct(o.pct))}</td><td>${up}/${total}</td></tr>`;
+    return `<tr><td>${esc(fmtTime(o.t))}</td><td>${esc(fmtSLAPct(o.pct))}</td><td>${up}/${total}</td></tr>`;
   }).join("");
   return `<table class="chart-data visually-hidden"><caption>SLA chart data</caption><thead><tr><th scope="col">Time</th><th scope="col">SLA</th><th scope="col">Up/Total</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -8651,13 +8612,13 @@ function drawMetricChart(points, unit, win, label) {
     <line x1="${pad}" y1="${zero}" x2="${W - pad}" y2="${zero}" stroke="#8886"></line>
     <text class="chart-label" x="2" y="${pad - 6}">${esc(fmtMetricValue(maxV, unit))}</text>
     <text class="chart-label" x="2" y="${H - pad}">${minV ? esc(fmtMetricValue(minV, unit)) : "0"}</text>
-    <text class="chart-label" x="${pad}" y="${H - 6}">${esc(fmtTime(new Date(startMs).toISOString()))}</text>
+    <text class="chart-label" x="${pad}" y="${H - 6}">${esc(fmtTime(startMs))}</text>
     <text class="chart-label" x="${W - pad}" y="${H - 6}" text-anchor="end">now</text>`;
   // Transparent per-bucket strips carry a native <title> tooltip (value + time).
   const bw = (W - 2 * pad) / cols;
   const hover = pts.map((o) => {
     const t = new Date(startMs + (o.i + 0.5) * (span / cols));
-    const tip = `${fmtTime(t.toISOString())}\navg ${fmtMetricValue(o.b.sum / o.b.n, unit)} · min ${fmtMetricValue(o.b.min, unit)} · max ${fmtMetricValue(o.b.max, unit)}`;
+    const tip = `${fmtTime(t)}\navg ${fmtMetricValue(o.b.sum / o.b.n, unit)} · min ${fmtMetricValue(o.b.min, unit)} · max ${fmtMetricValue(o.b.max, unit)}`;
     return `<rect x="${(x(o.i) - bw / 2).toFixed(1)}" y="${pad}" width="${bw.toFixed(1)}" height="${(H - 2 * pad).toFixed(1)}" fill="transparent"><title>${esc(tip)}</title></rect>`;
   }).join("");
   const chartLabel = label || "Metric chart";

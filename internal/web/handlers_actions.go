@@ -25,17 +25,14 @@ func (s *Server) handlePanic(w http.ResponseWriter, r *http.Request) {
 	case apiActionPanicOff:
 		on = false
 	default:
-		writeJSON(w, http.StatusBadRequest, ActionResult{OK: false, Message: apiErrorPanicAction})
+		writeError(w, http.StatusBadRequest, apiErrorPanicAction)
 		return
 	}
 	backend, _, ok := s.backendRead(w)
 	if !ok {
 		return
 	}
-	s.operate(w, backend, func(ctx context.Context, backend Backend) (bool, any) {
-		res := backend.SetPanic(ctx, on)
-		return res.OK, res
-	})
+	s.operateAction(w, backend, func(ctx context.Context, backend Backend) ActionResult { return backend.SetPanic(ctx, on) })
 }
 
 func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
@@ -48,9 +45,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case operation.IsServiceAction(action):
 		opts := OperateOpts{NoCascade: queryBool(r, apiQueryNoCascade)}
-		s.operate(w, backend, func(ctx context.Context, backend Backend) (bool, any) {
-			res := backend.Operate(ctx, name, action, opts)
-			return res.OK, res
+		s.operateAction(w, backend, func(ctx context.Context, backend Backend) ActionResult {
+			return backend.Operate(ctx, name, action, opts)
 		})
 	case monitorActions[action]:
 		writeMonitorAction(w, backend.SetMonitored(r.Context(), name, action == apiActionMonitor))
@@ -80,21 +76,19 @@ func (s *Server) handleWatchAction(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue(apiParamName)
 	action := r.PathValue(apiParamAction)
 	if watchOperateActions[action] {
-		s.operate(w, backend, func(ctx context.Context, backend Backend) (bool, any) {
-			var res ActionResult
+		s.operateAction(w, backend, func(ctx context.Context, backend Backend) ActionResult {
 			switch action {
 			case apiActionExpand:
-				res = backend.ExpandWatch(ctx, name, r.URL.Query().Get(APIQueryBy))
+				return backend.ExpandWatch(ctx, name, r.URL.Query().Get(APIQueryBy))
 			case apiActionProbe:
-				res = backend.ProbeWatch(ctx, name)
+				return backend.ProbeWatch(ctx, name)
 			case APIActionSilence:
-				res = backend.SilenceWatchAlarm(ctx, name, r.URL.Query().Get(APIQueryRevision))
+				return backend.SilenceWatchAlarm(ctx, name, r.URL.Query().Get(APIQueryRevision))
 			case apiActionReplicationStart:
-				res = backend.ControlReplication(ctx, name)
+				return backend.ControlReplication(ctx, name)
 			default:
-				res = backend.ControlRAID(ctx, name, action, r.Header.Get(HeaderConfirm))
+				return backend.ControlRAID(ctx, name, action, r.Header.Get(HeaderConfirm))
 			}
-			return res.OK, res
 		})
 		return
 	}
@@ -148,10 +142,7 @@ func (s *Server) mutateAction(w http.ResponseWriter, r *http.Request, run func(c
 	if !ok {
 		return
 	}
-	s.operate(w, backend, func(ctx context.Context, backend Backend) (bool, any) {
-		res := run(ctx, backend)
-		return res.OK, res
-	})
+	s.operateAction(w, backend, run)
 }
 
 func writeMonitorAction(w http.ResponseWriter, err error) {

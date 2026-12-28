@@ -28,12 +28,12 @@ func httpProbeClient(iface string, tlsConfig *tls.Config) *http.Client {
 	})
 }
 
-// withoutRedirects makes client stop at the first response. A liveness
-// endpoint judged by its status alone must not borrow the status of wherever a
-// redirect leads: an auth proxy's login page answers 200 too.
-func withoutRedirects(client *http.Client) *http.Client {
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return client
+// livenessProbeBase is httpProbeBase for an endpoint judged by its status alone,
+// which must not borrow the status of wherever a redirect leads: an auth proxy's
+// login page answers 200 too.
+func livenessProbeBase(cfg Config, defaultPort int) (*http.Client, string) {
+	client, base := httpProbeBase(cfg, defaultPort)
+	return httpx.WithoutRedirects(client), base
 }
 
 // httpProbeBase builds the shared client and base URL for HTTP connection

@@ -67,7 +67,7 @@ func buildHTTPCheck(b base, entry map[string]any, client *http.Client) (Check, s
 		return nil, warn
 	}
 	if !HasHTTPCertOptions(entry) {
-		hc.client = httpClientWithRedirectPolicy(clientOpts.requestClient(client), boolDefaultTrue(entry[CheckKeyFollowRedirects]))
+		hc.client = withRedirectPolicy(clientOpts.requestClient(client), entry)
 		return hc, ""
 	}
 	target, warn := clientOpts.certTarget(rawURL)
@@ -77,7 +77,7 @@ func buildHTTPCheck(b base, entry map[string]any, client *http.Client) (Check, s
 	if warn := configureHTTPCert(hc, target, clientOpts, entry); warn != "" {
 		return nil, warn
 	}
-	hc.certClient = httpClientWithRedirectPolicy(hc.certClient, boolDefaultTrue(entry[CheckKeyFollowRedirects]))
+	hc.certClient = withRedirectPolicy(hc.certClient, entry)
 	return hc, ""
 }
 
@@ -210,15 +210,11 @@ func boolDefaultTrue(v any) bool {
 	return true
 }
 
-func httpClientWithRedirectPolicy(client *http.Client, follow bool) *http.Client {
-	if follow {
+func withRedirectPolicy(client *http.Client, entry map[string]any) *http.Client {
+	if boolDefaultTrue(entry[CheckKeyFollowRedirects]) {
 		return client
 	}
-	copied := *client
-	copied.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
-	return &copied
+	return httpx.WithoutRedirects(client)
 }
 
 // HTTPMethodList is the user-facing list of standard HTTP methods accepted by

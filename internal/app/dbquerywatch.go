@@ -494,7 +494,7 @@ func (w *dbQueryWatcher) dispatch(ctx context.Context, check, message string, en
 		dryRun:      w.dryRun,
 		emit:        func(e Event) { e.Check = check; w.emitEvent(e) },
 		dryRunLabel: watchDryRunMessage(w.hook, notifiers),
-		panicLabel:  "panic mode: hook/notify suppressed",
+		panicLabel:  panicHookNotifySuppressed,
 		announced:   func() { announced = true },
 		severity:    w.severity,
 	}, message, env)

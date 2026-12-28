@@ -39,8 +39,7 @@ func (s *Server) handleSMBSessionClose(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid SMB connection identity")
 		return
 	}
-	s.operate(w, backend, func(ctx context.Context, _ Backend) (bool, any) {
-		result := closer.CloseSMBSession(ctx, r.PathValue(apiParamName), check, identity)
-		return result.OK, result
+	s.operateAction(w, backend, func(ctx context.Context, _ Backend) ActionResult {
+		return closer.CloseSMBSession(ctx, r.PathValue(apiParamName), check, identity)
 	})
 }

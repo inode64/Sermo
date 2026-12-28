@@ -123,6 +123,15 @@ func firstExistingStringPath(candidates []string) string {
 // resolveCandidatePath is firstExistingStringPath that also reports whether
 // the returned path exists, or is only the fallback when no candidate does.
 func resolveCandidatePath(candidates []string) (path string, found bool) {
+	return selectCandidatePath(candidates, func(path string) bool {
+		_, err := hostfs.StatTarget(path)
+		return err == nil
+	})
+}
+
+// selectCandidatePath returns the first candidate that accept takes, or the
+// fallback firstExistingPath describes and false.
+func selectCandidatePath(candidates []string, accept func(path string) bool) (path string, found bool) {
 	var firstLiteral, firstAny string
 	for _, p := range candidates {
 		p = expandEnvString(p)
@@ -133,15 +142,16 @@ func resolveCandidatePath(candidates []string) (path string, found bool) {
 			firstAny = p
 		}
 		if cfgval.IsGlobPattern(p) {
-			if matches, err := filepath.Glob(p); err == nil && len(matches) > 0 {
-				return matches[0], true
+			matches, err := filepath.Glob(p)
+			if i := slices.IndexFunc(matches, accept); err == nil && i >= 0 {
+				return matches[i], true
 			}
 			continue
 		}
 		if firstLiteral == "" {
 			firstLiteral = p
 		}
-		if _, err := hostfs.StatTarget(p); err == nil {
+		if accept(p) {
 			return p, true
 		}
 	}

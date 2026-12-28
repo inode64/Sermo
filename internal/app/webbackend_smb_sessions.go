@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -125,14 +126,7 @@ func freshSMBSessionVerifier(entry *webEntry, deps Deps) func(context.Context, o
 		if !ok {
 			return process.Process{}, errors.New("SMB session source changed; refresh and try again")
 		}
-		timeout := source.timeout
-		if timeout <= 0 {
-			timeout = deps.DefaultTimeout
-		}
-		if timeout <= 0 {
-			timeout = DefaultEngineCheckTimeout
-		}
-		ctx, cancel := context.WithTimeout(ctx, timeout)
+		ctx, cancel := context.WithTimeout(ctx, cmp.Or(source.timeout, deps.DefaultTimeout, DefaultEngineCheckTimeout))
 		defer cancel()
 		sessions, err := checks.SampleSMBSessions(ctx, deps.ExecxRunner, source.config, deps.SMBSessionIdentity)
 		if err != nil {

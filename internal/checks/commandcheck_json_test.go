@@ -219,7 +219,7 @@ func TestBuildCommandCheckJSONOptionErrors(t *testing.T) {
 		"expect_json bad op":        {map[string]any{"expect_json": map[string]any{"a": map[string]any{"op": "=>", "value": 1}}}, "op"},
 		"max_increase bad path":     {map[string]any{"max_increase": map[string]any{`a["x"]b`: 0}, "within": "10m"}, "followed by . or ["},
 		"max_increase alone":        {map[string]any{"max_increase": map[string]any{"a": 0}}, "requires within"},
-		"within alone":              {map[string]any{"within": "10m"}, "within requires max_increase"},
+		"within alone":              {map[string]any{"within": "10m"}, "within is only accepted with max_increase"},
 		"max_increase not mapping":  {map[string]any{"max_increase": 5, "within": "10m"}, "must be a mapping"},
 		"negative bound":            {map[string]any{"max_increase": map[string]any{"a": -1}, "within": "10m"}, "non-negative integer"},
 		"non-integer bound":         {map[string]any{"max_increase": map[string]any{"a": "lots"}, "within": "10m"}, "non-negative integer"},

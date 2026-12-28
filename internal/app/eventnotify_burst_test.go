@@ -241,7 +241,7 @@ func TestEventNotifierFailedRecoverySummaryCannotBecomeReminder(t *testing.T) {
 	target.fail = true
 	router.remind(t.Context())
 	key, _, _ := eventNotifyIdentity(Event{Watch: "root", Kind: eventKindRecovered})
-	if pending := router.bursts["ops"].pending[key]; pending.record.Phase != eventNotifyPhaseRecovered {
+	if pending := router.bursts["ops"].pending[key]; pending.record.Phase != eventKindRecovered {
 		t.Fatal("stale reminder replaced pending recovery")
 	}
 	target.fail = false
@@ -322,7 +322,7 @@ func TestEventNotifierFailedRecoveryIsRetriedBySummary(t *testing.T) {
 	down := &flakyNotifier{errs: []error{errors.New("rejected"), errors.New("rejected")}}
 	router.Update(config.EventNotification{Targets: []string{"ops"}, RepeatInterval: time.Hour}, map[string]notify.Notifier{"ops": down})
 	router.deliver(t.Context(), eventNotification{Event: recovered})
-	if pending := router.bursts["ops"].pending[key]; pending.record.Phase != eventNotifyPhaseRecovered {
+	if pending := router.bursts["ops"].pending[key]; pending.record.Phase != eventKindRecovered {
 		t.Fatal("failed recovery was not kept for retry")
 	}
 

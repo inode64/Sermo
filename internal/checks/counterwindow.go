@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -107,44 +108,61 @@ type fieldGrowth struct {
 	missing bool
 }
 
+// ValidateMaxIncrease applies the builder's grammar of max_increase and within to
+// a connection or command check. compile is as in parseFieldIncreases.
+func ValidateMaxIncrease(entry map[string]any, compile func(string) ([]string, error)) error {
+	_, _, err := parseFieldIncreases(entry, compile)
+	return err
+}
+
 // parseFieldIncreases parses max_increase (field -> non-negative integer; 0
-// fails on any rise) and its within span. Growth is measured over wall-clock
-// time, not cycles, so one requires the other — the same contract as the
-// strays check. compile turns each field into its lookup path; nil keeps the
-// field as a flat key.
-func parseFieldIncreases(entry map[string]any, compile func(string) ([]string, error)) ([]fieldIncrease, time.Duration, string) {
+// fails on any rise) and its within span. compile turns each field into its
+// lookup path; nil keeps the field as a flat key.
+func parseFieldIncreases(entry map[string]any, compile func(string) ([]string, error)) ([]fieldIncrease, time.Duration, error) {
+	window, err := growthSpan(entry)
 	raw, present := entry[CheckKeyMaxIncrease]
 	if !present {
-		if _, hasWindow := entry[CheckKeyWithin]; hasWindow {
-			return nil, 0, CheckKeyWithin + " requires " + CheckKeyMaxIncrease
-		}
-		return nil, 0, ""
+		return nil, 0, err
 	}
+	errs := []error{err}
 	m, ok := raw.(map[string]any)
 	if !ok || len(m) == 0 {
-		return nil, 0, CheckKeyMaxIncrease + " must be a mapping of field -> non-negative integer"
-	}
-	window := cfgval.Duration(entry[CheckKeyWithin])
-	if window <= 0 {
-		return nil, 0, CheckKeyMaxIncrease + " requires " + CheckKeyWithin + " as a positive duration"
+		errs = append(errs, errors.New(CheckKeyMaxIncrease+" must be a mapping of field -> non-negative integer"))
 	}
 	out := make([]fieldIncrease, 0, len(m))
 	for _, field := range slices.Sorted(maps.Keys(m)) {
 		n, ok := cfgval.Int(m[field])
 		if !ok || n < 0 {
-			return nil, 0, CheckKeyMaxIncrease + "." + field + " must be a non-negative integer"
+			errs = append(errs, fmt.Errorf("%s.%s must be a non-negative integer", CheckKeyMaxIncrease, field))
 		}
 		inc := fieldIncrease{field: field, limit: float64(n), state: &counterWindow{}}
 		if compile != nil {
-			path, err := compile(field)
+			inc.path, err = compile(field)
 			if err != nil {
-				return nil, 0, CheckKeyMaxIncrease + ": " + err.Error()
+				errs = append(errs, fmt.Errorf("%s: %w", CheckKeyMaxIncrease, err))
 			}
-			inc.path = path
 		}
 		out = append(out, inc)
 	}
-	return out, window, ""
+	return out, window, errors.Join(errs...)
+}
+
+// growthSpan reads the within span of a max_increase bound. Growth is measured
+// over wall-clock time, not cycles, so each key requires the other.
+func growthSpan(entry map[string]any) (time.Duration, error) {
+	_, bounded := entry[CheckKeyMaxIncrease]
+	raw, spanned := entry[CheckKeyWithin]
+	window := cfgval.Duration(raw)
+	switch {
+	case spanned && !bounded:
+		return 0, errors.New(CheckKeyWithin + " is only accepted with " + CheckKeyMaxIncrease)
+	case bounded && !spanned:
+		return 0, errors.New(CheckKeyMaxIncrease + " requires " + CheckKeyWithin + ", the wall-clock span the growth is measured over")
+	case bounded && window <= 0:
+		return 0, errors.New(CheckKeyWithin + " must be a valid positive duration")
+	default:
+		return window, nil
+	}
 }
 
 // sampleFieldIncreases advances every max_increase window with this cycle's

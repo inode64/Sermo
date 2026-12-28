@@ -636,18 +636,7 @@ func (w *Watch) dispatchLVMTransition(ctx context.Context, res checks.Result) {
 	changed.Data["lvm_reasons"] = transition.Reasons
 	changed.Data["lvm_previous_reasons"] = transition.PreviousReasons
 	changed.Message = fmt.Sprintf("lvm state %s -> %s", transition.OldState, transition.NewState)
-	level := w.transitionSeverity(changed)
-	msg := watchMessage(w.Name, changed.Message, transitionEnv(w.Name, w.CheckType, changed, level))
-	if w.DryRun {
-		dispatchNotifyFiltered(ctx, w.Notifiers, msg, w.Name, w.emit, dryRunConsoleNotifier)
-		return
-	}
-	if w.InPanic != nil && w.InPanic() {
-		w.emit(Event{Watch: w.Name, Kind: eventKindPanicSuppressed, Message: "panic mode: LVM notification suppressed: " + changed.Message})
-		return
-	}
-	w.noteTransition(ctx, changed, level)
-	dispatchNotify(ctx, w.Notifiers, msg, w.Name, w.emit)
+	w.deliverTransition(ctx, "LVM", changed)
 }
 
 func (w *Watch) dispatchRaidTransitions(ctx context.Context, res checks.Result) {
@@ -663,27 +652,31 @@ func (w *Watch) dispatchRaidTransitions(ctx context.Context, res checks.Result) 
 			arrayChanges[transition.Array] = append(arrayChanges[transition.Array], transition)
 			continue
 		}
-		w.dispatchRaidTransition(ctx, res, transition)
+		w.deliverTransition(ctx, raidTransitionLabel, raidTransitionResult(res, transition))
 	}
 	for _, array := range slices.Sorted(maps.Keys(arrayChanges)) {
-		w.dispatchRaidTransition(ctx, res, combineRaidArrayChanges(array, arrayChanges[array]))
+		w.deliverTransition(ctx, raidTransitionLabel, raidTransitionResult(res, combineRaidArrayChanges(array, arrayChanges[array])))
 	}
 }
 
-func (w *Watch) dispatchRaidTransition(ctx context.Context, res checks.Result, transition checks.RaidTransition) {
-	transitionResult := raidTransitionResult(res, transition)
-	level := w.transitionSeverity(transitionResult)
-	env := transitionEnv(w.Name, w.CheckType, transitionResult, level)
+// raidTransitionLabel names a RAID transition in its panic-mode event.
+const raidTransitionLabel = "RAID"
+
+// deliverTransition sends the notification of one RAID/LVM transition, with the
+// dry-run and panic gates every watch notification has.
+func (w *Watch) deliverTransition(ctx context.Context, label string, changed checks.Result) {
+	level := w.transitionSeverity(changed)
+	msg := watchMessage(w.Name, changed.Message, transitionEnv(w.Name, w.CheckType, changed, level))
 	if w.DryRun {
-		dispatchNotifyFiltered(ctx, w.Notifiers, watchMessage(w.Name, transitionResult.Message, env), w.Name, w.emit, dryRunConsoleNotifier)
+		dispatchNotifyFiltered(ctx, w.Notifiers, msg, w.Name, w.emit, dryRunConsoleNotifier)
 		return
 	}
 	if w.InPanic != nil && w.InPanic() {
-		w.emit(Event{Watch: w.Name, Kind: eventKindPanicSuppressed, Message: "panic mode: RAID notification suppressed: " + transitionResult.Message})
+		w.emit(Event{Watch: w.Name, Kind: eventKindPanicSuppressed, Message: "panic mode: " + label + " notification suppressed: " + changed.Message})
 		return
 	}
-	w.noteTransition(ctx, transitionResult, level)
-	dispatchNotify(ctx, w.Notifiers, watchMessage(w.Name, transitionResult.Message, env), w.Name, w.emit)
+	w.noteTransition(ctx, changed, level)
+	dispatchNotify(ctx, w.Notifiers, msg, w.Name, w.emit)
 }
 
 // transitionSeverity grades a RAID/LVM lifecycle notification: the result's
@@ -1048,6 +1041,10 @@ func dispatchNotifyFiltered(ctx context.Context, notifiers []notify.Notifier, ms
 func dryRunConsoleNotifier(n notify.Notifier) bool {
 	return n != nil && n.Type() == notify.TypeWall
 }
+
+// panicHookNotifySuppressed is the panic label of a watcher whose only actions are
+// its hook and its notifiers.
+const panicHookNotifySuppressed = "panic mode: hook/notify suppressed"
 
 // watchFireSpec carries the shared wiring a watcher needs to dispatch one
 // fire: the dry-run/panic gates, the hook, an optional extra action, and the

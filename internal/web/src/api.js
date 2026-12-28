@@ -67,6 +67,7 @@ const apiSuffixRelease = "/release";
 const apiSuffixRuntime = "/runtime";
 const apiSuffixSessions = "/sessions";
 const apiSuffixSLA = "/sla";
+const apiSuffixSMBSessions = "/smb-sessions";
 const apiSuffixTest = "/test";
 const apiSuffixTerminalSessions = "/terminal-sessions";
 const apiActionClose = "close";
@@ -92,6 +93,8 @@ export function apiActionSuffix(action, query = "") { return `/${action}${query}
 export function serviceButtonAPI(name, button) { return serviceAPI(name, `/button/${encodeURIComponent(button)}`); }
 function apiLimitSuffix(base, limit) { return `${base}?${apiQueryLimit}=${limit}`; }
 function apiSinceSuffix(base, since) { return `${base}?${apiQuerySince}=${since}`; }
+// apiOptionalQuery appends one query parameter, or nothing without a value.
+function apiOptionalQuery(key, value) { return value ? `&${key}=${encodeURIComponent(value)}` : ""; }
 
 export function applicationEventsAPI(name, limit) {
   return apiEntityPath(apiApplicationsPath, name, apiLimitSuffix(apiSuffixEvents, limit));
@@ -114,20 +117,17 @@ export function refreshAPI(base) { return `${base}${apiSuffixRefresh}`; }
 export function serviceAPI(name, suffix = "") { return apiEntityPath(apiServicesPath, name, suffix); }
 export function serviceEventsAPI(name, limit) { return serviceAPI(name, apiLimitSuffix(apiSuffixEvents, limit)); }
 export function serviceMetricsAPI(name, check, since, metric = "") {
-  const metricQuery = metric ? `&metric=${encodeURIComponent(metric)}` : "";
-  return serviceAPI(name, `${apiSuffixMetrics}?${apiQueryCheck}=${encodeURIComponent(check)}&${apiQuerySince}=${since}${metricQuery}`);
+  return serviceAPI(name, `${apiSuffixMetrics}?${apiQueryCheck}=${encodeURIComponent(check)}&${apiQuerySince}=${since}${apiOptionalQuery(apiQueryMetric, metric)}`);
 }
 export function servicePreflightAPI(name) { return serviceAPI(name, apiSuffixPreflight); }
 export function serviceRuntimeAPI(name, since) { return serviceAPI(name, apiSinceSuffix(apiSuffixRuntime, since)); }
 export function serviceSLAAPI(name, since, check = "", metric = "") {
-  const checkQuery = check ? `&${apiQueryCheck}=${encodeURIComponent(check)}` : "";
-  const metricQuery = metric ? `&${apiQueryMetric}=${encodeURIComponent(metric)}` : "";
-  return serviceAPI(name, `${apiSinceSuffix(apiSuffixSLA, since)}${checkQuery}${metricQuery}`);
+  return serviceAPI(name, `${apiSinceSuffix(apiSuffixSLA, since)}${apiOptionalQuery(apiQueryCheck, check)}${apiOptionalQuery(apiQueryMetric, metric)}`);
 }
 export function sshSessionCloseAPI(name, pid, startTicks, terminal, managedByLogind = false) {
   const query = new URLSearchParams({ [apiQueryStartTicks]: String(startTicks), [apiQueryTerminal]: terminal });
   if (managedByLogind) query.set(apiQueryManagedByLogind, "true");
-  return serviceAPI(name, `${apiSuffixSessions}/${encodeURIComponent(pid)}/close?${query.toString()}`);
+  return serviceAPI(name, `${apiSuffixSessions}/${encodeURIComponent(pid)}/${apiActionClose}?${query.toString()}`);
 }
 export function terminalSessionCloseAPI(service, check, multiplexer, session, user, identity) {
   const query = new URLSearchParams({
@@ -159,8 +159,7 @@ export function watchEventsAPI(name, limit) {
   return eventsAPI(new URLSearchParams({ [apiQueryWatch]: name, [apiQueryLimit]: limit }));
 }
 export function watchSLAAPI(name, since, metric = "") {
-  const metricQuery = metric ? `&${apiQueryMetric}=${encodeURIComponent(metric)}` : "";
-  return watchAPI(name, `${apiSinceSuffix(apiSuffixSLA, since)}${metricQuery}`);
+  return watchAPI(name, `${apiSinceSuffix(apiSuffixSLA, since)}${apiOptionalQuery(apiQueryMetric, metric)}`);
 }
 // A watch has exactly one check, so its metric series is named by ?metric= alone.
 export function watchMetricsAPI(name, metric, since) {
@@ -168,6 +167,6 @@ export function watchMetricsAPI(name, metric, since) {
 }
 
 export function smbSessionCloseAPI(service, check, identity) {
-  const query = new URLSearchParams({ identity });
-  return serviceAPI(service, `/smb-sessions/${encodeURIComponent(check)}/close?${query.toString()}`);
+  const query = new URLSearchParams({ [apiQueryIdentity]: identity });
+  return serviceAPI(service, `${apiSuffixSMBSessions}/${encodeURIComponent(check)}/${apiActionClose}?${query.toString()}`);
 }

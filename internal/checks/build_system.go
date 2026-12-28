@@ -77,13 +77,8 @@ func buildTerminalSessionsCheck(b base, entry map[string]any, deps Deps) (Check,
 	if errs != "" {
 		return nil, errs
 	}
-	config := TerminalSessionConfig{
-		Multiplexer:       cfgval.AsString(entry[CheckKeyMultiplexer]),
-		Binary:            cfgval.AsString(entry[CheckKeyBinary]),
-		User:              cfgval.String(entry[CheckKeyUser]),
-		Socket:            cfgval.AsString(entry[CheckKeySocket]),
-		ResidualProcesses: deps.TerminalResidualProcesses,
-	}
+	config := TerminalSessionConfigFromEntry(entry)
+	config.ResidualProcesses = deps.TerminalResidualProcesses
 	if err := config.Validate(); err != nil {
 		return nil, "terminal_sessions check: " + err.Error()
 	}

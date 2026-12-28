@@ -161,7 +161,7 @@ func buildClockCheck(b base, entry map[string]any) (Check, string) {
 	port := 0
 	if raw, present := entry[CheckKeyPort]; present {
 		n, ok := cfgval.Int(raw)
-		if !ok || n < cfgval.MinTCPPort || n > cfgval.MaxTCPPort {
+		if !ok || !cfgval.ValidTCPPort(n) {
 			return nil, "clock check port must be an integer in " + cfgval.TCPPortRange()
 		}
 		port = n

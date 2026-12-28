@@ -281,7 +281,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		// cannot attach Basic credentials or the host-scoped session cookie) and
 		// proxies keep their Host.
 		if s.Auth.answersWithoutCredential() && s.Addr != "" && !s.hostAllowed(r.Host) {
-			writeJSON(w, http.StatusMisdirectedRequest, ActionResult{OK: false, Message: authMessageForeignHost})
+			writeError(w, http.StatusMisdirectedRequest, authMessageForeignHost)
 			return
 		}
 
@@ -290,7 +290,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		// dashboard's fetch). Checked before auth so a forged cross-site request is
 		// rejected even when the browser would attach cached credentials.
 		if !isReadMethod(r.Method) && !policy.formPost && r.Header.Get(HeaderCSRF) == "" {
-			writeJSON(w, http.StatusForbidden, ActionResult{OK: false, Message: authMessageMissingCSRFHeader})
+			writeError(w, http.StatusForbidden, authMessageMissingCSRFHeader)
 			return
 		}
 		ctx := context.WithValue(context.WithValue(r.Context(), roleCtxKey{}, role), sessionCtxKey{}, session)
@@ -303,7 +303,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 			return
 		}
 		if !isReadMethod(r.Method) && role != roleAdmin {
-			writeJSON(w, http.StatusForbidden, ActionResult{OK: false, Message: authMessageReadOnly})
+			writeError(w, http.StatusForbidden, authMessageReadOnly)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
@@ -328,7 +328,7 @@ func (*Server) denyUnauthenticated(w http.ResponseWriter, r *http.Request) {
 		redirectWithin(w, r, routePathLogin[1:])
 		return
 	}
-	writeJSON(w, http.StatusUnauthorized, ActionResult{OK: false, Message: authMessageRequired})
+	writeError(w, http.StatusUnauthorized, authMessageRequired)
 }
 
 // isPageLoad reports whether an unauthenticated request is a person loading a

@@ -389,9 +389,9 @@ func buildConnCheck(b base, proto conn.Protocol, entry map[string]any) (Check, s
 		return nil, protoName + " check: " + lwarn
 	}
 	c.latencyAssertion = newValueMatcher(lop, lval)
-	increases, window, iwarnMax := parseFieldIncreases(entry, nil)
-	if iwarnMax != "" {
-		return nil, protoName + " check: " + iwarnMax
+	increases, window, err := parseFieldIncreases(entry, nil)
+	if err != nil {
+		return nil, protoName + " check: " + err.Error()
 	}
 	c.increases, c.window = increases, window
 	c.onChange = cfgval.Bool(entry[CheckKeyOnChange])

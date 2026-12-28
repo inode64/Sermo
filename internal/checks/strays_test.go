@@ -157,7 +157,7 @@ func TestStraysCheckRejectsInvalidBounds(t *testing.T) {
 		{"negative max", map[string]any{CheckKeyMax: -1}, "max must be a non-negative integer"},
 		{"zero increase", map[string]any{CheckKeyMaxIncrease: 0, CheckKeyWithin: "5m"}, "max_increase must be a positive integer"},
 		{"increase without window", map[string]any{CheckKeyMaxIncrease: 3}, "requires within"},
-		{"window without increase", map[string]any{CheckKeyWithin: "5m"}, "within requires max_increase"},
+		{"window without increase", map[string]any{CheckKeyWithin: "5m"}, "within is only accepted with max_increase"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, warn := buildStraysCheck(base{name: straysCheckTestName}, tc.entry, straysDeps()); !strings.Contains(warn, tc.want) {

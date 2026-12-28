@@ -170,7 +170,6 @@ func (h *harness) engine() Engine {
 			}
 			return func() error { h.released++; return nil }, nil
 		},
-		LockTTL:    time.Minute,
 		NamedLocks: func() ([]locks.Lock, error) { return h.named, nil },
 		Guard: func(context.Context, string) (rules.GuardBlock, error) {
 			return rules.GuardBlock{Rule: h.guardRule, Reason: h.guardReason}, h.guardErr
@@ -1829,10 +1828,16 @@ func TestNewWiresDefaultRuntimeDeps(t *testing.T) {
 		Sleep:      func(time.Duration) {},
 	})
 
-	if engine.LockTTL != 5*time.Minute {
-		t.Fatalf("LockTTL = %v, want default 5m", engine.LockTTL)
+	acquire := engine.AcquireLock
+	var ttl time.Duration
+	engine.AcquireLock = func(d time.Duration) (func() error, error) {
+		ttl = d
+		return acquire(d)
 	}
 	res := engine.Do(context.Background(), actionStart)
+	if ttl != 5*time.Minute {
+		t.Fatalf("lock TTL = %v, want default 5m", ttl)
+	}
 	if res.Status != ResultOK {
 		t.Fatalf("status = %q (%s), checks=%+v", res.Status, res.Message, res.Checks)
 	}

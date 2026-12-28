@@ -74,7 +74,6 @@ type Engine struct {
 	IfRunning   bool
 	Manager     servicemgr.Manager
 	AcquireLock func(ttl time.Duration) (release func() error, err error)
-	LockTTL     time.Duration
 	NamedLocks  func() ([]locks.Lock, error)
 	Guard       func(ctx context.Context, action string) (rules.GuardBlock, error)
 	Preflight   func(ctx context.Context) checks.Outcome
@@ -290,8 +289,11 @@ func (e Engine) run(ctx context.Context, p plan) (result Result) {
 		return result
 	}
 
-	// Step 3: acquire the internal operation lock; fail fast if held.
-	release, err := e.AcquireLock(max(e.LockTTL, timeout+lockTTLMargin))
+	// Step 3: acquire the internal operation lock; fail fast if held. It must
+	// outlive the operation it guards: a long graceful stop that let it expire
+	// mid-flight would admit a second operation on the same service, whose
+	// SIGKILL could then hit the freshly restarted PID.
+	release, err := e.AcquireLock(max(defaultLockTTL, timeout+lockTTLMargin))
 	if err != nil {
 		applyLockError(&result, err)
 		return result

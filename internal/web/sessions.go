@@ -207,14 +207,13 @@ func (s *Server) handleSSHSessionClose(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.operate(w, backend, func(ctx context.Context, backend Backend) (bool, any) {
-		res := backend.CloseSSHSession(ctx, r.PathValue(apiParamName), SSHSession{
+	s.operateAction(w, backend, func(ctx context.Context, backend Backend) ActionResult {
+		return backend.CloseSSHSession(ctx, r.PathValue(apiParamName), SSHSession{
 			PID:             pid,
 			StartTicks:      startTicks,
 			Terminal:        terminal,
 			ManagedByLogind: managedByLogind,
 		})
-		return res.OK, res
 	})
 }
 
@@ -236,9 +235,8 @@ func (s *Server) handleTerminalSessionClose(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid terminal session identity")
 		return
 	}
-	s.operate(w, backend, func(ctx context.Context, backend Backend) (bool, any) {
-		res := backend.CloseTerminalSession(ctx, r.PathValue(apiParamName), session)
-		return res.OK, res
+	s.operateAction(w, backend, func(ctx context.Context, backend Backend) ActionResult {
+		return backend.CloseTerminalSession(ctx, r.PathValue(apiParamName), session)
 	})
 }
 
@@ -254,9 +252,8 @@ func (s *Server) handleEmptyTerminalSessionClose(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "terminal session check is required")
 		return
 	}
-	s.operate(w, backend, func(ctx context.Context, backend Backend) (bool, any) {
-		res := backend.CloseEmptyTerminalSession(ctx, r.PathValue(apiParamName), check)
-		return res.OK, res
+	s.operateAction(w, backend, func(ctx context.Context, backend Backend) ActionResult {
+		return backend.CloseEmptyTerminalSession(ctx, r.PathValue(apiParamName), check)
 	})
 }
 
@@ -292,8 +289,7 @@ func (s *Server) handleDBQueryKill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "mode must be "+checks.DBQueryKillModeSummary)
 		return
 	}
-	s.operate(w, backend, func(ctx context.Context, _ Backend) (bool, any) {
-		res := killer.KillDBQuery(ctx, r.PathValue(apiParamName), req)
-		return res.OK, res
+	s.operateAction(w, backend, func(ctx context.Context, _ Backend) ActionResult {
+		return killer.KillDBQuery(ctx, r.PathValue(apiParamName), req)
 	})
 }
