@@ -61,12 +61,8 @@ func TestProcBootTimeValueRejectsUnsignedOverflow(t *testing.T) {
 	}
 }
 
-// TestOSReaderProcfs exercises the real /proc readers. It is Linux-only (the
-// procfs layout it parses does not exist elsewhere).
+// TestOSReaderProcfs exercises the real /proc readers.
 func TestOSReaderProcfs(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("OSReader reads Linux /proc")
-	}
 	r := OSReader{}
 
 	if ticks, ok := r.SystemCPU(); !ok || ticks.Total == 0 || ticks.Busy > ticks.Total {
@@ -267,9 +263,6 @@ func TestParseProcMeminfoTotalsAvailableEqualsTotal(t *testing.T) {
 // idle siblings. Comparing the peak against the average is what a per-process
 // maximum could never show.
 func TestOSReaderProcessThreadCPU(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("OSReader reads Linux /proc")
-	}
 	r := OSReader{}
 	pid := os.Getpid()
 

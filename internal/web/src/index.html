@@ -179,7 +179,7 @@
 <details id="libraries-section" open class="panel panel-hidden" data-view="software" data-panel="libraries">
   <summary><h2 class="summary-title">Installed libraries <span id="libraries-count" class="muted"></span></h2></summary>
   <div class="panel-controls"></div>
-  <table class="apps-table libraries-table">
+  <table class="apps-table">
     <caption class="visually-hidden">Installed libraries</caption>
     <thead></thead>
     <tbody id="library-rows"></tbody>
@@ -264,9 +264,9 @@
           <option value="orphan_processes">orphan_processes</option>
         </select>
         <label for="event-from" class="visually-hidden">Show events from date and time</label>
-        <input id="event-from" type="datetime-local" class="event-date" title="From (local time)" aria-label="Show events from date and time">
+        <input id="event-from" type="datetime-local" title="From (local time)" aria-label="Show events from date and time">
         <label for="event-to" class="visually-hidden">Show events until date and time</label>
-        <input id="event-to" type="datetime-local" class="event-date" title="Until (local time)" aria-label="Show events until date and time">
+        <input id="event-to" type="datetime-local" title="Until (local time)" aria-label="Show events until date and time">
         <label for="event-before" class="visually-hidden">Clear events before cutoff</label>
         <input id="event-before" type="text" data-admin placeholder="before (e.g. 720h)" title="Optional: clear only events older than this positive duration or non-future RFC3339 timestamp" aria-describedby="event-before-hint">
         <button id="event-clear" class="danger-btn" data-admin type="button" aria-label="Clear event log">clear log</button>
@@ -400,7 +400,7 @@
   </div>
   <div class="modal-foot">
     <button type="button" data-mount-umount-result="false" aria-label="Cancel unmount">cancel</button>
-    <button type="button" id="mount-umount-ok" class="danger-btn" data-mount-umount-result="true" aria-label="Confirm unmount">umount</button>
+    <button type="button" class="danger-btn" data-mount-umount-result="true" aria-label="Confirm unmount">umount</button>
   </div>
 </dialog>
 
@@ -436,7 +436,7 @@
   </div>
   <div class="modal-foot">
     <button type="button" data-notify-mute-result="false" aria-label="Cancel notification mute">cancel</button>
-    <button type="button" id="notify-mute-ok" data-notify-mute-result="true" aria-label="Confirm notification mute">mute</button>
+    <button type="button" data-notify-mute-result="true" aria-label="Confirm notification mute">mute</button>
   </div>
 </dialog>
 

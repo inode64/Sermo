@@ -70,8 +70,7 @@ func DistinctUserCount() (int, error) {
 	return distinctUsers(slices.DeleteFunc(sessions, func(s Session) bool { return s.Stale(terminal, hostfs.ReadFile) })), nil
 }
 
-// DefaultPaths returns the usual utmp locations in lookup order. The returned
-// slice is a copy; off Linux it is nil.
+// DefaultPaths returns a copy of the usual utmp locations in lookup order.
 func DefaultPaths() []string {
 	return slices.Clone(defaultPaths)
 }

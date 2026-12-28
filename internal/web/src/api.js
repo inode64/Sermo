@@ -14,7 +14,6 @@ const apiEventsClearPath = "api/events/clear";
 export const apiHostPath = "api/host";
 export const apiLibrariesPath = "api/libraries";
 export const apiLocksPath = "api/locks";
-export const apiMonitoringPath = "api/monitoring";
 export const apiMountsPath = "api/mounts";
 export const apiNotifiersPath = "api/notifiers";
 const apiPanicPath = "api/panic";

@@ -446,8 +446,7 @@ func buildMetricWatches(name string, entry, checkEntry map[string]any, deps Deps
 			continue
 		}
 		actions, err := resolveWatchActions(mEntry, deps, watchActionOptions{
-			parseRecoverHook: true,
-			emptyMessage:     "then requires a hook and/or notify",
+			emptyMessage: "then requires a hook and/or notify",
 		})
 		if err != nil {
 			warns = append(warns, watchSubjectPrefix+name+".metrics."+key+": "+err.Error())

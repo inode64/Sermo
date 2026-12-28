@@ -1,5 +1,3 @@
-//go:build linux
-
 package checks
 
 import (
@@ -8,7 +6,7 @@ import (
 )
 
 // familyV4 and familyV6 are the netlink address-family selectors for the route
-// query. On Linux they are the kernel constants netlink itself uses.
+// query.
 const (
 	familyV4 = netlink.FAMILY_V4
 	familyV6 = netlink.FAMILY_V6

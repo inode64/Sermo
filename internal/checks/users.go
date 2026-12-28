@@ -36,8 +36,7 @@ func (c usersCheck) Run(_ context.Context) Result {
 	return res
 }
 
-// defaultUsersSampler counts distinct users from the system utmp (returns an
-// error off Linux, where there is no utmp).
+// defaultUsersSampler counts distinct users from the system utmp.
 func defaultUsersSampler() (int, error) {
 	n, err := utmp.DistinctUserCount()
 	if err != nil {

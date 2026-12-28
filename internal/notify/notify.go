@@ -251,11 +251,7 @@ func NewTargetedTTY(name string, users []string) (Notifier, error) {
 	if len(userSet) == 0 {
 		return nil, fmt.Errorf("targeted tty notifier %s requires at least one user", name)
 	}
-	notifier, err := buildTargetedTTY(name, userSet)
-	if err != nil {
-		return nil, fmt.Errorf("build targeted tty notifier %s: %w", name, err)
-	}
-	return notifier, nil
+	return newTTY(name, TypeTTY, userSet), nil
 }
 
 // EntryMinSeverity returns the lowest severity a notifier entry receives from

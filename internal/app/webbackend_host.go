@@ -21,8 +21,8 @@ const (
 )
 
 // hostUptime returns how long the host/server has been running since boot,
-// read natively from /proc/uptime. The second return is false when the host
-// uptime is unavailable (e.g. the file is missing on non-Linux systems).
+// read natively from /proc/uptime. The second return is false when the file
+// cannot be read.
 func hostUptime() (time.Duration, bool) {
 	data, err := hostfs.ReadFile(procUptimePath)
 	if err != nil {

@@ -1,5 +1,3 @@
-//go:build linux
-
 package notify
 
 import (
@@ -46,10 +44,6 @@ func (t ttyTarget) String() string { return t.path }
 
 func buildTTY(name string, entry map[string]any) (Notifier, error) {
 	return newTTY(name, TypeTTY, strutil.Set(cfgval.StringList(entry[KeyUsers]))), nil
-}
-
-func buildTargetedTTY(name string, users map[string]struct{}) (Notifier, error) {
-	return newTTY(name, TypeTTY, users), nil
 }
 
 func buildWall(name string, _ map[string]any) (Notifier, error) {

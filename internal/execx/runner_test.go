@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -90,9 +89,6 @@ func TestRunnerOrDefault(t *testing.T) {
 }
 
 func TestCommandRunnerTimeoutKillsProcessGroup(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("process-group cancellation is linux-specific")
-	}
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	env := []string{
 		"PATH=/bin:/usr/bin",
@@ -161,9 +157,6 @@ func TestHelperProcessJoinsGroup(t *testing.T) {
 // The timeout must kill the group it was started in and the command itself,
 // never the group it moved to. A decoy group stands in for the daemon's.
 func TestCommandRunnerTimeoutKillsOnlyTheStartedGroup(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("process-group cancellation is linux-specific")
-	}
 	decoy := exec.Command("sleep", "30")
 	decoy.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := decoy.Start(); err != nil {
@@ -226,9 +219,6 @@ func TestCommandRunnerTimeoutKillsOnlyTheStartedGroup(t *testing.T) {
 // probe, one leaked inotify instance per sampling round until uid 0 hit
 // fs.inotify.max_user_instances and the host could not start a user manager.
 func TestRunProbeCollectsSurvivingProcessGroup(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("process-group collection is linux-specific")
-	}
 	pidFile := filepath.Join(t.TempDir(), "daemon.pid")
 
 	// The probe exits immediately; the daemon it detached keeps running.
@@ -263,9 +253,6 @@ func TestRunProbeCollectsSurvivingProcessGroup(t *testing.T) {
 // Run must keep leaving background work alone: an operator hook may detach a
 // process on purpose, so only probes collect their group.
 func TestRunLeavesBackgroundWorkAlone(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("process-group collection is linux-specific")
-	}
 	pidFile := filepath.Join(t.TempDir(), "background.pid")
 
 	_, err := CommandRunner{}.Run(context.Background(), "sh", "-c",
@@ -288,9 +275,6 @@ func TestRunLeavesBackgroundWorkAlone(t *testing.T) {
 }
 
 func TestRunAcceptsSuccessfulCommandWithInheritedOutputPipe(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell background-process behavior is Unix-specific")
-	}
 	start := time.Now()
 	res, err := CommandRunner{}.Run(context.Background(), "sh", "-c", "sleep 3 &")
 	if err != nil {

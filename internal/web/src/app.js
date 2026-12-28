@@ -1457,8 +1457,7 @@ function fmtMonitorSource(src) {
 function unitCell(s) {
   // The init backend is system-wide (shown once in the daemon status), so the
   // per-row cell shows only the unit.
-  const unit = s.unit ? tpl`<span class="mono" title="${s.unit}">${s.unit}</span>` : mutedDash;
-  return tpl`<div class="unit-cell">${unit}</div>`;
+  return s.unit ? tpl`<span class="mono" title="${s.unit}">${s.unit}</span>` : mutedDash;
 }
 
 function policyStateClass(state) {
@@ -1477,7 +1476,7 @@ function policyCell(s) {
   // A paused service shows its state in the State column; don't repeat it here.
   if (state === targetStatePaused) return mutedDash;
   const cd = s.policy_cooldown ? tpl`<div class="muted mono">${s.policy_cooldown}</div>` : nothing;
-  return tpl`<div class="policy-cell"><span class="${policyStateClass(state)}">${state}</span>${cd}</div>`;
+  return tpl`<span class="${policyStateClass(state)}">${state}</span>${cd}`;
 }
 
 // locksCell names the active locks, it does not just count them: they are what
@@ -3982,7 +3981,7 @@ function renderWatchProcessesSection(w) {
   return tpl`<table class="detail-compact-table watch-process-table">
     <caption class="visually-hidden">Unowned processes</caption>
     <thead><tr><th scope="col">PID</th><th scope="col">CMD</th><th scope="col">User</th><th scope="col">Reason</th><th scope="col" title="CPU used by this process, normalized to one core">CPU</th><th scope="col">Mem</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead>
-    <tbody>${procs.map((p) => tpl`<tr class="watch-process-row">
+    <tbody>${procs.map((p) => tpl`<tr>
       <td>${p.pid}</td>
       <td>${procLabel(p)}</td>
       <td class="muted">${p.user || ""}</td>
@@ -4711,7 +4710,6 @@ const dbQuerySortKeys = {
   type: (row) => row.kind,
   user: (row) => row.user,
   database: (row) => row.database,
-  client: (row) => row.client,
   id: (row) => row.id,
   state: (row) => row.state,
   running: (row) => row.running,
@@ -5024,22 +5022,12 @@ function serviceLockDetail(d) {
   };
 }
 
-function serviceProcessTotals(d, procs) {
-  return d.process_totals || {
-    rss: procs.reduce((a, p) => a + (p.rss || 0), 0),
-    io_read: procs.reduce((a, p) => a + (p.io_read || 0), 0),
-    io_write: procs.reduce((a, p) => a + (p.io_write || 0), 0),
-    fds: procs.reduce((a, p) => a + (p.fds || 0), 0),
-    threads: procs.reduce((a, p) => a + (p.threads || 0), 0),
-    count: procs.length,
-  };
-}
-
 function serviceProcessDetail(d) {
   if (d.no_resident_process) return { general: nothing, section: nothing };
   const procs = d.processes || [];
   const procWarnings = d.process_warnings || [];
-  const totals = serviceProcessTotals(d, procs);
+  // The daemon omits the totals of a service without processes.
+  const totals = d.process_totals || { count: 0 };
   // When the host RAM total is known, show each process's resident memory as a
   // share of host RAM (a compact bar).
   const hostMem = hostMemTotalBytes();
@@ -5163,7 +5151,7 @@ function serviceGraphDetail(d) {
   const latencyPanels = noResidentProcess
     ? []
     : measured.length
-    ? measured.map((c) => tpl`<div class="metric-panel" data-latency-check="${c.name}">
+    ? measured.map((c) => tpl`<div class="metric-panel">
         ${metricPanelBody(serviceLatencyDomID(d.name, c.name, "summary"), serviceLatencyDomID(d.name, c.name, "chart"),
           tpl`Latency <span class="muted">${c.name}</span>`)}
       </div>`)
@@ -5883,28 +5871,14 @@ function healthCellClass(health) {
   return "bad";
 }
 
+// watchPrimaryMetricText is the first reading of a watch whose type has no
+// profile in watchTypeProfiles.
 function watchPrimaryMetricText(w) {
-  const type = String((w && w.check_type) || "").toLowerCase();
-  if (type === "storage" && w.storage) return fmtPct(storageUsedPct(w.storage));
-  const fields = {
-    cert: "days_left",
-    diskio: "util_pct",
-    lvm: "health",
-    raid: "degraded",
-    smart: "health",
-    ssacli: "health",
-    storcli: "health",
-  };
-  const field = fields[type];
-  if (field) return readingRaw(w, field);
   const first = watchReadings(w)[0];
   return first && first.value != null ? String(first.value) : "";
 }
 
 function watchPrimaryMetric(w) {
-  const type = String((w && w.check_type) || "").toLowerCase();
-  if (type === "storage") return storageUsageCell(w);
-  if (type === "lvm") return watchHealthCell(w);
   const text = watchPrimaryMetricText(w);
   return text ? tpl`${text}` : mutedDash;
 }
@@ -6681,7 +6655,7 @@ function mountRow(m) {
     <td data-col="processes">${mountProcessesCell(m)}</td>
     <td data-col="users">${mountUsersCell(m)}</td>
     <td data-col="state"><span class="target-state ${mountStateClass(state, mounted)}">${state}</span></td>
-    <td data-col="actions" class="actions" data-mount-row="${m.name || ""}">${mountActionButtons(m, mounted)}</td>
+    <td data-col="actions" class="actions">${mountActionButtons(m, mounted)}</td>
   </tr>`;
 }
 

@@ -85,7 +85,7 @@ func ResolveInterfaceIPv4(id string) (string, error) {
 // of the routing table — what you want when a host has several interfaces and the
 // probe must leave through a specific one. It requires CAP_NET_RAW (root), so an
 // unprivileged daemon dialing with an interface set fails loudly rather than
-// silently using the wrong link. Only supported on Linux.
+// silently using the wrong link.
 func BindDialer(iface string) *net.Dialer {
 	d := &net.Dialer{}
 	if iface != "" {
