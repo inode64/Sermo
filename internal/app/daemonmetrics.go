@@ -126,17 +126,7 @@ func (s *DaemonMetricSampler) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = defaultDaemonMetricSampleInterval
 	}
-	s.sampleWithContext(ctx)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.sampleWithContext(ctx)
-		}
-	}
+	RunEvery(ctx, interval, func() { s.sampleWithContext(ctx) })
 }
 
 func (s *DaemonMetricSampler) sampleWithContext(ctx context.Context) {

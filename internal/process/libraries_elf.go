@@ -71,16 +71,23 @@ func (r libraryReader) libraryReplacement(pid int, root, path string, mapping li
 		return "", libraryFile{}, false
 	}
 	alias := filepath.Join(filepath.Dir(path), old.soname)
-	installed, err := r.stat(root + alias)
-	if err != nil || !installed.regular || installed.identity == mapping.identity {
-		return "", libraryFile{}, false
+	installed, ok := r.verifiedReplacement(root, alias, old, mapping.identity)
+	return alias, installed, ok
+}
+
+// verifiedReplacement proves that path, under root, is a regular file other than
+// the mapped one, with the removed library's SONAME and architecture.
+func (r libraryReader) verifiedReplacement(root, path string, old libraryELF, mapped ExecutableFile) (libraryFile, bool) {
+	installed, err := r.stat(root + path)
+	if err != nil || !installed.regular || installed.identity == mapped {
+		return libraryFile{}, false
 	}
-	current, err := r.elf(root+alias, installed.identity)
+	current, err := r.elf(root+path, installed.identity)
 	if err != nil || current.file != installed || current.soname != old.soname ||
 		current.class != old.class || current.machine != old.machine {
-		return "", libraryFile{}, false
+		return libraryFile{}, false
 	}
-	return alias, installed, true
+	return installed, true
 }
 
 // SQLite's physical release number differs from its ABI major. The verified
@@ -128,14 +135,6 @@ func (r libraryReader) closureReplacement(pid int, root string, mapping libraryM
 	if !linked || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return "", libraryFile{}, false
 	}
-	installed, err := r.stat(root + path)
-	if err != nil || !installed.regular || installed.identity == mapping.identity {
-		return "", libraryFile{}, false
-	}
-	current, err := r.elf(root+path, installed.identity)
-	if err != nil || current.file != installed || current.soname != old.soname ||
-		current.class != old.class || current.machine != old.machine {
-		return "", libraryFile{}, false
-	}
-	return path, installed, true
+	installed, ok := r.verifiedReplacement(root, path, old, mapping.identity)
+	return path, installed, ok
 }

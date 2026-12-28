@@ -118,8 +118,7 @@ func (a App) configuredServices(ctx context.Context, opts options, cfg *config.C
 	// like the daemon's own startup does, and keep each probe's warnings in a
 	// buffer so they print in config order rather than interleaved.
 	warnings := make([]bytes.Buffer, len(local))
-	limit := config.EngineInt(cfg, config.EngineKeyMaxParallelChecks, app.DefaultEngineMaxParallelChecks)
-	app.ForEachParallel(len(local), limit, func(j int) {
+	app.ForEachParallel(len(local), app.EngineMaxParallelChecks(cfg), func(j int) {
 		probe := a
 		probe.Stderr = &warnings[j]
 		services[local[j]] = probe.probeConfiguredService(ctx, opts, dependencies, stored, resolutions[j])

@@ -541,10 +541,6 @@ func (a App) dispatchCommand(ctx context.Context, opts options) int {
 	return exitUsage
 }
 
-func engineDefaultTimeout(cfg *config.Config) time.Duration {
-	return config.EngineDuration(cfg, config.EngineKeyDefaultTimeout, app.DefaultEngineCheckTimeout)
-}
-
 // requireSingleServiceName runs the shared usage guard for commands that take
 // exactly one service name: a missing name and extra arguments are usage
 // errors. noun names the command in the usage messages.

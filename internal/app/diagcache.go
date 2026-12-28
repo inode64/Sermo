@@ -74,17 +74,7 @@ func (l *DiagnosticLog) Run(ctx context.Context, interval time.Duration) {
 	if l == nil || interval <= 0 {
 		return
 	}
-	l.Export()
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			l.Export()
-		}
-	}
+	RunEvery(ctx, interval, l.Export)
 }
 
 func collectDiagnosticFindings(cfg *config.Config, host diag.Host) []diag.Finding {

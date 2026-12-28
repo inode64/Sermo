@@ -38,9 +38,9 @@ func (b *WebBackend) DaemonInfo(_ context.Context) web.DaemonInfo {
 
 		// Engine block (effective values with documented fallbacks)
 		info.Interval = units.HumanizeDuration(config.EngineInterval(b.cfg))
-		info.MaxParallelChecks = config.EngineInt(b.cfg, config.EngineKeyMaxParallelChecks, DefaultEngineMaxParallelChecks)
-		info.DefaultTimeout = units.HumanizeDuration(config.EngineDuration(b.cfg, config.EngineKeyDefaultTimeout, DefaultEngineCheckTimeout))
-		info.OperationTimeout = units.HumanizeDuration(config.EngineDuration(b.cfg, config.EngineKeyOperationTimeout, DefaultEngineOperationTimeout))
+		info.MaxParallelChecks = EngineMaxParallelChecks(b.cfg)
+		info.DefaultTimeout = units.HumanizeDuration(EngineCheckTimeout(b.cfg))
+		info.OperationTimeout = units.HumanizeDuration(EngineOperationTimeout(b.cfg))
 		info.StartupDelay = units.HumanizeDuration(config.EngineDuration(b.cfg, config.EngineKeyStartupDelay, 0))
 
 		info.Backend = cmp.Or(config.EngineString(b.cfg, config.EngineKeyBackend), string(servicemgr.BackendAuto))

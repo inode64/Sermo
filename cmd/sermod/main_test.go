@@ -509,17 +509,17 @@ func TestEngineAndNotifierAccessors(t *testing.T) {
 			config.EngineKeyDefaultTimeout:    "45s",
 		},
 	}}}
-	if got := config.EngineInt(cfg2, config.EngineKeyMaxParallelChecks, app.DefaultEngineMaxParallelChecks); got != 16 {
-		t.Fatalf("EngineInt string-num = %d, want 16", got)
+	if got := app.EngineMaxParallelChecks(cfg2); got != 16 {
+		t.Fatalf("EngineMaxParallelChecks string-num = %d, want 16", got)
 	}
 	cfg3 := &config.Config{Global: config.Global{Raw: map[string]any{
 		config.SectionEngine: map[string]any{config.EngineKeyMaxParallelChecks: 4}, // int form
 	}}}
-	if got := config.EngineInt(cfg3, config.EngineKeyMaxParallelChecks, app.DefaultEngineMaxParallelChecks); got != 4 {
-		t.Fatalf("EngineInt bare-int = %d, want 4", got)
+	if got := app.EngineMaxParallelChecks(cfg3); got != 4 {
+		t.Fatalf("EngineMaxParallelChecks bare-int = %d, want 4", got)
 	}
-	if got := config.EngineDuration(cfg2, config.EngineKeyDefaultTimeout, app.DefaultEngineCheckTimeout); got != 45*time.Second {
-		t.Fatalf("EngineDuration = %v, want 45s", got)
+	if got := app.EngineCheckTimeout(cfg2); got != 45*time.Second {
+		t.Fatalf("EngineCheckTimeout = %v, want 45s", got)
 	}
 	if got := config.EngineDuration(cfg2, "missing_dur", 99*time.Second); got != 99*time.Second {
 		t.Fatalf("EngineDuration missing fallback failed")

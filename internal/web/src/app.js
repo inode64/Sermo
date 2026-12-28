@@ -5033,18 +5033,7 @@ function serviceCheckRows(d, groups) {
 }
 
 function serviceLockDetail(d) {
-  const lockRowsArr = (d.locks || []).map((l) => {
-    return tpl`<tr>
-      <td>${lockName(l)}</td>
-      <td>${lockStateHTML(l)}</td>
-      <td>${lockTTL(l)}</td>
-      <td>${lockOwner(l)}</td>
-      <td>${lockCreated(l)}</td>
-      <td>${lockBlocks(l)}</td>
-      <td class="muted">${l.reason || l.stale_reason || ""}</td>
-      <td>${lockReleaseButton(l)}</td>
-    </tr>`;
-  });
+  const lockRowsArr = (d.locks || []).map((l) => tpl`<tr>${lockCells(l, "muted")}</tr>`);
   return {
     rows: lockRowsArr.length ? lockRowsArr : tpl`<tr><td colspan="8" class="muted">No named runtime locks.</td></tr>`,
     warnings: (d.lock_warnings || []).map((warning) =>
@@ -6889,6 +6878,19 @@ function lockReleaseButton(l) {
   return tpl`${actionHint(hintID, disabled, reason)}<button class="danger-btn" ?disabled=${disabled} data-lock-release="1" data-lock-service="${l.service || ""}" data-lock-name="${l.name || ""}" aria-label="${lockReleaseLabel(l)}" aria-describedby="${actionDescribedBy(hintID, disabled, reason)}">release</button>`;
 }
 
+// lockCells are the columns a lock shows both in the Locks list and in the
+// detail of its service.
+function lockCells(l, reasonClass = "") {
+  return tpl`<td>${lockName(l)}</td>
+    <td>${lockStateHTML(l)}</td>
+    <td>${lockTTL(l)}</td>
+    <td>${lockOwner(l)}</td>
+    <td>${lockCreated(l)}</td>
+    <td>${lockBlocks(l)}</td>
+    <td class="${reasonClass}">${l.reason || l.stale_reason || ""}</td>
+    <td>${lockReleaseButton(l)}</td>`;
+}
+
 function lockServiceLink(l) {
   const svc = l.service || "";
   if (!svc) return mutedDash;
@@ -6925,19 +6927,7 @@ function renderLocks(locks) {
   }
   setPanelVisible(section, true);
   if (cnt) cnt.textContent = String(locks.length);
-  const rows = locks.map((l) => {
-    return tpl`<tr>
-      <td>${lockServiceLink(l)}</td>
-      <td>${lockName(l)}</td>
-      <td>${lockStateHTML(l)}</td>
-      <td>${lockTTL(l)}</td>
-      <td>${lockOwner(l)}</td>
-      <td>${lockCreated(l)}</td>
-      <td>${lockBlocks(l)}</td>
-      <td>${l.reason || l.stale_reason || ""}</td>
-      <td>${lockReleaseButton(l)}</td>
-    </tr>`;
-  });
+  const rows = locks.map((l) => tpl`<tr><td>${lockServiceLink(l)}</td>${lockCells(l)}</tr>`);
   litRender(rows, tbody);
   refreshChrome();
 }

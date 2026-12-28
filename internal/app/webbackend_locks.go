@@ -164,24 +164,21 @@ func (b *WebBackend) locksFromReports(reports map[string]locks.Report) []web.Loc
 // locks continue to block service actions until their owner releases them or the
 // TTL/staleness rules make them inactive.
 func (b *WebBackend) ReleaseLock(_ context.Context, service, name string) web.ActionResult {
-	if _, ok := b.entries[service]; !ok {
-		msg := unknownServiceMessage + service
-		b.emitLockReleaseEvent(service, name, eventKindError, eventStatusFailed, msg)
+	emit := LockReleaseEmitter(service, name, b.emit)
+	refuse := func(msg string) web.ActionResult {
+		emit(eventActionReleaseLock, eventKindError, eventStatusFailed, msg)
 		return web.ActionResult{OK: false, Message: msg}
 	}
+	if _, ok := b.entries[service]; !ok {
+		return refuse(unknownServiceMessage + service)
+	}
 	if b.cfg == nil {
-		msg := "runtime locks are unavailable"
-		b.emitLockReleaseEvent(service, name, eventKindError, eventStatusFailed, msg)
-		return web.ActionResult{OK: false, Message: msg}
+		return refuse("runtime locks are unavailable")
 	}
 	locker := locks.NewNamedLocker(locks.RuntimeLocksDir(b.cfg.Global.RuntimeDir()))
 	locker.Proc = lockProcProber
-	result, _ := ReleaseInactiveLock(locker, service, name, LockReleaseEmitter(service, name, b.emit))
+	result, _ := ReleaseInactiveLock(locker, service, name, emit)
 	return result
-}
-
-func (b *WebBackend) emitLockReleaseEvent(service, name, kind, status, message string) {
-	LockReleaseEmitter(service, name, b.emit)(eventActionReleaseLock, kind, status, message)
 }
 
 // lockToWebAt maps one runtime lock to its API view using the caller's shared

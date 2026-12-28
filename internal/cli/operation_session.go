@@ -84,7 +84,7 @@ func (a App) prepareManualOperationRunner(ctx context.Context, opts options, cfg
 }
 
 func (a App) newOperationSession(ctx context.Context, opts options, cfg *config.Config, eventStore *state.Store) (*operationSession, error) {
-	prepareTimeout := engineDefaultTimeout(cfg)
+	prepareTimeout := app.EngineCheckTimeout(cfg)
 	prepareCtx, cancel := context.WithTimeout(ctx, prepareTimeout)
 	defer cancel()
 	dependencies, err := a.controlDependenciesFor(prepareCtx, opts.backend)
@@ -92,7 +92,7 @@ func (a App) newOperationSession(ctx context.Context, opts options, cfg *config.
 		return nil, err
 	}
 	return &operationSession{
-		checkLimiter: checks.NewLimiter(config.EngineInt(cfg, config.EngineKeyMaxParallelChecks, app.DefaultEngineMaxParallelChecks)),
+		checkLimiter: checks.NewLimiter(app.EngineMaxParallelChecks(cfg)),
 		app:          a, opts: opts, cfg: cfg, backend: dependencies.backend, manager: dependencies.manager,
 		resolver: dependencies.resolver, eventStore: eventStore, prepared: map[string]*preparedOperation{},
 	}, nil
@@ -119,7 +119,7 @@ func (s *operationSession) prepare(ctx context.Context, service string, resolved
 			Backend:          s.backend,
 			CheckLimiter:     s.checkLimiter,
 			Runtime:          s.cfg.Global.RuntimeDir(),
-			DefaultTimeout:   engineDefaultTimeout(s.cfg),
+			DefaultTimeout:   app.EngineCheckTimeout(s.cfg),
 			OperationTimeout: manualOperationTimeout(s.cfg, s.opts),
 			Collector:        metrics.New(metrics.OSReader{}),
 			ExecxRunner:      s.app.Runner,

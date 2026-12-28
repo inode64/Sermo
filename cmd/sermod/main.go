@@ -927,24 +927,12 @@ func reclaimStateSpace(logger *slog.Logger, store stateReclaimer) {
 // between statements: main waits for this goroutine before the deferred
 // store.Close(), so continuing would only delay exit.
 func startStateMaintenance(ctx context.Context, logger *slog.Logger, store stateMaintainer, interval time.Duration) <-chan struct{} {
-	return goTracked(func() { runStateMaintenance(ctx, logger, store, interval) })
-}
-
-func runStateMaintenance(ctx context.Context, logger *slog.Logger, store stateMaintainer, interval time.Duration) {
-	maintainStateOnce(ctx, logger, store)
 	if interval <= 0 {
 		interval = state.DefaultRollupInterval
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			maintainStateOnce(ctx, logger, store)
-		}
-	}
+	return goTracked(func() {
+		app.RunEvery(ctx, interval, func() { maintainStateOnce(ctx, logger, store) })
+	})
 }
 
 func maintainStateOnce(ctx context.Context, logger *slog.Logger, store stateMaintainer) {

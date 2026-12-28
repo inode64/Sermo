@@ -131,28 +131,23 @@ export function fmtElapsedTime(value, now = Date.now()) {
 const byteBase = 1024;
 const byteRateBase = 1000;
 
-export function fmtBytes(value) {
+function fmtUnitLadder(value, base, units) {
   let number = Number(value);
-  if (!Number.isFinite(number) || number < 0) return "0 B";
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  if (!Number.isFinite(number) || number < 0) return "0 " + units[0];
   let unit = 0;
-  while (number >= byteBase && unit < units.length - 1) {
-    number /= byteBase;
+  while (number >= base && unit < units.length - 1) {
+    number /= base;
     unit++;
   }
   return fmtNum(number, 2, "0") + " " + units[unit];
 }
 
+export function fmtBytes(value) {
+  return fmtUnitLadder(value, byteBase, ["B", "KiB", "MiB", "GiB", "TiB"]);
+}
+
 export function fmtBytesPerSecond(value) {
-  let number = Number(value);
-  if (!Number.isFinite(number) || number < 0) return "0 B/s";
-  const units = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"];
-  let unit = 0;
-  while (number >= byteRateBase && unit < units.length - 1) {
-    number /= byteRateBase;
-    unit++;
-  }
-  return fmtNum(number, 2, "0") + " " + units[unit];
+  return fmtUnitLadder(value, byteRateBase, ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"]);
 }
 
 export function fmtPct(value) {

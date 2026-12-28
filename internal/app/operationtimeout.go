@@ -42,7 +42,7 @@ func MaxOperationTimeout(cfg *config.Config, configured time.Duration) time.Dura
 	}
 	maxTO = max(maxTO, maxCascadeTimeout(timeouts, targets, operation.ResolveTimeout(configured, nil)))
 	maxTO = max(maxTO, maxMountActionTimeout(cfg, configured))
-	defaultTimeout := config.EngineDuration(cfg, config.EngineKeyDefaultTimeout, DefaultEngineCheckTimeout)
+	defaultTimeout := EngineCheckTimeout(cfg)
 	watches, _ := cfg.ResolveWatches()
 	return maxWatchProbeTimeout(maxTO, watches, defaultTimeout, configured)
 }

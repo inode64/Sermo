@@ -93,7 +93,7 @@ func (a App) runWatchProbe(ctx context.Context, opts options) int {
 	if !app.ManualProbeCheckType(typ) {
 		return a.fail(opts, fmt.Sprintf("watch %q (%s) does not support manual probing", opts.args[1], typ))
 	}
-	budget := app.WatchProbeBudget(checkEntry, engineDefaultTimeout(cfg), manualOperationTimeout(cfg, opts))
+	budget := app.WatchProbeBudget(checkEntry, app.EngineCheckTimeout(cfg), manualOperationTimeout(cfg, opts))
 	probeCtx, cancel := context.WithTimeout(ctx, daemonActionTimeout(opts, budget))
 	defer cancel()
 	result, err := a.ProbeDaemonWatch(probeCtx, cfg, opts.args[1])
@@ -184,7 +184,7 @@ func manualOperationTimeout(cfg *config.Config, opts options) time.Duration {
 	if opts.timeoutSet {
 		return opts.timeout
 	}
-	return config.EngineDuration(cfg, config.EngineKeyOperationTimeout, app.DefaultEngineOperationTimeout)
+	return app.EngineOperationTimeout(cfg)
 }
 
 // daemonActionTimeout bounds a request that waits for work the daemon runs under

@@ -148,7 +148,7 @@ func (a App) runNotifierTest(ctx context.Context, opts options) int {
 	// operator chose --timeout.
 	timeout := opts.timeout
 	if !opts.timeoutSet {
-		timeout = engineDefaultTimeout(cfg)
+		timeout = sermoapp.EngineCheckTimeout(cfg)
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

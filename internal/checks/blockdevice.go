@@ -334,11 +334,7 @@ func sysDeviceRotation(queueDir string) string {
 // unreadable. Absence is the normal case: each transport publishes its own
 // subset, so a missing file is never an error worth reporting.
 func sysDeviceAttr(dir, file string) string {
-	data, err := hostfs.ReadFile(filepath.Join(dir, file))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(data))
+	return readTrim(filepath.Join(dir, file))
 }
 
 // identityData maps a drive's identity onto its result keys. Identity is a

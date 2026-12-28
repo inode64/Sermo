@@ -26,13 +26,28 @@ const (
 	DefaultEngineCheckTimeout = 10 * time.Second
 	// DefaultEngineOperationTimeout is the fallback for engine.operation_timeout.
 	DefaultEngineOperationTimeout = operation.DefaultOperationTimeout
-	// DefaultEngineMaxParallelChecks is the fallback check worker limit.
-	DefaultEngineMaxParallelChecks = 8
+	// defaultEngineMaxParallelChecks is the fallback check worker limit.
+	defaultEngineMaxParallelChecks = 8
 	// DefaultEngineRestartOverdueAfter is the fallback for
 	// engine.restart_overdue_after: a month covers a monthly maintenance window
 	// without letting a security update wait unnoticed.
 	DefaultEngineRestartOverdueAfter = 30 * 24 * time.Hour
 )
+
+// EngineCheckTimeout reads engine.default_timeout.
+func EngineCheckTimeout(cfg *config.Config) time.Duration {
+	return config.EngineDuration(cfg, config.EngineKeyDefaultTimeout, DefaultEngineCheckTimeout)
+}
+
+// EngineOperationTimeout reads engine.operation_timeout.
+func EngineOperationTimeout(cfg *config.Config) time.Duration {
+	return config.EngineDuration(cfg, config.EngineKeyOperationTimeout, DefaultEngineOperationTimeout)
+}
+
+// EngineMaxParallelChecks reads engine.max_parallel_checks.
+func EngineMaxParallelChecks(cfg *config.Config) int {
+	return config.EngineInt(cfg, config.EngineKeyMaxParallelChecks, defaultEngineMaxParallelChecks)
+}
 
 // EngineRetention reads the stored-history window of every archive resolution
 // from the engine block. A key left unset keeps that archive's default.
@@ -89,9 +104,9 @@ func EngineUserLookup(cfg *config.Config, runner execx.Runner) *process.UserLook
 func ApplyEngineConfig(deps *Deps, cfg *config.Config, wrap func(process.OSReader) process.Reader) {
 	deps.Runtime = cfg.Global.RuntimeDir()
 	deps.Interval = config.EngineInterval(cfg)
-	deps.DefaultTimeout = config.EngineDuration(cfg, config.EngineKeyDefaultTimeout, DefaultEngineCheckTimeout)
-	deps.OperationTimeout = config.EngineDuration(cfg, config.EngineKeyOperationTimeout, DefaultEngineOperationTimeout)
-	deps.MaxParallel = config.EngineInt(cfg, config.EngineKeyMaxParallelChecks, DefaultEngineMaxParallelChecks)
+	deps.DefaultTimeout = EngineCheckTimeout(cfg)
+	deps.OperationTimeout = EngineOperationTimeout(cfg)
+	deps.MaxParallel = EngineMaxParallelChecks(cfg)
 	if deps.CheckLimiter == nil {
 		deps.CheckLimiter = checks.NewLimiter(deps.MaxParallel)
 	} else {

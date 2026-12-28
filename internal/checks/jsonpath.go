@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"sermo/internal/cfgval"
 )
 
 // jsonAssertion is one JSON check: the value at a path compared to value with op
@@ -146,16 +148,8 @@ func jsonPath(doc any, path string) (any, bool) {
 // jsonValueString renders a decoded JSON scalar for comparison with the expected
 // (string) value from config.
 func jsonValueString(v any) string {
-	switch t := v.(type) {
-	case string:
-		return t
-	case float64:
-		return strconv.FormatFloat(t, floatFormatFixed, floatPrecisionAuto, numericBits64)
-	case bool:
-		return strconv.FormatBool(t)
-	case nil:
+	if v == nil {
 		return "null"
-	default:
-		return fmt.Sprintf("%v", t)
 	}
+	return cfgval.String(v)
 }
