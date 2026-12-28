@@ -2484,15 +2484,6 @@ function setFavicon(status) {
   }
 }
 
-// shortHostName keeps the first DNS label so FQDNs from older daemons still fit
-// the tab title the same way config.ShortHostname does on the server.
-function shortHostName(name) {
-  if (!name) return "";
-  const s = String(name).trim();
-  if (!s) return "";
-  return s.split(".")[0] || s;
-}
-
 // setDocumentTitle names the tab for multi-host operators:
 //   Sermo - web01
 //   (3 groups) Sermo - web01
@@ -2500,19 +2491,18 @@ function shortHostName(name) {
 // Until healthIconReady, leave the bootstrap <title> alone.
 function setDocumentTitle({ attentionCount = 0, starting = false } = {}) {
   if (!healthIconReady) return;
-  const host = shortHostName(dashboardHostname);
-  const base = host ? `Sermo - ${host}` : "Sermo";
+  const base = dashboardHostname ? `Sermo - ${dashboardHostname}` : "Sermo";
   if (starting) {
-    document.title = host ? `${base} · starting` : "Sermo · starting";
+    document.title = `${base} · starting`;
     return;
   }
   document.title = attentionCount > 0 ? `(${countLabel(attentionCount, "group")}) ${base}` : base;
 }
 
+// rememberDashboardHostname keeps the last name the daemon gave, so the title
+// still names the host while a later answer lacks it.
 function rememberDashboardHostname(hostname) {
-  const short = shortHostName(hostname);
-  if (!short || short === dashboardHostname) return;
-  dashboardHostname = short;
+  if (hostname) dashboardHostname = hostname;
 }
 function browserNotifyEnabled() {
   try { return localStorage.getItem(BROWSER_NOTIFY_KEY) === storageBoolTrue; } catch (_) { return false; }
@@ -7389,7 +7379,7 @@ function renderStatus(ctx) {
     latestLocks = locks || [];
     latestDaemon = daemon;
     latestHostMetrics = hostMetrics || [];
-    if (daemon && daemon.hostname) rememberDashboardHostname(daemon.hostname);
+    if (daemon) rememberDashboardHostname(daemon.hostname);
 
     // The bar's first line is the host: its name, how long it has been up and
     // the daemon's state as an icon. What is fixed about the host (type,
