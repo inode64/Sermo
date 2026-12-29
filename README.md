@@ -306,7 +306,8 @@ staging, and installs the binaries, the full catalog (keeping the
 default notification template, the tmpfiles.d config, the bash completion, the
 [description for other tools](docs/mcp.md#description-for-other-tools), and both
 the systemd unit and the OpenRC init script (with their binary/config paths
-rewritten to match). Both
+rewritten to match). Without `DESTDIR`, the OpenRC script is installed only on a
+host with OpenRC, because it can stop `systemctl enable` from working. Both
 bring `sermod` back five seconds after it dies: the systemd unit with
 `Restart=on-failure`, the OpenRC script through `supervise-daemon`, which gives
 up after more than five deaths within a minute. The

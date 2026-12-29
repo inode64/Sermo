@@ -322,7 +322,8 @@ layout `services/apps/libs/patterns`), los ejemplos, un `sermo.yml` de ejemplo, 
 notificación por defecto, la config de tmpfiles.d, el autocompletado de bash, la
 [descripción para otras herramientas](docs/mcp.md#description-for-other-tools), y tanto
 la unidad de systemd como el script de init de OpenRC (con sus rutas de binario/config reescritas para coincidir).
-Los dos vuelven a arrancar `sermod` cinco segundos después de que muera: la unidad de
+Sin `DESTDIR`, el script de OpenRC solo se instala en un equipo con OpenRC, porque
+puede impedir que `systemctl enable` funcione. Los dos vuelven a arrancar `sermod` cinco segundos después de que muera: la unidad de
 systemd con `Restart=on-failure` y el script de OpenRC mediante `supervise-daemon`,
 que se rinde tras más de cinco muertes en un minuto.
 El script de OpenRC escribe su log en `/var/log/sermod.log`, e `install-openrc`

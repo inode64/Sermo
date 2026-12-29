@@ -49,6 +49,8 @@ SERMO_STATEDIR ?= $(localstatedir)/lib/sermo
 SYSTEMD_UNITDIR ?= /usr/lib/systemd/system
 TMPFILESDIR ?= /usr/lib/tmpfiles.d
 OPENRC_INITDIR ?= $(sysconfdir)/init.d
+# The interpreter of the OpenRC scripts, which tells whether this host has OpenRC.
+OPENRC_RUN ?= /sbin/openrc-run
 LOGROTATEDIR ?= $(sysconfdir)/logrotate.d
 MCP_PROGRAMSDIR ?= /usr/share/mcp-programs
 BASH_COMPLETIONDIR ?= $(datadir)/bash-completion/completions
@@ -520,7 +522,10 @@ clean:
 # init systems, and the description other tools read. The persistent state
 # directory is intentionally not created here; tmpfiles.d creates it with the
 # same policy as the runtime directory.
-install: install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc install-mcp-programs install-completion
+# On Debian and Ubuntu, systemctl enable fails while /etc/init.d has a script
+# without LSB runlevels. A direct install therefore adds the OpenRC one only on a
+# host with OpenRC. A staged tree has both, because its host is unknown.
+install: install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd $(if $(DESTDIR)$(wildcard $(OPENRC_RUN)),install-openrc) install-mcp-programs install-completion
 
 install-bin: build
 	$(INSTALL) -Dm755 $(BIN)/sermoctl $(DESTDIR)$(bindir)/sermoctl
