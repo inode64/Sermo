@@ -1600,6 +1600,12 @@ Read-only endpoints:
 - `GET /api/whoami` — `role` of the caller, `can_act` (whether it may use the
   state-changing endpoints), `auth` (whether authentication is configured) and
   `session` (whether the caller came through the login page).
+- `GET /api/stream` — Server-Sent Events for dashboard updates. A client is
+  subscribed when it receives the opening `retry: 5000`. Each `change` event
+  carries only `data: 1`. Several changes can share one signal, so fetch the
+  current data through the JSON API. Keep polling for metric samples and
+  changes missed while disconnected. The server sends a `: ping` comment
+  every 25 seconds to keep the stream open.
 - `GET /api/dashboard?since=24h` — aggregate snapshot used by the Web UI for
   frequently refreshed service, host and daemon panels. Its `generation` field
   and the `X-Sermo-Generation` header on dashboard data responses prevent the UI from

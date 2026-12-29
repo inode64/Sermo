@@ -22,6 +22,23 @@ does not take, such as `sermoctl panic on --for 1h` or `sermoctl lock release
 mysql --ttl 1h`, is a usage error (exit `64`), and so is a flag with an empty
 value (`--config ""`).
 
+## Permissions
+
+`status`, `services`, `apps` and `config validate` can run without root.
+What you can inspect depends on the files and backends your account can access.
+
+- `sermoctl status nginx` can query the init unit directly. If the config
+  [cannot be loaded](#exit-codes), use the unit name because Sermo cannot
+  resolve a configured alias.
+- `services`, `apps` and `config validate` need readable configuration.
+  `apps` and `services catalog` can run version commands from the catalog.
+- `status` and `services` use the daemon's view when available. Local queries
+  need access to the service backend. If the state store is unreadable, local
+  results can omit a monitoring pause. `status` can also miss a notification mute.
+- `locks`, `sla`, `notifier list` and `panic status` need access to the runtime
+  or state directory. The packaged defaults, `/run/sermo` and `/var/lib/sermo`,
+  belong to root with mode `0700`.
+
 ## Shell completion
 
 `make install` puts a bash completion script in
@@ -38,19 +55,32 @@ names of services, watches, mounts, notifiers and operator buttons. The names
 come from the configuration, `--config` included, so an account that cannot
 read it, such as the one that types `sudo sermoctl …`, completes only the rest.
 
-Without `--timeout`, live service queries (`status` and `is-active`) and
-`metrics` use the 10-second engine check budget; service operations, `preflight`
-and `watch pause|resume` use
-`engine.operation_timeout` (default `90s`), the same budget as the daemon and the
-Web UI, which a service's `stop_policy` or, for a `stop` or `restart`, its
-systemd unit's `TimeoutStopSec=` may raise. `sessions kill` waits for the same
-budget (a statement kill runs through the daemon's operation engine), and
-`watch probe` for the check's own `timeout`, else `engine.default_timeout`;
-`button` for the button's own `timeout`, else `engine.operation_timeout`;
-`apps refresh`, `libs refresh` and `watch refresh` wait for
-`engine.operation_timeout`, the budget the daemon gives the refreshed cycles.
-An explicit `--timeout` replaces any of these waits. Any other request to the
-daemon keeps a 10-second web client bound unless its command has a deadline. `notifier test` uses
+## Timeouts
+
+Without an explicit `--timeout`, live service queries (`status` and
+`is-active`) and `metrics` use the default engine check budget of `10s`.
+Service operations, `preflight` and `watch pause|resume` use
+`engine.operation_timeout` (default `90s`). As in the daemon and web UI, a
+service's `stop_policy` can raise the operation budget, as can the systemd
+unit's `TimeoutStopSec=` for a stop or restart.
+
+The CLI adds five seconds to each budget below for the daemon to reply.
+
+| Request | Budget before the reply |
+| --- | --- |
+| `watch probe` | Check `timeout` or `engine.default_timeout` per reading |
+| `button` | Button `timeout` or `engine.operation_timeout` |
+| `sessions kill`, `sessions close`, `sessions close-empty` | `engine.operation_timeout` |
+| `watch expand`, `watch replication-start`, `mount alert` | `engine.operation_timeout` |
+| `apps refresh`, `libs refresh`, `watch refresh` | `engine.operation_timeout` |
+
+A manual `diskio` probe takes two readings with a two-second pause between
+them. With a check timeout of `30s`, `watch probe` waits up to `67s` for
+`diskio` and `35s` for `hdparm`. An explicit `--timeout` sets the limit
+for the whole request, including the reply.
+
+Other requests to the daemon keep a 10-second web client bound unless the
+command has a deadline. `notifier test` uses
 `engine.default_timeout` (default `10s`), like the Web UI's test button.
 `services` gives its configured-service listing (and a `--notify` send) 30
 seconds each, and `state compact` 90 seconds. A daemon that has not answered
@@ -445,8 +475,10 @@ checks remain read-only health/attribute reads. The command records a `probe`
 event and last-check time, but does not run rules, notifications or remediation.
 Its status line names the result's [severity](rules.md#severity-severity):
 `OK`, or `DEBUG`, `INFO`, `WARN`, `FAIL` (error) or `CRIT` for a failing sample.
-A RAID
-watch with `raid_control.pause_resume: true` and an explicit `check.array` also
+The command exits `1` for a failed sample, including a graded result returned
+with HTTP `409`. It exits `2` if it cannot reach the daemon.
+
+A RAID watch with `raid_control.pause_resume: true` and an explicit `check.array` also
 supports `watch pause` and `watch resume`.
 Pausing requires `--confirm MD_ARRAY` in addition to naming the watch; both
 actions re-check the array, use an exclusive runtime operation lock and verify

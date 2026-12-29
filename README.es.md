@@ -178,9 +178,9 @@ al código (pipeline de operación, estados de locks, ciclo de monitorización).
 - **`sermoctl`** — la CLI del operador: status, start/stop/restart/reload/
   resume/repair seguros (y pause para VMs de libvirt y contenedores Docker),
   validación de config, locks, procesos, preflight, disponibilidad/SLA,
-  inventario y eventos. `status`, `services`, `apps` y `config validate` no
-  necesitan root. `locks`, `sla`, `notifier list` y `panic status` leen
-  `/run/sermo` o `/var/lib/sermo`, que solo root puede abrir.
+  inventario y eventos. Puedes consultar una unidad de init sin configurar
+  Sermo. Para los servicios configurados y el estado persistente, consulta los
+  [permisos de la CLI](docs/cli.md#permissions).
 - **`sermod`** — el daemon: un worker independiente por servicio ejecuta los
   checks, evalúa las reglas y dirige la remediación a través del mismo engine de
   operación segura que usa `sermoctl`. También ejecuta **host watches** que
@@ -246,8 +246,6 @@ unidades empaquetadas lo ejecutan como root; avisa al arrancar si no lo es. Por 
 entrada confiable, propiedad de root — los checks `command` y los `hook`s se ejecutan como root
 (nunca a través de un shell), así que mantén `/etc/sermo` solo para root y pon los secretos en el
 entorno (`${env:NAME}`). Ver [safety](docs/safety.md#privileges-the-daemon-runs-as-root).
-Los comandos de `sermoctl` que solo leen la configuración y el sistema de init
-(`status`, `services`, `apps`, `config validate`) no necesitan root.
 
 ## Instalación
 
