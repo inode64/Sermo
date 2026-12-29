@@ -42,6 +42,40 @@ func TestResolveLVM(t *testing.T) {
 	}
 }
 
+func TestResolveDeviceMapperNumber(t *testing.T) {
+	const query = "lvs --noheadings -o vg_name,lv_name --separator , --select lv_kernel_major=252 && lv_kernel_minor=17"
+	for _, tt := range []struct {
+		name, id, result string
+		query, resolved  bool
+	}{
+		{"active LV", "252:17", "  vg0,system\n", true, true},
+		{"non-LVM mapping", "252:17", "", true, false},
+		{"ambiguous", "252:17", "vg0,data\nvg0,system\n", true, false},
+		{"empty LV", "252:17", "vg0,  \n", true, false},
+		{"missing mountinfo", "", "", false, false},
+		{"invalid major", "x:17", "", false, false},
+		{"different minor", "252:18", "", false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &execxtest.Runner{ByLine: map[string]execx.Result{
+				query: {Stdout: tt.result},
+			}}
+			e := Expander{Runner: r, Mounts: staticMounts(checks.Mount{
+				Device: "/dev/dm-17", MountPoint: "/", FSType: "ext4", DeviceID: tt.id,
+			})}
+			got, err := e.Resolve(t.Context(), "/")
+			if (err == nil) != tt.resolved || (tt.resolved && (got.VG != "vg0" || got.LV != "system")) {
+				t.Fatalf("Resolve = %+v, %v", got, err)
+			}
+			var want []string
+			if tt.query {
+				want = []string{query}
+			}
+			assertCalls(t, r.Lines(), want)
+		})
+	}
+}
+
 func TestResolveUsesSharedMountSelection(t *testing.T) {
 	tests := []struct {
 		name       string

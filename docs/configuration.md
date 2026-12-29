@@ -3191,6 +3191,10 @@ rather than over-committing it. Scope: LVM logical volumes with an ext2/3/4,
 xfs or btrfs filesystem; a non-LVM or otherwise unsupported volume fails
 cleanly rather than guessing.
 
+For a mount reported as `/dev/dm-N`, Sermo looks up the kernel device
+number from `/proc/self/mountinfo` in LVM. Growth requires a matching
+minor number and exactly one logical volume for that major and minor.
+
 Each expansion first runs the filesystem grow tool, a no-op when the filesystem
 already fills its volume. If an earlier attempt extended the LV but its
 filesystem grow failed, that step recovers the space and the expansion stops

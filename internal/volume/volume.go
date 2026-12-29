@@ -50,6 +50,7 @@ const (
 	lvmFlagNoHeadings = "--noheadings"
 	lvmFlagOutput     = "-o"
 	lvmFlagSeparator  = "--separator"
+	lvmFlagSelect     = "--select"
 	lvmFlagUnits      = "--units"
 	lvmFlagNoSuffix   = "--nosuffix"
 	lvmLVFields       = "vg_name,lv_name"
@@ -132,14 +133,28 @@ func (e Expander) Resolve(ctx context.Context, path string) (Target, error) {
 	}
 	t := Target{Mountpoint: m.MountPoint, FSType: m.FSType}
 
+	args := []string{lvmFlagNoHeadings, lvmFlagOutput, lvmLVFields, lvmFlagSeparator, lvmCSVSeparator}
+	if number, dm := strings.CutPrefix(m.Device, devPathPrefix+"dm-"); dm {
+		// lvs treats /dev/dm-N as a volume group name. The two mount
+		// tables can change between reads, so require matching minors.
+		major, minor, _ := strings.Cut(m.DeviceID, ":")
+		maj, majorErr := strconv.ParseUint(major, volumeNumericBaseDecimal, 32)
+		minorID, minorErr := strconv.ParseUint(minor, volumeNumericBaseDecimal, 32)
+		if majorErr != nil || minorErr != nil || minor != number {
+			return Target{}, fmt.Errorf("cannot verify mount device %s against device number %q", m.Device, m.DeviceID)
+		}
+		args = append(args, lvmFlagSelect, fmt.Sprintf("lv_kernel_major=%d && lv_kernel_minor=%d", maj, minorID))
+	} else {
+		args = append(args, m.Device)
+	}
 	to := e.timeout()
-	res, err := execx.Run(ctx, e.Runner, to, cmdLVS, lvmFlagNoHeadings, lvmFlagOutput, lvmLVFields, lvmFlagSeparator, lvmCSVSeparator, m.Device)
+	res, err := execx.Run(ctx, e.Runner, to, cmdLVS, args...)
 	if err != nil {
 		return Target{}, commandFailure(fmt.Sprintf("%q is not an LVM volume (%s %s)", path, cmdLVS, m.Device), err, res, to)
 	}
 	vg, lv, ok := strings.Cut(strings.TrimSpace(res.Stdout), lvmCSVSeparator)
-	if !ok || vg == "" || lv == "" {
-		return Target{}, fmt.Errorf("%q is not an LVM volume", path)
+	if !ok || strings.TrimSpace(vg) == "" || strings.TrimSpace(lv) == "" || strings.ContainsAny(lv, ",\n") {
+		return Target{}, fmt.Errorf("expected one LVM volume for %q (%s)", path, m.Device)
 	}
 	t.VG, t.LV = strings.TrimSpace(vg), strings.TrimSpace(lv)
 	return t, nil
