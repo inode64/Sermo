@@ -22,14 +22,12 @@ const (
 // client talks to the Telegram Bot API for one bot token. The token lives only
 // inside the request URL and is scrubbed from any surfaced error.
 type client struct {
-	base  string // API base, up to but excluding the token; overridable in tests
 	token string
 	http  httpx.Doer
 }
 
 func newClient(token string, timeout time.Duration) *client {
 	return &client{
-		base:  telegramapi.APIBase,
 		token: token,
 		http:  httpx.NewClient(httpx.ClientOptions{Timeout: timeout, NoRedirects: true}),
 	}
@@ -114,7 +112,7 @@ func (c *client) call(ctx context.Context, method string, body map[string]any, o
 	if err != nil {
 		return fmt.Errorf("encode %s request: %w", method, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, telegramapi.MethodURLAt(c.base, c.token, method), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, telegramapi.MethodURL(c.token, method), bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("build %s request: %w", method, netutil.URLErrorCause(err))
 	}

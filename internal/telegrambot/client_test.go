@@ -19,10 +19,16 @@ type doerFunc func(*http.Request) (*http.Response, error)
 
 func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
 
-// testClient points a client at a test server base and token.
-func testClient(base, token string) *client {
+// Keep the production timeout and redirect policy while routing every URL
+// through the in-memory server, including any accidental redirect.
+func testClient(t *testing.T, srv *httptest.Server, token string) *client {
+	t.Helper()
 	c := newClient(token, time.Second)
-	c.base = base + "/bot"
+	httpClient, ok := c.http.(*http.Client)
+	if !ok {
+		t.Fatalf("client doer = %T, want *http.Client", c.http)
+	}
+	httpClient.Transport = srv.Client().Transport
 	return c
 }
 
@@ -39,7 +45,7 @@ func TestNewClientSharesDefaultTransport(t *testing.T) {
 
 func TestGetUpdatesParsesMessages(t *testing.T) {
 	const token = "123:abc"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/bot"+token+"/"+telegramapi.MethodGetUpdates) {
 			t.Errorf("unexpected path %q", r.URL.Path)
 		}
@@ -54,9 +60,8 @@ func TestGetUpdatesParsesMessages(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"ok":true,"result":[{"update_id":9,"message":{"message_id":1,"chat":{"id":42,"type":"private"},"text":"/status"}}]}`)
 	}))
-	defer srv.Close()
 
-	updates, err := testClient(srv.URL, token).getUpdates(context.Background(), 7, 30*time.Second)
+	updates, err := testClient(t, srv, token).getUpdates(context.Background(), 7, 30*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,16 +77,15 @@ func TestSendMessagePostsChatAndText(t *testing.T) {
 		Text            string `json:"text"`
 		MessageThreadID int    `json:"message_thread_id"`
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/"+telegramapi.MethodSendMessage) {
 			t.Errorf("unexpected path %q", r.URL.Path)
 		}
 		_ = json.NewDecoder(r.Body).Decode(&got)
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
-	defer srv.Close()
 
-	if err := testClient(srv.URL, "t").sendMessage(context.Background(), 42, 5, "hello"); err != nil {
+	if err := testClient(t, srv, "t").sendMessage(context.Background(), 42, 5, "hello"); err != nil {
 		t.Fatal(err)
 	}
 	if got.ChatID != 42 || got.Text != "hello" || got.MessageThreadID != 5 {
@@ -91,13 +95,12 @@ func TestSendMessagePostsChatAndText(t *testing.T) {
 
 func TestSendMessageOmitsThreadWhenZero(t *testing.T) {
 	var raw map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&raw)
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
-	defer srv.Close()
 
-	if err := testClient(srv.URL, "t").sendMessage(context.Background(), 42, 0, "hi"); err != nil {
+	if err := testClient(t, srv, "t").sendMessage(context.Background(), 42, 0, "hi"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := raw["message_thread_id"]; ok {
@@ -108,34 +111,28 @@ func TestSendMessageOmitsThreadWhenZero(t *testing.T) {
 // The bot URL carries the token, so a redirect must stop at the first answer:
 // following it would send the token as Referer to the new location.
 func TestCallDoesNotFollowRedirects(t *testing.T) {
-	followed := false
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		followed = true
-		_, _ = io.WriteString(w, `{"ok":true}`)
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == "redirect.invalid" {
+			t.Error("the redirect was followed")
+			_, _ = io.WriteString(w, `{"ok":true}`)
+			return
+		}
+		http.Redirect(w, r, "https://redirect.invalid/", http.StatusFound)
 	}))
-	defer target.Close()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, target.URL, http.StatusFound)
-	}))
-	defer srv.Close()
 
-	err := testClient(srv.URL, "123:SECRET").sendMessage(context.Background(), 42, 0, "hi")
+	err := testClient(t, srv, "123:SECRET").sendMessage(context.Background(), 42, 0, "hi")
 	if err == nil || !strings.Contains(err.Error(), "302") {
 		t.Fatalf("err = %v, want the redirect reported as a failure", err)
-	}
-	if followed {
-		t.Fatal("the redirect was followed")
 	}
 }
 
 func TestCallReportsAPIError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"ok":false,"description":"chat not found"}`)
 	}))
-	defer srv.Close()
 
-	err := testClient(srv.URL, "t").sendMessage(context.Background(), 1, 0, "x")
+	err := testClient(t, srv, "t").sendMessage(context.Background(), 1, 0, "x")
 	if err == nil || !strings.Contains(err.Error(), "chat not found") {
 		t.Fatalf("want API error surfaced, got %v", err)
 	}

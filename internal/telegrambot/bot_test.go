@@ -131,7 +131,7 @@ func TestDispatchPropagatesReporterError(t *testing.T) {
 func TestHandleUpdateAuthorization(t *testing.T) {
 	var sends atomic.Int32
 	var lastText string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/"+telegramapi.MethodSendMessage) {
 			sends.Add(1)
 			var body struct {
@@ -142,11 +142,10 @@ func TestHandleUpdateAuthorization(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
-	defer srv.Close()
 
 	cfg := Config{Enabled: true, Token: "t", AllowedChats: []int64{42}}
 	b := &Bot{reporter: &fakeReporter{status: StatusReport{Host: "h"}}, log: discardLogger()}
-	cl := testClient(srv.URL, "t")
+	cl := testClient(t, srv, "t")
 	ctx := context.Background()
 
 	// Unauthorized chat: no reply is ever sent.
@@ -177,17 +176,16 @@ func TestHandleUpdateRepliesInTheTopic(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sent map[string]any
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				_ = json.NewDecoder(r.Body).Decode(&sent)
 				_, _ = io.WriteString(w, `{"ok":true}`)
 			}))
-			defer srv.Close()
 			var u update
 			if err := json.Unmarshal([]byte(`{"update_id":1,"message":{"chat":{"id":42},"text":"/status",`+tc.thread+`}}`), &u); err != nil {
 				t.Fatal(err)
 			}
 			b := &Bot{reporter: &fakeReporter{status: StatusReport{Host: "h"}}, log: discardLogger()}
-			b.handleUpdate(t.Context(), Config{Enabled: true, Token: "t", AllowedChats: []int64{42}}, testClient(srv.URL, "t"), u)
+			b.handleUpdate(t.Context(), Config{Enabled: true, Token: "t", AllowedChats: []int64{42}}, testClient(t, srv, "t"), u)
 			if sent["text"] == nil || sent[telegramapi.FieldThreadID] != tc.want {
 				t.Fatalf("reply = %v, want thread %v", sent, tc.want)
 			}
@@ -197,7 +195,7 @@ func TestHandleUpdateRepliesInTheTopic(t *testing.T) {
 
 func TestHandleUpdateSplitsLongReply(t *testing.T) {
 	var texts []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Text string `json:"text"`
 		}
@@ -210,7 +208,6 @@ func TestHandleUpdateSplitsLongReply(t *testing.T) {
 		texts = append(texts, body.Text)
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
-	defer srv.Close()
 
 	services := make([]ServiceLine, 400)
 	for i := range services {
@@ -218,7 +215,7 @@ func TestHandleUpdateSplitsLongReply(t *testing.T) {
 	}
 	cfg := Config{Enabled: true, Token: "t", AllowedChats: []int64{42}}
 	b := &Bot{reporter: &fakeReporter{services: services}, log: discardLogger()}
-	b.handleUpdate(context.Background(), cfg, testClient(srv.URL, "t"), update{UpdateID: 1, Message: &message{Chat: chat{ID: 42}, Text: "/services"}})
+	b.handleUpdate(context.Background(), cfg, testClient(t, srv, "t"), update{UpdateID: 1, Message: &message{Chat: chat{ID: 42}, Text: "/services"}})
 	if len(texts) < 2 {
 		t.Fatalf("a reply over the limit must arrive in several messages, got %d", len(texts))
 	}
@@ -322,9 +319,7 @@ func commandUpdate(id int64, text string) update {
 // setBotConfig swaps config and client together, pointing the client at the
 // fake API (UpdateConfig would build one against the real endpoint).
 func setBotConfig(b *Bot, cfg Config, srv *httptest.Server) {
-	httpClient := srv.Client() // first: srv.URL is empty until then
-	cl := testClient(srv.URL, cfg.Token)
-	cl.http = httpClient
+	cl := &client{token: cfg.Token, http: srv.Client()}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.cfg, b.client = cfg, cl
