@@ -52,8 +52,12 @@ const (
 	commandCompletion = "completion"
 )
 
-// commandWebHashPassword prints a credential line for web.password_file.
-const commandWebHashPassword = "hash-password"
+const (
+	// commandWebHashPassword prints a credential line for web.password_file.
+	commandWebHashPassword = "hash-password"
+	// commandWebPage prints the dashboard for a program that shows it.
+	commandWebPage = "page"
+)
 
 const (
 	commandMountList    = "list"

@@ -603,11 +603,12 @@ var commandUsages = []commandUsage{
 	},
 	{
 		Name:    commandWeb,
-		Summary: "Dashboard credential tooling.",
+		Summary: "Dashboard credentials and page.",
 		Usage: []string{
 			"sermoctl web hash-password",
 			"sermoctl web hash-password --stdin",
 			"sermoctl web hash-password --generate",
+			"sermoctl web page",
 		},
 		Flags: []string{
 			"--generate      hash a freshly generated secret and print it once",
@@ -622,6 +623,7 @@ var commandUsages = []commandUsage{
 			"Prints one line for web.password_file or web.guest_password_file; append it to the file yourself.",
 			"bcrypt is for a password a person chose; sha256 is fast and only safe for a generated secret.",
 			"The daemon accepts every credential in the file, so credentials rotate without a cut.",
+			"`web page` prints the dashboard of this version for a program that shows it.",
 		},
 		Examples: []string{
 			"sermoctl web hash-password --name ana >> /etc/sermo/secrets/web.pass",

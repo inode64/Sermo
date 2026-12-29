@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"slices"
 	"strings"
 	"syscall"
 
+	"sermo/internal/web"
 	"sermo/internal/webcred"
 )
 
@@ -23,21 +25,39 @@ const (
 	webPromptRepeat      = "Repeat:   "
 )
 
-// runWeb dispatches the `web` command, which owns the dashboard credential
-// tooling: hashing a password so `web.password_file` never holds it in readable
-// form.
+// runWeb dispatches the `web` command: hashing a password, so
+// `web.password_file` never holds it in readable form, and printing the
+// dashboard for a program that shows it.
 func (a App) runWeb(opts options) int {
 	if len(opts.args) == 0 {
-		return a.commandUsageError(commandWeb, "web requires a subcommand ("+commandWebHashPassword+")")
+		return a.commandUsageError(commandWeb, "web requires a subcommand ("+commandWebHashPassword+" or "+commandWebPage+")")
 	}
 	sub := opts.args[0]
 	rest := opts.args[1:]
 	switch sub {
 	case commandWebHashPassword:
 		return a.runWebHashPassword(opts, rest)
+	case commandWebPage:
+		return a.runWebPage(opts, rest)
 	default:
 		return a.commandUsageError(commandWeb, fmt.Sprintf("unknown web subcommand %q", sub))
 	}
+}
+
+// runWebPage prints the dashboard as this build serves it. The nonce stays as a
+// placeholder, because it belongs to the policy of whoever serves the page.
+func (a App) runWebPage(opts options, rest []string) int {
+	if len(rest) > 0 {
+		return a.commandUsageError(commandWeb, commandWebPage+" takes no argument")
+	}
+	page, err := web.Page(web.PageNoncePlaceholder)
+	if err != nil {
+		return a.fail(opts, err.Error())
+	}
+	if _, err := io.WriteString(a.Stdout, page); err != nil {
+		return a.fail(opts, fmt.Sprintf("write the dashboard: %v", err))
+	}
+	return exitSuccess
 }
 
 // runWebHashPassword prints one credential line for web.password_file. The

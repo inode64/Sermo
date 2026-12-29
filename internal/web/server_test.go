@@ -692,7 +692,7 @@ func TestServesDashboard(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "<html") {
 		t.Fatalf("dashboard is not HTML: %s", rec.Body.String()[:64])
 	}
-	if strings.Contains(rec.Body.String(), templateNoncePlaceholder) {
+	if strings.Contains(rec.Body.String(), PageNoncePlaceholder) {
 		t.Fatal("dashboard still contains the CSP nonce placeholder")
 	}
 	if !strings.Contains(rec.Body.String(), `<script nonce="`) || !strings.Contains(rec.Body.String(), `<style nonce="`) {

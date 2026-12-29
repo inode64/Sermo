@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	htmlpkg "html"
 	"io"
 	"net/http"
@@ -18,13 +19,11 @@ func (*Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	page, err := assets.ReadFile(assetIndexHTML)
+	page, err := Page(cspNonceFrom(r.Context()))
 	if err != nil {
 		http.Error(w, "dashboard unavailable", http.StatusInternalServerError)
 		return
 	}
-	html := strings.ReplaceAll(string(page), templateNoncePlaceholder, cspNonceFrom(r.Context()))
-	page = []byte(strings.ReplaceAll(html, templateVersionPlaceholder, htmlpkg.EscapeString(buildinfo.Short())))
 	w.Header().Set(headerContentType, contentTypeHTMLUTF8)
 	// The dashboard markup/JS is embedded in the binary and changes across
 	// versions (new sections like host watches are added over time). Without a
@@ -32,7 +31,17 @@ func (*Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	// so newly added sections never appear even though the API returns their
 	// data. no-cache forces a revalidation on every load.
 	w.Header().Set(headerCacheControl, headerValueNoCache)
-	_, _ = w.Write(page)
+	_, _ = w.Write([]byte(page))
+}
+
+// Page is the dashboard of this build, with nonce in its <style> and <script>.
+func Page(nonce string) (string, error) {
+	page, err := assets.ReadFile(assetIndexHTML)
+	if err != nil {
+		return "", fmt.Errorf("read the embedded dashboard: %w", err)
+	}
+	html := strings.ReplaceAll(string(page), PageNoncePlaceholder, nonce)
+	return strings.ReplaceAll(html, templateVersionPlaceholder, htmlpkg.EscapeString(buildinfo.Short())), nil
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {

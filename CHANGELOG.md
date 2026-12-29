@@ -4,6 +4,11 @@ All notable changes to Sermo are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- `sermoctl web page` prints the web dashboard, so a program that manages several servers can show it as one of its own
+  pages.
+
 ## [1.0.0] - 2026-12-29
 
 The first published version. Until now, Sermo was built from its source.

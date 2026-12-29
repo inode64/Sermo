@@ -65,9 +65,12 @@ const (
 	headerValueNoSniff          = "nosniff"
 	cspNonceBytes               = 16
 	assetIndexHTML              = "index.html"
-	templateNoncePlaceholder    = "{{CSP_NONCE}}"
 	templateVersionPlaceholder  = "{{VERSION}}"
 )
+
+// PageNoncePlaceholder is where the page of Page needs the nonce of the policy
+// that serves it.
+const PageNoncePlaceholder = "{{CSP_NONCE}}"
 
 const (
 	cspSeparator                = "; "

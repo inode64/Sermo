@@ -184,6 +184,7 @@ sermoctl config validate
 
 sermoctl web hash-password [--stdin|--generate] [--hash bcrypt|sha256] [--cost N] [--name LABEL]
                                        # print one credential line for web.password_file
+sermoctl web page                      # print the dashboard, for a program that shows it
 
 sermoctl daemon reload                 # reload sermod config, not services
 sermoctl notifier list                 # configured notifiers: type and enabled, disabled or muted

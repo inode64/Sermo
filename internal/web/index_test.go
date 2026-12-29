@@ -75,13 +75,13 @@ func TestIndexServerContract(t *testing.T) {
 	}
 	for _, n := range append(append([]*html.Node{}, styles...), scripts...) {
 		nonce, ok := attr(n, "nonce")
-		if !ok || nonce != templateNoncePlaceholder {
-			t.Fatalf("<%s> nonce = %q, want %s", n.Data, nonce, templateNoncePlaceholder)
+		if !ok || nonce != PageNoncePlaceholder {
+			t.Fatalf("<%s> nonce = %q, want %s", n.Data, nonce, PageNoncePlaceholder)
 		}
 	}
 
-	if got := strings.Count(raw, templateNoncePlaceholder); got != 2 {
-		t.Fatalf("%s count = %d, want 2", templateNoncePlaceholder, got)
+	if got := strings.Count(raw, PageNoncePlaceholder); got != 2 {
+		t.Fatalf("%s count = %d, want 2", PageNoncePlaceholder, got)
 	}
 	if !strings.Contains(raw, templateVersionPlaceholder) {
 		t.Fatalf("%s missing %s placeholder", assetIndexHTML, templateVersionPlaceholder)

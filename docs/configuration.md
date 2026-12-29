@@ -1593,6 +1593,20 @@ Notes:
   native TLS). Restrict access there too (allow-lists, SSO) if needed.
 - Never publish port `9797` directly; only the proxy should connect to it.
 
+### Inside another program
+
+A program that manages several servers can show this dashboard as one of its own
+pages. `sermoctl web page` prints the page of the installed version, so the
+program does not have to run code that a server sends to it:
+
+- Replace each `{{CSP_NONCE}}` with the nonce of the policy that serves the page.
+- The page only asks for paths relative to its own address, such as
+  `api/dashboard`, with `fetch`. The program can answer them itself, for example
+  from a sandboxed frame without network access.
+- `EventSource` and `localStorage` are optional. Without the first one the page
+  only refreshes on its timer, and without the second one it forgets what the
+  operator chose.
+
 Read-only endpoints:
 
 - `GET /` — the dashboard.

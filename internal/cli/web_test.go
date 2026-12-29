@@ -179,6 +179,29 @@ func TestWebHashPasswordGenerate(t *testing.T) {
 	}
 }
 
+// Another program can only serve the page with its own nonce if both elements
+// that need one still have the placeholder.
+func TestWebPage(t *testing.T) {
+	code, page, stderr := runWebCommand(t, "", commandWeb, commandWebPage)
+	if code != exitSuccess || stderr != "" {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr)
+	}
+	if got := strings.Count(page, `nonce="`+web.PageNoncePlaceholder+`"`); got != 2 {
+		t.Errorf("nonce placeholders = %d, want 2", got)
+	}
+	if !strings.HasPrefix(page, "<!") || !strings.HasSuffix(strings.TrimSpace(page), "</html>") {
+		t.Error("the page is not whole")
+	}
+	if strings.Contains(page, "{{VERSION}}") {
+		t.Error("the page does not say its version")
+	}
+
+	code, _, stderr = runWebCommand(t, "", commandWeb, commandWebPage, "extra")
+	if code != exitUsage || !strings.Contains(stderr, "takes no argument") {
+		t.Errorf("extra argument: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
 // A label is a comment on the credential line, so it must not be able to add a
 // line of its own.
 func TestWebHashPasswordRejectsMultilineLabel(t *testing.T) {
