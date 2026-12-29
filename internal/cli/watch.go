@@ -74,16 +74,9 @@ func (a App) runWatch(ctx context.Context, opts options) int {
 }
 
 func (a App) runWatchProbe(ctx context.Context, opts options) int {
-	if len(opts.args) != watchCommandTargetArgCount {
-		return a.commandUsageError(commandWatch, "watch probe requires exactly one watch name")
-	}
-	cfg, code := a.loadConfig(opts)
+	cfg, entry, code := a.loadHostWatch(opts)
 	if cfg == nil {
 		return code
-	}
-	entry, ok := configuredHostWatch(cfg, opts.args[1])
-	if !ok {
-		return a.fail(opts, fmt.Sprintf("unknown host watch %q", opts.args[1]))
 	}
 	checkEntry, _ := entry[config.WatchKeyCheck].(map[string]any)
 	typ := fmt.Sprint(checkEntry[checks.CheckKeyType])
@@ -129,16 +122,9 @@ func (a App) probeDaemonWatch(ctx context.Context, cfg *config.Config, watch str
 }
 
 func (a App) runWatchRAIDControl(ctx context.Context, opts options, action string) int {
-	if len(opts.args) != watchCommandTargetArgCount {
-		return a.commandUsageError(commandWatch, fmt.Sprintf("watch %s requires exactly one watch name", action))
-	}
-	cfg, code := a.loadConfig(opts)
+	cfg, entry, code := a.loadHostWatch(opts)
 	if cfg == nil {
 		return code
-	}
-	entry, ok := configuredHostWatch(cfg, opts.args[1])
-	if !ok {
-		return a.fail(opts, fmt.Sprintf("unknown host watch %q", opts.args[1]))
 	}
 	checkEntry, _ := entry[config.WatchKeyCheck].(map[string]any)
 	if fmt.Sprint(checkEntry[checks.CheckKeyType]) != checks.CheckTypeRAID {
@@ -210,10 +196,22 @@ func daemonActionTimeout(opts options, budget time.Duration) time.Duration {
 	return budget + daemonActionAnswerMargin
 }
 
-func configuredHostWatch(cfg *config.Config, name string) (map[string]any, bool) {
+// Probe and RAID control require a host watch, excluding service watches.
+func (a App) loadHostWatch(opts options) (*config.Config, map[string]any, int) {
+	if len(opts.args) != watchCommandTargetArgCount {
+		return nil, nil, a.commandUsageError(commandWatch, fmt.Sprintf("watch %s requires exactly one watch name", opts.args[0]))
+	}
+	cfg, code := a.loadConfig(opts)
+	if cfg == nil {
+		return nil, nil, code
+	}
+	name := opts.args[1]
 	raw, _ := cfg.ResolveWatches()
 	entry, ok := raw[name].(map[string]any)
-	return entry, ok
+	if !ok {
+		return nil, nil, a.fail(opts, fmt.Sprintf("unknown host watch %q", name))
+	}
+	return cfg, entry, exitSuccess
 }
 
 // runWatchMonitor pauses (`unmonitor`) or resumes (`monitor`) a single watch by

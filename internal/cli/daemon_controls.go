@@ -105,12 +105,8 @@ func (a App) runButton(ctx context.Context, opts options) int {
 	if len(opts.args) != buttonArgCount {
 		return a.commandUsageError(commandButton, "button requires SERVICE BUTTON")
 	}
-	cfg, code := a.loadConfig(opts)
+	cfg, service, code := a.loadServiceTarget(opts, opts.args[0])
 	if cfg == nil {
-		return code
-	}
-	service, code := a.canonicalService(opts, cfg, opts.args[0])
-	if code != exitSuccess {
 		return code
 	}
 	button := opts.args[1]

@@ -24,6 +24,18 @@ func readYAMLMap(path string) map[string]any {
 	return doc
 }
 
+func (a App) loadServiceTarget(opts options, name string) (*config.Config, string, int) {
+	cfg, code := a.loadConfig(opts)
+	if cfg == nil {
+		return nil, "", code
+	}
+	service, code := a.canonicalService(opts, cfg, name)
+	if code != exitSuccess {
+		return nil, "", code
+	}
+	return cfg, service, exitSuccess
+}
+
 // canonicalService resolves name to the configured service name, accepting
 // service aliases and safe catalog aliases.
 func (a App) canonicalService(opts options, cfg *config.Config, name string) (string, int) {

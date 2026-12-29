@@ -30,12 +30,8 @@ func (a App) runMonitor(ctx context.Context, opts options, pause bool) int {
 		return code
 	}
 
-	cfg, code := a.loadConfig(opts)
+	cfg, service, code := a.loadServiceTarget(opts, service)
 	if cfg == nil {
-		return code
-	}
-	service, code = a.canonicalService(opts, cfg, service)
-	if code != exitSuccess {
 		return code
 	}
 

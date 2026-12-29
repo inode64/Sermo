@@ -104,12 +104,8 @@ func (a App) runSessionsCloseEmpty(ctx context.Context, opts options) int {
 // daemon's current inventory, the only source of a closable identity. A nil
 // config means the command already failed with the returned code.
 func (a App) sessionsCloseTarget(ctx context.Context, opts options, name string) (*config.Config, string, web.SessionInventory, int) {
-	cfg, code := a.loadConfig(opts)
+	cfg, service, code := a.loadServiceTarget(opts, name)
 	if cfg == nil {
-		return nil, "", web.SessionInventory{}, code
-	}
-	service, code := a.canonicalService(opts, cfg, name)
-	if service == "" {
 		return nil, "", web.SessionInventory{}, code
 	}
 	inventory, err := a.fetchDaemonSessions(ctx, cfg)

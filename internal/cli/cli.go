@@ -566,14 +566,8 @@ func (a App) resolveServiceCommand(opts options, cmd string) (cfg *config.Config
 	if code := a.requireSingleServiceName(opts.service() != "", len(opts.args), cmd, cmd); code != exitSuccess {
 		return nil, "", config.Resolved{}, code
 	}
-	service = opts.service()
-
-	cfg, code = a.loadConfig(opts)
+	cfg, service, code = a.loadServiceTarget(opts, opts.service())
 	if cfg == nil {
-		return nil, "", config.Resolved{}, code
-	}
-	service, code = a.canonicalService(opts, cfg, service)
-	if code != exitSuccess {
 		return nil, "", config.Resolved{}, code
 	}
 	resolved, code = a.resolveService(opts, cfg, service)

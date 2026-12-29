@@ -86,12 +86,8 @@ func (a App) runSessionsKill(ctx context.Context, opts options) int {
 	if err != nil || id <= 0 {
 		return a.commandUsageError(commandSessions, fmt.Sprintf("invalid statement id %q", opts.args[3]))
 	}
-	cfg, code := a.loadConfig(opts)
+	cfg, service, code := a.loadServiceTarget(opts, opts.args[1])
 	if cfg == nil {
-		return code
-	}
-	service, code := a.canonicalService(opts, cfg, opts.args[1])
-	if service == "" {
 		return code
 	}
 	inventory, err := a.fetchDaemonSessions(ctx, cfg)

@@ -31,12 +31,8 @@ func (a App) runMute(ctx context.Context, opts options, mute bool) int {
 	if code != exitSuccess {
 		return code
 	}
-	cfg, code := a.loadConfig(opts)
+	cfg, service, code := a.loadServiceTarget(opts, service)
 	if cfg == nil {
-		return code
-	}
-	service, code = a.canonicalService(opts, cfg, service)
-	if code != exitSuccess {
 		return code
 	}
 	emit := func(events *controlEvents) sermoapp.ControlEventEmitter {
