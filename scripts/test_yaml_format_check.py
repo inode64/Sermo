@@ -60,6 +60,10 @@ command: ["${binary}", "--format={x,y}"]
         self.assertEqual(yaml.safe_load(formatted), yaml.safe_load(source))
         self.assertEqual(canonicalize(formatted), formatted)
 
+    def test_pnpm_lock_keeps_the_first_document_marker(self) -> None:
+        source = "---\nlockfileVersion: '9.0'\n---\nlockfileVersion: '9.0'\n"
+        self.assertEqual(canonicalize(source), source)
+
     def test_missing_final_newline_is_repaired(self) -> None:
         self.assertEqual(canonicalize("name: fixture"), "name: fixture\n")
 

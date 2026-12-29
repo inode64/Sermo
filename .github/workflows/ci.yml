@@ -46,7 +46,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: "24"
-          cache: npm
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          cache: true
       - name: Install analyzers
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
@@ -58,7 +60,7 @@ jobs:
           go install golang.org/x/tools/cmd/deadcode@v0.54.0
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           go install github.com/google/yamlfmt/cmd/yamlfmt@v0.21.0
-          npm ci
+          pnpm install --frozen-lockfile --ignore-scripts
           make python-tools
           # The runner images ship shellcheck; apt update alone costs minutes
           # when the mirror is unreachable.
@@ -130,8 +132,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: "24"
-          cache: npm
-      - run: npm ci
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       # The browser comes from a CDN, its libraries and fonts from the apt
       # mirror. The mirror has been unreachable from the runners for hours at a
       # time, on the 24.04 and the 26 image alike, and the packages it failed
@@ -156,9 +160,9 @@ jobs:
             return 1
           }
           echo "::notice title=runner::${ImageOS:-unknown} ${ImageVersion:-}"
-          bounded "browser download" 300 npx playwright install chromium ||
-            bounded "browser download (retry)" 300 npx playwright install chromium
-          if ! bounded "browser packages from apt" 240 npx playwright install-deps chromium; then
+          bounded "browser download" 300 pnpm exec playwright install chromium ||
+            bounded "browser download (retry)" 300 pnpm exec playwright install chromium
+          if ! bounded "browser packages from apt" 240 pnpm exec playwright install-deps chromium; then
             bounded "browser start without the apt packages" 60 \
               node -e "require('@playwright/test').chromium.launch().then(b => b.close())"
             echo "::warning title=browser packages::apt failed; the tests run with the libraries and fonts of the image"
@@ -169,7 +173,7 @@ jobs:
       - name: browser tests
         run: |
           set -o pipefail
-          if ! npx playwright test --shard=${{ matrix.shard }}/2 2>&1 | tee /tmp/browser.log; then
+          if ! pnpm exec playwright test --shard=${{ matrix.shard }}/2 2>&1 | tee /tmp/browser.log; then
             echo "::error title=browser tests (tail)::$(tail -c 700 /tmp/browser.log | tr '\n' ' ')"
             exit 1
           fi

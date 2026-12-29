@@ -29,7 +29,11 @@ def canonicalize(text: str) -> str:
         input=text, capture_output=True, text=True, env=tool_env(),
         check=True, timeout=TOOL_TIMEOUT_SECONDS,
     )
-    return normalize_flow(proc.stdout)
+    # pnpm recognizes its package manager document only with an explicit opening marker.
+    formatted = normalize_flow(proc.stdout)
+    if text.startswith("---\n") and not formatted.startswith("---\n"):
+        return "---\n" + formatted
+    return formatted
 
 
 def yamllint_command(paths: list[Path]) -> list[str]:

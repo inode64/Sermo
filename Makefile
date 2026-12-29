@@ -68,7 +68,7 @@ WEB_BUILD_DIR := internal/web/build
 
 # Developer tools: Go binaries in ~/go/bin; user scripts in ~/.local/bin.
 LINT_PATH = PATH="$(HOME)/go/bin:$(HOME)/.local/bin:$(PATH)"
-# Go, npm, staticcheck and golangci-lint write caches. Keep the defaults outside
+# Go, staticcheck and golangci-lint write caches. Keep the defaults outside
 # ~/.cache for restricted shells, but scope them to the checkout path so agent
 # worktrees do not reuse stale absolute paths after a worktree is removed.
 # They take gigabytes and /tmp is often in memory, so they go to /var/tmp where
@@ -81,8 +81,7 @@ GOMODCACHE ?= /tmp/$(LINT_CACHE_NAME)/go-mod
 endif
 GOCACHE ?= $(LINT_CACHE_DIR)/go-build
 GOMODCACHE ?= $(LINT_CACHE_DIR)/go-mod
-npm_config_cache ?= $(LINT_CACHE_DIR)/npm
-export GOCACHE GOMODCACHE npm_config_cache
+export GOCACHE GOMODCACHE
 LINT_CACHE_ENV = $(LINT_PATH) XDG_CACHE_HOME="$${XDG_CACHE_HOME:-$(LINT_CACHE_DIR)}" GOCACHE="$${GOCACHE:-$(LINT_CACHE_DIR)/go-build}"
 
 # Rewrite the directories baked into the packaged files to the chosen ones. The
@@ -171,13 +170,13 @@ yaml-lint: $(PYTHON_TOOLS)
 
 yaml-validate: yaml-fmt-check yaml-lint
 
-# Markdown lint for tracked docs and agent guidance (markdownlint-cli via npm).
+# Markdown lint for tracked docs and agent guidance (markdownlint-cli via pnpm).
 markdown-check:
 	@git ls-files -z -- '*.md' | $(LINT_PATH) xargs -0 -r $(MARKDOWNLINT) --config .markdownlint.yml
 
 # Regenerate the embedded dashboard (internal/web/index.html) and login page
 # (internal/web/login.html) from their sources
-# in internal/web/src using esbuild's Go API (in-process, no Node/npm). esbuild
+# in internal/web/src using esbuild's Go API (in-process, no Node/pnpm). esbuild
 # lives in the nested WEB_BUILD_DIR module so sermod/sermoctl never require it.
 # Run this after editing anything under internal/web/src and commit the result.
 web:
@@ -197,8 +196,8 @@ web-check:
 # Static analysis for the authored dashboard modules and browser tests. The
 # vendored lit-html module and generated bundle are excluded in eslint.config.mjs.
 web-lint:
-	@npm run --silent lint:web
-	@npm run --silent lint:css
+	@pnpm --silent run lint:web
+	@pnpm --silent run lint:css
 
 # Browser-level dashboard flows and WCAG 2.2 AA checks. The fixture server
 # serves the committed bundle and Playwright intercepts APIs with deterministic
@@ -209,14 +208,14 @@ web-e2e:
 	@$(MAKE) --no-print-directory web-check
 	@$(PLAYWRIGHT) test
 
-# Known vulnerabilities in the npm dependency tree, the JavaScript counterpart
-# of govulncheck. Manual and advisory, not part of `make check`: every npm
+# Known vulnerabilities in the pnpm dependency tree, the JavaScript counterpart
+# of govulncheck. Manual and advisory, not part of `make check`: every pnpm
 # dependency is a development tool, and an advisory in a transitive package with
 # no patched release would hold the gate red with nothing to fix in this tree.
 # Dependabot (.github/dependabot.yml) raises the updates that do exist.
-npm-audit:
-	@echo "npm audit"
-	@npm audit --audit-level=high
+pnpm-audit:
+	@echo "pnpm audit"
+	@pnpm audit --audit-level=high
 
 # Shell and Python helper scripts (git hooks, gates, YAML normalization).
 scripts-lint: $(PYTHON_TOOLS)

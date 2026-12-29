@@ -92,6 +92,10 @@ it fail for the expected reason, and restore it.
 
 ## Verify
 
+Install the web and Markdown tools with Node.js 24 and pnpm 12 using
+`pnpm install --frozen-lockfile --ignore-scripts`. After changing the lockfile,
+run `make yaml-fmt` and verify the frozen install again.
+
 Go from cheap to expensive, and run the full gate once, at the end:
 
 1. While editing: `go test -shuffle=on -run 'TestName' ./internal/<pkg>/`.
@@ -101,7 +105,7 @@ Go from cheap to expensive, and run the full gate once, at the end:
 3. `bin/custom-gcl run ./internal/<pkg>/...` for each package you changed.
 4. `make docs-sync markdown-check` after any documentation or skill change.
 5. For the dashboard: `make web`, then
-   `npx playwright test --project=desktop -g 'part of the title'`. The full
+   `pnpm exec playwright test --project=desktop -g 'part of the title'`. The full
    browser suite is the slowest step.
 6. The final command that AGENTS.md gives for the kind of change.
 

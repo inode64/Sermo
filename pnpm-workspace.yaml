@@ -1,0 +1,2 @@
+overrides:
+  micromark-extension-math>katex: 0.19.4
