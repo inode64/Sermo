@@ -159,12 +159,13 @@ defaults:
 # then sermod will not start the HTTP server and will log a warning
 # ("web ui disabled; no port will be opened").
 #
-# This shipped config enables it on loopback (9797, the recommended port);
-# comment out or remove `port` to disable the dashboard.
-# Set `password_file` for admin access; `guest_password_file` gives read-only access.
+# This shipped config leaves it disabled: without a password, every account of
+# this host could stop its services. To enable it, set `password_file` and
+# uncomment `port` (9797 is the recommended one).
+# `password_file` gives admin access; `guest_password_file` gives read-only access.
 web:
   address: 127.0.0.1
-  port: 9797
+  # port: 9797
   # guest: false                 # set true to allow anonymous read-only access
   # Credential files must be chmod 0600 and contain hashes only ($2a$... bcrypt,
   # or $sha256$... for a generated 256-bit secret). One line grants one login.

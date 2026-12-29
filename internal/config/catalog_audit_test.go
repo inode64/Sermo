@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -723,6 +724,44 @@ func TestShippedGlobalConfigValidates(t *testing.T) {
 	}
 	for _, issue := range Validate(cfg) {
 		t.Errorf("shipped sermo.yml fails validation: %s", issue)
+	}
+}
+
+// TestShippedGlobalConfigServesNoOpenDashboard keeps the dashboard off in a new
+// installation: without a password every account of the host could restart its
+// services. The quick start uncomments these two lines to enable it.
+func TestShippedGlobalConfigServesNoOpenDashboard(t *testing.T) {
+	root := repoRoot(t)
+	sample, err := os.ReadFile(filepath.Join(root, "examples", "sermo.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipped := strings.ReplaceAll(string(sample), "/etc/sermo/", "@ROOT@/")
+
+	cfg, err := loadConfig(t, writeConfig(t, map[string]string{"sermo.yml": shipped}), WithCatalogDirs(repoCatalogDir(root)))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if bind, err := cfg.Global.WebBind(); !errors.Is(err, ErrWebPortUnset) {
+		t.Errorf("shipped sermo.yml: WebBind = %v, %v; want ErrWebPortUnset", bind, err)
+	}
+
+	enabled := shipped
+	for _, line := range []string{"  # port: 9797\n", "  # password_file: @ROOT@/secrets/web.pass\n"} {
+		if strings.Count(enabled, line) != 1 {
+			t.Fatalf("shipped sermo.yml must have the line %q once", line)
+		}
+		enabled = strings.Replace(enabled, line, strings.Replace(line, "# ", "", 1), 1)
+	}
+	cfg, err = loadConfig(t, writeConfig(t, map[string]string{"sermo.yml": enabled}), WithCatalogDirs(repoCatalogDir(root)))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if bind, err := cfg.Global.WebBind(); err != nil || bind.HostPort() != "127.0.0.1:9797" {
+		t.Errorf("enabled dashboard: WebBind = %v, %v; want 127.0.0.1:9797", bind, err)
+	}
+	if file := cfg.Global.WebSection()[WebKeyPasswordFile]; file == nil {
+		t.Error("enabled dashboard: no password_file")
 	}
 }
 

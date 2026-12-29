@@ -25,10 +25,10 @@ On Debian and Ubuntu with systemd, on x86-64:
 curl -fLO https://github.com/inode64/Sermo/releases/latest/download/sermo_amd64.deb
 sudo apt install ./sermo_amd64.deb
 
-# The password of the dashboard: write down the secret that it shows
+# The dashboard, which is off until it has a password: write down the secret that this shows
 sudo install -d -m 700 /etc/sermo/secrets
 sudo sermoctl web hash-password --generate | sudo install -m 600 /dev/stdin /etc/sermo/secrets/web.pass
-sudo sed -i 's/# password_file:/password_file:/' /etc/sermo/sermo.yml
+sudo sed -i 's/# port: 9797/port: 9797/; s/# password_file:/password_file:/' /etc/sermo/sermo.yml
 
 # Watch SSH, without letting Sermo act on its own yet
 printf 'name: ssh\nuses: ssh\ndry_run: true\n' | sudo tee /etc/sermo/services/ssh.yml
@@ -49,7 +49,8 @@ check](docs/services.md#disabling-and-deleting-inherited-entries). Remove `dry_r
 service on its own, for example after an update of its libraries.
 
 The dashboard is at `http://127.0.0.1:9797` on the server itself, and asks for that secret. From your computer, open it
-through `ssh -L 9797:127.0.0.1:9797 SERVER`. Without the password, every account of the server could use it.
+through `ssh -L 9797:127.0.0.1:9797 SERVER`. Never enable it without the password: every account of the server could
+use it.
 
 ![Sermo dashboard showing host health, active SSH sessions and running database queries](docs/images/dashboard-desktop.png)
 

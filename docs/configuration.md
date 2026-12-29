@@ -1209,8 +1209,10 @@ when it builds the listener and API endpoints.
 - **Recommended port: `9797`.** It is easy to remember and avoids the common
   monitoring ports (`9090` Prometheus, `9093` Alertmanager, `9100` node-exporter,
   `3000` Grafana, `8080`).
-- **Authentication** is optional but recommended before exposing it. Without it,
-  the UI binds to **loopback (`127.0.0.1`) by default** and is fully open.
+- **Authentication** is optional, but set `password_file` before you define the
+  port. Without it, the UI binds to **loopback (`127.0.0.1`) by default** and is
+  fully open to every account of the host, so the installed `sermo.yml` leaves
+  `port` commented out.
 
 ### Sessions panel
 

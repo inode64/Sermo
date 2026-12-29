@@ -25,10 +25,10 @@ En Debian y Ubuntu con systemd, en x86-64:
 curl -fLO https://github.com/inode64/Sermo/releases/latest/download/sermo_amd64.deb
 sudo apt install ./sermo_amd64.deb
 
-# La contraseña del panel web: apunta el secreto que muestra
+# El panel web, apagado hasta que tenga contraseña: apunta el secreto que muestra
 sudo install -d -m 700 /etc/sermo/secrets
 sudo sermoctl web hash-password --generate | sudo install -m 600 /dev/stdin /etc/sermo/secrets/web.pass
-sudo sed -i 's/# password_file:/password_file:/' /etc/sermo/sermo.yml
+sudo sed -i 's/# port: 9797/port: 9797/; s/# password_file:/password_file:/' /etc/sermo/sermo.yml
 
 # Vigila SSH, sin dejar todavía que Sermo actúe por su cuenta
 printf 'name: ssh\nuses: ssh\ndry_run: true\n' | sudo tee /etc/sermo/services/ssh.yml
@@ -49,7 +49,8 @@ nginx`. El perfil de nginx también comprueba HTTPS: si no lo usas, [desactiva s
 servicio por su cuenta, por ejemplo tras actualizar sus bibliotecas.
 
 El panel web está en `http://127.0.0.1:9797` en el propio servidor y pide ese secreto. Desde tu ordenador, ábrelo a
-través de `ssh -L 9797:127.0.0.1:9797 SERVIDOR`. Sin la contraseña, podría usarlo cualquier cuenta del servidor.
+través de `ssh -L 9797:127.0.0.1:9797 SERVIDOR`. No lo actives nunca sin la contraseña: podría usarlo cualquier cuenta
+del servidor.
 
 ![Panel de Sermo con el estado del servidor, las sesiones SSH activas y las consultas en ejecución](docs/images/dashboard-desktop.png)
 

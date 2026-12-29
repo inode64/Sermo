@@ -24,6 +24,6 @@ Fixes go into the latest release. There are no maintenance branches for older on
 - A signal sent to a process that Sermo should have refused, against the [safety rules](docs/safety.md#hard-invariants).
 - A secret that ends up in a log, a notification, the output of a command or the answer of the web or MCP server.
 
-The configuration is trusted: whoever can write in `/etc/sermo` can run commands as root. The dashboard listens only on
-the server itself, and until you set `web.password_file` it accepts every account of that server. The [Quick
-start](README.md#quick-start) sets a password before it starts Sermo.
+The configuration is trusted: whoever can write in `/etc/sermo` can run commands as root. The dashboard is off in the
+installed configuration. If you enable it without `web.password_file`, it accepts every account of the server; the
+[Quick start](README.md#quick-start) sets a password first.
