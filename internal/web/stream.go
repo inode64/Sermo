@@ -82,12 +82,14 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		}
 		return rc.Flush() == nil
 	}
+	// A client can see the retry hint before its flush returns. Queue changes
+	// from that point onward, even while the opening write is still blocked.
+	ch := s.Changes.subscribe()
+	defer s.Changes.unsubscribe(ch)
 	if !write(streamRetryHint) {
 		return
 	}
 
-	ch := s.Changes.subscribe()
-	defer s.Changes.unsubscribe(ch)
 	heartbeat := time.NewTicker(streamHeartbeatInterval)
 	defer heartbeat.Stop()
 	done := r.Context().Done()

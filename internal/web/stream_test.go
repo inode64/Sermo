@@ -1,12 +1,12 @@
 package web
 
 import (
-	"bufio"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -19,58 +19,76 @@ func TestStreamDisabledWithoutBroadcaster(t *testing.T) {
 }
 
 func TestStreamPushesChangeSignal(t *testing.T) {
-	changes := NewBroadcaster()
-	srv := httptest.NewServer((&Server{Backend: StaticBackend{Backend: &fakeBackend{}}, Changes: changes}).Handler())
-	defer srv.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+testAPIPath(apiSegmentStream), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("open stream: %v", err)
-	}
-	defer func() { _ = res.Body.Close() }()
-	if ct := res.Header.Get(headerContentType); ct != streamContentType {
-		t.Fatalf("content type = %q, want %q", ct, streamContentType)
-	}
-
-	reader := bufio.NewReader(res.Body)
-	first, err := reader.ReadString('\n')
-	if err != nil {
-		t.Fatalf("read retry hint: %v", err)
-	}
-	if !strings.HasPrefix(streamRetryHint, first) {
-		t.Fatalf("stream should open with the retry hint, got %q", first)
-	}
-
-	// The subscription is registered inside the handler; wait for it before
-	// notifying so the signal cannot be lost to the startup race.
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		changes.mu.Lock()
-		subscribed := len(changes.subs) > 0
-		changes.mu.Unlock()
-		if subscribed {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("handler never subscribed to the broadcaster")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	changes.Notify()
-	for {
-		line, err := reader.ReadString('\n')
+	synctest.Test(t, func(t *testing.T) {
+		changes := NewBroadcaster()
+		server := &Server{Backend: StaticBackend{Backend: &fakeBackend{}}, Changes: changes}
+		srv := httptest.NewTestServer(t, server.Handler())
+		client := srv.Client()
+		client.Timeout = 30 * time.Second
+		res, err := client.Get(srv.URL + testAPIPath(apiSegmentStream))
 		if err != nil {
-			t.Fatalf("stream ended before the change signal: %v", err)
+			t.Fatalf("open stream: %v", err)
 		}
-		if strings.TrimSpace(line) == "event: change" {
-			return
+		defer func() { _ = res.Body.Close() }()
+		if ct := res.Header.Get(headerContentType); ct != streamContentType {
+			t.Fatalf("content type = %q, want %q", ct, streamContentType)
 		}
+
+		readFrame := func(want string) {
+			t.Helper()
+			frame := make([]byte, len(want))
+			if _, err := io.ReadFull(res.Body, frame); err != nil {
+				t.Fatalf("read stream frame: %v", err)
+			}
+			if string(frame) != want {
+				t.Fatalf("stream frame = %q, want %q", frame, want)
+			}
+		}
+		readFrame("retry: 5000\n\n")
+		changes.Notify()
+		readFrame("event: change\ndata: 1\n\n")
+		readFrame(": ping\n\n")
+	})
+}
+
+type streamOpeningRecorder struct {
+	*httptest.ResponseRecorder
+	changes *Broadcaster
+	err     error
+}
+
+func (w streamOpeningRecorder) FlushError() error {
+	if !w.Flushed {
+		w.changes.Notify()
+	}
+	w.Flush()
+	return w.err
+}
+
+func TestStreamOpeningFlush(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"change during opening", nil, streamRetryHint + streamChangeMessage},
+		{"disconnected on opening", io.ErrClosedPipe, streamRetryHint},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				s := Server{Changes: NewBroadcaster()}
+				rec := streamOpeningRecorder{httptest.NewRecorder(), s.Changes, tc.err}
+				s.handleStream(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, apiPathStream, nil))
+				if got := rec.Body.String(); got != tc.want {
+					t.Errorf("stream = %q, want %q", got, tc.want)
+				}
+				if len(s.Changes.subs) != 0 {
+					t.Error("closed stream retained its subscription")
+				}
+			})
+		})
 	}
 }
 
