@@ -1,12 +1,64 @@
 # Sermo
 
-[Español](README.es.md) · [Comparison](#comparison) · [Quick start](#quick-start) · [Documentation](#documentation)
+**Restart a Linux service only when it is safe, and know when it stops working.**
 
-**Sermo monitors Linux services and verifies whether a restart is safe.** It runs on the host alongside systemd or OpenRC. One daemon checks what clients actually use, from an HTTP endpoint to a database connection, and records why it acted or why it left the service running.
+[English](README.md) | [Español](README.es.md)
 
-Take MariaDB during a backup. If the packaged profile detects a backup process such as `mariadb-dump` running as the configured backup user, it blocks both stop and restart. The same guard applies when an operator uses `sermoctl` and when a recovery rule fires. Inspect the decision with `sermoctl events mariadb`. [MariaDB profile](catalog/services/mariadb.yml)
+Sermo checks the services of a Linux server the way their clients use them, and refuses to stop or restart one when that
+would break it: its new configuration does not load, or a backup is running. The same rules hold for you at the terminal
+and for its automatic recovery. It runs on the server itself, next to systemd or OpenRC: a daemon, a command and a web
+page.
+
+![A terminal session: sermoctl refuses to restart nginx because nginx.conf has a typo, the site keeps answering, and the
+restart goes ahead once the typo is fixed](docs/images/demo.svg)
+
+In this session on Debian 13, nginx.conf has a typo. `systemctl restart nginx` stops nginx, cannot start it again, and
+the site goes down. `sermoctl restart nginx` tests the configuration first and leaves nginx running. It also refuses to
+restart MariaDB while `mariadb-dump` runs as the `backup_user` of [its profile](catalog/services/mariadb.yml), which is
+`mysql` until you set another one, such as `root`.
+
+## Quick start
+
+On Debian and Ubuntu with systemd, on x86-64:
+
+```sh
+curl -fLO https://github.com/inode64/Sermo/releases/latest/download/sermo_amd64.deb
+sudo apt install ./sermo_amd64.deb
+
+# The password of the dashboard: write down the secret that it shows
+sudo install -d -m 700 /etc/sermo/secrets
+sudo sermoctl web hash-password --generate | sudo install -m 600 /dev/stdin /etc/sermo/secrets/web.pass
+sudo sed -i 's/# password_file:/password_file:/' /etc/sermo/sermo.yml
+
+# Watch SSH, without letting Sermo act on its own yet
+printf 'name: ssh\nuses: ssh\ndry_run: true\n' | sudo tee /etc/sermo/services/ssh.yml
+sudo systemctl enable --now sermod
+```
+
+After a minute, see how SSH is and run what has to pass before a restart:
+
+```sh
+sudo sermoctl status ssh
+sudo sermoctl preflight ssh
+```
+
+`sudo sermoctl wizard service` lists the other running services that Sermo knows and writes a file for each one that you
+choose. Apply them with `sudo sermoctl daemon reload`, and from then on restart them with `sudo sermoctl restart nginx`.
+The nginx profile also checks HTTPS: without it, [turn off its `cert`
+check](docs/services.md#disabling-and-deleting-inherited-entries). Remove `dry_run` when you want Sermo to restart a
+service on its own, for example after an update of its libraries.
+
+The dashboard is at `http://127.0.0.1:9797` on the server itself, and asks for that secret. From your computer, open it
+through `ssh -L 9797:127.0.0.1:9797 SERVER`. Without the password, every account of the server could use it.
 
 ![Sermo dashboard showing host health, active SSH sessions and running database queries](docs/images/dashboard-desktop.png)
+
+For arm64, other distributions and building from source, see [Install](#install). Continue with
+[everyday use](#everyday-use), the [comparison](#comparison) with similar tools and the
+[documentation](#documentation).
+
+Sermo runs every day on the production servers that its author maintains. The [changelog](CHANGELOG.md) tells what each
+version changes, and [SECURITY.md](SECURITY.md) how to report a vulnerability in private.
 
 ## Why Sermo
 
@@ -232,7 +284,22 @@ environment (`${env:NAME}`). See [safety](docs/safety.md#privileges-the-daemon-r
 
 ## Install
 
-`make install` honors the standard GNU directory variables and `DESTDIR`
+The [latest release](https://github.com/inode64/Sermo/releases/latest) has a `.deb` and a `.tar.gz` for `amd64` and for
+`arm64`, and their checksums in `SHA256SUMS`. The package neither enables nor starts `sermod`. An upgrade keeps your
+settings and restarts the daemon only if it was running.
+
+On other distributions with systemd, unpack the archive over the system:
+
+```sh
+curl -fLO https://github.com/inode64/Sermo/releases/latest/download/sermo-linux-amd64.tar.gz
+sudo tar -C / --strip-components=1 --no-overwrite-dir --keep-directory-symlink \
+  --exclude='*/etc/init.d' -xzf sermo-linux-amd64.tar.gz
+```
+
+With OpenRC, leave out that `--exclude`: it is the script of `sermod`, which can stop `systemctl enable` from working. To
+upgrade, add `--exclude='*/etc/sermo'`, which leaves your settings as they are, and restart `sermod`.
+
+From the source, `make install` honors the standard GNU directory variables and `DESTDIR`
 staging, and installs the binaries, the full catalog (keeping the
 `services/apps/libs/patterns` layout), the examples, a sample `sermo.yml`, the
 default notification template, the tmpfiles.d config, the bash completion, the
@@ -275,10 +342,10 @@ or extract ad-hoc test archives with:
 sudo tar --no-overwrite-dir -C / -xpf sermo-stage.tar
 ```
 
-## Quick start
+## Everyday use
 
-With the binaries installed, identify the init system, inspect an existing unit
-and discover which catalog profiles Sermo recognizes on this host.
+Identify the init system, inspect an existing unit and discover which catalog
+profiles Sermo recognizes on this host.
 
 ```sh
 sermoctl backend

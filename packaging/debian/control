@@ -1,0 +1,18 @@
+Package: sermo
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: INODE64 <ffelix@inode64.com>
+Installed-Size: @SIZE@
+Depends: systemd
+Recommends: ca-certificates
+Section: admin
+Priority: optional
+Homepage: https://github.com/inode64/Sermo
+Description: service monitor that refuses unsafe restarts
+ Sermo checks the services of a Linux host as their clients use them, and
+ runs the checks that each service needs before it stops or restarts one. A
+ broken configuration or a running backup blocks the restart, whether an
+ administrator or a recovery rule asked for it.
+ .
+ The systemd unit sermod.service is installed but neither enabled nor
+ started. Its settings are in /etc/sermo.

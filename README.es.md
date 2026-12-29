@@ -1,12 +1,63 @@
 # Sermo
 
-[English](README.md) · [Comparativa](#comparativa) · [Primeros pasos](#primeros-pasos) · [Documentación](#documentación)
+**Reinicia un servicio de Linux solo cuando es seguro y entérate cuando deja de funcionar.**
 
-**Sermo supervisa servicios Linux y comprueba si es seguro reiniciarlos.** Se ejecuta en el propio servidor junto a systemd u OpenRC. Un solo demonio prueba lo que usan los clientes, desde una petición HTTP hasta una conexión a la base de datos, y registra por qué ha intervenido o ha dejado el servicio en marcha.
+[English](README.md) | [Español](README.es.md)
 
-Piensa en MariaDB durante una copia de seguridad. Si el perfil del catálogo detecta un proceso de copia como `mariadb-dump` ejecutándose con el usuario de backup configurado, bloquea tanto la parada como el reinicio. La misma protección se aplica si lo pide un administrador con `sermoctl` o si se dispara una regla de recuperación. Puedes consultar el motivo con `sermoctl events mariadb`. [Perfil de MariaDB](catalog/services/mariadb.yml)
+Sermo comprueba los servicios de un servidor Linux como los usan sus clientes, y se niega a parar o reiniciar uno cuando
+eso lo dejaría caído: la configuración nueva no carga o hay una copia de seguridad en marcha. Las mismas reglas valen
+para ti en la terminal y para su recuperación automática. Funciona en el propio servidor, junto a systemd u OpenRC: un
+demonio, una orden y una página web.
+
+![Una sesión de terminal: sermoctl se niega a reiniciar nginx porque nginx.conf tiene una errata, el sitio sigue
+respondiendo y el reinicio se hace cuando se corrige la errata](docs/images/demo.svg)
+
+En esta sesión, en Debian 13, nginx.conf tiene una errata. `systemctl restart nginx` para nginx, no puede volver a
+arrancarlo y el sitio se cae. `sermoctl restart nginx` prueba antes la configuración y deja nginx en marcha. Tampoco
+reinicia MariaDB mientras `mariadb-dump` se ejecuta con el `backup_user` de [su perfil](catalog/services/mariadb.yml),
+que es `mysql` mientras no pongas otro, como `root`.
+
+## Inicio rápido
+
+En Debian y Ubuntu con systemd, en x86-64:
+
+```sh
+curl -fLO https://github.com/inode64/Sermo/releases/latest/download/sermo_amd64.deb
+sudo apt install ./sermo_amd64.deb
+
+# La contraseña del panel web: apunta el secreto que muestra
+sudo install -d -m 700 /etc/sermo/secrets
+sudo sermoctl web hash-password --generate | sudo install -m 600 /dev/stdin /etc/sermo/secrets/web.pass
+sudo sed -i 's/# password_file:/password_file:/' /etc/sermo/sermo.yml
+
+# Vigila SSH, sin dejar todavía que Sermo actúe por su cuenta
+printf 'name: ssh\nuses: ssh\ndry_run: true\n' | sudo tee /etc/sermo/services/ssh.yml
+sudo systemctl enable --now sermod
+```
+
+Pasado un minuto, mira cómo está SSH y ejecuta lo que tiene que pasar antes de un reinicio:
+
+```sh
+sudo sermoctl status ssh
+sudo sermoctl preflight ssh
+```
+
+`sudo sermoctl wizard service` enseña los demás servicios en marcha que Sermo conoce y escribe un fichero para cada uno
+de los que elijas. Aplícalos con `sudo sermoctl daemon reload` y, desde entonces, reinícialos con `sudo sermoctl restart
+nginx`. El perfil de nginx también comprueba HTTPS: si no lo usas, [desactiva su comprobación
+`cert`](docs/services.md#disabling-and-deleting-inherited-entries). Quita `dry_run` cuando quieras que Sermo reinicie un
+servicio por su cuenta, por ejemplo tras actualizar sus bibliotecas.
+
+El panel web está en `http://127.0.0.1:9797` en el propio servidor y pide ese secreto. Desde tu ordenador, ábrelo a
+través de `ssh -L 9797:127.0.0.1:9797 SERVIDOR`. Sin la contraseña, podría usarlo cualquier cuenta del servidor.
 
 ![Panel de Sermo con el estado del servidor, las sesiones SSH activas y las consultas en ejecución](docs/images/dashboard-desktop.png)
+
+Para arm64, otras distribuciones y compilar desde el código, consulta [Instalación](#instalación). Sigue con el [uso
+diario](#uso-diario), la [comparativa](#comparativa) con herramientas parecidas y la [documentación](#documentación).
+
+Sermo funciona a diario en los servidores en producción que mantiene su autor. El [registro de cambios](CHANGELOG.md)
+cuenta qué cambia en cada versión, y [SECURITY.md](SECURITY.md) cómo comunicar una vulnerabilidad en privado.
 
 ## Por qué Sermo
 
@@ -249,7 +300,22 @@ entorno (`${env:NAME}`). Ver [safety](docs/safety.md#privileges-the-daemon-runs-
 
 ## Instalación
 
-`make install` respeta las variables estándar de directorios GNU y el staging de
+La [última versión](https://github.com/inode64/Sermo/releases/latest) tiene un `.deb` y un `.tar.gz` para `amd64` y para
+`arm64`, y sus sumas de comprobación en `SHA256SUMS`. El paquete no activa ni arranca `sermod`. Una actualización
+conserva tu configuración y solo reinicia el demonio si estaba en marcha.
+
+En otras distribuciones con systemd, descomprime el archivo sobre el sistema:
+
+```sh
+curl -fLO https://github.com/inode64/Sermo/releases/latest/download/sermo-linux-amd64.tar.gz
+sudo tar -C / --strip-components=1 --no-overwrite-dir --keep-directory-symlink \
+  --exclude='*/etc/init.d' -xzf sermo-linux-amd64.tar.gz
+```
+
+Con OpenRC, quita ese `--exclude`: es el script de `sermod`, que puede impedir que `systemctl enable` funcione. Para
+actualizar, añade `--exclude='*/etc/sermo'`, que deja tu configuración como está, y reinicia `sermod`.
+
+Desde el código, `make install` respeta las variables estándar de directorios GNU y el staging de
 `DESTDIR`, e instala los binarios, el catálogo completo (manteniendo el
 layout `services/apps/libs/patterns`), los ejemplos, un `sermo.yml` de ejemplo, la plantilla de
 notificación por defecto, la config de tmpfiles.d, el autocompletado de bash, la
@@ -291,10 +357,10 @@ o extrae archivos de prueba ad-hoc con:
 sudo tar --no-overwrite-dir -C / -xpf sermo-stage.tar
 ```
 
-## Primeros pasos
+## Uso diario
 
-Con los binarios instalados, identifica el sistema de init, consulta una unidad
-existente y descubre qué perfiles del catálogo reconoce Sermo en este host.
+Identifica el sistema de init, consulta una unidad existente y descubre qué
+perfiles del catálogo reconoce Sermo en este host.
 
 ```sh
 sermoctl backend

@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+# The unit is never enabled or started here: that is the administrator's decision. An upgrade restarts a running
+# daemon, which otherwise keeps executing the replaced binary.
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+	systemd-tmpfiles --create sermo.conf || true
+	systemctl daemon-reload >/dev/null || true
+	if [ -n "${2:-}" ]; then
+		systemctl try-restart sermod.service >/dev/null || true
+	fi
+fi
+
+exit 0

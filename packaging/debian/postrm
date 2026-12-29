@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+# Purge leaves /var/lib/sermo alone, as make uninstall does: it holds the availability history and the events.
+if { [ "$1" = remove ] || [ "$1" = purge ]; } && [ -d /run/systemd/system ]; then
+	systemctl daemon-reload >/dev/null || true
+fi
+
+exit 0

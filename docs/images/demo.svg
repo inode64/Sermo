@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 842 382" width="842" height="382" role="img" aria-label="web1: a restart refused because of a typo">
+<style>
+text { font: 14px ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; fill: #d5dbe3; white-space: pre }
+.l { animation: show .01s both }
+@keyframes show { from { opacity: 0 } to { opacity: 1 } }
+@media (prefers-reduced-motion: reduce) { .l { animation: none } }
+</style>
+<rect width="842" height="382" rx="10" fill="#161b22"/>
+<circle cx="22" cy="20" r="5.5" fill="#ff6159"/><circle cx="41" cy="20" r="5.5" fill="#ffbd2e"/><circle cx="60" cy="20" r="5.5" fill="#28c941"/>
+<text x="421" y="25" text-anchor="middle" fill="#9aa5b4" style="font-size:12px">web1: a restart refused because of a typo</text>
+<text class="l" y="58" style="animation-delay:0.40s"><tspan x="18.0" textLength="8.4" fill="#7ee2a0" font-weight="600">#</tspan><tspan x="34.8" textLength="142.8" fill="#ffffff" font-weight="600">sermoctl services</tspan></text>
+<text class="l" y="78" style="animation-delay:0.99s"><tspan x="18.0" textLength="319.2">SERVICE  TYPE     STATE      MONITORED</tspan></text>
+<text class="l" y="98" style="animation-delay:1.08s"><tspan x="18.0" textLength="268.8">mariadb  systemd  active     yes</tspan></text>
+<text class="l" y="118" style="animation-delay:1.17s"><tspan x="18.0" textLength="268.8">nginx    systemd  monitored  yes</tspan></text>
+<text class="l" y="138" style="animation-delay:1.26s"><tspan x="18.0" textLength="268.8">ssh      systemd  monitored  yes</tspan></text>
+<text class="l" y="158" style="animation-delay:2.16s"><tspan x="18.0" textLength="8.4" fill="#7ee2a0" font-weight="600">#</tspan><tspan x="34.8" textLength="672.0" fill="#ffffff" font-weight="600">sed -i &#x27;s/768;/768/&#x27; /etc/nginx/nginx.conf       # a typo: the semicolon is gone</tspan></text>
+<text class="l" y="178" style="animation-delay:3.56s"><tspan x="18.0" textLength="8.4" fill="#7ee2a0" font-weight="600">#</tspan><tspan x="34.8" textLength="184.8" fill="#ffffff" font-weight="600">sermoctl restart nginx</tspan></text>
+<text class="l" y="198" style="animation-delay:4.15s"><tspan x="18.0" textLength="252.0">nginx restart preflight_failed</tspan></text>
+<text class="l" y="218" style="animation-delay:4.24s"><tspan x="18.0" textLength="201.6">reason: preflight failed</tspan></text>
+<text class="l" y="238" style="animation-delay:4.33s"><tspan x="34.8" textLength="789.6">check config failed: exit 1 (want 0): 2026/12/29 15:36:53 [emerg] 4510#4510: unexpected &quot;}&quot; in</tspan></text>
+<text class="l" y="258" style="animation-delay:4.42s"><tspan x="26.4" textLength="201.6">/etc/nginx/nginx.conf:11</tspan></text>
+<text class="l" y="278" style="animation-delay:5.32s"><tspan x="18.0" textLength="8.4" fill="#7ee2a0" font-weight="600">#</tspan><tspan x="34.8" textLength="294.0" fill="#ffffff" font-weight="600">curl -sI http://localhost | head -1</tspan></text>
+<text class="l" y="298" style="animation-delay:5.91s"><tspan x="18.0" textLength="126.0">HTTP/1.1 200 OK</tspan></text>
+<text class="l" y="318" style="animation-delay:6.81s"><tspan x="18.0" textLength="8.4" fill="#7ee2a0" font-weight="600">#</tspan><tspan x="34.8" textLength="361.2" fill="#ffffff" font-weight="600">sed -i &#x27;s/768$/768;/&#x27; /etc/nginx/nginx.conf</tspan></text>
+<text class="l" y="338" style="animation-delay:8.21s"><tspan x="18.0" textLength="8.4" fill="#7ee2a0" font-weight="600">#</tspan><tspan x="34.8" textLength="184.8" fill="#ffffff" font-weight="600">sermoctl restart nginx</tspan></text>
+<text class="l" y="358" style="animation-delay:8.80s"><tspan x="18.0" textLength="134.4">nginx restart ok</tspan></text>
+</svg>

@@ -93,7 +93,7 @@ tmpfiles_subst = sed $(dirs_subst)
 
 .PHONY: all build build-candidate-sermoctl test unit-test vet fmt fmt-check lint go-fix-check staticcheck golangci govulncheck web-build-lint production-staticcheck production-deadcode unused-globals modules-check actions-lint analyzer-pins-check race fuzz deadcode capslock quality-report cover-gate custom-gcl scripts-lint scripts-test semgrep yaml-fmt yaml-fmt-check yaml-lint yaml-validate markdown-check web web-check web-lint web-e2e validate check check-code cover tidy clean \
         install install-bin install-catalog install-examples install-config install-templates install-tmpfiles install-systemd install-openrc install-mcp-programs install-completion \
-        uninstall
+        uninstall release
 
 all: build
 
@@ -147,7 +147,8 @@ FUZZ_TIME ?= 15s
 # gocognit, gocyclo, dupl and perfsprint are blocking linters. Keep a focused
 # cyclomatic-complexity report available for direct inspection.
 QUALITY_REPORT_LINTERS = gocyclo
-SCRIPT_SH = .githooks/commit-msg .githooks/pre-push internal/cli/sermoctl.bash
+SCRIPT_SH = .githooks/commit-msg .githooks/pre-push internal/cli/sermoctl.bash packaging/release.sh \
+	packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm
 # OpenRC's interpreter is unknown to shellcheck; the script body is POSIX sh.
 OPENRC_SCRIPT = packaging/openrc/sermod
 SCRIPT_PY = scripts/*.py
@@ -592,6 +593,27 @@ install-mcp-programs:
 install-completion:
 	$(call install_dirs,$(DESTDIR)$(BASH_COMPLETIONDIR))
 	$(INSTALL) -m 644 internal/cli/sermoctl.bash $(DESTDIR)$(BASH_COMPLETIONDIR)/sermoctl
+
+# The assets of a published version, in bin/release: a tar.gz and a .deb for the baseline of each architecture, and
+# their checksums. Every directory is given, so that the build host's own layout does not decide where sermod goes.
+# Building the .deb needs dpkg-deb.
+RELEASE_ARCHES ?= amd64 arm64
+RELEASE_DIR ?= $(BIN)/release
+release:
+	@case "$(VERSION)" in \
+	''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9._+-]*) \
+		echo 'VERSION must start with a letter or digit and contain only letters, digits, dots, underscores, + or -.' >&2; \
+		exit 2 ;; \
+	esac
+	rm -rf $(RELEASE_DIR)
+	@set -eu; for arch in $(RELEASE_ARCHES); do \
+		$(MAKE) install DESTDIR="$(abspath $(RELEASE_DIR))/root-$$arch" BIN="$(RELEASE_DIR)/build-$$arch" \
+			PREFIX=/usr sbindir=/usr/sbin GOOS=linux GOARCH="$$arch" GOAMD64=v1 GOARM64=v8.0 CGO_ENABLED=0 \
+			VERSION="$(VERSION)"; \
+		packaging/release.sh "$(VERSION)" $(RELEASE_DIR) "$$arch"; \
+		rm -rf "$(RELEASE_DIR)/build-$$arch"; \
+	done
+	cd $(RELEASE_DIR) && sha256sum sermo-linux-*.tar.gz sermo_*.deb > SHA256SUMS
 
 uninstall:
 	rm -f $(DESTDIR)$(bindir)/sermoctl $(DESTDIR)$(sbindir)/sermod

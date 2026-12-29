@@ -1,0 +1,73 @@
+name: Release binaries
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.release.id }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  linux:
+    name: amd64 and arm64 assets
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # Without a cache: what is published comes only from the tag and go.sum.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the assets
+        shell: bash
+        run: |
+          # Validate event data before passing it to Make's variable expansion.
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9][a-zA-Z0-9._+-]*$ ]]; then
+            echo "Release tags must look like v1.2.3 and use only letters, digits, dots, _, + or -." >&2
+            exit 1
+          fi
+          make release VERSION="$RELEASE_TAG"
+      - name: Verify the packaged binaries and the checksums
+        shell: bash
+        run: |
+          for arch in amd64 arm64; do
+            tar -xzf "bin/release/sermo-linux-$arch.tar.gz" -C "$RUNNER_TEMP"
+            for binary in usr/bin/sermoctl usr/sbin/sermod; do
+              go version -m "$RUNNER_TEMP/sermo-linux-$arch/$binary" | grep -x $'\tbuild\tGOARCH='"$arch" >/dev/null
+            done
+            dpkg-deb --info "bin/release/sermo_$arch.deb"
+            dpkg-deb --contents "bin/release/sermo_$arch.deb"
+          done
+          # This runner cannot execute the arm64 binaries.
+          for binary in usr/bin/sermoctl usr/sbin/sermod; do
+            version=$("$RUNNER_TEMP/sermo-linux-amd64/$binary" --version)
+            printf '%s\n' "$version"
+            [[ "$version" == "sermo $RELEASE_TAG"$'\n'* ]]
+          done
+          cd bin/release
+          sha256sum --check SHA256SUMS
+      - name: Attach the assets to the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            bin/release/sermo-linux-*.tar.gz \
+            bin/release/sermo_*.deb \
+            bin/release/SHA256SUMS
