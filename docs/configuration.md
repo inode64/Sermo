@@ -513,6 +513,7 @@ and `sermoctl` prints a warning.
   Web records carry the parsed target and action (services, watches, mounts,
   locks, …) and the request query string when present (for example
   `umount?kill=1` or `clear?before=24h`), so action-changing flags are audited.
+  `operator` is the person that [another program](#inside-another-program) names.
   A nested route records its last segment as the action: `close` for a session,
   `close-empty` for an empty tmux server, `kill` for a database statement.
   Routine GET polling is not logged.
@@ -1603,6 +1604,15 @@ program does not have to run code that a server sends to it:
 - The page only asks for paths relative to its own address, such as
   `api/dashboard`, with `fetch`. The program can answer them itself, for example
   from a sandboxed frame without network access.
+- The program can use the [runtime token](#hash-formats) as its credential,
+  which only root reads. It is always an administrator, so for a person who may
+  only read, send `X-Sermo-Role: guest` with each request: the answers are the
+  ones of a guest, and `GET /api/whoami` confirms the role. Any value but
+  `admin` asks for the guest role, and the header never gives more than the
+  credential.
+- `X-Sermo-Operator: NAME` tells for whom the program asks. With the runtime
+  token, the access log keeps it as `operator`; with any other credential it is
+  ignored.
 - `EventSource` and `localStorage` are optional. Without the first one the page
   only refreshes on its timer, and without the second one it forgets what the
   operator chose.

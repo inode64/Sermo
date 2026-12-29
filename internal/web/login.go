@@ -134,7 +134,7 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	if old, err := r.Cookie(s.cookieName); err == nil {
 		s.sessions.delete(old.Value)
 	}
-	publishAccessActor(r.Context(), role)
+	publishAccessActor(r.Context(), role, "")
 	s.logLogin(r.Context(), client, role, loginResultOK)
 	http.SetCookie(w, s.sessionCookie(r, token, int(s.Auth.sessionTTL().Seconds())))
 	// The form posts to "login" plus the page's #fragment, which a browser

@@ -13,6 +13,7 @@ const (
 	accessFieldAction    = "action"
 	accessFieldActor     = "actor"
 	accessFieldMethod    = "method"
+	accessFieldOperator  = "operator"
 	accessFieldPath      = "path"
 	accessFieldQuery     = "query"
 	accessFieldSource    = "source"
@@ -39,17 +40,20 @@ type accessStatusRecorder struct {
 
 type accessActorCtxKey struct{}
 
-// accessActorState carries the role already resolved by withAuth back to the
-// outer access-log middleware. The pointer is request-local and written before
+// accessActorState carries the role already resolved by withAuth, and the person
+// that the holder of the runtime token named, back to the outer access-log
+// middleware. The pointer is request-local and written before
 // the authorized handler runs, so logging never needs to authenticate again.
 type accessActorState struct {
-	role string
+	role     string
+	operator string
 }
 
-func publishAccessActor(ctx context.Context, role string) {
+func publishAccessActor(ctx context.Context, role, operator string) {
 	actor, _ := ctx.Value(accessActorCtxKey{}).(*accessActorState)
 	if actor != nil {
 		actor.role = role
+		actor.operator = operator
 	}
 }
 
@@ -75,7 +79,7 @@ func (s *Server) withAccessLog(next http.Handler) http.Handler {
 		r = r.WithContext(context.WithValue(r.Context(), accessActorCtxKey{}, actor))
 		rec := accessStatusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(&rec, r)
-		s.recordWebAccess(r, rec.status, actor.role)
+		s.recordWebAccess(r, rec.status, *actor)
 	})
 }
 
@@ -85,20 +89,23 @@ func auditedPath(path string) bool {
 	return strings.HasPrefix(path, apiPathPrefix) || path == routePathLogin || path == routePathLogout
 }
 
-func (s *Server) recordWebAccess(r *http.Request, status int, actor string) {
+func (s *Server) recordWebAccess(r *http.Request, status int, actor accessActorState) {
 	target, action := parseAPIAccessTarget(r.URL.Path)
-	if actor == "" {
-		actor = accessActorAnonymous
+	if actor.role == "" {
+		actor.role = accessActorAnonymous
 	}
 	entry := map[string]any{
 		accessFieldTime:   time.Now().UTC().Format(time.RFC3339),
 		accessFieldSource: accessSourceWeb,
-		accessFieldActor:  actor,
+		accessFieldActor:  actor.role,
 		accessFieldMethod: r.Method,
 		accessFieldPath:   r.URL.Path,
 		accessFieldStatus: status,
 		accessFieldTarget: target,
 		accessFieldAction: action,
+	}
+	if actor.operator != "" {
+		entry[accessFieldOperator] = actor.operator
 	}
 	// Query parameters change what an action does (umount?force=1&lazy=1&kill=1,
 	// clear?before=, release?name=), so the audit record must keep them. CSRF

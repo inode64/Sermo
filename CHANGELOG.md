@@ -7,7 +7,8 @@ All notable changes to Sermo are documented in this file. The format follows
 ## [Unreleased]
 
 - `sermoctl web page` prints the web dashboard, so a program that manages several servers can show it as one of its own
-  pages.
+  pages. With `X-Sermo-Role: guest` the program only reads, and `X-Sermo-Operator` writes in the access log for whom
+  it asks.
 
 ## [1.0.0] - 2026-12-29
 

@@ -142,7 +142,7 @@ func TestRecordWebAccessReportsALostRecord(t *testing.T) {
 	defer log.Close()
 	var reported error
 	s := &Server{AccessLog: log, AccessLogError: func(err error) { reported = err }}
-	s.recordWebAccess(httptest.NewRequest(http.MethodPost, testServicePath("web", apiActionRestart), nil), http.StatusOK, "")
+	s.recordWebAccess(httptest.NewRequest(http.MethodPost, testServicePath("web", apiActionRestart), nil), http.StatusOK, accessActorState{})
 	if reported == nil {
 		t.Fatal("an audit record lost to a full disk was not reported")
 	}
@@ -162,7 +162,7 @@ func TestRecordWebAccessLogsMountActionAndQuery(t *testing.T) {
 		testPathQuery(testMountPath("backup", mountctl.ActionUmount), testQueryParam(apiQueryKill, queryBoolOne)),
 		nil,
 	)
-	s.recordWebAccess(r, http.StatusOK, "")
+	s.recordWebAccess(r, http.StatusOK, accessActorState{})
 
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -183,7 +183,7 @@ func TestRecordWebAccessLogsMountActionAndQuery(t *testing.T) {
 	if err := os.Truncate(path, 0); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
-	s.recordWebAccess(httptest.NewRequest(http.MethodPost, testServicePath("web", apiActionRestart), nil), http.StatusOK, "")
+	s.recordWebAccess(httptest.NewRequest(http.MethodPost, testServicePath("web", apiActionRestart), nil), http.StatusOK, accessActorState{})
 	data, err = os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read access log: %v", err)
@@ -278,6 +278,52 @@ func TestAccessLogKeepsActorResolvedByAuth(t *testing.T) {
 	}
 	if entry[accessFieldActor] != roleAdmin {
 		t.Fatalf("access entry actor = %v, want the authorized role %q", entry[accessFieldActor], roleAdmin)
+	}
+}
+
+// Only the runtime token proves that the caller is a program of this server that
+// may speak for a person; a password could name anybody.
+func TestAccessLogNamesTheOperatorOfTheRuntimeToken(t *testing.T) {
+	tests := []struct {
+		name     string
+		password string
+		operator string
+		want     any
+	}{
+		{name: "runtime token", password: "run-token", operator: "ana", want: "ana"},
+		{name: "runtime token without a person", password: "run-token"},
+		{name: "admin password", password: "secret", operator: "ana"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "access.log")
+			log, err := logfile.Open(path)
+			if err != nil {
+				t.Fatalf("logfile.Open: %v", err)
+			}
+			defer log.Close()
+			h := (&Server{
+				Backend:   StaticBackend{Backend: &fakeBackend{services: []Service{{Name: "web"}}}},
+				Auth:      Auth{AdminCredentials: testCredentials(t, "secret"), RuntimeToken: "run-token"},
+				AccessLog: log,
+			}).Handler()
+			r := req(http.MethodPost, testServicePath("web", apiActionRestart), "any", tc.password)
+			r.Header.Set(HeaderOperator, tc.operator)
+
+			h.ServeHTTP(httptest.NewRecorder(), r)
+
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read access log: %v", err)
+			}
+			var entry map[string]any
+			if err := json.Unmarshal(data, &entry); err != nil {
+				t.Fatalf("access log line = %q: %v", data, err)
+			}
+			if entry[accessFieldActor] != roleAdmin || entry[accessFieldOperator] != tc.want {
+				t.Errorf("access entry = %v, want actor=admin operator=%v", entry, tc.want)
+			}
+		})
 	}
 }
 

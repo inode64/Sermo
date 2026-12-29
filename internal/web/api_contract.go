@@ -14,6 +14,13 @@ const (
 	HeaderGeneration = "X-Sermo-Generation"
 	CSRFHeaderValue  = "1"
 
+	// HeaderRole asks for less than the credential allows: any value but
+	// "admin" makes the request read-only. It never gives more.
+	HeaderRole = "X-Sermo-Role"
+	// HeaderOperator names the person for whom a holder of the runtime token
+	// asks, for the access log. Any other credential cannot vouch for a name.
+	HeaderOperator = "X-Sermo-Operator"
+
 	APIPathRoot          = "/api"
 	APIPathApplications  = APIPathRoot + "/applications"
 	APIPathEvents        = APIPathRoot + "/events"

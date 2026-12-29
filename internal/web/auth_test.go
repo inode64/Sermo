@@ -620,6 +620,50 @@ func TestRoleFromAnyCredential(t *testing.T) {
 	}
 }
 
+// A program that shows the dashboard to people who may only read asks for the
+// guest role with its own admin credential. The header can never raise a role.
+func TestRoleHeaderOnlyReduces(t *testing.T) {
+	closed := Auth{
+		AdminCredentials: testCredentials(t, "secret"), GuestCredentials: testCredentials(t, "guestpw"),
+		RuntimeToken: "run-token",
+	}
+	tests := []struct {
+		name     string
+		auth     Auth
+		password string
+		asked    []string
+		wantRead int
+		wantAct  int
+	}{
+		{name: "token as guest", auth: closed, password: "run-token", asked: []string{roleGuest}, wantRead: http.StatusOK, wantAct: http.StatusForbidden},
+		{name: "token as admin", auth: closed, password: "run-token", asked: []string{roleAdmin}, wantRead: http.StatusOK, wantAct: http.StatusOK},
+		{name: "unknown role", auth: closed, password: "secret", asked: []string{"Admin"}, wantRead: http.StatusOK, wantAct: http.StatusForbidden},
+		{name: "empty role", auth: closed, password: "secret", asked: []string{""}, wantRead: http.StatusOK, wantAct: http.StatusForbidden},
+		{name: "two roles", auth: closed, password: "secret", asked: []string{roleAdmin, roleGuest}, wantRead: http.StatusOK, wantAct: http.StatusForbidden},
+		{name: "guest as admin", auth: closed, password: "guestpw", asked: []string{roleAdmin}, wantRead: http.StatusOK, wantAct: http.StatusForbidden},
+		{name: "nobody as admin", auth: closed, password: "nope", asked: []string{roleAdmin}, wantRead: http.StatusUnauthorized, wantAct: http.StatusUnauthorized},
+		{name: "open dashboard as guest", auth: Auth{}, asked: []string{roleGuest}, wantRead: http.StatusOK, wantAct: http.StatusForbidden},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := authServer(tc.auth)
+			ask := func(method, path string) int {
+				r := req(method, path, "any", tc.password)
+				r.Header[http.CanonicalHeaderKey(HeaderRole)] = tc.asked
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, r)
+				return rec.Code
+			}
+			if got := ask(http.MethodGet, APIPathServices); got != tc.wantRead {
+				t.Errorf("GET = %d, want %d", got, tc.wantRead)
+			}
+			if got := ask(http.MethodPost, testServicePath("web", apiActionRestart)); got != tc.wantAct {
+				t.Errorf("POST = %d, want %d", got, tc.wantAct)
+			}
+		})
+	}
+}
+
 // The runtime token is a way in for sermoctl, never a reason to close an open
 // dashboard or to open a closed one beyond admin.
 func TestRuntimeTokenDoesNotEnableAuth(t *testing.T) {

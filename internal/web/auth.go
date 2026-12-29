@@ -144,6 +144,25 @@ func (s *Server) role(r *http.Request) (role string, session bool) {
 	return "", false
 }
 
+// reducedRole applies HeaderRole. A value that this version does not know reads
+// as guest, so a mistake there never leaves a caller with more than it asked.
+func reducedRole(role string, r *http.Request) string {
+	asked := r.Header.Values(HeaderRole)
+	if role == roleAdmin && slices.ContainsFunc(asked, func(value string) bool { return value != roleAdmin }) {
+		return roleGuest
+	}
+	return role
+}
+
+// operator is the person that HeaderOperator names, when the request carries
+// the runtime token.
+func (s *Server) operator(r *http.Request) string {
+	if _, pass, ok := r.BasicAuth(); ok && s.Auth.isRuntimeToken(pass) {
+		return r.Header.Get(HeaderOperator)
+	}
+	return ""
+}
+
 // basicRole checks an HTTP Basic password under the same per-client limit as
 // the login form, so the API is not a way around it. A client that has used up
 // its attempts gets no password check at all until its window ends. The runtime token sits outside the limit:
@@ -273,7 +292,8 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 			return
 		}
 		role, session := s.role(r)
-		publishAccessActor(r.Context(), role)
+		role = reducedRole(role, r)
+		publishAccessActor(r.Context(), role, s.operator(r))
 
 		// A listener that answers without a credential gives a DNS-rebound page
 		// the API from a hostile origin, so only Hosts that name this server are
