@@ -1319,6 +1319,12 @@ previous path and real user match the configured identity. It cannot verify a
 successful start: that requires the current executable. When `main` declares an
 exact executable/user identity, a surviving worker or an unrelated deleted
 executable cannot stand in for that main process.
+
+The init state has five reads, one second apart, to settle. OpenRC's `crashed`
+counts as settling until the last of them, because a daemon that
+`start-stop-daemon --background` launches reads that way until its pidfile is
+written; systemd's `failed` ends the operation at once.
+
 Postflight must still pass. Reload and resume errors are not recovered merely
 because the service remains active: that does not prove their requested effect.
 Cancellation and timeout stop the flow; recovery never creates a new deadline.

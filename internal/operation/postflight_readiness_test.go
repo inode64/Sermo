@@ -84,3 +84,30 @@ func TestPostflightWindowByAction(t *testing.T) {
 		})
 	}
 }
+
+// start-stop-daemon --background returns before the daemon writes its pidfile,
+// and OpenRC reads a started service without one as crashed.
+func TestRestartWaitsForOpenRCPidfile(t *testing.T) {
+	const active, crashed = servicemgr.StatusActive, servicemgr.StatusFailed
+	for _, tc := range []struct {
+		name    string
+		backend servicemgr.Backend
+		after   []servicemgr.Status
+		want    ResultStatus
+		message string
+	}{
+		{name: "openrc pidfile written late", backend: servicemgr.BackendOpenRC, after: []servicemgr.Status{crashed, crashed, active}, want: ResultOK, message: "restart ok"},
+		{name: "openrc daemon died", backend: servicemgr.BackendOpenRC, after: []servicemgr.Status{crashed, crashed, crashed, crashed, crashed, crashed, crashed}, want: ResultFailed, message: "service failed after start"},
+		{name: "systemd failed is a verdict", backend: servicemgr.BackendSystemd, after: []servicemgr.Status{crashed, active}, want: ResultFailed, message: "service failed after start"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := defaultHarness()
+			h.backend = string(tc.backend)
+			// The first read is the init state before the restart.
+			h.mgr.statusSteps = append([]servicemgr.Status{active}, tc.after...)
+			if res := h.restart(t); res.Status != tc.want || res.Message != tc.message {
+				t.Fatalf("result = %s %q, want %s %q", res.Status, res.Message, tc.want, tc.message)
+			}
+		})
+	}
+}

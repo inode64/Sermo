@@ -760,17 +760,22 @@ var expectedStatusAfter = map[string]servicemgr.Status{
 // only reports settling=false so the bounded window keeps waiting — OpenRC
 // holds a starting service in `inactive` until its readiness callback runs,
 // and failing on that instant verdict aborted restarts of services that were
-// coming up fine. A failed status still fails fast on every attempt.
+// coming up fine. A failed status fails fast on every attempt, except OpenRC's
+// `crashed` after an action that starts the service: it only means that the
+// pidfile names no live process, which is also how a daemon that
+// start-stop-daemon put in the background reads until its pidfile is written.
 func (e Engine) ensureServiceHealthy(ctx context.Context, result *Result, action string, final bool) (healthy, settled bool) {
 	status, err := e.Manager.Status(ctx, e.Unit)
 	if err != nil {
 		return failPhase(ctx, result, timeoutDuring(action+" status"), "status after "+action+": ", err), true
 	}
-	if status.Status == servicemgr.StatusFailed {
+	want, expected := expectedStatusAfter[action]
+	unsettled := !final && want == servicemgr.StatusActive && e.Backend == string(servicemgr.BackendOpenRC)
+	if status.Status == servicemgr.StatusFailed && !unsettled {
 		result.Status, result.Message = ResultFailed, "service failed after "+action+e.failureCause(ctx)
 		return false, true
 	}
-	if want, ok := expectedStatusAfter[action]; ok && status.Status != want {
+	if expected && status.Status != want {
 		if !final {
 			return false, false
 		}
