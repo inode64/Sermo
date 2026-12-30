@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -195,18 +196,22 @@ func TestSupervisedProcessRejectsReusedPID(t *testing.T) {
 func TestSupervisedProcessUnstableGraceIsNotAbsence(t *testing.T) {
 	for _, initiallyAbsent := range []bool{false, true} {
 		t.Run(strconv.FormatBool(initiallyAbsent), func(t *testing.T) {
-			spec, source, ids := supervisedFixture()
-			spec.RespawnGrace = 25 * time.Millisecond
-			unstable := &unstableSupervisedReader{ids: ids}
-			if initiallyAbsent {
-				delete(ids, 21)
-				unstable.stableReads = 2
-			}
-			source.reader = unstable
-			_, err := source.wait(t.Context(), spec)
-			if !errors.Is(err, errSupervisedUnstable) || errors.Is(err, ErrSupervisedNotReady) {
-				t.Fatalf("unstable identities classified as a failed worker: %v", err)
-			}
+			// A scheduling delay must not consume the grace period between
+			// the initial absence and the first unstable observation.
+			synctest.Test(t, func(t *testing.T) {
+				spec, source, ids := supervisedFixture()
+				spec.RespawnGrace = 25 * time.Millisecond
+				unstable := &unstableSupervisedReader{ids: ids}
+				if initiallyAbsent {
+					delete(ids, 21)
+					unstable.stableReads = 2
+				}
+				source.reader = unstable
+				_, err := source.wait(t.Context(), spec)
+				if !errors.Is(err, errSupervisedUnstable) || errors.Is(err, ErrSupervisedNotReady) {
+					t.Fatalf("unstable identities classified as a failed worker: %v", err)
+				}
+			})
 		})
 	}
 }
