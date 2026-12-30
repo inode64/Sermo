@@ -207,7 +207,9 @@ protection below. See [CLI conditional operations](cli.md#exit-codes).
    reported as an orphan once the complete reactivation proof succeeds.
 9. Verify backend and resident-process state before sampling required postflight
    checks. A settling attempt never runs or caches a successful probe; losing
-   readiness invalidates earlier postflight success. Verify required postflight for
+   readiness invalidates earlier postflight success. After a start the checks
+   have up to 30 seconds to pass, and only while the init reports the service
+   active: a failed or stopped service ends the window at once. Verify required postflight for
    start/restart/reload/resume/repair. Reload/resume command errors remain errors:
    a running process alone cannot prove those effects. A unit systemd reports
    failed after the action names how its main process ended (exit status,

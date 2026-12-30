@@ -52,6 +52,12 @@ const (
 	// inactive state after the final process has exited.
 	postflightMaxAttempts   = 5
 	postflightRetryInterval = time.Second
+
+	// readinessWindow is how long a service its init already runs may keep
+	// failing its verify checks after a start: a daemon that loads its data
+	// before it binds its port needs more than the init's own settle window.
+	readinessWindow      = 30 * time.Second
+	readinessMaxAttempts = int(readinessWindow / postflightRetryInterval)
 )
 
 // Engine performs the operation flow (docs/safety.md "The operation engine")
@@ -818,16 +824,27 @@ func (e Engine) failureCause(ctx context.Context) string {
 	return ""
 }
 
+// runPostflight samples the service's verify checks until they pass. Its init
+// state has postflightMaxAttempts to settle, whatever the action. After a start
+// the checks alone get readinessWindow, counted in attempts and in time so slow
+// probes do not multiply it: a service still loading its data is active and not
+// ready yet, while one that dies in the window ends it at once.
 func (e Engine) runPostflight(ctx context.Context, p plan, result *Result) bool {
 	if !p.postflight || e.Postflight == nil {
 		return true
 	}
+	attempts := postflightMaxAttempts
+	if p.start {
+		attempts = readinessMaxAttempts
+	}
+	begin := time.Now()
 	var out checks.Outcome
 	postflightReady := false
-	for attempt := range postflightMaxAttempts {
+	for attempt := range attempts {
+		settleOver := attempt+1 >= postflightMaxAttempts
 		readyForChecks := true
 		if p.start || p.resume {
-			healthy, settled := e.ensureServiceHealthy(ctx, result, result.Action, attempt+1 == postflightMaxAttempts)
+			healthy, settled := e.ensureServiceHealthy(ctx, result, result.Action, settleOver)
 			if settled && !healthy {
 				return false
 			}
@@ -847,11 +864,11 @@ func (e Engine) runPostflight(ctx context.Context, p plan, result *Result) bool 
 		// fail a moment later. Keep the bounded postflight window open so the
 		// returned operation result matches the backend's settled state. A reload
 		// starts nothing and reads no state in the window, so it ends here.
-		if postflightReady && (p.reload || attempt+1 == postflightMaxAttempts) {
+		if postflightReady && (p.reload || settleOver) {
 			result.Checks = append(result.Checks, out.Results...)
 			return true
 		}
-		if attempt+1 == postflightMaxAttempts {
+		if attempt+1 == attempts || settleOver && time.Since(begin) >= readinessWindow {
 			break
 		}
 		if err := process.Wait(ctx, e.Sleep, postflightRetryInterval); err != nil {

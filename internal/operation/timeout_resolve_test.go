@@ -12,12 +12,8 @@ import (
 // minimum. Pin both branches; mutation testing left them unasserted.
 func TestResolvedTimeout(t *testing.T) {
 	policy := process.KillPolicy{}
-	minEmpty := minimumTimeout(policy)
-	if minEmpty >= DefaultOperationTimeout {
-		t.Fatalf("test assumes minimumTimeout(empty) %v < DefaultOperationTimeout %v", minEmpty, DefaultOperationTimeout)
-	}
 
-	// configured <= 0 -> the default (which exceeds the empty-policy minimum).
+	// configured <= 0 -> the default (which covers the empty-policy minimum).
 	if got := resolveTimeout(0, policy); got != DefaultOperationTimeout {
 		t.Errorf("resolveTimeout(0) = %v, want %v", got, DefaultOperationTimeout)
 	}
@@ -32,8 +28,20 @@ func TestResolvedTimeout(t *testing.T) {
 	}
 
 	// A tiny configured timeout is raised to the policy minimum.
-	if got := resolveTimeout(1, policy); got != minEmpty {
-		t.Errorf("resolveTimeout(1ns) = %v, want the policy minimum %v", got, minEmpty)
+	policy.GracefulTimeout = time.Minute
+	if got, want := resolveTimeout(1, policy), minimumTimeout(policy); got != want || want <= DefaultOperationTimeout {
+		t.Errorf("resolveTimeout(1ns) = %v, want the policy minimum %v, above the default %v", got, want, DefaultOperationTimeout)
+	}
+}
+
+// A stop that spends every stop_policy wait must still leave a slow start and
+// its readiness window room before the deadline.
+func TestDeadlineLeavesRoomForSlowStartAfterFullStop(t *testing.T) {
+	policy := process.KillPolicy{GracefulTimeout: 30 * time.Second, TermTimeout: 10 * time.Second, KillTimeout: 5 * time.Second, Automatic: true}
+	const slowStart = 45 * time.Second
+	left := resolveTimeout(DefaultOperationTimeout, policy) - (policy.GracefulTimeout + policy.TermTimeout + policy.KillTimeout)
+	if left < slowStart+readinessWindow {
+		t.Fatalf("%v left after the stop waits, want at least %v", left, slowStart+readinessWindow)
 	}
 }
 

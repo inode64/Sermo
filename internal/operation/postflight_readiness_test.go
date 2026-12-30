@@ -3,6 +3,7 @@ package operation
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sermo/internal/checks"
@@ -36,9 +37,15 @@ func TestPostflightOnlySamplesReadyService(t *testing.T) {
 				}
 				result := Result{Action: action, Status: ResultOK}
 				p := plan{postflight: true, start: action != actionResume, resume: action == actionResume}
+				wantChecks := tc.wantChecks
+				if p.start && wantChecks > 0 && !tc.wantOK {
+					// Active but never ready: a start is sampled on to the end
+					// of its readiness window.
+					wantChecks += readinessMaxAttempts - postflightMaxAttempts
+				}
 				got := e.runPostflight(t.Context(), p, &result)
-				if got != tc.wantOK || calls != tc.wantChecks {
-					t.Fatalf("ready=%v checks=%d result=%+v", got, calls, result)
+				if got != tc.wantOK || calls != wantChecks {
+					t.Fatalf("ready=%v checks=%d want=%d result=%+v", got, calls, wantChecks, result)
 				}
 				if !tc.wantOK && result.OK() {
 					t.Fatalf("failed readiness reported success: %+v", result)
@@ -83,6 +90,64 @@ func TestPostflightWindowByAction(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A daemon that loads its data before it binds its port is active long before
+// its verify checks pass; the start is judged on readiness, not on that delay.
+func TestPostflightWaitsForSlowReadiness(t *testing.T) {
+	const active, inactive, failed = servicemgr.StatusActive, servicemgr.StatusInactive, servicemgr.StatusFailed
+	settled := []servicemgr.Status{active, active, active, active, active, active, active}
+	for _, tc := range []struct {
+		name        string
+		last        servicemgr.Status
+		passesAt    int
+		wantStatus  ResultStatus
+		wantMessage string
+	}{
+		{name: "ready after the settle window", last: active, passesAt: 20, wantStatus: ResultOK},
+		{name: "ready on the last attempt", last: active, passesAt: readinessMaxAttempts, wantStatus: ResultOK},
+		{name: "never ready", last: active, wantStatus: ResultPostflightFailed, wantMessage: "postflight failed"},
+		{name: "dies while loading", last: failed, passesAt: 20, wantStatus: ResultFailed, wantMessage: "service failed after restart"},
+		{name: "stops while loading", last: inactive, passesAt: 20, wantStatus: ResultFailed, wantMessage: "service not active after restart"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := defaultHarness()
+			h.mgr.statusSteps, h.mgr.status = settled, tc.last
+			e := h.engine()
+			calls := 0
+			e.Postflight = func(context.Context) checks.Outcome {
+				calls++
+				return checks.Outcome{OK: calls == tc.passesAt}
+			}
+			p, _ := lifecyclePlan(actionRestart)
+			result := Result{Action: actionRestart, Status: ResultOK}
+			e.runPostflight(t.Context(), p, &result)
+			if result.Status != tc.wantStatus || result.Message != tc.wantMessage {
+				t.Fatalf("result = %+v after %d checks, want %s %q", result, calls, tc.wantStatus, tc.wantMessage)
+			}
+		})
+	}
+}
+
+// Every attempt of a check that times out costs its whole timeout, so the
+// window is bounded in time as well as in attempts.
+func TestPostflightReadinessWindowBoundsSlowChecks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const checkTimeout = 5 * time.Second
+		e := defaultHarness().engine()
+		e.Sleep = time.Sleep
+		e.Postflight = func(context.Context) checks.Outcome {
+			time.Sleep(checkTimeout)
+			return checks.Outcome{}
+		}
+		p, _ := lifecyclePlan(actionRestart)
+		result := Result{Action: actionRestart, Status: ResultOK}
+		begin := time.Now()
+		e.runPostflight(t.Context(), p, &result)
+		if took := time.Since(begin); result.Status != ResultPostflightFailed || took < readinessWindow || took > readinessWindow+checkTimeout+postflightRetryInterval {
+			t.Fatalf("%s after %v, want postflight_failed at the end of the %v window", result.Status, took, readinessWindow)
+		}
+	})
 }
 
 // start-stop-daemon --background returns before the daemon writes its pidfile,

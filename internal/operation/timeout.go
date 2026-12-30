@@ -12,9 +12,13 @@ import (
 // when no shorter parent context applies. Matches sermoctl's default for service actions.
 const DefaultOperationTimeout = 90 * time.Second
 
-// backendMargin budgets servicemgr stop/start and check phases beyond the
-// stop_policy signal waits.
-const backendMargin = 30 * time.Second
+// backendMargin budgets what an operation does beyond the stop_policy signal
+// waits: the init's stop and start commands, and readinessWindow for the verify
+// checks. A daemon that loads its data before it goes to the background holds
+// OpenRC's `rc-service start` all that time (ClamAV's signatures take 45 s on a
+// busy host). A deadline that cuts the command short kills the half-started
+// daemon and leaves the service down until the next cooldown.
+const backendMargin = time.Minute + readinessWindow
 
 // defaultDockerStopTimeout bounds Docker's no-kill stop request when the
 // operator has not configured a positive stop_policy.graceful_timeout.

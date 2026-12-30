@@ -673,10 +673,12 @@ it does not block checks or unrelated services.
 
 `engine.operation_timeout` is the outer deadline for a safe
 start/stop/restart/reload/resume/repair. The engine may raise it per service when the resolved
-`stop_policy` needs longer (graceful stop plus signal escalation). A `stop` or
+`stop_policy` needs longer: the graceful stop, the signal escalation and 90
+seconds for the start and its checks, so a daemon that loads its data before it
+goes to the background is not cut off half-started after a slow stop. A `stop` or
 `restart` of a systemd unit also covers the unit's `TimeoutStopSec=`:
 `systemctl stop` can wait that long before systemd's final SIGKILL, so the
-deadline is at least that timeout plus the `stop_policy` budget and 30 seconds
+deadline is at least that timeout plus the `stop_policy` budget and 90 seconds
 for the start and its checks. With both at the default 90 seconds, a restart
 whose stop ran into systemd's timeout used the whole deadline and left the
 service stopped. A unit with `TimeoutStopSec=infinity`, or one a day or longer,

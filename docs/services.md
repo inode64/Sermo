@@ -1323,7 +1323,11 @@ executable cannot stand in for that main process.
 The init state has five reads, one second apart, to settle. OpenRC's `crashed`
 counts as settling until the last of them, because a daemon that
 `start-stop-daemon --background` launches reads that way until its pidfile is
-written; systemd's `failed` ends the operation at once.
+written; systemd's `failed` ends the operation at once. The `verify: true`
+checks of a start, restart or repair then have up to 30 seconds to pass while
+the init keeps reporting the service active, so a daemon that loads its data
+before it binds its port is not reported as a failed start. A service that dies
+or stops in that window ends it, and a reload keeps the five attempts.
 
 Postflight must still pass. Reload and resume errors are not recovered merely
 because the service remains active: that does not prove their requested effect.
