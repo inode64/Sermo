@@ -2128,8 +2128,14 @@ Protocols, in the order of the table above:
   rejects them still reports up): **`domains.active`** (running VMs),
   `domains.inactive`, `domains` (total), and node capacity `node.cpus`,
   `node.memory_mb`. Set **`domain`** to a VM name to also read its `domain.state`
-  (`running`/`paused`/`shutoff`/`crashed`/…) and `domain.running`; `on_change` then
-  alerts on that VM's state transitions, and an unknown domain fails the check.
+  (`running`/`paused`/`shutoff`/`crashed`/…), `domain.running` and
+  `domain.paused_reason`; `on_change` then alerts on that VM's state transitions,
+  and an unknown domain fails the check. `domain.paused_reason` is `none` unless
+  the domain is paused, and otherwise why: `ioerror` (QEMU stopped the guest
+  because its disk returned an error, a full host filesystem included), `user`,
+  `migration`, `save`, `dump`, `snapshot`, `from_snapshot`, `watchdog`, `crashed`,
+  `shutting_down`, `starting_up`, `postcopy`, `postcopy_failed`, `api_error` or
+  `unknown`. See [resuming a guest after a disk error](services.md#resuming-a-guest-after-a-disk-error).
   Set **`network`** to a virtual network name to read `network.active` (boolean).
   An unknown network or unreadable state fails the check. For example,
   `expect: { network.active: { op: "==", value: true } }` checks that it is active

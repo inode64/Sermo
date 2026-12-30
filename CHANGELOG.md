@@ -14,6 +14,8 @@ All notable changes to Sermo are documented in this file. The format follows
   starts in the background.
 - One command that times out on a loaded host no longer reports a service as failed: its check runs again on the next
   cycle, and only a second reading without an answer raises the alarm.
+- The `libvirt` check reports why a virtual machine is paused in `domain.paused_reason`, so a rule can resume one that
+  QEMU stopped because its disk was full.
 
 ## [1.0.0] - 2026-12-29
 

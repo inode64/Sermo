@@ -912,6 +912,38 @@ restart keeps waiting until the domain is shut off. The CLI and web UI still exp
 service state is `failed` while monitoring is active, or `paused` when Sermo
 monitoring is paused.
 
+#### Resuming a guest after a disk error
+
+QEMU pauses a guest whose virtual disk returns an I/O error, for example when the
+host filesystem that holds the image, or a backup's scratch file, fills up. The
+guest stays paused after the space is back. `domain.paused_reason` tells that
+pause from one an operator, a backup or a migration made, so a rule can resume
+only the first:
+
+```yaml
+policy:
+  cooldown: 5m
+checks:
+  paused-by-disk-error:
+    type: libvirt
+    socket: /run/libvirt/libvirt-sock
+    domain: db01
+    expect:
+      domain.paused_reason: { op: "==", value: ioerror }
+    reports: state
+    optional: true
+rules:
+  resume-after-disk-error:
+    type: remediation
+    if: { active: { check: paused-by-disk-error } }
+    for: { cycles: 2 }
+    then: { action: resume }
+```
+
+A guest whose disk still fails is paused again by QEMU without losing the write,
+and the rule tries again after the cooldown. Leave the rule out for a guest whose
+storage you want to inspect before it writes again.
+
 Process discovery is explicit for VM domains. To give the row uptime, CPU,
 memory, FDs, IO, runtime graphs and stale-binary reporting for the guest's QEMU
 process, attribute it with an observe-only selector as above. The `cmd` regex

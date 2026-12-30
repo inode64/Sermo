@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/digitalocean/go-libvirt"
 )
 
 func libvirtTransport(cfg Config) (mode, addr, uri string) {
@@ -33,6 +35,21 @@ func TestLibvirtDomainState(t *testing.T) {
 		1: "running", 2: "blocked", 3: "paused", 4: "shutdown",
 		5: "shutoff", 6: "crashed", 7: "pmsuspended", 0: "nostate", 99: "nostate",
 	})
+}
+
+// QEMU pauses a guest whose disk failed, an operator pauses one on purpose, and
+// only the reason tells a rule which of the two it may resume.
+func TestLibvirtPausedReason(t *testing.T) {
+	paused := func(reason int32) string { return libvirtPausedReason(int32(libvirt.DomainPaused), reason) }
+	runMapCases(t, "libvirtPausedReason", paused, map[int32]string{
+		0: "unknown", 1: "user", 2: "migration", 3: "save", 4: "dump", 5: "ioerror", 6: "watchdog",
+		7: "from_snapshot", 8: "shutting_down", 9: "snapshot", 10: "crashed", 11: "starting_up",
+		12: "postcopy", 13: "postcopy_failed", 14: "api_error", 99: "unknown",
+	})
+	// A running guest's reason belongs to another enumeration: 5 is "unpaused".
+	if got := libvirtPausedReason(int32(libvirt.DomainRunning), int32(libvirt.DomainPausedIoerror)); got != LibvirtPausedReasonNone {
+		t.Fatalf("running domain = %q, want %q", got, LibvirtPausedReasonNone)
+	}
 }
 
 func TestLibvirtTransport(t *testing.T) {

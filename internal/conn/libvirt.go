@@ -1,6 +1,7 @@
 package conn
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net"
@@ -33,8 +34,8 @@ const (
 // `domains.active` (running VMs), `domains.inactive`, `domains` (total) — and node
 // capacity (`node.cpus`, `node.memory_mb`), so an operator can alert on them with
 // `expect`. With a `domain` selected it also reports that VM's `domain.state`
-// (running/paused/shutoff/…) and `domain.running`, and tracks its state with
-// `on_change`. No write operation is performed.
+// (running/paused/shutoff/…), `domain.paused_reason` and `domain.running`, and
+// tracks its state with `on_change`. No write operation is performed.
 //
 // Transport is selected by the config: a `socket` path (or the default when
 // neither socket nor host is set) uses the local Unix socket; a `host` selects
@@ -137,13 +138,14 @@ func libvirtProbe(l *libvirt.Libvirt, uri, mode string, params map[string]string
 		if err != nil {
 			return Result{}, fmt.Errorf("domain %q: %w", domain, err)
 		}
-		state, _, err := l.DomainGetState(dom, 0)
+		state, reason, err := l.DomainGetState(dom, 0)
 		if err != nil {
 			return Result{}, fmt.Errorf("domain %q state: %w", domain, err)
 		}
 		s := libvirtDomainState(state)
 		extra[ExtraKeyDomain] = domain
 		extra[ExtraKeyDomainState] = s
+		extra[ExtraKeyDomainPaused] = libvirtPausedReason(state, reason)
 		extra[ExtraKeyDomainRunning] = strconv.FormatBool(libvirt.DomainState(state) == libvirt.DomainRunning)
 		extra[ExtraKeyFingerprint] = s // on_change tracks the VM's state
 	}
@@ -181,6 +183,34 @@ func libvirtDomainState(s int32) string {
 	default:
 		return LibvirtDomainStateNoState
 	}
+}
+
+// libvirtPausedReason names why libvirt holds a domain paused. QEMU itself
+// pauses a guest whose disk returned an I/O error, a full host filesystem
+// included, and nothing resumes it once the cause is gone; one an operator or a
+// backup paused must stay as it is. The state alone reads the same for both.
+func libvirtPausedReason(state, reason int32) string {
+	if libvirt.DomainState(state) != libvirt.DomainPaused {
+		return LibvirtPausedReasonNone
+	}
+	names := map[libvirt.DomainPausedReason]string{
+		libvirt.DomainPausedUnknown:        "unknown",
+		libvirt.DomainPausedUser:           "user",
+		libvirt.DomainPausedMigration:      "migration",
+		libvirt.DomainPausedSave:           "save",
+		libvirt.DomainPausedDump:           "dump",
+		libvirt.DomainPausedIoerror:        "ioerror",
+		libvirt.DomainPausedWatchdog:       "watchdog",
+		libvirt.DomainPausedFromSnapshot:   "from_snapshot",
+		libvirt.DomainPausedShuttingDown:   "shutting_down",
+		libvirt.DomainPausedSnapshot:       "snapshot",
+		libvirt.DomainPausedCrashed:        "crashed",
+		libvirt.DomainPausedStartingUp:     "starting_up",
+		libvirt.DomainPausedPostcopy:       "postcopy",
+		libvirt.DomainPausedPostcopyFailed: "postcopy_failed",
+		libvirt.DomainPausedAPIError:       "api_error",
+	}
+	return cmp.Or(names[libvirt.DomainPausedReason(reason)], names[libvirt.DomainPausedUnknown])
 }
 
 // libvirtTransport decides the transport, dial address and connect URI from the
@@ -221,8 +251,14 @@ func libvirtNetworkActive(client libvirtNetworkReader, name string) (bool, error
 	return active != 0, nil
 }
 
-// Libvirt network selectors and result fields share the public check vocabulary.
+// Libvirt selectors and result fields share the public check vocabulary.
 const (
+	// ExtraKeyDomainPaused is why a paused domain is paused.
+	ExtraKeyDomainPaused = "domain.paused_reason"
+	// LibvirtPausedReasonNone is ExtraKeyDomainPaused of a domain that is not
+	// paused; libvirtPausedReason names the other values.
+	LibvirtPausedReasonNone = "none"
+
 	ParamKeyNetwork       = "network"
 	ExtraKeyNetwork       = "network"
 	ExtraKeyNetworkActive = "network.active"
