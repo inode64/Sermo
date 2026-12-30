@@ -70,7 +70,7 @@ func TestDueChecks(t *testing.T) {
 
 	dueNames := func(cycle int) []string {
 		var out []string
-		for _, b := range dueChecks(cycle, built, every, map[string]checks.Result{"fast": {}, "slow": {}}) {
+		for _, b := range dueChecks(cycle, built, every, map[string]checks.Result{"fast": {}, "slow": {}}, nil) {
 			out = append(out, b.Check.Name())
 		}
 		return out
@@ -102,7 +102,7 @@ func TestDueChecksRunsUncachedIntervalCheck(t *testing.T) {
 	}
 
 	var got []string
-	for _, b := range dueChecks(42, built, every, cache) {
+	for _, b := range dueChecks(42, built, every, cache, nil) {
 		got = append(got, b.Check.Name())
 	}
 	if len(got) != 2 || got[0] != "fast" || got[1] != "slow" {
@@ -122,7 +122,7 @@ func TestPausedCyclesAdvanceCheckInterval(t *testing.T) {
 	var slowRan bool
 	w := &Worker{IsPaused: func() bool { return paused }}
 	w.Checks = func(_ context.Context, _ checks.Deps) map[string]checks.Result {
-		for _, b := range dueChecks(w.cycle, built, every, map[string]checks.Result{"fast": {}, "slow": {}}) {
+		for _, b := range dueChecks(w.cycle, built, every, map[string]checks.Result{"fast": {}, "slow": {}}, nil) {
 			if b.Check.Name() == "slow" {
 				slowRan = true
 			}

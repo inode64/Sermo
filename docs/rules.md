@@ -723,7 +723,11 @@ persists is recorded once rather than every cycle. Optional, skipped and
 verdictless (`state`/`value`) checks never raise one, a result reused from the
 cache because of a per-check `interval` is not a fresh observation, and a check
 some rule already reads is left to that rule so one incident does not become two
-events. Besides the event log, these events reach the
+events. A check this host could not take (`systemctl` or a config test that
+timed out, for example) runs again on the next cycle whatever its `interval`,
+and only a second reading in a row without an answer records the event. An
+endpoint that did not answer is the service's own failure and is recorded at
+once. Besides the event log, these events reach the
 [`event_notify`](configuration.md#fleet-wide-event-alerts) route at the check's
 grade, where each target's `min_severity` decides whether it hears them; no
 rule's `notify` list is involved.

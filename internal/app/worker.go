@@ -224,6 +224,10 @@ type Worker struct {
 	// Refusals throttle attempts within an episode without spending the
 	// executed-action budget or growing its backoff.
 	refusedRemediations map[string]remediationRefusal
+	// unreadStreak counts, per check, the consecutive readings that came back
+	// unavailable. The first one is taken again on the next cycle (dueChecks)
+	// and opens no episode of its own (advanceEpisode).
+	unreadStreak map[string]int
 	// configurationRecheckAt paces the configuration check reruns that can
 	// release a config-preflight refusal (configurationRecheckDue).
 	configurationRecheckAt time.Time
@@ -454,6 +458,7 @@ func (w *Worker) reportCheckHealthChanges(cache map[string]checks.Result) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(cache)) {
 		result := cache[name]
+		w.countUnread(name, result)
 		if !w.freshObservation(name, result) {
 			// A verdictless check (reports: state or value) only opens an
 			// episode when it cannot run; the next sample it takes proves it
@@ -487,6 +492,30 @@ func (w *Worker) reportCheckHealthChanges(cache map[string]checks.Result) {
 	// that drops a check cannot leave a stale "failing" memory that reports a
 	// recovery the next time the name comes back.
 	maps.DeleteFunc(w.checkEpisodes, func(name string, _ checkEpisode) bool { _, ok := cache[name]; return !ok })
+}
+
+// countUnread updates name's streak of unavailable readings. A result reused
+// because of a per-check interval is no reading.
+func (w *Worker) countUnread(name string, result checks.Result) {
+	switch {
+	case w.cycleRan != nil && !w.cycleRan[name]:
+	case result.Observation() != checks.ObservationUnavailable:
+		delete(w.unreadStreak, name)
+	default:
+		if w.unreadStreak == nil {
+			w.unreadStreak = map[string]int{}
+		}
+		w.unreadStreak[name]++
+	}
+}
+
+// unreadUnconfirmed reports whether result only says that this host could not
+// take the reading (a query to a busy init system or a config test that timed
+// out) and too few readings in a row say so. An endpoint that did not answer is
+// the target's own failure and waits for nothing.
+func (w *Worker) unreadUnconfirmed(name string, result checks.Result) bool {
+	return result.Observation() == checks.ObservationUnavailable && !result.EndpointFailed &&
+		w.unreadStreak[name] < minUnavailableCycles
 }
 
 // checkEpisode is one failing required check's health episode.
@@ -524,8 +553,9 @@ func provesRecovery(result checks.Result) bool {
 
 // advanceEpisode moves name's health episode with this cycle's result. A
 // healthy result closes an open episode with one recovery. A failing check
-// opens an episode at its grade and escalates at once when the grade rises (a
-// health edge has no window to sustain); a grade that eases off is held until
+// opens an episode at its grade, an unread one once it is confirmed
+// (unreadUnconfirmed), and escalates at once when the grade rises (a health edge
+// has no window to sustain); a grade that eases off is held until
 // the check recovers. busy marks the busy episode of a check only operation
 // rules read, whose firing says the remediation was withheld.
 func (w *Worker) advanceEpisode(name string, result checks.Result, episode checkEpisode, open, busy bool) {
@@ -534,6 +564,9 @@ func (w *Worker) advanceEpisode(name string, result checks.Result, episode check
 			delete(w.checkEpisodes, name)
 			w.emit(Event{Kind: eventKindRecovered, Severity: episode.held, Check: name, Message: checkHealthChangeMessage(name, result)})
 		}
+		return
+	}
+	if !open && w.unreadUnconfirmed(name, result) {
 		return
 	}
 	graded := result.Severity.Resolved()

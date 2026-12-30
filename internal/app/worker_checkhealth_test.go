@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -466,5 +467,55 @@ func TestCheckMadeOptionalClosesItsOpenEpisode(t *testing.T) {
 	}
 	if got := kinds(h.events); len(got) != 2 || got[0] != eventKindFiring || got[1] != eventKindRecovered {
 		t.Fatalf("kinds = %v, want exactly [firing recovered]", got)
+	}
+}
+
+// A query to a loaded init system or a config test that times out once is a
+// reading this host failed to take. It announced a failed service, and with a
+// long check interval the service read as failed until the next one.
+func TestUnavailableCheckIsConfirmedBeforeItIsAnnounced(t *testing.T) {
+	const interval = 30
+	healthy := checks.Result{Check: "scripted", OK: true, Message: "exit 0 (want 0)"}
+	unread := checks.Result{Check: "scripted", Unavailable: true, Message: "timeout after 30s"}
+	silent := checks.Result{Check: "scripted", Unavailable: true, EndpointFailed: true, Message: "i/o timeout"}
+	failed := checks.Result{Check: "scripted", Message: "exit 1 (want 0)"}
+	for _, tc := range []struct {
+		name    string
+		results []checks.Result
+		// wantRuns is how many of the ten cycles run the check.
+		wantRuns  int
+		wantKinds []string
+	}{
+		{name: "one unread sample", results: []checks.Result{unread, healthy}, wantRuns: 2},
+		{name: "unread twice", results: []checks.Result{unread, unread}, wantRuns: 2, wantKinds: []string{eventKindFiring}},
+		{name: "silent endpoint", results: []checks.Result{silent, healthy}, wantRuns: 2, wantKinds: []string{eventKindFiring, eventKindRecovered}},
+		{name: "unread, then a verdict", results: []checks.Result{unread, failed}, wantRuns: 2, wantKinds: []string{eventKindFiring}},
+		{name: "failing verdict", results: []checks.Result{failed}, wantRuns: 1, wantKinds: []string{eventKindFiring}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := &scriptedCheck{results: tc.results}
+			h := &workerHarness{}
+			w := h.worker(map[string]any{}, rules.Policy{}, nil)
+			w.Checks = workerCheckRunner(w, []checks.Built{{Check: check}}, map[string]int{"scripted": interval}, 1, nil, func(checks.MetricReader) {})
+			for range 10 {
+				w.RunCycle(t.Context())
+			}
+			if got := kinds(h.events); !slices.Equal(got, tc.wantKinds) {
+				t.Errorf("kinds = %v, want %v", got, tc.wantKinds)
+			}
+			if check.calls != tc.wantRuns {
+				t.Errorf("the check ran %d times in ten cycles, want %d", check.calls, tc.wantRuns)
+			}
+		})
+	}
+}
+
+// A new unread sample after a good one starts the count again.
+func TestUnavailableCheckStreakRestartsAfterAReading(t *testing.T) {
+	events := runCycles(t, func(cycle int) map[string]checks.Result {
+		return map[string]checks.Result{"service": {Check: "service", OK: cycle%2 == 0, Unavailable: cycle%2 == 1}}
+	}, 8)
+	if len(events) != 0 {
+		t.Fatalf("events = %+v, want none from isolated unread samples", events)
 	}
 }

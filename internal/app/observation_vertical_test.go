@@ -20,7 +20,8 @@ func TestObservationContractReachesPersistenceEventsAndWeb(t *testing.T) {
 	}{
 		{name: "healthy", result: checks.Result{OK: true}, observation: checks.ObservationHealthy, wantHealth: TargetStateOK},
 		{name: "failing", result: checks.Result{OK: false}, observation: checks.ObservationFailing, wantEvents: 1, wantHealth: checkHealthFailing},
-		{name: "unavailable", result: checks.Result{OK: false, Unavailable: true}, observation: checks.ObservationUnavailable, wantEvents: 1, wantHealth: checkHealthFailing},
+		// Its event waits for a second reading in a row.
+		{name: "unavailable", result: checks.Result{OK: false, Unavailable: true}, observation: checks.ObservationUnavailable, wantHealth: checkHealthFailing},
 		{name: "skipped", result: checks.Result{OK: false, Skipped: true}, observation: checks.ObservationSkipped, wantHealth: TargetStateOK},
 		{name: "neutral", result: checks.Result{OK: false, Reports: checks.ReportsState}, observation: checks.ObservationNeutral, wantHealth: TargetStateOK},
 		{name: "condition healthy", result: checks.Result{OK: false, Condition: true}, observation: checks.ObservationHealthy, wantHealth: TargetStateOK},

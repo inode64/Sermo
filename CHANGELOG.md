@@ -12,6 +12,8 @@ All notable changes to Sermo are documented in this file. The format follows
 - A restart is no longer reported as failed while the service is still starting: its checks have up to 30 seconds to
   pass, a slow start after a slow stop is not cut off, and OpenRC has a few seconds to find the pidfile of a daemon that
   starts in the background.
+- One command that times out on a loaded host no longer reports a service as failed: its check runs again on the next
+  cycle, and only a second reading without an answer raises the alarm.
 
 ## [1.0.0] - 2026-12-29
 

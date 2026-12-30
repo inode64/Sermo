@@ -1021,6 +1021,8 @@ and a service watch without `then`, or with a service action, also reads
 A per-check `interval` **cannot be shorter than the resolution** and should be a
 **multiple** of it. If it isn't, the daemon rounds it to the nearest multiple
 (at least one cycle) and **logs a warning at startup** — it never fails to start.
+A service check whose reading came back unavailable runs once more on the next
+cycle, whatever its interval, and then returns to it.
 
 For a GlusterFS service, `gluster_cluster` is a local service watch that uses
 the already configured `gluster` client to check peer membership, volume and

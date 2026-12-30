@@ -902,7 +902,7 @@ func workerCheckRunner(worker *Worker, built []checks.Built, every map[string]in
 		setCycleMetrics(d.Metrics)
 		due := built
 		if !worker.refreshChecks {
-			due = dueChecks(worker.cycle, built, every, cache)
+			due = dueChecks(worker.cycle, built, every, cache, worker.unreadStreak)
 		}
 		ran := make(map[string]bool, len(due))
 		for _, b := range due {
@@ -986,7 +986,12 @@ func publishSnapshots(s *Snapshots, name string, checkTypes map[string]string, c
 	}
 }
 
-func dueChecks(cycle int, built []checks.Built, every map[string]int, cache map[string]checks.Result) []checks.Built {
+// dueChecks returns the checks that run this cycle: those never run, those whose
+// interval has come, and those whose last reading was the first unavailable one.
+// Their interval can be a quarter of an hour, which is too long to show, and act
+// on, a reading that a loaded host failed to take. One that stays unavailable
+// goes back to its interval, so a slow command is not repeated every cycle.
+func dueChecks(cycle int, built []checks.Built, every map[string]int, cache map[string]checks.Result, unreadStreak map[string]int) []checks.Built {
 	due := make([]checks.Built, 0, len(built))
 	for _, b := range built {
 		name := b.Check.Name()
@@ -995,7 +1000,7 @@ func dueChecks(cycle int, built []checks.Built, every map[string]int, cache map[
 			continue
 		}
 		n := max(every[name], 1)
-		if (cycle-1)%n == 0 {
+		if (cycle-1)%n == 0 || unreadStreak[name] == 1 {
 			due = append(due, b)
 		}
 	}

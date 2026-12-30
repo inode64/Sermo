@@ -488,7 +488,7 @@ func TestRetainRecoversAWatchAlertInFlight(t *testing.T) {
 }
 
 // A state sensor opens an episode only when it cannot run (a starved check
-// slot); its next verdictless sample is the recovery, also for an episode
+// slot) twice in a row; its next verdictless sample is the recovery, also for an episode
 // restored from an open incident after a restart.
 func TestVerdictlessCheckRecoversWhenItRunsAgain(t *testing.T) {
 	starved := checks.Result{Check: "strays", Reports: checks.ReportsState, Unavailable: true,
@@ -500,7 +500,8 @@ func TestVerdictlessCheckRecoversWhenItRunsAgain(t *testing.T) {
 		cycles   []checks.Result
 		want     string
 	}{
-		{name: "starved then sensed", cycles: []checks.Result{starved, sensed, sensed}, want: "firing,recovered"},
+		{name: "starved then sensed", cycles: []checks.Result{starved, starved, sensed, sensed}, want: "firing,recovered"},
+		{name: "starved once", cycles: []checks.Result{starved, sensed, sensed}, want: ""},
 		{name: "restored incident", restored: true, cycles: []checks.Result{sensed, sensed}, want: "recovered"},
 		{name: "never starved", cycles: []checks.Result{sensed, sensed}, want: ""},
 	}

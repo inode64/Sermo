@@ -61,6 +61,10 @@ policy state in `internal/rules/state.go`.
   The explicit `failed` operator retains its probe-failure semantics for
   unavailable checks in ordinary rules; skipped checks never count as failures,
   nor does an unavailable result that keeps OK (a `cert` endpoint out of reach).
+- A service check that no rule reads opens its episode at the second unavailable
+  reading in a row (`Worker.unreadUnconfirmed`), or at the first when the
+  endpoint failed. `dueChecks` repeats the first unavailable reading on the next
+  cycle, so a long check interval does not hold it.
 - A network health probe whose endpoint failed (`checks.Result.EndpointFailed`:
   refused, silent, hung up, foreign reply) stays unavailable for rules and
   guards, but a watch fires on it from the second consecutive cycle, or as its
