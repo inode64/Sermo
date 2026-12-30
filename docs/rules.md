@@ -95,7 +95,7 @@ Connection-protocol checks (MySQL, PostgreSQL, Redis, Docker, libvirt, etc.) are
 | `process_count` | condition | the number of processes (host-wide, or filtered by `user`/`exe`/`exe_dir`) satisfies `count {op, value}`; unavailable when the process table is incomplete or `user` does not resolve, so a guard denies |
 | `hdparm`      | condition | a disk's `hdparm` read throughput crosses a threshold (`read`/`cached` MB/s) (see Disk throughput)|
 | `sensors`     | condition | hwmon hardware sensors cross a threshold (`temp` °C / `fan` RPM / `voltage` V) (see Hardware sensors)|
-| `smart`       | condition | a drive's SMART health/attributes and identity (failed verdict, `reallocated`, `pending_sectors`, `crc_errors`, `media_errors`, `wear`, `temperature`, `power_on_hours`) (see Hardware sensors)|
+| `smart`       | condition | a drive's SMART health/attributes and identity (failed verdict, `reallocated`, `pending_sectors`, `offline_uncorrectable`, `crc_errors`, `media_errors`, `wear`, `temperature`, `power_on_hours`) (see Hardware sensors)|
 | `storcli`     | health | MegaRAID controller, enclosure, virtual/physical drive, cache protection, SMART/error and temperature health from StorCLI (see Hardware sensors)|
 | `ssacli`      | health | HPE Smart Array controller, logical/physical drive, cache, battery/capacitor, SMART/media-error and temperature health from SSA CLI (see Hardware sensors)|
 | `raid`        | condition | a Linux md software-RAID array is degraded/recovering (`degraded`/`recovering`/`arrays`) (see Hardware sensors)|
@@ -961,7 +961,7 @@ because they mix a verdict with early-warning counters:
   output or configuration file is `info`; a failing command or an invalid
   configuration keeps `error`.
 - **`smart`** — a predicate that holds (`reallocated`, `pending_sectors`,
-  `media_errors`, `crc_errors`, `temperature`, `wear`, `power_on_hours`) while
+  `offline_uncorrectable`, `media_errors`, `crc_errors`, `temperature`, `wear`, `power_on_hours`) while
   the drive's own verdict is **PASSED** or unknown is a `warning`: the disk
   works, it is starting to go. So is a SCSI/SAS drive's warning-class
   exception (sense code `0Bh`, reported as `health=WARNING`): a background scan
@@ -4135,7 +4135,10 @@ time and graphed** in the service detail so gradual degradation is visible.
   add `temperature` (°C), `reallocated` (sector count, an HDD failure sign; the
   grown defect list on a SAS drive),
   `pending_sectors` (sectors the drive could not read and has not managed to
-  reallocate — the count that rises *before* `reallocated` does), `crc_errors`
+  reallocate), `offline_uncorrectable` (the raw count from ATA attribute 198
+  when smartctl names it `Offline_Uncorrectable`). An offline scan can report
+  errors even when the pending count is zero. Keep the two counts separate
+  because the same sector can appear in both. Other predicates are `crc_errors`
   (corrupted transfers on the link itself, which blames the cable or the
   backplane rather than the media), `media_errors` (the NVMe counterpart of
   `reallocated`: NVMe drives publish no attribute table), `wear` (SSD/NVMe
@@ -4173,6 +4176,7 @@ time and graphed** in the service detail so gradual degradation is visible.
       interval: 1h
       reallocated: { op: ">", value: 0 }       # any reallocated sector
       pending_sectors: { op: ">", value: 0 }   # unreadable sectors awaiting reallocation
+      offline_uncorrectable: { op: ">", value: 0 }  # ATA offline scan errors
       crc_errors: { op: ">", value: 0 }        # link errors: suspect the cable
     nvme-health:
       type: smart

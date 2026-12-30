@@ -82,14 +82,15 @@ const (
 	// reallocated does — and CRC errors count corrupted transfers on the link,
 	// which blames the cable rather than the media. media_errors is the NVMe
 	// counterpart of reallocated: NVMe drives publish no attribute table.
-	fieldTemperature    = "temperature"
-	fieldReallocated    = "reallocated"
-	fieldPendingSectors = "pending_sectors"
-	fieldCRCErrors      = "crc_errors"
-	fieldMediaErrors    = "media_errors"
-	fieldWear           = "wear"
-	fieldPowerOnHours   = "power_on_hours"
-	fieldPowerCycles    = "power_cycles"
+	fieldTemperature          = "temperature"
+	fieldReallocated          = "reallocated"
+	fieldPendingSectors       = "pending_sectors"
+	fieldOfflineUncorrectable = "offline_uncorrectable"
+	fieldCRCErrors            = "crc_errors"
+	fieldMediaErrors          = "media_errors"
+	fieldWear                 = "wear"
+	fieldPowerOnHours         = "power_on_hours"
+	fieldPowerCycles          = "power_cycles"
 	// edac ECC error-count fields (correctable / uncorrectable).
 	fieldCE = "ce"
 	fieldUE = "ue"
@@ -216,7 +217,7 @@ var (
 	// SmartPredFields are the optional attribute predicates of a smart check.
 	SmartPredFields = []string{
 		SmartFieldTemperature, fieldReallocated, fieldPendingSectors,
-		fieldCRCErrors, fieldMediaErrors, fieldWear, fieldPowerOnHours,
+		fieldOfflineUncorrectable, fieldCRCErrors, fieldMediaErrors, fieldWear, fieldPowerOnHours,
 	}
 	// RaidPredFields are the optional predicates of a raid check.
 	RaidPredFields = []string{fieldDegraded, fieldRecovering, fieldArrays}

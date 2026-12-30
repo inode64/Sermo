@@ -75,6 +75,42 @@ func TestSmartCheckSurfacesSelfTestState(t *testing.T) {
 	}
 }
 
+func TestSmartOfflineUncorrectable(t *testing.T) {
+	const field = "offline_uncorrectable"
+	entry := map[string]any{
+		CheckKeyDevice: "/dev/sda",
+		field:          map[string]any{CheckKeyOp: ">", CheckKeyValue: 0},
+	}
+	for _, tt := range []struct {
+		name, attribute string
+		want            any
+	}{
+		{"unreadable", `{"id":198,"name":"Offline_Uncorrectable","raw":{"value":9}}`, 9.0},
+		{"zero", `{"id":198,"name":"Offline_Uncorrectable","raw":{"value":0}}`, 0.0},
+		{"no raw reading", `{"id":198,"name":"Offline_Uncorrectable"}`, nil},
+		{"vendor counter", `{"id":198,"name":"Other_Attribute","raw":{"value":9}}`, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			report := `{"smart_status":{"passed":true},"rotation_rate":7200,"ata_smart_attributes":{"table":[` + tt.attribute + `]}}`
+			check, msg := buildSmartCheck(base{timeout: time.Second}, entry, execxtest.Fixed(execx.Result{Stdout: report}, nil))
+			if msg != "" {
+				t.Fatal(msg)
+			}
+			res := check.Run(t.Context())
+			if res.Data[field] != tt.want || res.OK != (tt.want == 9.0) || res.Unavailable {
+				t.Fatalf("unexpected SMART result: %+v", res)
+			}
+			if res.OK && (res.Severity != severity.Warning || !strings.Contains(res.Message, field+" 9 > 0")) {
+				t.Fatalf("missing warning for offline scan errors: %+v", res)
+			}
+		})
+	}
+	entry[field] = map[string]any{CheckKeyOp: ">", CheckKeyValue: "bad"}
+	if _, msg := buildSmartCheck(base{}, entry, nil); !strings.Contains(msg, field) {
+		t.Fatalf("invalid threshold: %q", msg)
+	}
+}
+
 func smartWith(out string, preds ...levelPred) *smartCheck {
 	return &smartCheck{
 		name: "sm", timeout: time.Second,

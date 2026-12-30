@@ -46,6 +46,7 @@ const (
 const (
 	smartAttrReallocatedSectorCt  = 5
 	smartAttrCurrentPendingSector = 197
+	smartAttrOfflineUncorrectable = 198
 	smartAttrUDMACRCErrorCount    = 199
 )
 
@@ -68,7 +69,7 @@ const (
 // smartCheck reads a drive's SMART health and attributes via `smartctl -j`. With
 // no predicate it alerts when the overall SMART health verdict is FAILED;
 // predicates on `temperature` (°C), `reallocated`, `pending_sectors`,
-// `crc_errors` and `media_errors` (counts), `wear` (SSD/NVMe percentage used)
+// `offline_uncorrectable`, `crc_errors` and `media_errors` (counts), `wear` (SSD/NVMe percentage used)
 // and `power_on_hours` are independent early-warning conditions that augment
 // that verdict. A predicate that holds while the verdict is PASSED (or
 // unknown) is graded an advisory — the drive still works, it is starting to
@@ -327,8 +328,9 @@ type smartReport struct {
 	} `json:"endurance_used"`
 	AtaAttrs struct {
 		Table []struct {
-			ID  int `json:"id"`
-			Raw struct {
+			ID   int    `json:"id"`
+			Name string `json:"name"`
+			Raw  struct {
 				Value *float64 `json:"value"`
 			} `json:"raw"`
 		} `json:"table"`
@@ -476,6 +478,11 @@ func (j smartReport) readInto(values map[string]float64) {
 		}
 	}
 	for _, a := range j.AtaAttrs.Table {
+		// Vendors reuse ATA IDs. Count only errors smartctl identifies as
+		// uncorrectable during an offline scan.
+		if a.ID == smartAttrOfflineUncorrectable && a.Name != "Offline_Uncorrectable" {
+			continue
+		}
 		field, ok := smartAtaAttrFields[a.ID]
 		if ok && a.Raw.Value != nil {
 			values[field] = *a.Raw.Value
@@ -489,6 +496,7 @@ func (j smartReport) readInto(values map[string]float64) {
 var smartAtaAttrFields = map[int]string{
 	smartAttrReallocatedSectorCt:  fieldReallocated,
 	smartAttrCurrentPendingSector: fieldPendingSectors,
+	smartAttrOfflineUncorrectable: fieldOfflineUncorrectable,
 	smartAttrUDMACRCErrorCount:    fieldCRCErrors,
 }
 

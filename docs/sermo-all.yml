@@ -1118,6 +1118,7 @@ watches:
       temperature: { op: ">", value: 50 }
       reallocated: { op: ">", value: 0 }  # reallocated sectors
       pending_sectors: { op: ">", value: 0 }  # unreadable sectors awaiting reallocation
+      offline_uncorrectable: { op: ">", value: 0 }  # ATA offline scan errors
       crc_errors: { op: ">", value: 0 }  # link errors: suspect the cable
       media_errors: { op: ">", value: 0 }  # NVMe media errors
       wear: { op: ">", value: 90 }  # SSD wear-level %

@@ -50,6 +50,7 @@ var graphMetrics = map[string][]GraphMetric{
 		{Key: fieldTemperature, Unit: metrics.MetricUnitCelsius, Label: "Temperature"},
 		{Key: fieldReallocated, Unit: metrics.MetricUnitNone, Label: "Reallocated sectors"},
 		{Key: fieldPendingSectors, Unit: metrics.MetricUnitNone, Label: "Pending sectors"},
+		{Key: fieldOfflineUncorrectable, Unit: metrics.MetricUnitNone, Label: "Offline uncorrectable sectors"},
 		{Key: fieldCRCErrors, Unit: metrics.MetricUnitNone, Label: "Link CRC errors"},
 		{Key: fieldMediaErrors, Unit: metrics.MetricUnitNone, Label: "Media errors"},
 		{Key: fieldWear, Unit: metrics.MetricUnitPercent, Label: "Wear"},
