@@ -216,11 +216,17 @@ func (a App) writeSessionInventory(inventory web.SessionInventory) {
 		}
 		_ = tw.Flush()
 	}
-	// A source that is collecting or unavailable is not an empty list: say so.
+	// A caller reading only stdout must be able to distinguish missing
+	// observations from a completed inventory with no sessions.
+	emptyMessage := "no sessions or running statements"
+	if len(inventory.Sources) == 0 {
+		emptyMessage = "no session sources for this selection"
+	}
 	for _, source := range inventory.Sources {
 		if source.State == web.SessionSourceAvailable {
 			continue
 		}
+		emptyMessage = "session inventory incomplete"
 		name := source.Service
 		if source.Check != "" && name != "" {
 			name += ":" + source.Check
@@ -238,7 +244,7 @@ func (a App) writeSessionInventory(inventory web.SessionInventory) {
 		}
 	}
 	if !printed {
-		fmt.Fprintln(a.Stdout, "no sessions or running statements")
+		fmt.Fprintln(a.Stdout, emptyMessage)
 	}
 }
 

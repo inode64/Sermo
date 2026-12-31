@@ -140,6 +140,46 @@ func TestSessionsListFiltersByServiceInJSON(t *testing.T) {
 	}
 }
 
+func TestSessionsListEmptyInventory(t *testing.T) {
+	const incomplete = "session inventory incomplete"
+	for _, tc := range []struct {
+		name, state, stdout, diagnostic string
+	}{
+		{"no matching source", "", "no session sources for this selection", ""},
+		{"idle", web.SessionSourceAvailable, "no sessions or running statements", ""},
+		{"collecting", web.SessionSourceCollecting, incomplete, "collecting"},
+		{"unavailable", web.SessionSourceUnavailable, incomplete, "unavailable"},
+		{"partial", web.SessionSourcePartial, incomplete, "partial"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inventory := web.SessionInventory{Sources: []web.SessionSource{
+				{Service: "sshd", Kind: web.SessionKindSSH, State: web.SessionSourceUnavailable},
+			}}
+			if tc.state != "" {
+				inventory.Sources = append(inventory.Sources, web.SessionSource{
+					Service: "mysql", Kind: web.SessionKindDatabase, Check: "queries", State: tc.state,
+				})
+			}
+			app, stdout, stderr, global := sessionsTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeDaemonAPITestJSON(w, inventory)
+			}))
+			if code := app.Run(t.Context(), []string{"--config", global, "sessions", "mysql"}); code != exitSuccess {
+				t.Fatalf("exit %d, stderr = %q", code, stderr.String())
+			}
+			if got := strings.TrimSpace(stdout.String()); got != tc.stdout {
+				t.Errorf("stdout = %q, want %q", got, tc.stdout)
+			}
+			want := ""
+			if tc.diagnostic != "" {
+				want = "database mysql:queries: " + tc.diagnostic
+			}
+			if got := strings.TrimSpace(stderr.String()); got != want {
+				t.Errorf("stderr = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestSessionsListRejectsUnknownService(t *testing.T) {
 	app, _, stderr, global := sessionsTestApp(t, &sessionsTestDaemon{})
 	if code := app.Run(context.Background(), []string{"--config", global, "sessions", "nope"}); code != exitRuntimeError {
