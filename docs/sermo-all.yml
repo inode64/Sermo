@@ -180,11 +180,13 @@ notifiers:
     message_thread_id: 42  # optional: post into a forum topic
   ops-gotify:
     type: gotify
-    webhook: "https://gotify.example.internal"  # server base URL
+    # Sermo appends /message to the base path before the query string.
+    webhook: "https://push.example.net/gotify/?tenant=ops"
     token: "${env:GOTIFY_TOKEN:-AbCdEf0123456}"  # application token
   ops-ntfy:
     type: ntfy
-    webhook: "https://ntfy.example.internal/sermo-alerts"  # topic URL
+    # Sermo sends the last segment as the topic and keeps the encoded proxy path.
+    webhook: "https://ntfy.example.net/org%2Fops/sermo-alerts?tenant=ops"
     token: "${env:NTFY_TOKEN:-}"  # optional: access token of a protected topic
   tty:
     type: tty

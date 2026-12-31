@@ -2252,29 +2252,31 @@ Notifier types:
   long command output or the one-line HTML report is never folded or rejected.
 - **`gotify`** — pushes to a **[Gotify](https://gotify.net) server**
   (self-hosted push with its own mobile app).
-  - **`webhook`** — the server base URL (`https://push.example.net`).
+  - **`webhook`** — the server base URL, including any reverse-proxy path.
+    Sermo appends `/message` to the path and keeps the query string.
+    The example below posts to `/gotify/message?tenant=ops`.
   - **`token`** — the Gotify application token, sent as the `X-Gotify-Key`
     header so it never appears in a URL. The subject travels as the title and
     the detail (the `SERMO_*` fields) as the message.
 
 ```yaml
-# /etc/sermo/notifiers/gotify.yml
+# /etc/sermo/notifiers/ops-gotify.yml
 notifiers:
-  push:
+  ops-gotify:
     type: gotify
-    webhook: "https://push.example.net"
+    webhook: "https://push.example.net/gotify/?tenant=ops"
     token: "A.XXXXXXXX"
 ```
 
 - **`ntfy`** — publishes to an **[ntfy](https://ntfy.sh) topic** (self-hosted or
   ntfy.sh): push notifications on phone and desktop with no external
   dependency.
-  - **`webhook`** — the full topic URL (`https://ntfy.example.net/sermo-alerts`).
-    A reverse-proxy subpath is kept (`https://host/ntfy/alerts` publishes to
-    `https://host/ntfy` with topic `alerts`), and so are a `user:password@` and
-    a query such as `?auth=…`; a `token` takes precedence over the user and
-    password. The subject travels as the
-    notification title and the detail (the
+  - **`webhook`** — the full topic URL. Sermo decodes the last path segment
+    and sends it as the `topic` in the JSON body. It preserves the encoded
+    proxy path and query string. The example below posts to
+    `/org%2Fops?tenant=ops` with topic `sermo-alerts`.
+    A `token` takes precedence over `user:password@` in the URL.
+    The subject travels as the notification title and the detail (the
     `SERMO_*` fields) as the message. A message over ntfy's default 4096-byte
     limit is cut and ends with `… (truncated)`, so ntfy never turns the alert
     into a file attachment or rejects it.
@@ -2283,11 +2285,11 @@ notifiers:
     the topic name stays private.
 
 ```yaml
-# /etc/sermo/notifiers/push.yml
+# /etc/sermo/notifiers/ops-ntfy.yml
 notifiers:
-  push:
+  ops-ntfy:
     type: ntfy
-    webhook: "https://ntfy.example.net/sermo-alerts"
+    webhook: "https://ntfy.example.net/org%2Fops/sermo-alerts?tenant=ops"
     token: "tk_XXXXXXXX"   # optional
 ```
 
@@ -2401,6 +2403,12 @@ notify: [wall]     # broadcast to every logged-in terminal session
 
 The supported notifier types today are `email`, `ntfy`, `gotify`, `telegram`,
 `slack`, `teams`, `tty` and `wall`.
+
+For enabled Gotify, ntfy, Slack and Teams notifiers, `sermoctl config validate`
+checks that `webhook` starts with `http://` or `https://` and has a host.
+An explicit port must be in the range 1–65535. Invalid percent escapes in
+the path also fail validation. The error names the field without printing the
+URL. Validation does not contact the server. URL fragments never reach it.
 
 The HTTP notifiers (`gotify`, `ntfy`, `slack`, `teams`, `telegram`) and the
 Telegram bot never follow a redirect: a `3xx` answer is a failed delivery
