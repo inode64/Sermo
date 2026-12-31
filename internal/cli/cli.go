@@ -399,7 +399,7 @@ var commandHandlers = map[string]commandHandler{
 	},
 	commandBackend:   App.runBackend,
 	commandStatus:    App.runStatus,
-	commandIsActive:  App.runIsActive,
+	commandIsActive:  App.runStatus,
 	commandReload:    App.runServiceReload,
 	commandStart:     App.runActionCommand,
 	commandStop:      App.runActionCommand,

@@ -36,7 +36,7 @@ func (a App) runBackend(ctx context.Context, opts options) int {
 }
 
 func (a App) runStatus(ctx context.Context, opts options) int {
-	if code := a.requireSingleServiceName(opts.service() != "", len(opts.args), commandStatus, commandStatus); code != exitSuccess {
+	if code := a.requireSingleServiceName(opts.service() != "", len(opts.args), opts.command, opts.command); code != exitSuccess {
 		return code
 	}
 
@@ -48,13 +48,27 @@ func (a App) runStatus(ctx context.Context, opts options) int {
 		return code
 	}
 
-	mon := serviceMonitorState(ctx, cfg, service, configured)
-	displayState := a.serviceDisplayState(ctx, cfg, service, status, mon)
-	if opts.json {
-		writeJSON(a.Stdout, statusToJSON(status, mon, displayState))
-		return exitSuccess
+	if opts.command == commandIsActive && !opts.json {
+		if !opts.quiet {
+			fmt.Fprintln(a.Stdout, status.Status)
+		}
+	} else {
+		mon := serviceMonitorState(ctx, cfg, service, configured)
+		displayState := a.serviceDisplayState(ctx, cfg, service, status, mon)
+		if opts.json {
+			writeJSON(a.Stdout, statusToJSON(status, mon, displayState))
+		} else {
+			a.writeStatus(status, mon, displayState)
+		}
 	}
 
+	if opts.command == commandIsActive && status.Status != servicemgr.StatusActive {
+		return exitNotActive
+	}
+	return exitSuccess
+}
+
+func (a App) writeStatus(status servicemgr.ServiceStatus, mon monitorView, displayState DaemonServiceState) {
 	fmt.Fprintf(a.Stdout, "%s state=%s backend=%s service=%s%s\n",
 		status.Service, displayState.State, status.Backend, status.Unit, metaSuffix(mon.Source, mon.ChangedAt))
 	if displayState.Reason != "" {
@@ -72,34 +86,6 @@ func (a App) runStatus(ctx context.Context, opts options) int {
 	for _, failing := range displayState.Failing {
 		fmt.Fprintf(a.Stdout, "  %s\n", failing)
 	}
-	return exitSuccess
-}
-
-func (a App) runIsActive(ctx context.Context, opts options) int {
-	if code := a.requireSingleServiceName(opts.service() != "", len(opts.args), commandIsActive, commandIsActive); code != exitSuccess {
-		return code
-	}
-
-	ctx, cancel := withExplicitTimeout(ctx, opts)
-	defer cancel()
-	cfg := a.statusConfig(opts)
-	status, service, configured, code := a.serviceStatus(ctx, opts, cfg)
-	if code != exitSuccess {
-		return code
-	}
-
-	switch {
-	case opts.json:
-		mon := serviceMonitorState(ctx, cfg, service, configured)
-		writeJSON(a.Stdout, statusToJSON(status, mon, a.serviceDisplayState(ctx, cfg, service, status, mon)))
-	case !opts.quiet:
-		fmt.Fprintln(a.Stdout, status.Status)
-	}
-
-	if status.Status == servicemgr.StatusActive {
-		return exitSuccess
-	}
-	return exitNotActive
 }
 
 // serviceStatus resolves the backend, builds a manager and queries the service.

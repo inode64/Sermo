@@ -555,10 +555,24 @@ func TestIsActiveInactiveExitOne(t *testing.T) {
 		Service: "mysql", Backend: servicemgr.BackendSystemd,
 		Unit: "mysql.service", Status: servicemgr.StatusInactive,
 	}, nil, &stdout, nil)
+	app.FetchDaemonServiceState = func(context.Context, *config.Config, string) (DaemonServiceState, bool) {
+		t.Fatal("plain is-active queried the daemon")
+		return DaemonServiceState{}, false
+	}
 
 	code := app.Run(context.Background(), []string{"is-active", "mysql"})
-	if code != exitNotActive {
-		t.Fatalf("Run() exit = %d, want %d", code, exitNotActive)
+	if code != exitNotActive || stdout.String() != "inactive\n" {
+		t.Fatalf("is-active exit = %d, stdout = %q", code, stdout.String())
+	}
+
+	stdout.Reset()
+	app.FetchDaemonServiceState = func(context.Context, *config.Config, string) (DaemonServiceState, bool) {
+		return DaemonServiceState{State: "starting"}, true
+	}
+	code = app.Run(context.Background(), []string{"--json", "is-active", "mysql"})
+	want := `{"service":"mysql","state":"starting","backend":"systemd","status":"inactive","unit":"mysql.service","paused":false}`
+	if code != exitNotActive || strings.TrimSpace(stdout.String()) != want {
+		t.Fatalf("JSON is-active exit = %d, stdout = %q", code, stdout.String())
 	}
 }
 
