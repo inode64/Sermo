@@ -697,22 +697,39 @@ daemon queries) and never connects to a database itself.
 ```bash
 sermoctl sessions                 # every source on this host
 sermoctl sessions mysql           # only the rows and sources of one service
-sermoctl --json sessions mysql    # the raw inventory (GET /api/sessions), filtered
+sermoctl --json sessions mysql    # filtered inventory, including source states
 ```
 
 ```text
 Database statements:
-SERVICE  WATCH                         ENGINE   ID    USER  DB    RUNNING  LONG  QUERY
-mysql    alert-if-query-long-running   mariadb  4242  app   shop  1h 2m 3s LONG  SELECT * FROM orders WHERE note LIKE '%gift%' AND created …
-mysql    alert-if-query-long-running   mariadb  4250  app   shop  4s       -     UPDATE carts SET touched = NOW() WHERE id = 991
+SERVICE  WATCH                        ENGINE   ID    USER  DB    RUNNING   LONG  QUERY
+mysql    alert-if-query-long-running  mariadb  4242  app   shop  1h 2m 3s  LONG  SELECT * FROM orders WHERE note LIKE '%gift%' AND created > …
+mysql    alert-if-query-long-running  mariadb  4250  app   shop  4s        -     UPDATE carts SET touched = NOW() WHERE id = 991
 ```
 
-`LONG` marks a statement past the watch's `min_duration` and filters (the same
-rule its alert uses), `STOPPING` one the server is already stopping; the query column is
-cut to fit a terminal (use `--json` for the full, already redacted text). A
-source that is still `collecting` or `unavailable` is reported on stderr with
-its reason, so an empty table is never mistaken for an idle server. Below it come
-the terminals the source could not attribute, each with its PID and the reason.
+`LONG` marks statements that meet the filters and reach `min_duration` on a
+duration-only watch. With resource thresholds, check `matched` in the JSON
+output. `STOPPING` takes precedence when the database is stopping a statement.
+
+The table shows up to 60 characters of each query. An ellipsis means the
+CLI or the daemon shortened the text. Use `--json` to see the redacted text
+the daemon kept. A row with `truncated: true` was already shortened before
+the CLI received it. See [`max_query_length`](rules.md#running-database-statements-db_queries).
+
+When there are no rows, read the message on stdout before assuming the
+service is idle.
+
+| Message | Meaning |
+|---|---|
+| `no sessions or running statements` | All selected sources completed their samples and reported no rows. |
+| `session inventory incomplete` | At least one source is still collecting, unavailable or partial. Active sessions may be missing. |
+| `no session sources for this selection` | The inventory contains no sources for the selected scope. |
+
+With text output, stderr identifies each incomplete source and includes any
+reason and SSH attribution issues, even when other sources returned rows.
+For scripts, check that `sources` is nonempty and every `sources[].state`
+is `available` before treating empty lists as an idle result. A successful
+request can return an incomplete inventory.
 
 `sermoctl sessions kill SERVICE WATCH ID` cancels one statement. It reads the
 inventory first to obtain the statement's exact identity — an id that is not
