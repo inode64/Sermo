@@ -248,3 +248,33 @@ func TestSMBSessionListAndServiceFilter(t *testing.T) {
 		t.Fatal("another service leaked into the listing")
 	}
 }
+
+func TestSessionInventoryFilterKeepsEmptyListsAndRowOrder(t *testing.T) {
+	for _, service := range []string{"", "mysql"} {
+		got := filterSessionInventory(web.SessionInventory{}, service)
+		if got.Sources == nil || got.SSH == nil || got.Terminal == nil || got.SMB == nil || got.Database == nil {
+			t.Fatalf("empty inventory for %q would encode a null list: %+v", service, got)
+		}
+	}
+
+	inventory := sessionsTestInventory()
+	inventory.Terminal = []web.TerminalSession{
+		{Service: "other", Name: "skip"},
+		{Service: "sshd", Name: "second"},
+		{Service: "sshd", Name: "first"},
+	}
+	all := filterSessionInventory(inventory, "")
+	if len(all.Sources) != 3 || all.Sources[1].Check != "reporting-db" {
+		t.Fatalf("unfiltered sources lost the host watch: %+v", all.Sources)
+	}
+	got := filterSessionInventory(inventory, "sshd")
+	if len(got.Sources) != 1 || len(got.Sources[0].Issues) != 1 || len(got.SSH) != 1 || len(got.Database) != 0 {
+		t.Fatalf("expected the SSH source, issue and session: %+v", got)
+	}
+	if len(got.Terminal) != 2 || got.Terminal[0].Name != "second" || got.Terminal[1].Name != "first" {
+		t.Fatalf("filtered terminals out of order: %+v", got.Terminal)
+	}
+	if all.Terminal[0].Name != "skip" {
+		t.Fatal("filter modified the original inventory")
+	}
+}

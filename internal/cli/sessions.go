@@ -143,55 +143,23 @@ func findDBQuerySession(inventory web.SessionInventory, service, watch string, i
 // filterSessionInventory keeps the rows and sources of one service; an empty
 // service keeps everything. Slices stay non-nil so --json prints [] not null.
 func filterSessionInventory(inventory web.SessionInventory, service string) web.SessionInventory {
-	if service == "" {
-		if inventory.Sources == nil {
-			inventory.Sources = []web.SessionSource{}
-		}
-		if inventory.SSH == nil {
-			inventory.SSH = []web.SSHSession{}
-		}
-		if inventory.Terminal == nil {
-			inventory.Terminal = []web.TerminalSession{}
-		}
-		if inventory.SMB == nil {
-			inventory.SMB = []web.SMBSession{}
-		}
-		if inventory.Database == nil {
-			inventory.Database = []web.DBQuerySession{}
-		}
-		return inventory
+	return web.SessionInventory{
+		Sources:  sessionRows(inventory.Sources, service, func(s *web.SessionSource) string { return s.Service }),
+		SSH:      sessionRows(inventory.SSH, service, func(s *web.SSHSession) string { return s.Service }),
+		Terminal: sessionRows(inventory.Terminal, service, func(s *web.TerminalSession) string { return s.Service }),
+		SMB:      sessionRows(inventory.SMB, service, func(s *web.SMBSession) string { return s.Service }),
+		Database: sessionRows(inventory.Database, service, func(s *web.DBQuerySession) string { return s.Service }),
 	}
-	out := web.SessionInventory{
-		Sources:  []web.SessionSource{},
-		SSH:      []web.SSHSession{},
-		Terminal: []web.TerminalSession{},
-		Database: []web.DBQuerySession{},
-		SMB:      []web.SMBSession{},
+}
+
+func sessionRows[T any](rows []T, service string, serviceOf func(*T) string) []T {
+	if service == "" && rows != nil {
+		return rows
 	}
-	for _, source := range inventory.Sources {
-		if source.Service == service {
-			out.Sources = append(out.Sources, source)
-		}
-	}
-	for _, row := range inventory.SSH {
-		if row.Service == service {
-			out.SSH = append(out.SSH, row)
-		}
-	}
-	for _, row := range inventory.Terminal {
-		if row.Service == service {
-			out.Terminal = append(out.Terminal, row)
-		}
-	}
-	for _, row := range inventory.SMB {
-		if row.Service == service {
-			out.SMB = append(out.SMB, row)
-		}
-	}
-	for i := range inventory.Database {
-		row := &inventory.Database[i]
-		if row.Service == service {
-			out.Database = append(out.Database, *row)
+	out := []T{}
+	for i := range rows {
+		if serviceOf(&rows[i]) == service {
+			out = append(out, rows[i])
 		}
 	}
 	return out
