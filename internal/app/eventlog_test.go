@@ -179,6 +179,66 @@ func TestEventLogPruneReportsStoreFailure(t *testing.T) {
 	}
 }
 
+func TestPruneKeepsActivityOutsideTheRing(t *testing.T) {
+	log := NewEventLog(1)
+	cutoff := time.Now()
+	log.now = func() time.Time { return cutoff }
+	log.Add(Event{Watch: "quiet", Kind: eventKindRecovered})
+	log.Add(Event{App: "busy", Kind: eventKindAction})
+	if _, ok := log.LastWatchActivity("quiet"); !ok {
+		t.Fatal("expected watch activity before pruning")
+	}
+	if _, err := log.Prune(t.Context(), cutoff); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := log.LastWatchActivity("quiet"); !ok {
+		t.Error("pruning lost activity at the cutoff outside the ring")
+	}
+}
+
+func TestCompactStatePrunesLiveEvents(t *testing.T) {
+	now := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
+	retention := now.Add(-state.DefaultRetention().Events)
+	for _, tt := range []struct {
+		name           string
+		before, cutoff time.Time
+	}{
+		{name: "retention", cutoff: retention},
+		{name: "older cutoff", before: retention.Add(-time.Hour), cutoff: retention},
+		{name: "newer cutoff", before: now.Add(-time.Hour), cutoff: now.Add(-time.Hour)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := openRuleStateStore(t)
+			log, err := NewPersistentEventLog(10, store, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			log.now = func() time.Time { return tt.cutoff.Add(-time.Nanosecond) }
+			log.Add(Event{Watch: "disk", Kind: eventKindFiring})
+			log.Add(Event{App: "old", Kind: eventKindError})
+			log.now = func() time.Time { return tt.cutoff }
+			log.Add(Event{App: "kept", Kind: eventKindAction})
+			backend := &WebBackend{store: store, events: log, now: func() time.Time { return now }}
+			result := backend.CompactState(t.Context(), tt.before)
+			if !result.OK || result.Events != 2 {
+				t.Fatalf("CompactState() = %+v, want two events pruned", result)
+			}
+			if got := log.Recent("", 10); len(got) != 1 || got[0].App != "kept" {
+				t.Fatalf("persisted events = %+v", got)
+			}
+			if _, ok := log.LastWatchActivity("disk"); ok {
+				t.Error("pruned watch activity remains visible")
+			}
+			if _, ok := log.LastApp("old"); ok {
+				t.Error("pruned application event remains visible")
+			}
+			if _, ok := log.LastApp("kept"); !ok {
+				t.Error("lost the application event at the cutoff")
+			}
+		})
+	}
+}
+
 func TestEventLogConcurrentAddRecent(t *testing.T) {
 	l := NewEventLog(64)
 	done := make(chan struct{})

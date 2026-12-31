@@ -4460,28 +4460,77 @@ test("event clear requires a confirmed count and accepts zero", async ({ page })
   }
 });
 
-test("clearing the event log also drops the older pages already loaded", async ({ page }) => {
-  let ids = [4, 3, 2, 1];
-  await page.route("**/api/events?**", (route) => {
-    const cursor = Number(new URL(route.request().url()).searchParams.get("before_id")) || Infinity;
-    const left = ids.filter((id) => id < cursor);
-    const events = left.slice(0, 2).map((id) => ({ id, time: new Date().toISOString(), watch: `w${id}`, kind: "action", action: `a${id}`, status: "ok", message: `event-${id}` }));
-    return route.fulfill({ json: { events, has_more: left.length > 2, next_before_id: left[1] || 0 } });
+test("state compaction requires a confirmed count", async ({ page }) => {
+  await page.route("**/api/state/compact**", (route) => route.fulfill({ json: { ok: true } }));
+  await page.locator("#menu-toggle").click();
+  await page.locator("#state-compact-btn").click();
+  await page.locator('[data-simple-result="true"]').click();
+  await expect(page.locator("#err")).toContainText("state compact: invalid compact confirmation");
+});
+
+for (const { name, compact, result, status } of [
+  { name: "clear drops older event pages", result: { ok: true, pruned: 1 }, status: "cleared 1 event" },
+  { name: "compact drops older event pages", compact: true, result: { ok: true, pruned: 3, events: 1 }, status: "compacted state: pruned 3 rows" },
+  { name: "archive-only compact keeps older event pages", compact: true, result: { ok: true, pruned: 2 }, status: "compacted state: pruned 2 rows" },
+]) {
+  test(name, async ({ page }) => {
+    let ids = [4, 3, 2, 1];
+    await page.route("**/api/events?**", (route) => {
+      const cursor = Number(new URL(route.request().url()).searchParams.get("before_id")) || Infinity;
+      const left = ids.filter((id) => id < cursor);
+      const events = left.slice(0, 2).map((id) => ({ id, time: new Date().toISOString(), watch: `w${id}`, kind: "action", action: `a${id}`, status: "ok", message: `event-${id}` }));
+      return route.fulfill({ json: { events, has_more: left.length > 2, next_before_id: left[1] || 0 } });
+    });
+    await page.route(compact ? "**/api/state/compact**" : "**/api/events/clear**", (route) => {
+      ids = !compact || result.events ? [4, 3, 2] : [5, 4, 3, 2, 1];
+      return route.fulfill({ json: result });
+    });
+    const body = page.locator("#events");
+    await refreshDashboard(page);
+    await page.locator("#event-more").click();
+    await expect(body).toContainText("event-1");
+    await page.locator(compact ? "#menu-toggle" : "#event-more-controls > summary").click();
+    await page.locator(compact ? "#state-compact-btn" : "#event-clear").click();
+    await page.locator('[data-simple-result="true"]').click();
+    await expect(page.locator("#err")).toContainText(status);
+    if (compact && !result.events) {
+      await expect(body).toContainText("event-5");
+      await expect(body).toContainText("event-1");
+    } else {
+      await expect(body).not.toContainText("event-1");
+    }
+    await expect(body).toContainText("event-3");
+  });
+}
+
+test("a late event page cannot restore rows after a clear", async ({ page }) => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let cleared = false;
+  await page.route("**/api/events?**", async (route) => {
+    const older = new URL(route.request().url()).searchParams.has("before_id");
+    const ids = older ? [1] : cleared ? [4, 3] : [3, 2];
+    if (older) await held;
+    const events = ids.map((id) => ({ id, time: new Date().toISOString(), watch: "disk", kind: "action", message: `event-${id}` }));
+    await route.fulfill({ json: { events, has_more: !older, next_before_id: ids.at(-1) } });
   });
   await page.route("**/api/events/clear**", (route) => {
-    ids = [4, 3, 2];
+    cleared = true;
     return route.fulfill({ json: { ok: true, pruned: 1 } });
   });
-  const body = page.locator("#events");
   await refreshDashboard(page);
+  const body = page.locator("#events");
+  await expect(body).toContainText("event-3");
+  const pending = page.waitForRequest((req) => req.url().includes("before_id=2"));
   await page.locator("#event-more").click();
-  await expect(body).toContainText("event-1");
+  await pending;
   await page.locator("#event-more-controls > summary").click();
   await page.locator("#event-clear").click();
   await page.locator('[data-simple-result="true"]').click();
-  await expect(page.locator("#err")).toContainText("cleared 1 event");
+  await expect(body).toContainText("event-4");
+  release();
+  await expect(page.locator("#event-more")).toBeEnabled();
   await expect(body).not.toContainText("event-1");
-  await expect(body).toContainText("event-3");
 });
 
 for (const notify of [true, false]) {

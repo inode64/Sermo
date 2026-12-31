@@ -180,6 +180,7 @@ func (b *WebBackend) CompactState(ctx context.Context, before time.Time) web.Sta
 	// The store owns the sequence (consolidate, prune, optional cutoff, vacuum) so
 	// this path and `sermoctl state compact` cannot drift.
 	result, err := maint.CompactHistory(ctx, now, before)
+	b.events.ApplyMaintenance(result)
 	if err != nil {
 		return web.StateCompactResult{OK: false, Message: err.Error()}
 	}

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -350,11 +351,12 @@ func recoveryDelivery(last, e LoggedEvent) bool {
 	return last.Kind == eventKindRecovered && (e.Kind == eventKindNotify || e.Kind == eventKindNotifyFail)
 }
 
-func (l *EventLog) rebuildIndexesLocked() {
-	// Readers pass the map to lastBy before acquiring the lock there.
-	// Keep its identity stable while replacing the entries under the lock.
-	clear(l.lastByWatch)
-	clear(l.lastByApp)
+func (l *EventLog) rebuildIndexesLocked(before time.Time) {
+	// A quiet target's last event can outlive its slot in the ring. Keep
+	// unexpired entries and replay retained rows in case timestamps regressed.
+	expired := func(_ string, e LoggedEvent) bool { return before.IsZero() || e.Time.Before(before) }
+	maps.DeleteFunc(l.lastByWatch, expired)
+	maps.DeleteFunc(l.lastByApp, expired)
 	ordered := l.orderedLocked()
 	for i := range ordered {
 		l.indexLocked(ordered[i])
@@ -378,7 +380,7 @@ func (l *EventLog) loadRecentFromStore() error {
 			l.localID = logged.ID
 		}
 	}
-	l.rebuildIndexesLocked()
+	l.rebuildIndexesLocked(time.Time{})
 	return nil
 }
 
@@ -405,15 +407,20 @@ func (l *EventLog) Prune(ctx context.Context, before time.Time) (int, error) {
 	return int(min(cleared, int64(math.MaxInt))), nil
 }
 
+// ApplyMaintenance mirrors committed event deletions without issuing a second
+// DELETE. A zero maintenance cutoff must never mean "clear all".
+func (l *EventLog) ApplyMaintenance(result state.MaintainResult) {
+	if l != nil && result.Events > 0 && !result.EventsBefore.IsZero() {
+		l.pruneRing(result.EventsBefore)
+	}
+}
+
 // pruneRing drops the ring's events older than before (all when zero) and returns
 // how many it removed.
 func (l *EventLog) pruneRing(before time.Time) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if l.count == 0 {
-		return 0
-	}
 	// Insertion order can differ from timestamp order after a clock step
 	// or when concurrent writers finish in a different order.
 	var kept []LoggedEvent
@@ -426,7 +433,7 @@ func (l *EventLog) pruneRing(before time.Time) int {
 	clear(l.buf)
 	l.count = copy(l.buf, kept)
 	l.next = l.count % l.size
-	l.rebuildIndexesLocked()
+	l.rebuildIndexesLocked(before)
 	return cleared
 }
 

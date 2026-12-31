@@ -134,6 +134,9 @@ type MaintainResult struct {
 	Archives int64
 	// Events is the event_log rows deleted.
 	Events int64
+	// EventsBefore is the latest successful event cutoff, even when a
+	// subsequent vacuum fails. The daemon mirrors it in its live feed.
+	EventsBefore time.Time
 }
 
 // Pruned is the total number of rows the pass removed.
@@ -144,11 +147,13 @@ func (r MaintainResult) Pruned() int64 {
 // plus totals two passes, so a caller combining a maintenance pass with an explicit
 // cutoff cannot forget a counter when one is added.
 func (r MaintainResult) plus(other MaintainResult) MaintainResult {
-	return MaintainResult{
-		Rolled:   r.Rolled + other.Rolled,
-		Archives: r.Archives + other.Archives,
-		Events:   r.Events + other.Events,
+	r.Rolled += other.Rolled
+	r.Archives += other.Archives
+	r.Events += other.Events
+	if other.EventsBefore.After(r.EventsBefore) {
+		r.EventsBefore = other.EventsBefore
 	}
+	return r
 }
 
 // Maintain consolidates the archives and then prunes them, the single pass the
@@ -167,9 +172,11 @@ func (s *Store) Maintain(ctx context.Context, now time.Time) (MaintainResult, er
 	if out.Archives, err = s.pruneArchives(ctx, now); err != nil {
 		return out, err
 	}
-	if out.Events, err = s.PruneEvents(ctx, now.Add(-s.retention.Events)); err != nil {
+	before := now.Add(-s.retention.Events)
+	if out.Events, err = s.PruneEvents(ctx, before); err != nil {
 		return out, err
 	}
+	out.EventsBefore = before
 	return out, nil
 }
 
@@ -401,6 +408,7 @@ func (s *Store) pruneBefore(ctx context.Context, before time.Time) (MaintainResu
 	if err != nil {
 		return out, err
 	}
+	out.EventsBefore = before
 	return out, nil
 }
 

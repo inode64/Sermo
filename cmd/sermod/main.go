@@ -560,7 +560,7 @@ func run(args []string) int {
 		logger.Info("telegram report bot enabled", "allowed_chats", len(botCfg.AllowedChats))
 	}
 
-	maintenanceDone := startStateMaintenance(ctx, logger, store, app.EngineRollupInterval(cfg))
+	maintenanceDone := startStateMaintenance(ctx, logger, store, eventLog, app.EngineRollupInterval(cfg))
 
 	phases.done()
 	logger.Info("sermod starting", logFieldBackend, backend, logFieldServices, len(workers), logFieldWatches, len(watches))
@@ -928,20 +928,21 @@ func reclaimStateSpace(logger *slog.Logger, store stateReclaimer) {
 // endpoints and the Web UI bind before the first pass. The pass is interruptible
 // between statements: main waits for this goroutine before the deferred
 // store.Close(), so continuing would only delay exit.
-func startStateMaintenance(ctx context.Context, logger *slog.Logger, store stateMaintainer, interval time.Duration) <-chan struct{} {
+func startStateMaintenance(ctx context.Context, logger *slog.Logger, store stateMaintainer, events *app.EventLog, interval time.Duration) <-chan struct{} {
 	if interval <= 0 {
 		interval = state.DefaultRollupInterval
 	}
 	return goTracked(func() {
-		app.RunEvery(ctx, interval, func() { maintainStateOnce(ctx, logger, store) })
+		app.RunEvery(ctx, interval, func() { maintainStateOnce(ctx, logger, store, events) })
 	})
 }
 
-func maintainStateOnce(ctx context.Context, logger *slog.Logger, store stateMaintainer) {
+func maintainStateOnce(ctx context.Context, logger *slog.Logger, store stateMaintainer, events *app.EventLog) {
 	if ctx.Err() != nil {
 		return
 	}
 	result, err := store.Maintain(ctx, time.Now())
+	events.ApplyMaintenance(result)
 	if err != nil {
 		logger.Warn("consolidate stored history", logFieldError, err)
 	}

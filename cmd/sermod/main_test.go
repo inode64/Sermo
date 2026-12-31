@@ -328,6 +328,32 @@ func TestWebAuthFromConfig(t *testing.T) {
 	}
 }
 
+func TestMaintenanceDropsExpiredActivity(t *testing.T) {
+	store, err := state.OpenContextWith(t.Context(), filepath.Join(t.TempDir(), state.Filename), state.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Now().Add(-state.DefaultRetention().Events - time.Hour)
+	if _, err := store.RecordEvent(state.EventRecord{At: at, App: "example", Kind: "error"}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := app.NewPersistentEventLog(10, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := events.LastApp("example"); !ok {
+		t.Fatal("expected activity before maintenance")
+	}
+	maintainStateOnce(t.Context(), slog.New(slog.DiscardHandler), store, events)
+	if got := events.Recent("", 10); len(got) != 0 {
+		t.Fatalf("expired events still persisted: %+v", got)
+	}
+	if _, ok := events.LastApp("example"); ok {
+		t.Error("maintenance left expired activity in memory")
+	}
+}
+
 func TestStartStateMaintenanceDoesNotBlockStartup(t *testing.T) {
 	store := &blockingStateMaintainer{
 		started: make(chan struct{}),
@@ -338,7 +364,7 @@ func TestStartStateMaintenanceDoesNotBlockStartup(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		startStateMaintenance(context.Background(), logger, store, time.Hour)
+		startStateMaintenance(context.Background(), logger, store, nil, time.Hour)
 		close(done)
 	}()
 
@@ -363,7 +389,7 @@ func TestStartStateMaintenanceStopsAtShutdownAndReportsDone(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	done := startStateMaintenance(ctx, logger, store, time.Millisecond)
+	done := startStateMaintenance(ctx, logger, store, nil, time.Millisecond)
 	select {
 	case <-store.started:
 	case <-time.After(time.Second):
@@ -394,7 +420,7 @@ func TestRunStateMaintenanceRepeatsOnTheInterval(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	done := startStateMaintenance(ctx, logger, store, time.Millisecond)
+	done := startStateMaintenance(ctx, logger, store, nil, time.Millisecond)
 	deadline := time.After(2 * time.Second)
 	for store.calls.Load() < 3 {
 		select {

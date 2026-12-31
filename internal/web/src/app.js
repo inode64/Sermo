@@ -954,9 +954,9 @@ async function refreshPanel(btn) {
 
 let eventNextBeforeID = 0;
 let eventHasMore = false;
-// Counts filter changes: an answer to an earlier filter can arrive after the
-// current one's and must not replace it.
-let eventFilterSeq = 0;
+// A response begun before a filter change or a prune must not bring back
+// events from the previous view.
+let eventPageSeq = 0;
 // Set once the operator pages back under the current filter: a refresh reads
 // only the newest page and must not drop the ones behind it.
 let eventOlderLoaded = false;
@@ -984,7 +984,7 @@ function eventFilterValue(field) {
 }
 
 async function loadEvents(seq = 0, append = false, generation = dashboardGeneration) {
-  const filterSeq = eventFilterSeq;
+  const pageSeq = eventPageSeq;
   try {
     const params = new URLSearchParams({ [apiQueryLimit]: eventLogLimit });
     for (const field of eventFilterFields) {
@@ -1010,7 +1010,7 @@ async function loadEvents(seq = 0, append = false, generation = dashboardGenerat
     if (!res.ok) return { ok: false };
     const page = await res.json();
     const events = eventPageEvents(page);
-    if (filterSeq !== eventFilterSeq || (seq && seq !== loadSeq)) return { ok: true };
+    if (pageSeq !== eventPageSeq || (seq && seq !== loadSeq)) return { ok: true };
     const known = new Set(allEvents.map((event) => event.id));
     const unseen = events.filter((event) => !known.has(event.id));
     // A page that shares no event with the list would leave a gap in it, and
@@ -1039,8 +1039,17 @@ async function loadOlderEvents() {
   if (button) button.disabled = false;
 }
 
+function invalidateEventPages() {
+  eventPageSeq++;
+  eventOlderLoaded = false;
+  eventNextBeforeID = 0;
+  eventHasMore = false;
+  allEvents = [];
+  renderGlobalEvents();
+}
+
 function flushLoadEvents() {
-  eventFilterSeq++;
+  eventPageSeq++;
   eventOlderLoaded = false;
   saveUIState();
   loadEvents();
@@ -1137,6 +1146,12 @@ async function requestPanic(enable) {
   });
 }
 
+function confirmedPrunedRows(body, action) {
+  const n = body.pruned;
+  if (body.ok !== true || !Number.isSafeInteger(n) || n < 0) throw new Error(`invalid ${action} confirmation`);
+  return n;
+}
+
 async function clearEventLog() {
   if (!me.can_act) return;
   const before = ($("#event-before")?.value || "").trim();
@@ -1152,11 +1167,8 @@ async function clearEventLog() {
     button: $("#event-clear"),
     request: () => fetch(eventsClearAPI(beforeQuery(before)), csrfPostOptions()),
     ok: (body) => {
-      const n = body.pruned;
-      if (body.ok !== true || !Number.isSafeInteger(n) || n < 0) throw new Error("invalid clear confirmation");
-      // The refresh keeps the older pages already loaded, and would keep the
-      // cleared events in them.
-      eventOlderLoaded = false;
+      const n = confirmedPrunedRows(body, "clear");
+      invalidateEventPages();
       return n ? `cleared ${n} event${n === 1 ? "" : "s"}` : "no events to clear";
     },
     fail: "events clear",
@@ -1178,7 +1190,8 @@ async function compactState() {
     button: $("#state-compact-btn"),
     request: () => fetch(stateCompactAPI(beforeQuery(before)), csrfPostOptions()),
     ok: (body) => {
-      const n = Number(body.pruned) || 0;
+      const n = confirmedPrunedRows(body, "compact");
+      if (body.events > 0) invalidateEventPages();
       return n ? `compacted state: pruned ${n} row${n === 1 ? "" : "s"}` : (body.message || "state compact completed");
     },
     fail: "state compact",
