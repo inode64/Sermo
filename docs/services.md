@@ -2177,6 +2177,12 @@ per version, write a single **app version template** whose `name:` contains
 `%v`, with `${version}` in the discovery path. A service template with the same
 token links that app.
 
+The optional `versions` mapping accepts `from`, `current_from`, `require`,
+`suffix` and `unversioned`. Only `from` can select discovery paths by init
+backend. Run `sermoctl config validate` after editing a template. It reports
+invalid fields even when no unit or file matches. A template with invalid
+discovery settings produces no instances.
+
 ```yaml
 name: postgres-%v
 display_name: "PostgreSQL ${version}"
@@ -2337,8 +2343,9 @@ versions:
 ```
 
 Set `versions.unversioned: false` to ignore the marker-less or `current_from`
-active slot; a map form can still override fields for the unversioned instance
-when a template needs a custom label:
+active slot. To override fields for the active slot, use a mapping. The optional
+`enabled` key in that mapping defaults to true. Use unquoted booleans for both
+forms.
 
 ```yaml
 name: python%n
@@ -2414,12 +2421,31 @@ when systemd/OpenRC names differ. The linked app (generic like `openvpn`, or
 versioned like `php-fpm${version}`) still supplies `${binary}` for preflight and
 process identity. A service never discovers from its own *binary*.
 
-When a generic unit spelling could also name a different daemon, set
-`versions.require` to a path containing the same template variables. Sermo
-materializes a discovered instance, single-token or composite, only if at least
-one required path exists; this keeps overlapping unit names out of the wrong
-catalog profile. An instance that a configured service names in `uses:` does not
-need the path.
+When several daemons use the same unit naming pattern, use `versions.require`
+to check which daemon owns a discovered instance. Supply one path or a
+nonempty, flat list of paths. Sermo substitutes the captured values and keeps
+the instance if **any** of the paths exists.
+
+```yaml
+name: worker-%i
+service:
+  systemd: ["worker@${instance}"]
+  openrc: ["worker.${instance}"]
+versions:
+  require:
+    - "/etc/worker/${instance}.yml"
+    - "/etc/worker.d/${instance}.yml"
+```
+
+With `worker@blue.service` and `worker@red.service` active and only
+`/etc/worker.d/blue.yml` present, discovery adds `worker-blue`. A configured
+service that names `uses: worker-red` keeps `worker-red` in the catalog even
+when its files are missing. `require` only filters discovery. Add a file
+check if you need an alert when a file disappears.
+
+Omit `require` to skip this filter unless a base service supplies it. A
+template's own list replaces the inherited list. An empty list, a mapping or
+a non-string item fails validation.
 
 When discovery comes from init service metadata, let the linked app own runtime
 binary validation when it is versioned. For example, PHP-FPM links

@@ -35,11 +35,13 @@ here. This skill records the design decisions a change must respect.
   `${display_name}`, `${service}`, `${host}` at resolution; `${date}`,
   `${event}`, `${action}` only inside rule messages at runtime.
 - Version templates (`%v`, `%n`, `%s`, `%i` → `${version}`, `${n}`, `${sep}`,
-  `${instance}`; `versions.from`, `versions.current_from`, `versions.require`,
-  `versions.unversioned`) and `${hostname}` instance units materialize catalog
-  documents and are then dropped. The operator still enables the concrete
-  services. The full contract is in `docs/services.md`; keep it current when
-  the resolver changes.
+  `${instance}`) and `${hostname}` instance units materialize catalog documents
+  and are then dropped. Validate the merged `versions` block before discovery
+  and retain errors even if no instance matches. Test both a discovered unit
+  and an explicit `uses` instance when changing `versions.require`. The
+  operator still enables the concrete services. Keep the
+  [version template contract](../../../docs/services.md#versioned-services)
+  current when the resolver changes.
 - `engine.runtime` is the single runtime root. `paths.locks` and
   `/etc/sermo/locks.d` are not supported.
 - The global `runtime_environment` filters standalone host watches at

@@ -5803,6 +5803,12 @@ that instance remains available while its unit is stopped or failed, or its
 package is not installed, so validation and monitoring can report its state.
 Linked apps own binary discovery and validation.
 
+Use [`versions.require`](services.md#service-owned-discovery) to filter
+discovered instances by the presence of a file. Supply one path or a nonempty
+list of alternative paths. A configured instance named in `uses` can still be
+monitored when its required file is missing. Invalid discovery settings fail
+`sermoctl config validate` even if the template has no matches.
+
 ## Binary resource variables
 
 Declare executable candidates as a normal variable and select them through
@@ -5864,11 +5870,11 @@ variables:
 `${bindir}` is a prefix, not a standalone value: always write `${bindir}/<name>`.
 It composes with `${version}` templates (`${bindir}/php-fpm${version}`) and may
 be mixed with explicit paths inside a list when a binary also lives outside the
-standard directories. It expands in `variables` and in the `versions.from` /
-`versions.current_from` discovery globs (including their per-backend branches),
-which name binaries in the same directories; it is not substituted anywhere
-else. Because candidates resolve to the first one that exists,
-the selected path is the installed one regardless of search order. For binaries
+standard directories. It expands in `variables`, `versions.from` (including
+its `systemd` and `openrc` branches) and `versions.current_from`. The latter
+accepts a path or a list of paths. Write out the paths in `versions.require`
+because it does not expand `${bindir}`. When several binary candidates exist,
+the first matching candidate in the list wins. For binaries
 outside these four directories (e.g. `/opt/...`, `/usr/lib/...`), keep an
 explicit path.
 

@@ -761,8 +761,11 @@ type: webserver
 #   demo-%v      -> ${version}, discovered from a linked app
 #   demo%n       -> ${n}, numeric only
 #   demo-%i      -> ${instance}, named init instances
-# A template may add `versions:` (from, suffix, current_from, unversioned) to
-# tune how instances are discovered; see docs/services.md.
+# Only versions.from accepts systemd and openrc branches. For a template
+# such as demo-%i, versions.require can filter discovered instances by file:
+# versions:
+#   require: "/etc/demo/${instance}.yml"
+# See docs/services.md for from, current_from, require, suffix and unversioned.
 service:  # scalar or per-backend map
   systemd: [demo, demo-server]
   openrc: [demo]
