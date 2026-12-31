@@ -20,6 +20,8 @@ func TestParseJSONPath(t *testing.T) {
 		{name: "leading quoted key", path: `["MGT.child_panic"].value`, want: []string{"MGT.child_panic", "value"}},
 		{name: "consecutive quoted keys", path: `a["b.c"]["d"]`, want: []string{"a", "b.c", "d"}},
 		{name: "escaped quote in key", path: `a["say \"hi\""]`, want: []string{"a", `say "hi"`}},
+		{name: "escaped slash in key", path: `a["http\/2"].ok`, want: []string{"a", "http/2", "ok"}},
+		{name: "surrogate pair in key", path: `["\uD83D\uDE80"]`, want: []string{"\U0001F680"}},
 		{name: "empty quoted key", path: `a[""]`, want: []string{"a", ""}},
 		{name: "empty path", path: "", wantErr: "empty"},
 		{name: "double dot", path: "a..b", wantErr: "empty key"},
@@ -34,6 +36,8 @@ func TestParseJSONPath(t *testing.T) {
 		{name: "key glued after bracket", path: `a["x"]b`, wantErr: "followed by . or ["},
 		{name: "stray closing bracket", path: "a]b", wantErr: "without a matching ["},
 		{name: "invalid escape", path: `a["\q"]`, wantErr: "invalid quoted key"},
+		{name: "Go hex escape", path: `a["\x61"]`, wantErr: "invalid quoted key"},
+		{name: "unescaped control", path: "a[\"a\tb\"]", wantErr: "invalid quoted key"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -91,14 +95,20 @@ func TestParseJSONAssertionsComparesWithNull(t *testing.T) {
 	for name, tc := range map[string]struct {
 		expected any
 		doc      string
-		holds    bool
+		failure  string
 	}{
-		"null is null":         {nil, `{"error": null}`, true},
-		"text is not null":     {nil, `{"error": "disk full"}`, false},
-		"empty is not null":    {nil, `{"error": ""}`, false},
-		"differs, null":        {map[string]any{"op": "!=", "value": nil}, `{"error": null}`, false},
-		"differs, text":        {map[string]any{"op": "!=", "value": nil}, `{"error": "disk full"}`, true},
-		"no value, empty text": {map[string]any{"op": "=="}, `{"error": ""}`, true},
+		"null is null":         {nil, `{"error": null}`, ""},
+		"text is not null":     {nil, `{"error": "disk full"}`, `json "error" == null (got "disk full")`},
+		"empty is not null":    {nil, `{"error": ""}`, `json "error" == null (got "")`},
+		"quoted null":          {nil, `{"error": "null"}`, `json "error" == null (got "null")`},
+		"expects quoted null":  {"null", `{"error": null}`, `json "error" == "null" (got null)`},
+		"both quoted":          {"null", `{"error": "null"}`, ""},
+		"differs, null":        {map[string]any{"op": "!=", "value": nil}, `{"error": null}`, `json "error" != null (got null)`},
+		"differs, text":        {map[string]any{"op": "!=", "value": nil}, `{"error": "disk full"}`, ""},
+		"differs, quoted null": {map[string]any{"op": "!=", "value": nil}, `{"error": "null"}`, ""},
+		"differs, JSON null":   {map[string]any{"op": "!=", "value": "null"}, `{"error": null}`, ""},
+		"differs, missing":     {map[string]any{"op": "!=", "value": nil}, `{}`, `json "error" missing`},
+		"no value, empty text": {map[string]any{"op": "=="}, `{"error": ""}`, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assertions, warn := parseJSONAssertions(map[string]any{"error": tc.expected})
@@ -109,8 +119,8 @@ func TestParseJSONAssertionsComparesWithNull(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.doc), &doc); err != nil {
 				t.Fatal(err)
 			}
-			if failure := jsonAssertionFailure(doc, assertions); (failure == "") != tc.holds {
-				t.Fatalf("failure = %q, want holds=%v", failure, tc.holds)
+			if failure := jsonAssertionFailure(doc, assertions); failure != tc.failure {
+				t.Fatalf("failure = %q, want %q", failure, tc.failure)
 			}
 		})
 	}

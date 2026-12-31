@@ -374,10 +374,11 @@ func parseAssertionMap(v any, field string) ([]jsonAssertion, string) {
 		}
 		// An omitted operand keeps its empty-string default. Only expect_json
 		// gives an explicit YAML null a separate meaning.
-		if field == CheckKeyExpectJSON && null {
+		null = field == CheckKeyExpectJSON && null
+		if null {
 			value = jsonValueString(nil)
 		}
-		out = append(out, jsonAssertion{path: path, valueMatcher: newValueMatcher(op, value)})
+		out = append(out, jsonAssertion{path: path, null: null, valueMatcher: newValueMatcher(op, value)})
 	}
 	return out, ""
 }

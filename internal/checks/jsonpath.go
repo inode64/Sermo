@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 type jsonAssertion struct {
 	path string
 	keys []string
+	null bool
 	valueMatcher
 }
 
@@ -72,8 +74,7 @@ func cutJSONPathBracket(s string) (key, rest string, err error) {
 			i++ // the escaped byte cannot close the string
 		case '"':
 			quoted := `"` + body[:i+1]
-			key, err := strconv.Unquote(quoted)
-			if err != nil {
+			if err := json.Unmarshal([]byte(quoted), &key); err != nil {
 				return "", "", fmt.Errorf("invalid quoted key %s", quoted)
 			}
 			rest, closed := strings.CutPrefix(body[i+1:], "]")
@@ -112,15 +113,36 @@ func jsonAssertionFailure(doc any, assertions []jsonAssertion) string {
 		if !ok {
 			return fmt.Sprintf("json %q missing", a.path)
 		}
-		ok, err := a.compare(jsonValueString(got))
+		value := jsonValueString(got)
+		ok, err := a.compareJSON(value, got == nil)
 		if err != nil {
 			return fmt.Sprintf("json %q: %v", a.path, err)
 		}
 		if !ok {
-			return fmt.Sprintf("json %q %s %q (got %q)", a.path, a.op, a.value, jsonValueString(got))
+			return fmt.Sprintf("json %q %s %s (got %s)", a.path, a.op, jsonOperand(a.value, a.null), jsonOperand(value, got == nil))
 		}
 	}
 	return ""
+}
+
+// JSON null and the string "null" have the same text but differ for equality.
+func (a jsonAssertion) compareJSON(value string, null bool) (bool, error) {
+	if a.null || null {
+		switch a.op {
+		case cfgval.CompareOpEqual:
+			return a.null == null, nil
+		case cfgval.CompareOpNotEqual:
+			return a.null != null, nil
+		}
+	}
+	return a.compare(value)
+}
+
+func jsonOperand(value string, null bool) string {
+	if null {
+		return value
+	}
+	return strconv.Quote(value)
 }
 
 // jsonLookup walks keys through the nested objects of a decoded JSON document.
