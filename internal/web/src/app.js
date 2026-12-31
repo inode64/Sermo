@@ -1152,10 +1152,11 @@ async function clearEventLog() {
     button: $("#event-clear"),
     request: () => fetch(eventsClearAPI(beforeQuery(before)), csrfPostOptions()),
     ok: (body) => {
+      const n = body.pruned;
+      if (body.ok !== true || !Number.isSafeInteger(n) || n < 0) throw new Error("invalid clear confirmation");
       // The refresh keeps the older pages already loaded, and would keep the
       // cleared events in them.
       eventOlderLoaded = false;
-      const n = Number(body.pruned) || 0;
       return n ? `cleared ${n} event${n === 1 ? "" : "s"}` : "no events to clear";
     },
     fail: "events clear",
@@ -8249,9 +8250,11 @@ function renderActionConfirm() {
   const ctx = confirmCtx || {};
   const d = ctx.detail || {};
   const activeLocks = (d.locks || []).filter((l) => l.state === lockStateActive);
-  // A verdictless check has no verdict to fail: its ok flag carries the sensed
-  // state, so an idle state sensor would otherwise read as a blocker here.
-  const failingChecks = (d.checks || []).filter((c) => c.ran && !c.ok && !c.optional && !isAdvisorySeverity(c.severity) && !verdictlessCheck(c));
+  // Slower checks keep their last verdict between runs. Stale samples also
+  // keep their timestamp, and a state sensor's ok flag is never a verdict.
+  const failingChecks = (d.checks || []).filter((c) =>
+    (c.ran || c.at) && !c.stale && !c.skipped && !c.ok &&
+    !c.optional && !isAdvisorySeverity(c.severity) && !verdictlessCheck(c));
   const procWarnings = d.process_warnings || [];
   const noResidentProcess = !!d.no_resident_process;
   const ev = ctx.lastEvent;

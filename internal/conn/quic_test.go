@@ -37,14 +37,6 @@ func TestBindQUICDialer(t *testing.T) {
 	// runner, where scheduler starvation alone can eat most of it.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	accepted := make(chan error, 1)
-	go func() {
-		serverConn, acceptErr := listener.Accept(ctx)
-		if acceptErr == nil {
-			acceptErr = serverConn.CloseWithError(0, "test complete")
-		}
-		accepted <- acceptErr
-	}()
 
 	clientTLS := &tls.Config{
 		InsecureSkipVerify: true,
@@ -55,13 +47,15 @@ func TestBindQUICDialer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial QUIC: %v", err)
 	}
-	// Wait for the server to accept before closing the client: the dial returns
-	// on the client's view of the handshake, and an immediate CONNECTION_CLOSE
-	// can reach the listener before Accept drains its queue, which discards the
-	// connection and leaves Accept blocking until the deadline.
-	if err := <-accepted; err != nil {
+	// The listener queues completed handshakes independently of Accept.
+	// Closing either side before both Dial and Accept return can abort the peer.
+	serverConn, err := listener.Accept(ctx)
+	if err != nil {
 		_ = clientConn.CloseWithError(0, "test aborted")
 		t.Fatalf("accept QUIC: %v", err)
+	}
+	if err := serverConn.CloseWithError(0, "test complete"); err != nil {
+		t.Errorf("close server connection: %v", err)
 	}
 	if err := clientConn.CloseWithError(0, "test complete"); err != nil {
 		t.Fatalf("close client connection: %v", err)

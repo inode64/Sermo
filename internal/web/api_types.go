@@ -592,7 +592,7 @@ type Check struct {
 	// diagnostic, and configured check summaries never receive this hint.
 	Summary  string         `json:"summary,omitempty"`
 	Readings []WatchReading `json:"readings,omitempty"`
-	Ran      bool           `json:"ran"`          // false if not observed yet
+	Ran      bool           `json:"ran"`          // false between runs, before the first sample or when stale
 	At       string         `json:"at,omitempty"` // RFC3339 when the check last ran (cached checks keep prior time)
 	// Metrics are the check's graphable named series (time-series), if any.
 	// A check's availability is not embedded here: the dashboard reads it from

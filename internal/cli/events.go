@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -283,20 +284,25 @@ func (a App) pruneDaemonEvents(ctx context.Context, cfg *config.Config, before t
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("clear failed (%d): %s%s", resp.StatusCode, strings.TrimSpace(string(body)), daemonWebStatusHint(resp.StatusCode))
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read event clear response: %w", err)
 	}
 
 	var res struct {
 		OK     bool `json:"ok"`
-		Pruned int  `json:"pruned"`
+		Pruned *int `json:"pruned"`
 	}
 	if err := json.Unmarshal(body, &res); err != nil {
-		// some responses may be plain
-		return 0, fmt.Errorf("unexpected response: %s", body)
+		return 0, fmt.Errorf("decode event clear response: %w", err)
 	}
-	return res.Pruned, nil
+	if !res.OK || res.Pruned == nil || *res.Pruned < 0 {
+		return 0, errors.New("invalid event clear confirmation")
+	}
+	return *res.Pruned, nil
 }
 
 // fetchEvents (the default for App.FetchEvents) calls the daemon web API to retrieve

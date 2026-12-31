@@ -415,6 +415,43 @@ func writeDaemonAPITestJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+func TestPruneDaemonEventsRequiresConfirmation(t *testing.T) {
+	for _, tt := range []struct {
+		name, body string
+		truncated  bool
+		wantErr    bool
+	}{
+		{name: "empty log", body: `{"ok":true,"pruned":0}`},
+		{name: "refused", body: `{"ok":false,"pruned":3}`, wantErr: true},
+		{name: "missing ok", body: `{"pruned":1}`, wantErr: true},
+		{name: "missing count", body: `{"ok":true}`, wantErr: true},
+		{name: "negative count", body: `{"ok":true,"pruned":-1}`, wantErr: true},
+		{name: "null", body: "null", wantErr: true},
+		{name: "invalid JSON", body: "{", wantErr: true},
+		{name: "short response", body: `{"ok":true,"pruned":1}`, truncated: true, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != web.APIPathEventsClear {
+					http.NotFound(w, r)
+					return
+				}
+				if tt.truncated {
+					w.Header().Set("Content-Length", strconv.Itoa(len(tt.body)+1))
+				}
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer srv.Close()
+			_, _, cfg := daemonAPITestConfig(t, srv.URL, "web:\n  address: HOST\n  port: PORT\npaths:\n")
+			app := hermeticApp(t, App{Env: os.Getenv})
+			n, err := app.pruneDaemonEvents(t.Context(), cfg, time.Time{})
+			if (err != nil) != tt.wantErr || n != 0 {
+				t.Fatalf("pruneDaemonEvents() = %d, %v, want 0 and error=%v", n, err, tt.wantErr)
+			}
+		})
+	}
+}
+
 // A cutoff from a host east of UTC carries a "+hh:mm" offset; it must reach
 // the daemon intact through query decoding, where a bare "+" is a space.
 func TestPruneDaemonEventsSendsADecodableCutoff(t *testing.T) {

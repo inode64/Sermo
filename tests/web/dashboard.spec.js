@@ -2243,6 +2243,26 @@ for (const scenario of generationConfirmationCases) {
   });
 }
 
+test("action confirmation counts current cached failures between check runs", async ({ page }) => {
+  const cached = { ran: false, at: new Date().toISOString(), ok: false };
+  const checks = [
+    { ...cached, name: "slow" },
+    { ...cached, name: "stale", stale: true },
+    { ...cached, name: "optional", optional: true },
+    { ...cached, name: "warning", severity: "warning" },
+    { ...cached, name: "sensor", reports: "state" },
+    { ...cached, name: "skipped", skipped: true },
+    { name: "pending", ran: false, ok: false },
+    { name: "fresh", ran: true, ok: false },
+  ];
+  await page.route("**/api/services/web", (route) => route.fulfill({
+    headers: { "X-Sermo-Generation": "7" }, json: { ...serviceDetail("web"), checks },
+  }));
+  await page.locator('#svc-row-web [data-service-action="restart"]').click();
+  await expect(page.locator("#confirm-body")).toContainText("2 required checks failing");
+  await page.keyboard.press("Escape");
+});
+
 test("confirmation preflight keeps the reviewed generation", async ({ page }) => {
   await page.locator('#svc-row-web [data-service-action="restart"]').click();
   await expect(page.locator("#action-confirm")).toBeVisible();
@@ -4423,6 +4443,21 @@ test("a refresh keeps the older event pages until the filter changes", async ({ 
   await page.locator("#event-errors").check();
   await expect(body).not.toContainText("event-17");
   await expect(body).toContainText("event-20");
+});
+
+test("event clear requires a confirmed count and accepts zero", async ({ page }) => {
+  await page.locator("#event-more-controls > summary").click();
+  for (const [json, expected] of [
+    [{ ok: true }, "events clear: invalid clear confirmation"],
+    [{ pruned: 1 }, "events clear: invalid clear confirmation"],
+    [{ ok: true, pruned: -1 }, "events clear: invalid clear confirmation"],
+    [{ ok: true, pruned: 0 }, "no events to clear"],
+  ]) {
+    await page.route("**/api/events/clear**", (route) => route.fulfill({ json }), { times: 1 });
+    await page.locator("#event-clear").click();
+    await page.locator('[data-simple-result="true"]').click();
+    await expect(page.locator("#err")).toContainText(expected);
+  }
 });
 
 test("clearing the event log also drops the older pages already loaded", async ({ page }) => {
