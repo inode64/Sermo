@@ -1396,32 +1396,40 @@ participate in the same stop/start ordering below.
 
 ### `also_service` — auxiliary init units
 
-A service can name **auxiliary init units of its own** (a `.socket`, `.timer`,
-companion unit) that are started/stopped **together with the primary**, in the
-same operation. A restart composes those two operations. It mirrors the
-`service:` shape (per-init lists, resolved for the active backend):
+Use `also_service` to start and stop companion units in the same operation as
+the [primary unit](#service-unit). List them by init system, even when
+`service` is a single name. This example starts and stops the Docker socket
+alongside the daemon on systemd. On OpenRC it controls only the daemon.
 
 ```yaml
-service:
-  systemd: [docker]
-  openrc:  [docker]
+name: docker-engine
+service: docker
 also_service:
   systemd: [docker.socket]
 ```
 
-These are plain init units driven directly by the service manager (not separate
-monitored services — that is `also_apply`). They are started **before** the
-primary in declaration order (strict — a failure aborts the operation before
-the primary starts). On systemd, auxiliary `.socket`, `.timer` and `.path`
+Run `sermoctl config validate` after changing either field. Sermo checks
+both lists, even on a host that uses only one of them. Each auxiliary unit
+must differ from every primary candidate for its own init system, including
+those inherited from the catalog. In this example, replacing `docker.socket` with
+`docker.service` repeats the primary unit and validation exits with code
+`78`. Remove the repeated entry even if it is marked `optional: true`.
+Check host-specific aliases separately. Validation compares configured
+names without asking systemd to resolve aliases.
+
+The service manager controls auxiliary units directly. Use `also_apply` for
+separately monitored services. By default, companions start **before** the
+primary in declaration order. A failure aborts the operation before the
+primary starts. On systemd, auxiliary `.socket`, `.timer` and `.path`
 units stop **before** the primary, preventing activation during its shutdown.
 Other auxiliary units stop **after** the primary. Each stop group runs in
-reverse declaration order; stop failures remain best-effort warnings in the
-operation result. Cancellation stops the sequence. `reload` touches the primary only. The primary's
-guards, locks and preflight wrap the whole operation. Listing the primary unit in
-`also_service` is rejected, and so is an `openrc` entry that is not a single
-init script name.
+reverse declaration order. Stop failures remain best-effort warnings in the
+operation result. Cancellation stops the sequence. A restart combines stop
+and start. A reload touches only the primary. The primary's guards, locks and
+preflight wrap the whole operation. Each OpenRC entry must name a single
+init script.
 
-An entry can be a mapping when a companion is optional or depends on the primary:
+Use a mapping for an optional companion or one that depends on the primary.
 
 ```yaml
 also_service:
@@ -2769,25 +2777,28 @@ service:
   openrc:  [apache2, apache]
 ```
 
-Candidates are bare names — systemd appends `.service` automatically. They are
-tried in order and deduplicated, and the resolved name is used for all later
-operations. On systemd that is the unit's own name, not the alias that found it:
-`sshd` resolves to `ssh.service` on Debian. An OpenRC name (an `openrc` entry, or
-a scalar, which applies to every init) must be a single init script name: an
-absolute path, `..` or a `/` is rejected, because `rc-service` would run that
-script from outside `/etc/init.d`. A **scalar** `service` is trusted even when the
-probe cannot surface it (e.g. sysv-generated units). A **per-init list** first
-requires a backend match; if the probe cannot surface one, Sermo logs or prints
-a warning and falls back to the configured seed unit so `sermod`, the web UI and
-`sermoctl` behave the same on historic init-service setups. An init system with
-no entry means the service is *not available* there: `sermod` skips it and
-reports the skip as an informational notice (not a warning), because the map itself declares the
-backend unsupported. Services using `control:` (libvirt/docker) do not use the
-init-unit fallback.
+For systemd, Sermo adds `.service` to a name without a recognized unit suffix.
+`apache2` and `apache2.service` identify the same unit. A name such as
+`apache2.socket` keeps its own suffix. Sermo deduplicates candidates and uses
+the resolved unit name for later operations. For example, on Debian the
+`sshd` alias resolves to `ssh.service`.
 
-An enabled instance can override the unit with a scalar (e.g.
-`service: redis-cache`) to run as its own unit, or omit `service` entirely to
-inherit the catalog service's candidates.
+OpenRC uses literal script names. Each `openrc` entry and any scalar
+`service` must name a single init script. Sermo rejects absolute paths,
+`..` and names containing `/` to keep `rc-service` inside `/etc/init.d`.
+
+Sermo trusts a **scalar** `service` even when the probe cannot find the unit
+(for example, a generated SysV unit). With a **per-init list**, if the probe
+cannot find any candidate, Sermo warns and falls back to the first configured
+candidate for that backend. If the map omits the active init system entirely,
+`sermod` skips the service and logs an informational notice. Services using
+`control:` (libvirt/docker) do not use the init-unit fallback.
+
+An instance can override the unit with a scalar such as `service: redis-cache`.
+Omitting `service` preserves inherited candidates. If the merged configuration
+defines neither `service` nor `control`, Sermo uses the instance's `name` as
+the primary unit. Keep it out of the corresponding
+[`also_service` list](#also_service--auxiliary-init-units).
 
 ## Cloning
 

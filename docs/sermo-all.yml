@@ -775,6 +775,8 @@ service:  # scalar or per-backend map
 # engine. See the demo-vm and demo-container service documents below for live
 # examples.
 
+# Keep every primary candidate out of its backend's auxiliary list.
+# On systemd, demo and demo.service refer to the same unit.
 also_service:  # auxiliary init units of this same service
   systemd: [demo.socket]
   openrc: [demo-socket]
