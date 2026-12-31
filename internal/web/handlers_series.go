@@ -9,15 +9,14 @@ import (
 )
 
 // defaultMaxSeriesWindow bounds the history a single request may ask for when the
-// daemon did not supply the configured coarsest retention.
+// daemon did not supply a configured limit.
 var defaultMaxSeriesWindow = state.DefaultRetention().MaxWindow()
 
 // defaultSeriesWindow is used when no (or an invalid) `since` is given.
 const defaultSeriesWindow = state.DefaultSeriesWindow
 
-// seriesSince reads the `since` query param, defaulting and capping it at the
-// coarsest archive's retention: asking for more history than is stored cannot
-// return anything, and an unbounded window would let one request scan the lot.
+// The longest archive retention bounds the query even if a finer archive
+// keeps more history than the daily one.
 func (s *Server) seriesSince(r *http.Request) time.Duration {
 	limit := s.MaxSeriesWindow
 	if limit <= 0 {

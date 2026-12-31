@@ -356,7 +356,7 @@ type Server struct {
 	AllowedHosts []string
 
 	// MaxSeriesWindow caps the history one series request may ask for. Zero uses
-	// defaultMaxSeriesWindow; the daemon sets it from engine.retention_1d.
+	// defaultMaxSeriesWindow. The daemon supplies the longest archive retention.
 	MaxSeriesWindow time.Duration
 
 	// OperationTimeoutSource supplies the active maximum operation timeout,

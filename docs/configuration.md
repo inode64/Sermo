@@ -784,10 +784,12 @@ average weighted, never an average of averages) and carry the minimum and maximu
 through. A ratio, average or extreme read from the daily archive equals the one
 computed from its minute buckets.
 
-Rolling summaries and series include the bucket containing the requested end
-time and exclude later buckets. If the host clock moves backwards, samples in
-those later buckets stay stored but do not affect the current report. Samples
-within one bucket cannot be split by their original timestamps.
+Rolling summaries and series include both the bucket containing the requested
+start time and the one containing the end time. At one-minute resolution, a
+window from 11:00:30 to 12:00:00 UTC includes the 11:00 and 12:00 buckets
+when observed. Samples within a bucket cannot be split by their original
+timestamps. If the host clock moves backwards, later buckets stay stored
+but do not affect the current report.
 
 What consolidation does give up is *when*: past `retention_1m` an incident is
 located to its bucket, not to its minute. The count survives — each bucket records
@@ -1702,12 +1704,13 @@ Read-only endpoints:
   watch adds a source of kind `database`. It is read from the published samples;
   the request never connects to a database.
 
-- `GET /api/services/{name}/sla?since=24h` — availability history at the
-  resolution that window is stored at (see [Stored history
-  resolution](#stored-history-resolution)); `since` is a duration, default 24h,
-  capped at `engine.retention_1d` (default 366 days, ~1 year). Each bucket exposes
-  `start`, `up`, `total` and `down_buckets`; compute availability as `up / total`
-  when `total > 0`. A zero total means no observations, not downtime.
+- `GET /api/services/{name}/sla?since=24h` — availability history. The API
+  uses `24h` for a missing, invalid or nonpositive `since`, then caps the
+  duration at the longest of the five [archive retentions](#stored-history-resolution)
+  (366 days by default). Event retention has no effect on this cap. The
+  response gives the effective `since` and a `points` array. Each point
+  exposes `start`, `up`, `total` and `down_buckets`. Compute availability as
+  `up / total` when `total > 0`. A zero total means no observations.
 - `GET /api/services/{name}/metrics?check=NAME&since=24h` — check latency
   history + summary. Add `metric=KEY` for a named numeric metric published by
   that check, see below. When the state store cannot give the history, this
@@ -2203,8 +2206,10 @@ sermoctl --json sla --series apache-main           # series: start, up, total, d
 Each point is one observed bucket; **unobserved buckets are absent** (gaps), so
 a graph can render an excluded period (Sermo down, or the service
 paused/disabled) distinctly from real downtime. `down_buckets` counts the
-one-minute buckets inside the point that saw a failure. The web dashboard uses
-the same points for its SLA strip and incident markers.
+one-minute buckets inside the point that saw a failure. Failures on both sides
+of a clean daemon restart in the same UTC minute count as one affected minute.
+Each observed cycle still contributes to the [availability ratio](cli.md#availability).
+The web dashboard uses the same points for its SLA strip and incident markers.
 
 ## Notifications
 

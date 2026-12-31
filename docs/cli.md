@@ -258,11 +258,20 @@ cutoff, a successful run prints
 
 ## Availability
 
-`sermoctl sla` is observed check availability: it only counts monitored daemon
-cycles. A window with no observed cycles reads `n/a`, not downtime — daemon
-downtime or missing data never becomes observed downtime. `sermoctl sla --series
-TARGET` emits that target's stored availability series; the bucket span
-follows the archive the window resolves to, so long windows print coarser rows.
+`sermoctl sla` divides successful cycles by observed cycles. With no observations
+the table shows `n/a` and the JSON field `ratio` is `null`. Gaps in monitoring
+contribute no downtime.
+
+`sermoctl sla --series TARGET` reads stored observations from SQLite. A live
+dashboard can include samples from the current minute before the CLI sees
+them. The first line of a nonempty table gives the
+[time per row](configuration.md#stored-history-resolution). The JSON field
+`since` gives the requested lookback for the whole series.
+
+The `AFFECTED_MIN` column (`down_buckets` in JSON) counts distinct UTC minutes
+with at least one failure. If two of four cycles fail in the same minute,
+availability is 50% and the affected minute count is 1. This count cannot
+tell you how many seconds the service was down.
 
 A target is a configured service **or** a host watch whose check asserts
 availability — `tcp`, `ports`, `http`, `route`, the `state` metric of `net` and
@@ -284,6 +293,7 @@ Examples:
 sermoctl sla
 sermoctl sla nginx
 sermoctl sla --series nginx --since 24h
+sermoctl --json sla --series nginx --since 1h
 ```
 
 ## Notification mute
