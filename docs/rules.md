@@ -1380,7 +1380,7 @@ checks:
     expect_body: { op: contains, value: "ready" } # body comparison (see below)
     expect_latency: { op: "<", value: 800 }   # optional: response time in ms
     proxy: "http://user:pass@squid:3128"   # optional: route the request through a proxy (Squid)
-    expect_json:                       # optional: response JSON must match (dotted paths)
+    expect_json:                       # optional: every JSON path must match
       status: ok                       # equality (scalar)
       data.replicas: { op: ">=", value: 2 }   # operator: >, >=, <, <=, ==, !=, contains, =~
       data.message: { op: contains, value: "healthy" }
@@ -1409,13 +1409,12 @@ host while the URL still determines the connection address and TLS hostname.
 `body:` sends a raw string. The response is only read when
 `expect_body`/`expect_json` is set. At most 1 MiB is read: `expect_body`
 compares that part, and `expect_json` makes the check unavailable when the
-response is larger. `expect_json` looks up
-[JSON paths](#json-paths) into nested objects. A scalar value is equality (`==`); a
-`{op, value}` mapping uses an operator. `null` stands for the JSON null:
-`error: null` requires it and `error: {op: "!=", value: null}` refuses it. Both
-forms use the same comparison as `expect_body`: numeric when both sides parse as
-numbers (`>`, `<`, `==`, `!=`, …), otherwise string equality, `contains` substring matching, or a regex with
-`=~`.
+response is larger. `expect_json` checks each [JSON path](#json-paths) in the
+response. A scalar means equality (`==`). Use `{op, value}` for other operators.
+Equality and inequality distinguish JSON null from the string `"null"`. For
+other values they compare numbers when both sides parse as numbers and text
+otherwise. Ordering operators require numbers. The `contains` and `=~`
+operators search the text for a substring or a regular expression.
 
 A response-body read error (including a timeout or premature disconnect) makes
 the check unavailable, and a watch
@@ -1523,22 +1522,38 @@ socket cannot be bound. Uses `github.com/quic-go/quic-go` (pure Go).
 
 #### JSON paths
 
-`expect_json` (on `http` and `command`) and a `command` check's `max_increase`
-name a value inside a JSON document by the object keys that lead to it:
+`expect_json` on HTTP responses and command output uses the same object paths
+as `max_increase` on command output. Separate nested keys with dots.
+`data.replicas` reads 3 from `{"data": {"replicas": 3}}`.
 
-- Keys are separated by dots: `data.replicas` reads 3 from
-  `{"data": {"replicas": 3}}`.
-- A key that itself contains a dot is a double-quoted string in brackets:
-  `counters["MAIN.backend_fail"].value` reads 0 from
-  `{"counters": {"MAIN.backend_fail": {"value": 0}}}`, where the dotted form
-  would look for nested `MAIN` and `backend_fail` objects. The quoted key takes
-  JSON string escapes (`\"`, `\\`). Quote the whole path as a YAML key:
-  `'counters["MAIN.backend_fail"].value': 0`.
-- Array indexes are not supported: a path names object keys only.
+For a key containing a dot or bracket, put a JSON string in brackets.
+`counters["MAIN.backend_fail"].value` looks up the single counter named
+`MAIN.backend_fail`. Use `[""]` for an empty key. Single-quote the entire
+path in YAML to preserve JSON escapes such as `\"`, `\\`, `\/` and `\u0061`.
+Replace Go-only escapes such as `\x61` with `a` or `\u0061`.
 
-A malformed path is a configuration error: an empty path or key (`a..b`, `.a`,
-`a.`), a bracket without a quoted key (`a[x]`, `a[0]`), an unterminated one
-(`a["x"`), or text right after a bracket (`a["x"]b`).
+This service check accepts a response of
+`{"error":null,"label":"null","counters":{"http/2.errors":0}}`.
+
+```yaml
+checks:
+  health:
+    type: http
+    url: http://127.0.0.1:8080/health
+    expect_json:
+      error: null
+      label: "null"
+      'counters["http\/2.errors"]': 0
+```
+
+`error: null` requires JSON null. The string `"null"` and the empty string
+`""` both fail that assertion. To require a present, non-null field, use
+`error: { op: "!=", value: null }`. A missing path fails every `expect_json`
+assertion on that path, including `!=`.
+
+Configuration validation rejects empty paths, empty unquoted keys (`a..b`,
+`.a`, `a.`), array indexes (`a[0]`), unquoted or unclosed bracket keys
+(`a[x]`, `a["x"`) and text immediately after a bracket (`a["x"]b`).
 
 ### Cert
 

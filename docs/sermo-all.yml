@@ -981,6 +981,7 @@ watches:
       expect_status: { op: "==", value: 200 }
       expect_json:
         status: ok
+        error: null  # requires a present field holding JSON null
         uptime: { op: ">", value: 0 }
   http-cert:
     check:
