@@ -89,6 +89,30 @@ also_service: { openrc: [../../tmp/evil] }
 `), `also_service.openrc unit "../../tmp/evil" must be a single init script name`)
 }
 
+func TestValidateAlsoServicePrimaryCandidates(t *testing.T) {
+	for _, tc := range []struct {
+		name, primary, auxiliary, conflict string
+	}{
+		{"scalar", "service: worker", "openrc: [worker]", "worker"},
+		{"implicit unit", "", "systemd: [demo.service]", "demo.service"},
+		{"scalar with suffix", "service: worker.service", "systemd: [worker]", "worker"},
+		{"second candidate", "service: {systemd: [first, worker]}", "systemd: [{unit: worker.service, optional: true}]", "worker.service"},
+		{"different unit type", "service: worker", "systemd: [worker.socket]", ""},
+		{"different backend", "service: {systemd: [worker], openrc: [other]}", "openrc: [worker]", ""},
+		{"literal OpenRC suffix", "service: worker", "openrc: [worker.service]", ""},
+		{"external control", "control: {type: docker, container: worker}", "systemd: [demo]", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issues := validateService(t, "name: demo\n"+tc.primary+"\nalso_service: {"+tc.auxiliary+"}\n")
+			if tc.conflict != "" {
+				mustHave(t, issues, `lists "`+tc.conflict+`", which is the primary service unit`)
+			} else if len(issues) != 0 {
+				t.Fatalf("unexpected validation errors: %v", issues)
+			}
+		})
+	}
+}
+
 func TestValidateServiceRejectsPathLikeOpenRCUnits(t *testing.T) {
 	mustHave(t, validateService(t, `
 name: s

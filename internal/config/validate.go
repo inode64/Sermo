@@ -1073,7 +1073,7 @@ func validateResolved(name string, tree map[string]any, runtime string, notifier
 	validatePolicyExtras(tree, add)
 	validateControl(tree, add)
 	validateServiceField(tree, add)
-	validateAlsoService(tree, add)
+	validateAlsoService(name, tree, add)
 	validateCascade(name, tree, services, add)
 	validateCommands(tree, add)
 	validateButtons(tree, add)

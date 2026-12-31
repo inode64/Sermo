@@ -489,7 +489,7 @@ func validateOpenRCUnitName(path, unit string, add addFunc) {
 // systemd/openrc unit lists (auxiliary units acted on with the primary). Units
 // must be non-empty and must not repeat the primary `service` unit for that
 // backend (a self-reference).
-func validateAlsoService(tree map[string]any, add addFunc) {
+func validateAlsoService(name string, tree map[string]any, add addFunc) {
 	a, present := tree[ServiceKeyAlsoService]
 	if !present {
 		return
@@ -499,7 +499,10 @@ func validateAlsoService(tree map[string]any, add addFunc) {
 		add("also_service must be a per-init map (systemd/openrc)")
 		return
 	}
-	svc, _ := tree[ServiceKeyService].(map[string]any)
+	// External control targets never fall back to the service name as an init unit.
+	if _, external := tree[SectionControl]; external {
+		name = ""
+	}
 	for _, k := range slices.Sorted(maps.Keys(m)) {
 		if k != backendSystemd && k != backendOpenRC {
 			add("also_service key %q is not one of %s", k, initBackendSummary)
@@ -512,10 +515,12 @@ func validateAlsoService(tree map[string]any, add addFunc) {
 		for _, entry := range entries {
 			validateAuxiliaryEntry(alsoServiceBackendPath(k), entry, add)
 		}
+		backend := servicemgr.Backend(k)
+		candidates, _ := ServiceCandidates(tree, k, name)
 		primary := map[string]bool{}
-		if svc != nil {
-			for _, u := range cfgval.StringList(svc[k]) {
-				primary[u] = true
+		for _, candidate := range candidates {
+			if candidate != "" {
+				primary[servicemgr.NormalizeUnit(backend, candidate)] = true
 			}
 		}
 		for _, auxiliary := range AdditionalUnits(tree, k) {
@@ -525,7 +530,7 @@ func validateAlsoService(tree map[string]any, add addFunc) {
 			} else if k == backendOpenRC {
 				validateOpenRCUnitName(alsoServiceBackendPath(k), u, add)
 			}
-			if primary[u] {
+			if primary[servicemgr.NormalizeUnit(backend, u)] {
 				add("%s lists %q, which is the primary service unit", alsoServiceBackendPath(k), u)
 			}
 		}
