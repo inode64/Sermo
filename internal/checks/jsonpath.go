@@ -99,23 +99,8 @@ func parseJSONAssertions(v any) ([]jsonAssertion, string) {
 			return nil, CheckKeyExpectJSON + ": " + err.Error()
 		}
 		assertions[i].keys = keys
-		if expectsJSONNull(v, assertions[i].path) {
-			assertions[i].valueMatcher = newValueMatcher(assertions[i].op, jsonValueString(nil))
-		}
 	}
 	return assertions, ""
-}
-
-// expectsJSONNull reports whether an expect_json mapping compares path with a
-// YAML null, alone or as the value of an {op, value} mapping. Read as text it
-// would be the empty string, which no JSON null equals.
-func expectsJSONNull(expected any, path string) bool {
-	m, _ := expected.(map[string]any)
-	value, present := m[path]
-	if cond, ok := value.(map[string]any); ok {
-		value, present = cond[CheckKeyValue]
-	}
-	return present && value == nil
 }
 
 // jsonAssertionFailure checks every assertion against a decoded JSON document and

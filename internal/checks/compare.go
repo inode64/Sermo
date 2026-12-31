@@ -359,15 +359,25 @@ func parseAssertionMap(v any, field string) ([]jsonAssertion, string) {
 	out := make([]jsonAssertion, 0, len(m))
 	for _, path := range slices.Sorted(maps.Keys(m)) {
 		raw := m[path]
+		var op, value string
+		null := raw == nil
 		if cond, ok := raw.(map[string]any); ok {
-			op, value, err := ParseAssertion(cond, field+"."+path, cfgval.CompareOpEqual, false)
+			var err error
+			op, value, err = ParseAssertion(cond, field+"."+path, cfgval.CompareOpEqual, false)
 			if err != nil {
 				return nil, err.Error()
 			}
-			out = append(out, jsonAssertion{path: path, valueMatcher: newValueMatcher(op, value)})
-			continue
+			expected, present := cond[CheckKeyValue]
+			null = present && expected == nil
+		} else {
+			op, value = cfgval.CompareOpEqual, cfgval.String(raw)
 		}
-		out = append(out, jsonAssertion{path: path, valueMatcher: newValueMatcher(cfgval.CompareOpEqual, cfgval.String(raw))})
+		// An omitted operand keeps its empty-string default. Only expect_json
+		// gives an explicit YAML null a separate meaning.
+		if field == CheckKeyExpectJSON && null {
+			value = jsonValueString(nil)
+		}
+		out = append(out, jsonAssertion{path: path, valueMatcher: newValueMatcher(op, value)})
 	}
 	return out, ""
 }
