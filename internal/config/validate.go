@@ -566,9 +566,7 @@ func validateDocument(cfg *Config, doc *Document) ([]Issue, bool) {
 	validateFromFileVariables(doc.Body[sectionVariables], addDoc)
 	issues = append(issues, validateBinaryVariables(doc, scope)...)
 	issues = append(issues, validateVersionFrom(cfg, doc, scope)...)
-	issues = append(issues, validateVersionsFrom(doc, scope)...)
-	issues = append(issues, validateVersionsCurrentFrom(doc, scope)...)
-	issues = append(issues, validateVersionsSuffix(doc, scope)...)
+	validateVersions(doc.Body, addDoc)
 	issues = append(issues, validateAppLinks(cfg, doc, scope)...)
 	issues = append(issues, validateVersionMatch(doc, scope)...)
 	issues = append(issues, validateDocumentInterval(doc, scope)...)
@@ -758,16 +756,20 @@ func versionFromCycle(cfg *Config, start string) []string {
 	}
 }
 
-func validateVersionsCurrentFrom(doc *Document, scope string) []Issue {
-	return validateVersionsValue(doc, scope, keyVersionsCurrentFrom, versionsPathCurrentFrom, validateVersionsCurrentFromValue)
-}
-
-func validateVersionsFrom(doc *Document, scope string) []Issue {
-	return validateVersionsValue(doc, scope, keyVersionsFrom, versionsPathFrom, validateVersionsFromValue)
-}
-
-func validateVersionsSuffix(doc *Document, scope string) []Issue {
-	return validateVersionsValue(doc, scope, keyVersionsSuffix, versionsPathSuffix, validateVersionsSuffixValue)
+func validateVersions(body map[string]any, add addFunc) {
+	versions, ok := body[keyVersions].(map[string]any)
+	if !ok {
+		return
+	}
+	if raw, present := versions[keyVersionsFrom]; present {
+		validateVersionsFromValue(versionsPathFrom, raw, add)
+	}
+	if raw, present := versions[keyVersionsCurrentFrom]; present {
+		validateVersionsCurrentFromValue(versionsPathCurrentFrom, raw, add)
+	}
+	if raw, present := versions[keyVersionsSuffix]; present {
+		validateVersionsSuffixValue(versionsPathSuffix, raw, add)
+	}
 }
 
 // validateVersionsSuffixValue rejects a suffix glob that cannot leave a version
@@ -789,23 +791,6 @@ func validateVersionsSuffixValue(path string, raw any, add addFunc) {
 	default:
 		add("%s must be a suffix glob string or list of suffix glob strings", path)
 	}
-}
-
-func validateVersionsValue(doc *Document, scope, key, path string, validate func(string, any, addFunc)) []Issue {
-	versions, ok := doc.Body[keyVersions].(map[string]any)
-	if !ok {
-		return nil
-	}
-	raw, present := versions[key]
-	if !present {
-		return nil
-	}
-	var issues []Issue
-	add := func(format string, args ...any) {
-		issues = append(issues, Issue{Scope: scope, Msg: fmt.Sprintf(format, args...)})
-	}
-	validate(path, raw, add)
-	return issues
 }
 
 func policyCooldown(tree map[string]any) (string, bool) {
