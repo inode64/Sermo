@@ -53,6 +53,8 @@ defaults:
     cooldown: 5m
 
 web:
+  # With these settings every local user has admin access. Set password_file
+  # or remove port before starting sermod on a shared host.
   address: 127.0.0.1
   port: 19797
   # Credential files contain bcrypt or $sha256$ hashes, never plaintext.

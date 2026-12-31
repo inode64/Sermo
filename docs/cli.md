@@ -238,6 +238,13 @@ and identifies a cleared rule through **RULE**. The rule name and outcome
 remain complete, so similarly named rules and long action names stay distinct.
 The JSON output retains the original event kind, severity, status and message.
 
+`sermoctl events clear` and `sermoctl activity clear` use the same daemon
+endpoint and require administrator access. With `--json`, a successful clear
+prints the number of deleted events, for example `{"pruned":0}` when none
+matched. If the daemon's confirmation is missing or invalid, the command
+exits `2`. Inspect `sermoctl events` before retrying because the daemon may
+already have applied the request.
+
 ## Availability
 
 `sermoctl sla` is observed check availability: it only counts monitored daemon
@@ -383,8 +390,7 @@ A slower check keeps its last failure between runs while
 the daemon considers the result current. A sensor that passes no verdict (`reports: state` or
 `value`) is never listed.
 For a configuration warning, `sermoctl preflight SERVICE` reruns the same
-bounded `preflight.config` command and prints its current output. `is-active`
-continues to report only the init backend's active/inactive verdict.
+bounded `preflight.config` command and prints its current output.
 
 A backend status of `unknown` is not a verdict of "down" — a transitional
 systemd state such as `activating`/`deactivating`, an init script that replaces
@@ -400,11 +406,11 @@ feed, so `sermoctl events` and the Web UI show the same action outcome. Sermoctl
 does not start an operation when the state database cannot be opened for that
 audit record.
 
-**`sermoctl is-active` is different:** it always probes the init backend
-(`active` / `inactive` / `paused`) for the exit code and plain-text output. A
-monitored service still settling with an inactive backend therefore shows
-`state=starting` in `status` but exits **1** from `is-active` until the unit
-reports active.
+`sermoctl is-active` uses the backend for its exit code and plain-text output.
+With `--json`, it reports the backend verdict in `status` and the same
+display `state` as `sermoctl status`. During startup, for example, the daemon
+can report `"state":"starting"` while the backend still reports
+`"status":"inactive"`. The command exits **1** until the backend reports active.
 
 The same preference applies to the STATUS column of `sermoctl apps` for
 installed applications monitored by the daemon, except that an application the

@@ -36,9 +36,18 @@ file’s `kind:` declaration.
 > validated by the test suite, so it cannot
 > drift from the schema. It is a reference bundle only; real deployments keep
 > one target per file. The shipped operational config is `examples/sermo.yml`.
-> From a source checkout, build with `SERMO_DATADIR=$PWD make build`, then use
-> `examples/sermo-dev.yml` to validate the bundled example tree without
-> rewriting installed `/etc/sermo` paths.
+
+To validate the examples without installing them, run these commands from
+the repository root. Validation prints `OK` on success and starts no services.
+
+```sh
+SERMO_DATADIR=$PWD make build
+bin/sermoctl --config examples/sermo-dev.yml config validate
+```
+
+Running `sermod` with that development file would monitor the example targets
+and open a dashboard on loopback without authentication. Configure credentials
+or remove `web.port` before starting it on a shared host.
 
 ## Contents
 
@@ -1214,10 +1223,10 @@ when it builds the listener and API endpoints.
 - **Recommended port: `9797`.** It is easy to remember and avoids the common
   monitoring ports (`9090` Prometheus, `9093` Alertmanager, `9100` node-exporter,
   `3000` Grafana, `8080`).
-- **Authentication** is optional, but set `password_file` before you define the
-  port. Without it, the UI binds to **loopback (`127.0.0.1`) by default** and is
-  fully open to every account of the host, so the installed `sermo.yml` leaves
-  `port` commented out.
+- The default address is **loopback (`127.0.0.1`)**. Set `password_file`
+  before enabling `port`. With neither credential file configured and
+  `guest` off, any local user who can reach the dashboard has administrator
+  access. The installed `sermo.yml` leaves `port` commented out.
 
 ### Sessions panel
 
@@ -1662,6 +1671,11 @@ Read-only endpoints:
 - `GET /api/services/{name}` — service detail: latest checks, named runtime
   locks, discovered processes, automatic remediation policy state and rule
   window progress. Its availability is at `/api/services/{name}/sla`.
+  A check with `ran: false` can still have a current result from an earlier
+  cycle. Its `at` holds the last sample time even after it becomes stale.
+  The action confirmation counts current required failures between runs.
+  It excludes stale, skipped and optional checks, grades below error and
+  sensors that report only a state or value.
 - `GET /api/sessions` — SSH terminals, tmux and screen sessions, SMB connections, running database statements and the state of
   each configured session source. A `partial` SSH source keeps every exactly
   verified session and reports each terminal whose `sshd` ancestry cannot be
@@ -1854,6 +1868,8 @@ accepted operation cannot switch targets during a concurrent reload.
   `before` when a query is supplied. Malformed queries return `400` without
   modifying history. Timestamps outside the Unix-nanosecond range (including
   the zero date `0001-01-01T00:00:00Z`) are rejected before deleting anything.
+  Success returns `200` with `ok: true` and a nonnegative integer `pruned`.
+  Both the dashboard and the CLI require these fields to confirm the clear.
   A failed database delete answers `500` with `ok: false`
   and leaves the live feed unchanged.
 - `POST /api/state/compact?before=TIME` — consolidate and prune stored history to

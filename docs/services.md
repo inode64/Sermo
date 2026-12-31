@@ -524,19 +524,26 @@ only the platform where the profile was first written.
    rely only on the init backend's reload when every configured backend validates.
 6. Run the catalog validation tests for both init backends before release.
 
-Useful host checks:
+For example, inspect the installed nginx unit and the paths it uses.
+Adjust the binary and pidfile paths to match your package. Gentoo typically
+uses `/run/nginx/nginx.pid`.
 
 ```bash
-sermoctl backend
-systemctl cat <unit>
-systemctl show -p CanReload -p MainPID -p PIDFile -p User <unit>
-sed -n '/^reload()/,/^}/p' /etc/init.d/<unit>
-grep -E '^(command|command_user|pidfile|.*PIDFILE)=' /etc/init.d/<unit> /etc/conf.d/<unit>
-readlink -f /usr/sbin/<service>
-namei -l /run/<service>.pid
+case "$(sermoctl backend)" in
+  systemd)
+    systemctl cat nginx.service
+    systemctl show -p CanReload -p MainPID -p PIDFile -p User nginx.service
+    ;;
+  openrc)
+    sed -n '/^reload()/,/^}/p' /etc/init.d/nginx
+    grep -E '^(command|command_user|pidfile|.*PIDFILE)=' /etc/init.d/nginx /etc/conf.d/nginx
+    ;;
+esac
+readlink -f /usr/sbin/nginx
+namei -l /run/nginx.pid
 ```
 
-Useful catalog audit while developing:
+Run the catalog checks for both backends from the repository root.
 
 ```bash
 go test ./internal/config -run 'TestRealCatalog(AllServicesValidate|ReloadServicesResolve)$' -count=1

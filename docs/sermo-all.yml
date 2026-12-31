@@ -125,6 +125,8 @@ emission:  # automatic firing/alert event and notification cadence
 # security.allow_sigkill_by_default are rejected rather than honored.
 
 # Web dashboard. NOT activated unless `port` is defined.
+# Set password_file before using this block. As shown, every local user has
+# admin access even with guest set to false.
 web:
   address: 127.0.0.1
   port: 9797

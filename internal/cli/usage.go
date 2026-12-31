@@ -203,10 +203,10 @@ var commandUsages = []commandUsage{
 			"sermoctl is-active SERVICE",
 		},
 		Notes: []string{
-			"Probes the init backend only (active/inactive/paused), not the daemon's",
-			"computed state. Use status when you need starting/settling visibility.",
-			"A backend-paused target (a frozen container or VM) counts as not active;",
-			"`unmonitor` does not change the answer.",
+			"The backend determines the exit code and plain-text output. With --json,",
+			"status is the backend verdict and state can include the daemon's view.",
+			"A frozen container or VM counts as inactive. Pausing monitoring with",
+			"`unmonitor` does not change the exit code.",
 		},
 		Examples: []string{
 			"sermoctl is-active redis-cache",

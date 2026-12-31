@@ -25,14 +25,14 @@ En Debian y Ubuntu con systemd, en x86-64:
 curl -fLO https://github.com/inode64/Sermo/releases/latest/download/sermo_amd64.deb
 sudo apt install ./sermo_amd64.deb
 
-# El panel web, apagado hasta que tenga contraseña: apunta el secreto que muestra
+# Configura la contraseña antes de activar el puerto del panel. Guarda el secreto que se muestra una sola vez.
 sudo install -d -m 700 /etc/sermo/secrets
 sudo sermoctl web hash-password --generate | sudo install -m 600 /dev/stdin /etc/sermo/secrets/web.pass
 sudo sed -i 's/# port: 9797/port: 9797/; s/# password_file:/password_file:/' /etc/sermo/sermo.yml
 
 # Vigila SSH, sin dejar todavía que Sermo actúe por su cuenta
 printf 'name: ssh\nuses: ssh\ndry_run: true\n' | sudo tee /etc/sermo/services/ssh.yml
-sudo systemctl enable --now sermod
+sudo sermoctl config validate && sudo systemctl enable --now sermod
 ```
 
 Pasado un minuto, mira cómo está SSH y ejecuta lo que tiene que pasar antes de un reinicio:
@@ -45,8 +45,10 @@ sudo sermoctl preflight ssh
 `sudo sermoctl wizard service` enseña los demás servicios en marcha que Sermo conoce y escribe un fichero para cada uno
 de los que elijas. Aplícalos con `sudo sermoctl daemon reload` y, desde entonces, reinícialos con `sudo sermoctl restart
 nginx`. El perfil de nginx también comprueba HTTPS: si no lo usas, [desactiva su comprobación
-`cert`](docs/services.md#disabling-and-deleting-inherited-entries). Quita `dry_run` cuando quieras que Sermo reinicie un
-servicio por su cuenta, por ejemplo tras actualizar sus bibliotecas.
+`cert`](docs/services.md#disabling-and-deleting-inherited-entries). Para activar los reinicios automáticos con la
+configuración de fábrica, quita `dry_run: true` del fichero del servicio. El servicio heredará
+[`defaults.dry_run`](docs/configuration.md#global-defaults).
+Aplica el cambio con `sudo sermoctl config validate && sudo sermoctl daemon reload`.
 
 El panel web está en `http://127.0.0.1:9797` en el propio servidor y pide ese secreto. Desde tu ordenador, ábrelo a
 través de `ssh -L 9797:127.0.0.1:9797 SERVIDOR`. No lo actives nunca sin la contraseña: podría usarlo cualquier cuenta
