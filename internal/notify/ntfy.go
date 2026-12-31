@@ -29,31 +29,30 @@ const (
 // base https://host/ntfy, topic alerts). Publishing POSTs the topic in the
 // JSON body to that base, which keeps title and body structured.
 func parseNtfyWebhook(webhook string) (base, topic string, err error) {
-	u, err := url.Parse(webhook)
-	if err != nil || u.Host == "" {
-		return "", "", errors.New("ntfy webhook must be a full topic URL (https://server/topic)")
+	u, err := parseWebhookURL(webhook)
+	if err != nil {
+		return "", "", err
 	}
-	segments := strings.Split(strings.Trim(u.Path, "/"), "/")
-	topic = segments[len(segments)-1]
-	if topic == "" {
+	// A percent-encoded slash belongs to its segment, including in the
+	// reverse-proxy prefix. Split before decoding the topic.
+	prefix, segment, found := strings.CutLast(strings.TrimRight(u.EscapedPath(), "/"), "/")
+	if !found {
 		return "", "", errors.New("ntfy webhook must name a topic (https://server/topic)")
 	}
+	topic, _ = url.PathUnescape(segment)
 	// The rest of the URL stays: its userinfo or ?auth= may be what the server
 	// authenticates the publisher by.
-	u.Path, u.RawPath, u.Fragment = "", "", ""
-	if prefix := segments[:len(segments)-1]; len(prefix) > 0 {
-		u.Path = "/" + strings.Join(prefix, "/")
-	}
-	return u.String(), topic, nil
+	return pushEndpoint(u, prefix), topic, nil
 }
 
 // buildNtfy constructs an ntfy notifier from a config entry: `webhook` is the
 // topic URL and the optional `token` authenticates against a protected topic
 // via the Authorization header. Self-hosted push with no external dependency.
 func buildNtfy(name string, entry map[string]any) (Notifier, error) {
-	webhook := webhookURL(entry)
-	// Build validates the transport entry before invoking this constructor.
-	server, topic, _ := parseNtfyWebhook(webhook)
+	server, topic, err := parseNtfyWebhook(webhookURL(entry))
+	if err != nil {
+		return nil, err
+	}
 	var headers map[string]string
 	if token := cfgval.String(entry[KeyToken]); token != "" {
 		headers = map[string]string{httpx.HeaderAuthorization: ntfyBearerPrefix + token}

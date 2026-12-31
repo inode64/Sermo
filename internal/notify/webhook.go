@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"sermo/internal/cfgval"
@@ -139,5 +142,30 @@ func postWebhook(ctx context.Context, label, webhook string, headers map[string]
 	return nil
 }
 
-// webhookURL reads the webhook validated for an enabled notifier entry.
+// Validation errors reach logs and the dashboard. A URL parser error can
+// include credentials from the configured webhook.
+func parseWebhookURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	httpScheme := strings.HasPrefix(raw, webhookURLPrefixHTTP) || strings.HasPrefix(raw, webhookURLPrefixHTTPS)
+	if err != nil || u.Hostname() == "" || !httpScheme {
+		return nil, errors.New("must be an http(s) URL")
+	}
+	if port := u.Port(); port != "" {
+		if n, ok := cfgval.Int(port); !ok || !cfgval.ValidTCPPort(n) {
+			return nil, fmt.Errorf("port must be in %s", cfgval.TCPPortRange())
+		}
+	}
+	return u, nil
+}
+
+// Push endpoints change only the last segment. JoinPath would also clean
+// the proxy prefix. Both callers use EscapedPath and literal separators,
+// so every percent escape in the replacement path is complete.
+func pushEndpoint(u *url.URL, escapedPath string) string {
+	u.RawPath, u.Fragment = escapedPath, ""
+	u.Path, _ = url.PathUnescape(escapedPath)
+	return u.String()
+}
+
+// webhookURL reads the webhook for an enabled notifier entry.
 func webhookURL(entry map[string]any) string { return cfgval.String(entry[KeyWebhook]) }

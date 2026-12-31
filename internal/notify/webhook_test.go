@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
@@ -10,6 +11,61 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestWebhookRejectsInvalidDestinations(t *testing.T) {
+	for _, typ := range []string{TypeSlack, TypeTeams, TypeGotify, TypeNtfy} {
+		t.Run(typ, func(t *testing.T) {
+			for _, webhook := range []string{
+				"example.test/private",
+				"https:///private", "http://:8080/private", "https://example.test:0/private",
+				"https://example.test:65536/private", "https://example.test/%zz/private",
+			} {
+				entry := map[string]any{KeyType: typ, KeyWebhook: webhook, KeyToken: "fixture"}
+				if issues := ValidateEntry(entry); len(issues) != 1 || issues[0].Field != KeyWebhook || strings.Contains(issues[0].Suffix, "private") {
+					t.Errorf("ValidateEntry(%q) = %v, want one webhook error without the URL", webhook, issues)
+				}
+				built, warnings := Build(map[string]any{"demo": entry})
+				if len(built) != 0 || len(warnings) != 1 || !strings.Contains(warnings[0], KeyWebhook) || strings.Contains(warnings[0], "private") {
+					t.Errorf("Build(%q) built %d notifiers, warnings %v", webhook, len(built), warnings)
+				}
+			}
+		})
+	}
+}
+
+func TestPushWebhookPreservesProxyRoute(t *testing.T) {
+	for _, tc := range []struct {
+		typ, path, wantURI, wantTopic string
+	}{
+		{TypeGotify, "/push/?tenant=blue%2Fops", "/push/message?tenant=blue%2Fops", ""},
+		{TypeGotify, "/push#panel", "/push/message", ""},
+		{TypeGotify, "/org%2Fops//push/", "/org%2Fops//push/message", ""},
+		{TypeNtfy, "/org%2Fops/push/%61lerts/?tenant=blue", "/org%2Fops/push?tenant=blue", "alerts"},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				if r.RequestURI != tc.wantURI {
+					t.Errorf("request URI = %q, want %q", r.RequestURI, tc.wantURI)
+				}
+				var body struct {
+					Topic string `json:"topic"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Topic != tc.wantTopic {
+					t.Errorf("topic = %q, want %q, decode error = %v", body.Topic, tc.wantTopic, err)
+				}
+			}))
+			defer srv.Close()
+			entry := map[string]any{KeyType: tc.typ, KeyWebhook: srv.URL + tc.path, KeyToken: "fixture"}
+			built, warnings := Build(map[string]any{"demo": entry})
+			if len(warnings) != 0 {
+				t.Fatal(warnings)
+			}
+			if err := built["demo"].Send(t.Context(), Message{Subject: "recovered"}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestPushMessageFields(t *testing.T) {
 	tests := []struct {

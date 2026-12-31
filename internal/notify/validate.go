@@ -88,8 +88,8 @@ func validateGotifyConfig(entry map[string]any) []ValidationIssue {
 
 func validateNtfyConfig(entry map[string]any) []ValidationIssue {
 	issues := validateWebhookConfig(entry)
-	if webhook := webhookURL(entry); webhook != "" {
-		if _, _, err := parseNtfyWebhook(webhook); err != nil {
+	if len(issues) == 0 {
+		if _, _, err := parseNtfyWebhook(webhookURL(entry)); err != nil {
 			issues = append(issues, ValidationIssue{Field: KeyWebhook, Suffix: ": " + err.Error()})
 		}
 	}
@@ -130,15 +130,14 @@ func validateTelegramConfig(entry map[string]any) []ValidationIssue {
 
 func validateWebhookConfig(entry map[string]any) []ValidationIssue {
 	webhook := webhookURL(entry)
-	switch {
-	case webhook == "":
+	if webhook == "" {
 		typ := cfgval.String(entry[KeyType])
 		return []ValidationIssue{{Field: KeyWebhook, Suffix: " is required for a " + typ + " notifier"}}
-	case !strings.HasPrefix(webhook, webhookURLPrefixHTTP) && !strings.HasPrefix(webhook, webhookURLPrefixHTTPS):
-		return []ValidationIssue{{Field: KeyWebhook, Suffix: " must be an http(s) URL"}}
-	default:
-		return nil
 	}
+	if _, err := parseWebhookURL(webhook); err != nil {
+		return []ValidationIssue{{Field: KeyWebhook, Suffix: " " + err.Error()}}
+	}
+	return nil
 }
 
 func validateTTYConfig(entry map[string]any) []ValidationIssue {

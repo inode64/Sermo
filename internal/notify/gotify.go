@@ -23,12 +23,15 @@ const (
 // X-Gotify-Key header so it stays out of the URL. Self-hosted push with no
 // external dependency.
 func buildGotify(name string, entry map[string]any) (Notifier, error) {
-	webhook := webhookURL(entry)
+	webhook, err := parseWebhookURL(webhookURL(entry))
+	if err != nil {
+		return nil, err
+	}
 	token := cfgval.String(entry[KeyToken])
 	return &webhookNotifier{
 		name:    name,
 		typ:     TypeGotify,
-		webhook: strings.TrimRight(webhook, "/") + gotifyMessagePath,
+		webhook: pushEndpoint(webhook, strings.TrimRight(webhook.EscapedPath(), "/")+gotifyMessagePath),
 		headers: map[string]string{gotifyKeyHeader: token},
 		payload: gotifyPayload,
 	}, nil
