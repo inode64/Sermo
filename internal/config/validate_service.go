@@ -586,15 +586,7 @@ var buttonName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 // name must be URL-safe, the command a non-empty argv array and the timeout,
 // when given, a positive duration.
 func validateButtons(tree map[string]any, add addFunc) {
-	raw, present := tree[sectionButtons]
-	if !present {
-		return
-	}
-	section, ok := raw.(map[string]any)
-	if !ok {
-		add(validationMappingFormat, sectionButtons)
-		return
-	}
+	section := validateMappingSection(tree, sectionButtons, add)
 	for _, name := range slices.Sorted(maps.Keys(section)) {
 		path := sectionButtons + "." + name
 		if !buttonName.MatchString(name) {
@@ -605,9 +597,7 @@ func validateButtons(tree map[string]any, add addFunc) {
 			add(validationMappingFormat, path)
 			continue
 		}
-		for key := range unknownBlockKeys(entry, buttonKeys) {
-			add(validationNotSupportedFormat, path+"."+key)
-		}
+		rejectUnknownKeys(path, entry, buttonKeys, add)
 		if !cfgval.IsNonEmptyStringArray(entry[ButtonKeyCommand]) {
 			add("%s.%s must be a non-empty array", path, ButtonKeyCommand)
 		}

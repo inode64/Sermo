@@ -238,9 +238,7 @@ func validateGlobalEngine(cfg *Config, raw map[string]any, add addFunc) {
 	if !ok {
 		return
 	}
-	for key := range unknownBlockKeys(engine, validEngineKeys) {
-		add(validationNotSupportedFormat, engineFieldPath(key))
-	}
+	rejectUnknownKeys(SectionEngine, engine, validEngineKeys, add)
 	validateEngineDirectories(engine, add)
 	backend := cfgval.String(engine[EngineKeyBackend])
 	if _, err := servicemgr.ParseBackend(backend); err != nil {
@@ -304,9 +302,7 @@ func validateServiceRestartNotice(engine map[string]any, notifiers map[string]st
 		return
 	}
 	prefix := engineFieldPath(EngineKeyServiceRestartNotice)
-	for key := range unknownBlockKeys(notice, serviceRestartNoticeKeys) {
-		add(validationNotSupportedFormat, prefix+"."+key)
-	}
+	rejectUnknownKeys(prefix, notice, serviceRestartNoticeKeys, add)
 	if _, configured := notice[ServiceRestartNoticeKeyUptimeBelow]; !configured {
 		add(validationRequiredFormat, prefix+"."+ServiceRestartNoticeKeyUptimeBelow)
 	} else {
@@ -440,7 +436,7 @@ func validateGlobalDefaults(cfg *Config, raw map[string]any, add addFunc) {
 	case !isPositiveDuration(cooldown):
 		add(validationPositiveDurationFormat, defaultsPathPolicyCooldown, cooldown)
 	}
-	validateDefaultsKeys(defaults, add)
+	rejectUnknownKeys(sectionDefaults, defaults, validDefaultsKeys, add)
 	clearWindow, hasClearWindow := defaults[sectionClearWindow]
 	validateWindowBlock(defaultsFieldPath(sectionClearWindow), sectionClearWindow, clearWindow, hasClearWindow, add)
 	validateDefaultsVariables(defaults, add)
@@ -470,12 +466,6 @@ func validateGlobalDefaults(cfg *Config, raw map[string]any, add addFunc) {
 	}
 }
 
-func validateDefaultsKeys(defaults map[string]any, add addFunc) {
-	for key := range unknownBlockKeys(defaults, validDefaultsKeys) {
-		add(validationNotSupportedFormat, defaultsFieldPath(key))
-	}
-}
-
 // validateDefaultsGateBlock checks a global `defaults:` block that carries only
 // permission gates: it must be a mapping, may name nothing but the gates, and
 // each gate must be a boolean literal. The per-service data those blocks also
@@ -492,9 +482,7 @@ func validateDefaultsGateBlock(defaults map[string]any, block string, add addFun
 		return
 	}
 	prefix := defaultsFieldPath(block)
-	for key := range unknownBlockKeys(body, set(gates...)) {
-		add(validationNotSupportedFormat, prefix+"."+key)
-	}
+	rejectUnknownKeys(prefix, body, set(gates...), add)
 	validateGateFlags(prefix, body, add, gates...)
 }
 

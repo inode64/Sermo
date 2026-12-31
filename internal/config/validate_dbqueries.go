@@ -19,9 +19,7 @@ func validateDBQueriesWatch(name string, check, entry map[string]any, service bo
 	}
 	// A misspelt filter (exclude_user, database for databases) would silently
 	// widen what the watch alerts on and may stop.
-	for key := range unknownBlockKeys(check, dbQueriesCheckKeys) {
-		add(validationNotSupportedFormat, watchCheckFieldPath(name, key))
-	}
+	rejectUnknownKeys(checkPath, check, dbQueriesCheckKeys, add)
 	validateConnStrings(checkPath, check, add, checks.CheckKeyHost, checks.CheckKeySocket)
 	validateInterfaceFields(checkPath, check, add)
 	if _, present := check[checks.CheckKeyLevels]; present {
@@ -53,9 +51,7 @@ func validateDBQueriesWatch(name string, check, entry map[string]any, service bo
 func validateKillQueryAction(name string, raw any, cfg checks.DBQueryConfig, add addFunc) {
 	path := thenFieldPath(watchPath(name), WatchThenKeyKillQuery)
 	if spec, ok := raw.(map[string]any); ok {
-		for key := range unknownBlockKeys(spec, killQueryKeys) {
-			add(validationNotSupportedFormat, path+"."+key)
-		}
+		rejectUnknownKeys(path, spec, killQueryKeys, add)
 	}
 	if _, err := checks.ParseDBQueryKill(raw, cfg); err != nil {
 		add("%s %s", path, err)

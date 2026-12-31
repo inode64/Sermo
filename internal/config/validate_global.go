@@ -26,9 +26,7 @@ var validWebKeys = set(
 // is set to a valid TCP port; a `web` block without `port` (or with port omitted)
 // is valid and leaves the dashboard disabled, matching sermod.
 func validateWeb(webCfg map[string]any, add addFunc) {
-	for key := range unknownBlockKeys(webCfg, validWebKeys) {
-		add(validationNotSupportedFormat, SectionWeb+"."+key)
-	}
+	rejectUnknownKeys(SectionWeb, webCfg, validWebKeys, add)
 	if portRaw, present := webCfg[WebKeyPort]; present {
 		port, ok := cfgval.Int(portRaw)
 		if !ok || !cfgval.ValidTCPPort(port) {

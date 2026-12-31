@@ -30,9 +30,7 @@ func validateWatches(watches map[string]any, locksDir string, notifiers map[stri
 		}
 		validateWatchHeader(name, entry, add)
 		validateHostWatchFlags(name, entry, add)
-		for key := range unknownBlockKeys(entry, validHostWatchKeys) {
-			add(validationNotSupportedFormat, watchFieldPath(name, key))
-		}
+		rejectUnknownKeys(prefix, entry, validHostWatchKeys, add)
 		if cfgval.Disabled(entry) {
 			continue
 		}
@@ -559,7 +557,7 @@ func validateHookBlock(prefix string, block map[string]any, allow watchNativeAct
 	if !ok {
 		return
 	}
-	validateWatchThenKeys(prefix, then, add)
+	rejectUnknownKeys(prefix+"."+rules.RuleFieldThen, then, watchThenKeys, add)
 	// A hook in another shape would otherwise be dropped whenever notify or a
 	// native action already satisfies the block.
 	for _, key := range []string{WatchThenKeyHook, WatchThenKeyRecoverHook} {
@@ -630,12 +628,6 @@ func watchThenMapping(prefix string, block map[string]any, add addFunc) (map[str
 		add(validationMappingFormat, prefix+"."+rules.RuleFieldThen)
 	}
 	return then, ok
-}
-
-func validateWatchThenKeys(prefix string, then map[string]any, add addFunc) {
-	for key := range unknownBlockKeys(then, watchThenKeys) {
-		add(validationNotSupportedFormat, thenFieldPath(prefix, key))
-	}
 }
 
 func validateWatchNotifyInterval(prefix string, then map[string]any, hasNotifyOn bool, notify, defaultNotify []string, add addFunc) {
@@ -739,9 +731,7 @@ var validKillActionKeys = map[string]struct{}{
 // durations that only apply when escalating.
 func validateKillAction(prefix string, kill map[string]any, add addFunc) {
 	// A misspelt key would silently send the default TERM without escalation.
-	for key := range unknownBlockKeys(kill, validKillActionKeys) {
-		add(validationNotSupportedFormat, thenKillPath(prefix)+"."+key)
-	}
+	rejectUnknownKeys(thenKillPath(prefix), kill, validKillActionKeys, add)
 	if s := cfgval.String(kill[WatchKillKeySignal]); s != "" {
 		if _, err := process.ParseKillSignal(s); err != nil {
 			add("%s %q must be %s", thenKillPath(prefix)+"."+WatchKillKeySignal, s, process.KillSignalSummary)
@@ -1103,9 +1093,7 @@ func validateProcessWatch(name string, check, entry map[string]any, defaultNotif
 	}
 	// The conditions are ANDed, so a misspelt predicate would silently widen
 	// what the watch fires on and may kill.
-	for key := range unknownBlockKeys(check, processWatchCheckKeys) {
-		add(validationNotSupportedFormat, watchCheckFieldPath(name, key))
-	}
+	rejectUnknownKeys(watchCheckPath(name), check, processWatchCheckKeys, add)
 	_, hasCmd, err := checks.ProcessCommandPattern(check)
 	if err != nil {
 		add("%s.%s", watchCheckPath(name), err.Error())
