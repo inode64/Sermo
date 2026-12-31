@@ -89,10 +89,17 @@ func (n *webhookNotifier) Send(ctx context.Context, msg Message) error {
 	return sendWebhook(ctx, n.post, n.typ, n.webhook, n.headers, n.payload(msg))
 }
 
-// newWebhookNotifier constructs a webhook notifier from a config entry.
-func newWebhookNotifier(typ, name string, entry map[string]any, payload func(Message) []byte) (Notifier, error) {
-	webhook := webhookURL(entry)
-	return &webhookNotifier{name: name, typ: typ, webhook: webhook, payload: payload}, nil
+// webhookTransport is for incoming webhooks that use the configured URL
+// verbatim and differ only in their message format.
+func webhookTransport(payload func(Message) []byte) transport {
+	return transport{
+		validate: validateWebhookConfig,
+		build: func(name string, entry map[string]any) (Notifier, error) {
+			return &webhookNotifier{
+				name: name, typ: cfgval.String(entry[KeyType]), webhook: webhookURL(entry), payload: payload,
+			}, nil
+		},
+	}
 }
 
 // postWebhook POSTs a JSON payload and fails on a non-2xx answer; label names

@@ -2,8 +2,8 @@
 // such as email, configured under the global `notifiers` section and referenced
 // by name from a watch/check's `then.notify` list.
 //
-// New transports (slack, teams, …) plug in by registering a builder in the
-// `builders` map keyed by `type`; the rest of the system addresses every
+// New transports register a builder and validator in the `transports` map
+// keyed by `type`. The rest of the system addresses every
 // transport uniformly through the Notifier interface. Keep this extensible:
 // adding a transport must not require changes outside this package and the docs
 // (see AGENTS.md "Execution").
@@ -150,8 +150,8 @@ var transports = map[string]transport{
 	TypeEmail:    {build: buildEmail, validate: validateEmailConfig},
 	TypeGotify:   {build: buildGotify, validate: validateGotifyConfig},
 	TypeNtfy:     {build: buildNtfy, validate: validateNtfyConfig},
-	TypeSlack:    {build: buildSlack, validate: validateWebhookConfig(TypeSlack)},
-	TypeTeams:    {build: buildTeams, validate: validateWebhookConfig(TypeTeams)},
+	TypeSlack:    webhookTransport(slackPayload),
+	TypeTeams:    webhookTransport(teamsPayload),
 	TypeTelegram: {build: buildTelegram, validate: validateTelegramConfig},
 	TypeTTY:      {build: buildTTY, validate: validateTTYConfig},
 	TypeWall:     {build: buildWall, validate: validateWallConfig},

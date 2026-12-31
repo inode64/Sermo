@@ -79,7 +79,7 @@ func validateEmailConfig(entry map[string]any) []ValidationIssue {
 }
 
 func validateGotifyConfig(entry map[string]any) []ValidationIssue {
-	issues := validateWebhookConfig(TypeGotify)(entry)
+	issues := validateWebhookConfig(entry)
 	if cfgval.String(entry[KeyToken]) == "" {
 		issues = append(issues, ValidationIssue{Field: KeyToken, Suffix: " is required for a gotify notifier"})
 	}
@@ -87,8 +87,8 @@ func validateGotifyConfig(entry map[string]any) []ValidationIssue {
 }
 
 func validateNtfyConfig(entry map[string]any) []ValidationIssue {
-	issues := validateWebhookConfig(TypeNtfy)(entry)
-	if webhook := cfgval.String(entry[KeyWebhook]); webhook != "" {
+	issues := validateWebhookConfig(entry)
+	if webhook := webhookURL(entry); webhook != "" {
 		if _, _, err := parseNtfyWebhook(webhook); err != nil {
 			issues = append(issues, ValidationIssue{Field: KeyWebhook, Suffix: ": " + err.Error()})
 		}
@@ -128,17 +128,16 @@ func validateTelegramConfig(entry map[string]any) []ValidationIssue {
 	return issues
 }
 
-func validateWebhookConfig(typ string) func(map[string]any) []ValidationIssue {
-	return func(entry map[string]any) []ValidationIssue {
-		webhook := cfgval.String(entry[KeyWebhook])
-		switch {
-		case webhook == "":
-			return []ValidationIssue{{Field: KeyWebhook, Suffix: " is required for a " + typ + " notifier"}}
-		case !strings.HasPrefix(webhook, webhookURLPrefixHTTP) && !strings.HasPrefix(webhook, webhookURLPrefixHTTPS):
-			return []ValidationIssue{{Field: KeyWebhook, Suffix: " must be an http(s) URL"}}
-		default:
-			return nil
-		}
+func validateWebhookConfig(entry map[string]any) []ValidationIssue {
+	webhook := webhookURL(entry)
+	switch {
+	case webhook == "":
+		typ := cfgval.String(entry[KeyType])
+		return []ValidationIssue{{Field: KeyWebhook, Suffix: " is required for a " + typ + " notifier"}}
+	case !strings.HasPrefix(webhook, webhookURLPrefixHTTP) && !strings.HasPrefix(webhook, webhookURLPrefixHTTPS):
+		return []ValidationIssue{{Field: KeyWebhook, Suffix: " must be an http(s) URL"}}
+	default:
+		return nil
 	}
 }
 

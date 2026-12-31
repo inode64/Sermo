@@ -30,13 +30,6 @@ const (
 	teamsTextWrapKey           = "wrap"
 )
 
-// buildTeams constructs a Microsoft Teams incoming-webhook notifier (a Teams
-// Workflows / Power Automate "when a webhook request is received" URL) from a
-// config entry.
-func buildTeams(name string, entry map[string]any) (Notifier, error) {
-	return newWebhookNotifier(TypeTeams, name, entry, teamsPayload)
-}
-
 // teamsPayload renders the Teams webhook body as a message with one Adaptive
 // Card: the subject as the bold lead line and the detail (the SERMO_* fields)
 // in a monospace block — the same layout as the slack payload.

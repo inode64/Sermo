@@ -16,11 +16,6 @@ const (
 // slackEscaper encodes the three characters Slack reserves in message text.
 var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-// buildSlack constructs a Slack incoming-webhook notifier from a config entry.
-func buildSlack(name string, entry map[string]any) (Notifier, error) {
-	return newWebhookNotifier(TypeSlack, name, entry, slackPayload)
-}
-
 // slackPayload renders the Slack incoming-webhook body as one attachment whose
 // bar carries the message's colour — its severity, or green for a recovery —
 // so a channel reads the grade at a glance. The subject is the title, linked
