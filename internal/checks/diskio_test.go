@@ -133,9 +133,24 @@ func TestParseDiskIOSample(t *testing.T) {
 		t.Fatalf("sample = %+v", got)
 	}
 
-	fields[diskStatsSectorsReadIndex] = "bad"
-	if _, err := parseDiskIOSample(fields); err == nil || !strings.Contains(err.Error(), "sectors_read") {
-		t.Fatalf("malformed sectors_read err = %v, want named parse error", err)
+	// Introduce errors from right to left so the first bad column must win.
+	for _, counter := range []struct {
+		index int
+		name  string
+	}{
+		{12, "io_ticks_ms"},
+		{10, "write_ticks_ms"},
+		{9, "sectors_written"},
+		{7, "writes_completed"},
+		{6, "read_ticks_ms"},
+		{5, "sectors_read"},
+		{3, "reads_completed"},
+	} {
+		fields[counter.index] = "bad"
+		sample, err := parseDiskIOSample(fields)
+		if err == nil || !strings.HasPrefix(err.Error(), counter.name+":") || sample != (DiskIOSample{}) {
+			t.Errorf("malformed %s: got %+v, %v", counter.name, sample, err)
+		}
 	}
 }
 

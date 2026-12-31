@@ -20,13 +20,6 @@ const (
 	diskStatsSectorsWrittenIndex  = 9
 	diskStatsWriteTicksMsIndex    = 10
 	diskStatsIOTicksMsIndex       = 12
-	diskStatsReadsCompletedField  = "reads_completed"
-	diskStatsSectorsReadField     = "sectors_read"
-	diskStatsReadTicksMsField     = "read_ticks_ms"
-	diskStatsWritesCompletedField = "writes_completed"
-	diskStatsSectorsWrittenField  = "sectors_written"
-	diskStatsWriteTicksMsField    = "write_ticks_ms"
-	diskStatsIOTicksMsField       = "io_ticks_ms"
 )
 
 // DiskIOSample is one observation of a block device's /proc/diskstats counters
@@ -189,49 +182,25 @@ func defaultDiskIOSampler(device string) (DiskIOSample, error) {
 }
 
 func parseDiskIOSample(fields []string) (DiskIOSample, error) {
-	readsCompleted, err := diskIOUint(fields, diskStatsReadsCompletedIndex, diskStatsReadsCompletedField)
-	if err != nil {
-		return DiskIOSample{}, err
+	var sample DiskIOSample
+	for _, counter := range [...]struct {
+		index int
+		name  string
+		value *uint64
+	}{
+		{diskStatsReadsCompletedIndex, "reads_completed", &sample.ReadsCompleted},
+		{diskStatsSectorsReadIndex, "sectors_read", &sample.SectorsRead},
+		{diskStatsReadTicksMsIndex, "read_ticks_ms", &sample.ReadTicksMs},
+		{diskStatsWritesCompletedIndex, "writes_completed", &sample.WritesCompleted},
+		{diskStatsSectorsWrittenIndex, "sectors_written", &sample.SectorsWritten},
+		{diskStatsWriteTicksMsIndex, "write_ticks_ms", &sample.WriteTicksMs},
+		{diskStatsIOTicksMsIndex, "io_ticks_ms", &sample.IOTicksMs},
+	} {
+		n, err := strconv.ParseUint(fields[counter.index], numericBaseDecimal, numericBits64)
+		if err != nil {
+			return DiskIOSample{}, fmt.Errorf("%s: %w", counter.name, err)
+		}
+		*counter.value = n
 	}
-	sectorsRead, err := diskIOUint(fields, diskStatsSectorsReadIndex, diskStatsSectorsReadField)
-	if err != nil {
-		return DiskIOSample{}, err
-	}
-	readTicksMs, err := diskIOUint(fields, diskStatsReadTicksMsIndex, diskStatsReadTicksMsField)
-	if err != nil {
-		return DiskIOSample{}, err
-	}
-	writesCompleted, err := diskIOUint(fields, diskStatsWritesCompletedIndex, diskStatsWritesCompletedField)
-	if err != nil {
-		return DiskIOSample{}, err
-	}
-	sectorsWritten, err := diskIOUint(fields, diskStatsSectorsWrittenIndex, diskStatsSectorsWrittenField)
-	if err != nil {
-		return DiskIOSample{}, err
-	}
-	writeTicksMs, err := diskIOUint(fields, diskStatsWriteTicksMsIndex, diskStatsWriteTicksMsField)
-	if err != nil {
-		return DiskIOSample{}, err
-	}
-	ioTicksMs, err := diskIOUint(fields, diskStatsIOTicksMsIndex, diskStatsIOTicksMsField)
-	if err != nil {
-		return DiskIOSample{}, err
-	}
-	return DiskIOSample{
-		ReadsCompleted:  readsCompleted,
-		SectorsRead:     sectorsRead,
-		ReadTicksMs:     readTicksMs,
-		WritesCompleted: writesCompleted,
-		SectorsWritten:  sectorsWritten,
-		WriteTicksMs:    writeTicksMs,
-		IOTicksMs:       ioTicksMs,
-	}, nil
-}
-
-func diskIOUint(fields []string, index int, name string) (uint64, error) {
-	n, err := strconv.ParseUint(fields[index], numericBaseDecimal, numericBits64)
-	if err != nil {
-		return 0, fmt.Errorf("%s: %w", name, err)
-	}
-	return n, nil
+	return sample, nil
 }

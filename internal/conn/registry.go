@@ -175,36 +175,30 @@ var defaultRegistry = mustRegistry(builtinProtocolRegistrations)
 //nolint:ireturn // The public registry API returns the protocol interface selected at runtime.
 func Lookup(name string) (Protocol, bool) { return defaultRegistry.lookup(name) }
 
+// Unknown names have no capabilities. The zero registration keeps all
+// capability queries consistent for missing protocols and aliases.
+func lookupRegistration(name string) protocolRegistration {
+	protocol, _ := Lookup(name)
+	registration, _ := protocolRegistrationFor(protocol)
+	return registration
+}
+
 // SocketOnly reports whether name selects a protocol that can only be reached
 // through a Unix socket. Such a protocol cannot honor host or port settings.
 func SocketOnly(name string) bool {
-	protocol, ok := Lookup(name)
-	if !ok {
-		return false
-	}
-	registration, ok := protocolRegistrationFor(protocol)
-	return ok && registration.socketOnly
+	return lookupRegistration(name).socketOnly
 }
 
 // SupportsTLS reports whether name selects a protocol whose probe honors `tls`.
 func SupportsTLS(name string) bool {
-	protocol, ok := Lookup(name)
-	if !ok {
-		return false
-	}
-	registration, ok := protocolRegistrationFor(protocol)
-	return ok && registration.tls
+	return lookupRegistration(name).tls
 }
 
 // SupportsSocket reports whether name selects a protocol whose probe honors a
 // configured Unix socket. The other protocols only dial host/port.
 func SupportsSocket(name string) bool {
-	protocol, ok := Lookup(name)
-	if !ok {
-		return false
-	}
-	registration, ok := protocolRegistrationFor(protocol)
-	return ok && (registration.socket || registration.socketOnly || registration.defaultSocket != "")
+	registration := lookupRegistration(name)
+	return registration.socket || registration.socketOnly || registration.defaultSocket != ""
 }
 
 // Prepare returns the registered protocol selected by name together with a
