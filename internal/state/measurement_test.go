@@ -165,3 +165,23 @@ func TestRecordMetricDropsNonFiniteValues(t *testing.T) {
 		t.Fatalf("summary = %+v, want only the finite sample", stat)
 	}
 }
+
+func TestMeasurementWindowIncludesBothBoundaryBuckets(t *testing.T) {
+	s := openTemp(t)
+	last := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
+	first := last.Add(-time.Hour)
+	from := first.Add(30 * time.Second)
+	for i, at := range []time.Time{first.Add(-time.Minute), first, last, last.Add(time.Minute)} {
+		if err := s.RecordMeasurement("web", "http", float64(i), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stat, err := s.MeasurementSummary("web", "http", last.Sub(from), last)
+	if err != nil || stat.Count != 2 || stat.Min != 1 || stat.Max != 2 {
+		t.Fatalf("summary = %+v, %v, want the two boundary minutes", stat, err)
+	}
+	points, err := s.MeasurementSeries("web", "http", from, last)
+	if err != nil || len(points) != 2 || !points[0].Start.Equal(first) || !points[1].Start.Equal(last) {
+		t.Fatalf("series = %+v, %v, want buckets starting at %v and %v", points, err, first, last)
+	}
+}

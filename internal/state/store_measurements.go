@@ -122,15 +122,13 @@ func writeMetricBucket(ctx context.Context, exec statementExecutor, m metricSeri
 // window ending at now. The average stays weight-correct at every resolution
 // because n and sum_v are consolidated together.
 func (s *Store) summary(m metricSeries, span time.Duration, now time.Time) (MeasurementStat, error) {
-	from := now.Add(-span)
-	stored := s.retention.archiveFor(from, now)
-	lo, hi := alignBucket(from, stored.Res), alignBucket(now, stored.Res)+stored.Res
+	res, lo, hi := s.retention.bucketRange(now.Add(-span), now)
 	agg, err := summaryFromRow(s.reader.QueryRowContext(s.sqlCtx(), metricSummaryStmt,
-		stored.Res, m.scope, m.service, m.check, m.metric, lo, hi))
+		res, m.scope, m.service, m.check, m.metric, lo, hi))
 	if err != nil {
 		return MeasurementStat{}, err
 	}
-	if stored.Res == resMinute {
+	if res == resMinute {
 		for _, pending := range s.pending.metricBuckets(m, lo, hi) {
 			agg = agg.plus(pending)
 		}
@@ -142,23 +140,20 @@ func (s *Store) summary(m metricSeries, span time.Duration, now time.Time) (Meas
 	return stat, nil
 }
 
-// series returns the series' points in [from, to), oldest first, at the
+// series returns the series' buckets covering [from, to], oldest first, at the
 // resolution that window is stored at. Buckets with no observation are absent
 // (gaps), as in SLASeries.
 func (s *Store) series(m metricSeries, from, to time.Time) ([]MeasurementPoint, error) {
-	stored := s.retention.archiveFor(from, to)
-	// As in loadSLASeries the upper bound covers the bucket holding `to`, so the
-	// newest still-filling bucket stays in the series.
-	lo, hi := alignBucket(from, stored.Res), alignBucket(to, stored.Res)+stored.Res
+	res, lo, hi := s.retention.bucketRange(from, to)
 	rows, err := s.reader.QueryContext(s.sqlCtx(), metricSeriesStmt,
-		stored.Res, m.scope, m.service, m.check, m.metric, lo, hi)
+		res, m.scope, m.service, m.check, m.metric, lo, hi)
 	if err != nil {
 		return nil, fmt.Errorf("load %s series for %s: %w", m.kind(), m.target(), err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	var pending map[int64]metricAggregate
-	if stored.Res == resMinute {
+	if res == resMinute {
 		pending = s.pending.metricBuckets(m, lo, hi)
 	}
 	var out []MeasurementPoint
@@ -201,7 +196,7 @@ func (s *Store) MeasurementSummary(service, check string, span time.Duration, no
 	return s.summary(checkLatencySeries(service, check), span, now)
 }
 
-// MeasurementSeries returns a check's latency points in [from, to), oldest first.
+// MeasurementSeries returns a check's latency buckets covering [from, to], oldest first.
 func (s *Store) MeasurementSeries(service, check string, from, to time.Time) ([]MeasurementPoint, error) {
 	return s.series(checkLatencySeries(service, check), from, to)
 }
@@ -212,7 +207,7 @@ func (s *Store) MetricSummary(service, check, metric string, span time.Duration,
 	return s.summary(checkMetricSeries(service, check, metric), span, now)
 }
 
-// MetricSeries returns a named metric's points in [from, to), oldest first.
+// MetricSeries returns a named metric's buckets covering [from, to], oldest first.
 func (s *Store) MetricSeries(service, check, metric string, from, to time.Time) ([]MeasurementPoint, error) {
 	return s.series(checkMetricSeries(service, check, metric), from, to)
 }
@@ -223,7 +218,7 @@ func (s *Store) DaemonMetricSummary(metric string, span time.Duration, now time.
 	return s.summary(daemonRuntimeSeries(metric), span, now)
 }
 
-// DaemonMetricSeries returns a daemon metric's points in [from, to), oldest first.
+// DaemonMetricSeries returns a daemon metric's buckets covering [from, to], oldest first.
 func (s *Store) DaemonMetricSeries(metric string, from, to time.Time) ([]MeasurementPoint, error) {
 	return s.series(daemonRuntimeSeries(metric), from, to)
 }
@@ -234,7 +229,7 @@ func (s *Store) ServiceMetricSummary(service, metric string, span time.Duration,
 	return s.summary(serviceRuntimeSeries(service, metric), span, now)
 }
 
-// ServiceMetricSeries returns a service runtime metric's points in [from, to),
+// ServiceMetricSeries returns a service runtime metric's buckets covering [from, to],
 // oldest first.
 func (s *Store) ServiceMetricSeries(service, metric string, from, to time.Time) ([]MeasurementPoint, error) {
 	return s.series(serviceRuntimeSeries(service, metric), from, to)

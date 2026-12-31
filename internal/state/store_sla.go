@@ -137,7 +137,7 @@ type SLAPoint struct {
 	SLACounts
 }
 
-// SLASeries returns a service's availability points in [from, to), oldest first,
+// SLASeries returns a service's availability buckets covering [from, to], oldest first,
 // at the resolution that window is stored at. Unmonitored buckets are absent
 // (gaps) rather than zero rows, so a caller can render excluded periods
 // distinctly from downtime.
@@ -145,7 +145,7 @@ func (s *Store) SLASeries(service string, from, to time.Time) ([]SLAPoint, error
 	return s.loadSLASeries(service, "", from, to)
 }
 
-// CheckSLASeries returns one check's availability points in [from, to), oldest
+// CheckSLASeries returns one check's availability buckets covering [from, to], oldest
 // first. Unobserved buckets are absent.
 func (s *Store) CheckSLASeries(service, check string, from, to time.Time) ([]SLAPoint, error) {
 	return s.loadSLASeries(service, check, from, to)
@@ -155,16 +155,14 @@ func (s *Store) CheckSLASeries(service, check string, from, to time.Time) ([]SLA
 // archive is chosen from the requested span, so a report window and a series
 // for the same range resolve to the same stored buckets.
 func (s *Store) sumSLA(service string, span time.Duration, now time.Time) (SLAValue, error) {
-	from := now.Add(-span)
-	stored := s.retention.archiveFor(from, now)
-	lo, hi := alignBucket(from, stored.Res), alignBucket(now, stored.Res)+stored.Res
+	res, lo, hi := s.retention.bucketRange(now.Add(-span), now)
 	var value SLAValue
 	if err := s.reader.QueryRowContext(s.sqlCtx(), slaSumStmt,
-		stored.Res, service, "", lo, hi,
+		res, service, "", lo, hi,
 	).Scan(&value.Up, &value.Total, &value.DownBuckets); err != nil {
 		return SLAValue{}, fmt.Errorf("sum %s for %s: %w", slaKind(""), slaTarget(service, ""), err)
 	}
-	if stored.Res == resMinute {
+	if res == resMinute {
 		// A pending bucket is normally not stored yet; one a previous process
 		// wrote at its stop may count its failed minute twice until it ends.
 		for _, agg := range s.pending.slaBuckets(service, "", lo, hi) {
@@ -181,20 +179,15 @@ func (s *Store) loadSLASeries(service, check string, from, to time.Time) ([]SLAP
 	// every caller passes now. A range that both starts and ends in the past is
 	// therefore resolved by its span, which may name an archive whose retention has
 	// already dropped it; it then legitimately returns no rows.
-	stored := s.retention.archiveFor(from, to)
-	// The upper bound covers the bucket holding `to` rather than truncating to
-	// its start, so the newest (still filling) bucket is not dropped from the
-	// series. A bucket start is never in the future, so nothing beyond `to` can
-	// appear.
-	lo, hi := alignBucket(from, stored.Res), alignBucket(to, stored.Res)+stored.Res
-	rows, err := s.reader.QueryContext(s.sqlCtx(), slaSeriesStmt, stored.Res, service, check, lo, hi)
+	res, lo, hi := s.retention.bucketRange(from, to)
+	rows, err := s.reader.QueryContext(s.sqlCtx(), slaSeriesStmt, res, service, check, lo, hi)
 	if err != nil {
 		return nil, fmt.Errorf("load %s series for %s: %w", slaKind(check), slaTarget(service, check), err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	var pending map[int64]slaAggregate
-	if stored.Res == resMinute {
+	if res == resMinute {
 		pending = s.pending.slaBuckets(service, check, lo, hi)
 	}
 	var out []SLAPoint
@@ -229,7 +222,7 @@ func slaPoint(bucket int64, agg slaAggregate) SLAPoint {
 	return SLAPoint{Start: time.Unix(bucket, 0).UTC(), Up: agg.up, Total: agg.total, DownBuckets: agg.down()}
 }
 
-// SeriesResolution is the bucket span a series request for [from, to) resolves to.
+// SeriesResolution is the bucket span a series request for [from, to] resolves to.
 // Callers rendering a series report it, so a reader knows whether a row is a minute
 // or a day; inferring it back from the returned points cannot work for a series with
 // a single point.

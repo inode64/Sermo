@@ -165,6 +165,13 @@ func (r Retention) archiveFor(from, now time.Time) archive {
 	return ladder[archiveCount-1]
 }
 
+// bucketRange includes the buckets containing both endpoints, even when `to`
+// starts a new bucket. SQL and pending reads use an exclusive upper bound.
+func (r Retention) bucketRange(from, to time.Time) (res, lo, hi int64) {
+	res = r.archiveFor(from, to).Res
+	return res, alignBucket(from, res), alignBucket(to, res) + res
+}
+
 // alignBucket truncates t to the start of its bucket at resolution res. The
 // floor is explicit because Go integer division truncates toward zero, which
 // would round pre-epoch instants the wrong way.
