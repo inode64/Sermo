@@ -138,8 +138,13 @@ func (c *Config) materializeRegistry(ctx context.Context, names []string, reg ma
 		}
 	}
 	for _, tmpl := range templates {
-		c.recordTemplateValidationIssues(tmpl)
 		body := c.templateBody(tmpl, kind)
+		if !c.validateTemplate(tmpl, body) {
+			// Invalid discovery metadata must not turn a required path into
+			// an unrestricted match, even for catalog readers before Validate.
+			c.dropTemplate(tmpl.Name, reg, kind)
+			continue
+		}
 		toks := tokensFor(tmpl.Name)
 		instances := c.materializeTemplate(ctx, tmpl, body, toks, kind)
 		for _, inst := range instances {
@@ -154,9 +159,11 @@ func (c *Config) materializeRegistry(ctx context.Context, names []string, reg ma
 	}
 }
 
-func (c *Config) recordTemplateValidationIssues(tmpl *Document) {
+func (c *Config) validateTemplate(tmpl *Document, body map[string]any) bool {
+	valid := true
 	scope := documentScope(tmpl)
 	add := func(format string, args ...any) {
+		valid = false
 		c.validationIssues = append(c.validationIssues, Issue{Scope: scope, Msg: fmt.Sprintf(format, args...)})
 	}
 	// templateBody silently skips a base it cannot find, and folds a base
@@ -166,7 +173,8 @@ func (c *Config) recordTemplateValidationIssues(tmpl *Document) {
 			add("%s %q must name an existing catalog service that is not a template", ServiceKeyUses, base)
 		}
 	}
-	validateVersions(tmpl.Body, add)
+	validateVersions(body, add)
+	return valid
 }
 
 func (c *Config) recordMaterializedNameCollision(kind string, tmpl, inst, existing *Document) {

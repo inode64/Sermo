@@ -51,8 +51,8 @@ preflight:
 	}
 	issues := Validate(cfg)
 	mustHave(t, issues, "versions.current_from[0] must be a non-empty path string")
-	mustHave(t, issues, "versions.current_from[1] must be a path string or list of path strings")
-	mustHave(t, issues, "versions.current_from[2] must be a path string or list of path strings")
+	mustHave(t, issues, "versions.current_from[1] must be a single string")
+	mustHave(t, issues, "versions.current_from[2] must be a single string")
 }
 
 func TestValidateVersionsSuffixSpecs(t *testing.T) {
@@ -78,5 +78,72 @@ preflight:
 	issues := Validate(cfg)
 	mustHave(t, issues, "versions.suffix[1] must be a non-empty suffix glob")
 	mustHave(t, issues, `versions.suffix[2] must start with a literal separator, not a wildcard: "*" would consume the version itself`)
-	mustHave(t, issues, "versions.suffix[3] must be a suffix glob string or list of suffix glob strings")
+	mustHave(t, issues, "versions.suffix[3] must be a single string")
+}
+
+func TestInvalidVersionsDoNotDiscoverInstances(t *testing.T) {
+	missing := t.TempDir() + "/${instance}.yml"
+	for _, tc := range []struct {
+		name, versions, want string
+	}{
+		{"wrong block", "false", "versions must be a mapping"},
+		{"misspelled key", "{ requires: true }", "versions.requires is not supported"},
+		{"mapped requirement", "{ require: { path: \"" + missing + "\" } }", "versions.require must be a path string"},
+		{"empty requirement", "{ require: '' }", "versions.require must be a non-empty path string"},
+		{"empty list", "{ require: [] }", "versions.require must contain at least one path"},
+		{"mixed list", "{ require: [\"" + missing + "\", false] }", "versions.require[1] must be a single string"},
+		{"nested list", "{ require: [[\"" + missing + "\"]] }", "versions.require[0] must be a single string"},
+		{"misplaced backend", "{ from: [{ systemd: \"" + missing + "\" }] }", "versions.from[0] must be a single string"},
+		{"nested suffix", "{ suffix: [['_*']] }", "versions.suffix[0] must be a single string"},
+		{"quoted flag", "{ unversioned: 'true' }", "versions.unversioned must be a boolean or a mapping"},
+		{"quoted override", "{ unversioned: { enabled: 'true' } }", "versions.unversioned.enabled must be true or false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			global := writeConfig(t, map[string]string{
+				"sermo.yml":                baseGlobal,
+				"catalog/services/vpn.yml": "name: vpn-%i\nservice: vpn@${instance}\nversions: " + tc.versions + "\n",
+			})
+			cfg, err := loadConfig(t, global, withServiceUnits(backendSystemd, []string{"vpn@a.service"}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, found := cfg.CatalogServices["vpn-a"]; found {
+				t.Error("discovered vpn-a from invalid template metadata")
+			}
+			mustHave(t, Validate(cfg), tc.want)
+		})
+	}
+}
+
+func TestTemplateValidatesInheritedRequirements(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.yml", "enabled: true\n")
+	for _, tc := range []struct {
+		name, require string
+		valid         bool
+	}{
+		{"invalid", "true", false},
+		{"second candidate", "[\"" + dir + "/missing\", \"" + dir + "/${instance}.yml\"]", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			global := writeConfig(t, map[string]string{
+				"sermo.yml":                 baseGlobal,
+				"catalog/services/base.yml": "name: base\nservice: base\nversions: { require: " + tc.require + " }\n",
+				"catalog/services/vpn.yml":  "name: vpn-%i\nuses: base\nservice: vpn@${instance}\n",
+			})
+			cfg, err := loadConfig(t, global, withServiceUnits(backendSystemd, []string{"vpn@a.service", "vpn@b.service"}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, found := cfg.CatalogServices["vpn-a"]; found != tc.valid || cfg.CatalogServices["vpn-b"] != nil {
+				t.Errorf("unexpected instances for require %s: %v", tc.require, cfg.CatalogServiceNames)
+			}
+			issues := Validate(cfg)
+			if !tc.valid {
+				mustHave(t, issues, "versions.require must be a path string")
+			} else if len(issues) != 0 {
+				t.Fatalf("valid inherited requirement rejected: %v", issues)
+			}
+		})
+	}
 }

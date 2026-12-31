@@ -43,7 +43,9 @@ const (
 
 	versionsPathCurrentFrom = keyVersions + "." + keyVersionsCurrentFrom
 	versionsPathFrom        = keyVersions + "." + keyVersionsFrom
+	versionsPathRequire     = keyVersions + "." + keyVersionsRequire
 	versionsPathSuffix      = keyVersions + "." + keyVersionsSuffix
+	versionsPathUnversioned = keyVersions + "." + keyVersionsUnversioned
 
 	mountPath           = StorageKeyMount
 	mountPathRefcount   = mountPath + "." + MountKeyRefcount

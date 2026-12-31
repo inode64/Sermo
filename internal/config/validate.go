@@ -757,39 +757,67 @@ func versionFromCycle(cfg *Config, start string) []string {
 }
 
 func validateVersions(body map[string]any, add addFunc) {
-	versions, ok := body[keyVersions].(map[string]any)
-	if !ok {
+	versions := validateMappingSection(body, keyVersions, add)
+	if versions == nil {
 		return
 	}
+	allowed := set(keyVersionsFrom, keyVersionsCurrentFrom, keyVersionsRequire, keyVersionsSuffix, keyVersionsUnversioned)
+	rejectUnknownKeys(keyVersions, versions, allowed, add)
 	if raw, present := versions[keyVersionsFrom]; present {
-		validateVersionsFromValue(versionsPathFrom, raw, add)
+		validateVersionsFromValue(raw, add)
 	}
 	if raw, present := versions[keyVersionsCurrentFrom]; present {
-		validateVersionsCurrentFromValue(versionsPathCurrentFrom, raw, add)
+		validateVersionItems(versionsPathCurrentFrom, raw, add, validateVersionPath)
+	}
+	if raw, present := versions[keyVersionsRequire]; present {
+		if list, ok := raw.([]any); ok && len(list) == 0 {
+			add("%s must contain at least one path", versionsPathRequire)
+		}
+		validateVersionItems(versionsPathRequire, raw, add, validateVersionPath)
 	}
 	if raw, present := versions[keyVersionsSuffix]; present {
-		validateVersionsSuffixValue(versionsPathSuffix, raw, add)
+		validateVersionItems(versionsPathSuffix, raw, add, validateVersionsSuffixValue)
 	}
+	if raw, present := versions[keyVersionsUnversioned]; present {
+		switch v := raw.(type) {
+		case bool:
+		case map[string]any:
+			validateGateFlags(versionsPathUnversioned, v, add, keyEnabled)
+		default:
+			add("%s must be a boolean or a mapping", versionsPathUnversioned)
+		}
+	}
+}
+
+// Discovery reads a scalar or one list level with cfgval.StringList. Recursing
+// here would accept nested entries that the reader silently discards.
+func validateVersionItems(path string, raw any, add addFunc, validate func(string, any, addFunc)) {
+	if list, ok := raw.([]any); ok {
+		for i, item := range list {
+			itemPath := fmt.Sprintf(validationListIndexFormat, path, i)
+			if _, ok := item.(string); !ok {
+				add("%s must be a single string", itemPath)
+				continue
+			}
+			validate(itemPath, item, add)
+		}
+		return
+	}
+	validate(path, raw, add)
 }
 
 // validateVersionsSuffixValue rejects a suffix glob that cannot leave a version
 // behind. A bare wildcard would erase the whole captured value, so a suffix must
 // begin with a literal character that separates it from the version.
 func validateVersionsSuffixValue(path string, raw any, add addFunc) {
-	switch v := raw.(type) {
-	case string:
-		switch {
-		case v == "":
-			add("%s must be a non-empty suffix glob", path)
-		case v[0] == '*' || v[0] == '?':
-			add("%s must start with a literal separator, not a wildcard: %q would consume the version itself", path, v)
-		}
-	case []any:
-		for i, item := range v {
-			validateVersionsSuffixValue(fmt.Sprintf(validationListIndexFormat, path, i), item, add)
-		}
-	default:
+	v, ok := raw.(string)
+	switch {
+	case !ok:
 		add("%s must be a suffix glob string or list of suffix glob strings", path)
+	case v == "":
+		add("%s must be a non-empty suffix glob", path)
+	case v[0] == '*' || v[0] == '?':
+		add("%s must start with a literal separator, not a wildcard: %q would consume the version itself", path, v)
 	}
 }
 
@@ -805,50 +833,28 @@ func policyCooldown(tree map[string]any) (string, bool) {
 	return cfgval.String(v), true
 }
 
-func validateVersionsFromValue(path string, raw any, add addFunc) {
+func validateVersionsFromValue(raw any, add addFunc) {
 	switch v := raw.(type) {
-	case string:
-		if v == "" {
-			add("%s must be a non-empty path string", path)
-		}
-	case []any:
-		for i, item := range v {
-			validateVersionsFromValue(fmt.Sprintf(validationListIndexFormat, path, i), item, add)
-		}
+	case string, []any:
+		validateVersionItems(versionsPathFrom, raw, add, validateVersionPath)
 	case map[string]any:
 		for _, key := range slices.Sorted(maps.Keys(v)) {
 			if key != backendSystemd && key != backendOpenRC {
-				add("%s.%s is not supported; use systemd or openrc", path, key)
+				add("%s.%s is not supported; use systemd or openrc", versionsPathFrom, key)
 				continue
 			}
-			validateVersionsFromBranch(fmt.Sprintf("%s.%s", path, key), v[key], add)
+			validateVersionItems(versionsPathFrom+"."+key, v[key], add, validateVersionPath)
 		}
 	default:
-		add("%s must be a path string, list of path strings, or map with systemd/openrc", path)
+		add("%s must be a path string, list of path strings, or map with systemd/openrc", versionsPathFrom)
 	}
 }
 
-func validateVersionsFromBranch(path string, raw any, add addFunc) {
-	switch raw.(type) {
-	case string, []any:
-		validateVersionsFromValue(path, raw, add)
-	default:
+func validateVersionPath(path string, raw any, add addFunc) {
+	if value, ok := raw.(string); !ok {
 		add(validationPathListFormat, path)
-	}
-}
-
-func validateVersionsCurrentFromValue(path string, raw any, add addFunc) {
-	switch v := raw.(type) {
-	case string:
-		if v == "" {
-			add("%s must be a non-empty path string", path)
-		}
-	case []any:
-		for i, item := range v {
-			validateVersionsCurrentFromValue(fmt.Sprintf(validationListIndexFormat, path, i), item, add)
-		}
-	default:
-		add(validationPathListFormat, path)
+	} else if value == "" {
+		add("%s must be a non-empty path string", path)
 	}
 }
 
