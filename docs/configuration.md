@@ -1870,13 +1870,19 @@ accepted operation cannot switch targets during a concurrent reload.
   the zero date `0001-01-01T00:00:00Z`) are rejected before deleting anything.
   Success returns `200` with `ok: true` and a nonnegative integer `pruned`.
   Both the dashboard and the CLI require these fields to confirm the clear.
+  The dashboard reloads the first event page and discards any older pages
+  and pending replies from before the clear.
   A failed database delete answers `500` with `ok: false`
   and leaves the live feed unchanged.
 - `POST /api/state/compact?before=TIME` — consolidate and prune stored history to
   the configured retention, then vacuum the state database. `before` optionally
-  drops whatever history remains older than an explicit cutoff. Matches
-  `sermoctl state compact`. The response includes `ok`, total rows `pruned`,
-  `events` pruned and the optional `before` cutoff; failures include `message`.
+  drops whatever history remains older than an explicit cutoff. The dashboard
+  requires `ok: true` and a nonnegative integer `pruned` to confirm success.
+  This total counts deleted archive rows and events. The API includes `events`
+  only when it deleted events, and `before` only for an explicit cutoff.
+  The requesting tab reloads the event feed from the first page when events
+  were deleted. Compacting only archives preserves the loaded event pages.
+  Failures include `message`.
 - `POST /api/reload` — request a `sermod` configuration reload, equivalent to
   `sermoctl daemon reload`.
 
@@ -6064,3 +6070,9 @@ positive duration or a non-future RFC3339 timestamp. A bucket that straddles the
 cutoff is kept, so the cutoff never deletes samples newer than itself.
 Explicit timestamps must fit the Unix-nanosecond range used by the event log;
 out-of-range dates are rejected before maintenance starts.
+
+When scheduled maintenance or a dashboard request removes events, `sermod`
+also drops expired watch and application activity from memory. The
+[`sermoctl state compact` command](cli.md#command-surface) runs in a separate
+process. It leaves the running daemon's in-memory activity unchanged. Reload
+an open dashboard tab to discard event pages cached before a cleanup elsewhere.

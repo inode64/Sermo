@@ -245,6 +245,17 @@ matched. If the daemon's confirmation is missing or invalid, the command
 exits `2`. Inspect `sermoctl events` before retrying because the daemon may
 already have applied the request.
 
+`sermoctl state compact` opens the configured SQLite database directly. It
+applies the configured retentions first, even with `--before`. See
+[history maintenance](configuration.md#diagnostics) for cutoff examples.
+With `--json`, `pruned` is the sum of `archives` and `events`. The CLI
+includes both counts even when zero. On an empty database with no explicit
+cutoff, a successful run prints
+
+```json
+{"archives":0,"before":"","events":0,"pruned":0,"rolled":0,"vacuum":true}
+```
+
 ## Availability
 
 `sermoctl sla` is observed check availability: it only counts monitored daemon
@@ -732,8 +743,9 @@ The exit codes are those of `sessions kill`.
 
 ## Dashboard controls
 
-Every control of the dashboard has a command, and both record the same event in
-the event log that `sermoctl events` and the dashboard's activity read.
+`sermoctl events` and the dashboard's activity feed read the same event log.
+Clearing events and compacting state leave no new entry in that feed. To audit
+those commands, check the access log configured with `engine.access`.
 
 - `sermoctl` applies the controls on persisted state itself: `monitor` and
   `unmonitor`, `mute` and `unmute` (of a service, watch or notifier), `panic
