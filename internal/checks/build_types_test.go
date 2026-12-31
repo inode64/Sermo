@@ -61,22 +61,6 @@ func TestCheckRegistryRejectsInvalidSpecs(t *testing.T) {
 	}
 }
 
-func TestTypeInfosReturnsSortedCopy(t *testing.T) {
-	infos := TypeInfos()
-	names := make([]string, len(infos))
-	for i, info := range infos {
-		names[i] = info.Name
-	}
-	if !slices.IsSorted(names) {
-		t.Fatalf("type names are not sorted: %v", names)
-	}
-
-	infos[0].Name = "mutated"
-	if _, ok := TypeInfoFor("mutated"); ok {
-		t.Fatal("TypeInfos exposed mutable registry state")
-	}
-}
-
 func TestPredicateFieldsForReturnsRegistryCopy(t *testing.T) {
 	fields := PredicateFieldsFor(CheckTypeMemory)
 	if !slices.Equal(fields, MemoryPredFields) {

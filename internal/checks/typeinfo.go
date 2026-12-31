@@ -2,7 +2,6 @@ package checks
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"time"
 )
@@ -217,19 +216,6 @@ func TypeInfoFor(typ string) (TypeInfo, bool) {
 // be mutated by presentation or validation callers.
 func PredicateFieldsFor(typ string) []string {
 	return slices.Clone(checkSpecByName[typ].predicateFields)
-}
-
-// TypeInfos returns every built-in single-shot check type in name order. It is
-// the inspection seam cross-package contract tests use to keep config field
-// validators in parity with the private constructor registry; the copy avoids
-// exposing that mutable registry.
-func TypeInfos() []TypeInfo {
-	names := slices.Sorted(maps.Keys(checkSpecByName))
-	infos := make([]TypeInfo, 0, len(names))
-	for _, name := range names {
-		infos = append(infos, checkSpecByName[name].info)
-	}
-	return infos
 }
 
 // IsSingleShotType reports whether typ is a built-in single-shot check type.
