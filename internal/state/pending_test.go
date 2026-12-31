@@ -208,3 +208,60 @@ func TestRollupAndCloseWritePendingMinutes(t *testing.T) {
 		t.Fatalf("open minute after the flush n=%d total=%d, want it written", n, total)
 	}
 }
+
+func TestSLAReportCountsEachFailedMinuteOnceAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), Filename)
+	now := time.Date(2026, 6, 7, 12, 0, 10, 0, time.UTC)
+	open := func() *Store {
+		t.Helper()
+		s, err := OpenContextWith(t.Context(), path, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.now = func() time.Time { return now }
+		return s
+	}
+	s := open()
+	mustRecord(t, s, false, now.Add(-time.Minute))
+	mustRecord(t, s, false, now)
+	if err := s.FlushPending(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(30 * time.Second)
+	s = open()
+	defer s.Close()
+	mustRecord(t, s, true, now)
+	mustRecord(t, s, false, now)
+	checkHour := func(stage string, want SLACounts) {
+		t.Helper()
+		report, err := s.SLAReport(slaTestService, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		points, err := s.SLASeries(slaTestService, now.Add(-time.Hour), now)
+		if err != nil || int64(len(points)) != want.DownBuckets {
+			t.Fatalf("%s series = %+v, %v, want %d affected minutes", stage, points, err, want.DownBuckets)
+		}
+		for _, point := range points {
+			if point.DownBuckets != 1 {
+				t.Errorf("%s bucket = %+v, want one affected minute", stage, point)
+			}
+		}
+		if got := report[0].SLACounts; got != want {
+			t.Errorf("%s hour = %+v, want %+v", stage, got, want)
+		}
+	}
+	want := SLACounts{Up: 1, Total: 4, DownBuckets: 2}
+	checkHour("pending", want)
+	if err := s.FlushPending(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	checkHour("flushed", want)
+	now = now.Add(time.Minute)
+	mustRecord(t, s, false, now)
+	checkHour("next minute", SLACounts{Up: 1, Total: 5, DownBuckets: 3})
+}

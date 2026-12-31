@@ -155,21 +155,39 @@ func (s *Store) CheckSLASeries(service, check string, from, to time.Time) ([]SLA
 // archive is chosen from the requested span, so a report window and a series
 // for the same range resolve to the same stored buckets.
 func (s *Store) sumSLA(service string, span time.Duration, now time.Time) (SLAValue, error) {
-	res, lo, hi := s.retention.bucketRange(now.Add(-span), now)
+	from := now.Add(-span)
+	res, lo, hi := s.retention.bucketRange(from, now)
 	var value SLAValue
 	if err := s.reader.QueryRowContext(s.sqlCtx(), slaSumStmt,
 		res, service, "", lo, hi,
 	).Scan(&value.Up, &value.Total, &value.DownBuckets); err != nil {
 		return SLAValue{}, fmt.Errorf("sum %s for %s: %w", slaKind(""), slaTarget(service, ""), err)
 	}
-	if res == resMinute {
-		// A pending bucket is normally not stored yet; one a previous process
-		// wrote at its stop may count its failed minute twice until it ends.
-		for _, agg := range s.pending.slaBuckets(service, "", lo, hi) {
+	if res != resMinute {
+		return value, nil
+	}
+	storedFailures := value.DownBuckets > 0
+	for _, agg := range s.pending.slaBuckets(service, "", lo, hi) {
+		// A restart can split a failed minute between SQLite and memory.
+		// The series merges both parts by minute before counting failures.
+		down := agg.down()
+		if !storedFailures || down == 0 {
 			value.Up += agg.up
 			value.Total += agg.total
-			value.DownBuckets += agg.down()
+			value.DownBuckets += down
+			continue
 		}
+		points, err := s.SLASeries(service, from, now)
+		if err != nil {
+			return SLAValue{}, err
+		}
+		var merged SLAValue
+		for _, point := range points {
+			merged.Up += point.Up
+			merged.Total += point.Total
+			merged.DownBuckets += point.DownBuckets
+		}
+		return merged, nil
 	}
 	return value, nil
 }
