@@ -301,6 +301,20 @@ sudo tar -C / --strip-components=1 --no-overwrite-dir --keep-directory-symlink \
 With OpenRC, leave out that `--exclude`: it is the script of `sermod`, which can stop `systemctl enable` from working. To
 upgrade, add `--exclude='*/etc/sermo'`, which leaves your settings as they are, and restart `sermod`.
 
+On Gentoo, install the latest release from the [inode64 overlay](https://github.com/inode64/inode64-overlay), which is in the official list of repositories. As root
+(on arm64, write `~arm64`):
+
+```sh
+emerge --ask --noreplace app-eselect/eselect-repository dev-vcs/git
+eselect repository enable inode64-overlay
+emaint sync -r inode64-overlay
+echo 'app-admin/sermo ~amd64' >> /etc/portage/package.accept_keywords/sermo
+emerge --ask app-admin/sermo
+```
+
+Portage neither enables nor starts `sermod`, and its upgrades do not restart it. The live ebuild, `app-admin/sermo **`,
+builds the `main` branch instead.
+
 From the source, `make install` honors the standard GNU directory variables and `DESTDIR`
 staging, and installs the binaries, the full catalog (keeping the
 `services/apps/libs/patterns` layout), the examples, a sample `sermo.yml`, the
@@ -397,7 +411,6 @@ Daemon flags (`--verbose`) are in
 
 ## Documentation
 
-On Gentoo, the [INODE64 overlay](https://github.com/inode64/inode64-overlay) includes the Sermo ebuild.
 To investigate changes to a service configuration file, see [fsledger](https://github.com/inode64/fsledger).
 
 - [Configuration](docs/configuration.md) — global config, catalog services, services,
