@@ -859,6 +859,56 @@ func TestRestartedCounterWatchHoldsEpisodeUntilMeasuredDelta(t *testing.T) {
 	}
 }
 
+func TestRestoredWatchHonorsClearWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		clear       rules.ForWindow
+		stillDown   bool
+		wantHealthy int
+	}{
+		{name: "five quiet minutes", clear: rules.ForWindow{Duration: 5 * time.Minute}, wantHealthy: 5},
+		{name: "third healthy cycle", clear: rules.ForWindow{Cycles: 3}, wantHealthy: 2},
+		{name: "failure on startup resets progress", clear: rules.ForWindow{Cycles: 2}, stillDown: true, wantHealthy: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openRuleStateStore(t)
+			now := t0
+			var events []Event
+			build := func() *Watch {
+				return &Watch{
+					Name: "dns", FireOnFail: true, StateStore: store,
+					Window: rules.Rule{Clear: &tc.clear},
+					Now:    func() time.Time { return now },
+					Emit:   func(e Event) { events = append(events, e) },
+				}
+			}
+			w := build()
+			cycle := func(healthy bool) {
+				now = now.Add(time.Minute)
+				w.Check = stubCheck{name: "dns", ok: healthy}
+				w.RunCycle(t.Context())
+			}
+			cycle(false)
+			cycle(true)
+			w = build()
+			w.Settling = NewSettling(nil)
+			w.Settling.Reset([]string{SettlingWatchKey(w.Name)})
+			if tc.stillDown {
+				cycle(false)
+			}
+			for i := range tc.wantHealthy {
+				cycle(true)
+				if w.firing != (i+1 < tc.wantHealthy) {
+					t.Fatalf("healthy cycle %d after restart: firing=%t events=%v", i+1, w.firing, kinds(events))
+				}
+			}
+			if countEvents(events, eventKindFiring) != 1 || countEvents(events, eventKindRecovered) != 1 {
+				t.Fatalf("events = %v, want one episode", kinds(events))
+			}
+		})
+	}
+}
+
 func TestWatchRecoversPersistedEpisodeDuringStartupObservation(t *testing.T) {
 	store := openRuleStateStore(t)
 	first := &Watch{

@@ -456,14 +456,15 @@ type watchStep struct {
 	level severity.Level
 }
 
-func (w *Watch) evaluateFiring(ctx context.Context, res checks.Result) (watchStep, bool) {
+func (w *Watch) triggered(res checks.Result) bool {
 	// Actions consume the raw predicate just like rule conditions do. Observation
 	// owns availability, while FireOnFail remains the explicit mapping from this
 	// watch's predicate to its firing condition.
-	fired := res.OK
-	if w.FireOnFail {
-		fired = !res.OK
-	}
+	return res.OK != w.FireOnFail
+}
+
+func (w *Watch) evaluateFiring(ctx context.Context, res checks.Result) (watchStep, bool) {
+	fired := w.triggered(res)
 	// An episode restored from before severity was kept, and closing before
 	// any graded cycle, takes the watch's own grade.
 	legacy := cmp.Or(w.state.Severity(), w.resultSeverity(res))

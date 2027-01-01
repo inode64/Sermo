@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 
 	"sermo/internal/checks"
@@ -108,27 +107,17 @@ func watchWindowStateFromRecord(rec state.WatchRuntimeRecord) *rules.WindowState
 	})
 }
 
-// reconcileRestoredEpisode closes an episode the previous process left open
-// when the first observation finds it no longer triggered, at the severity the
-// episode had reached.
+// The first observation can confirm a recovery, but cannot open or escalate
+// an episode. A renewed breach breaks the quiet period even during startup.
 func (w *Watch) reconcileRestoredEpisode(ctx context.Context, res checks.Result) {
 	if !w.stateRestored || !w.firing {
 		return
 	}
-	triggered := res.OK
-	if w.FireOnFail {
-		triggered = !res.OK
-	}
-	if triggered {
+	if w.triggered(res) {
+		w.state.ResetClear()
 		return
 	}
-	// A record from before severity was kept has none: grade the recovery
-	// by the result, as a fresh episode would have been.
-	level := cmp.Or(w.state.Severity(), w.resultSeverity(res))
-	w.adoptLegacyNotification(level)
-	announced := w.state.Notified()
-	w.state.EndEpisode()
-	w.recover(ctx, res, level, announced)
+	w.evaluateFiring(ctx, res)
 }
 
 func (w *Watch) runtimeStateName() string {

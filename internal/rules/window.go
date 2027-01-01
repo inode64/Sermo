@@ -120,13 +120,13 @@ func (s *WindowState) settle(r Rule, raw, conditionTrue bool, at time.Time) bool
 	clearCycles, clearDuration := r.clearWindow()
 	if (clearCycles == 0 && clearDuration == 0) || !s.firing {
 		s.firing = raw
-		s.resetClear()
+		s.ResetClear()
 		return s.firing
 	}
 	if conditionTrue {
 		// The episode continues; the entry window may be rebuilding after a dip,
 		// so the raw value is not consulted until the condition clears again.
-		s.resetClear()
+		s.ResetClear()
 		return true
 	}
 	if s.clearSince.IsZero() {
@@ -139,7 +139,7 @@ func (s *WindowState) settle(r Rule, raw, conditionTrue bool, at time.Time) bool
 	}
 	s.firing = raw || !cleared
 	if !s.firing {
-		s.resetClear()
+		s.ResetClear()
 	}
 	return s.firing
 }
@@ -178,9 +178,9 @@ func (s *entryWindow) advance(r Rule, conditionTrue bool, at time.Time) bool {
 	return s.consecutive >= cycles
 }
 
-// resetClear drops the clear window's progress, on episode boundaries and every
+// ResetClear drops the clear window's progress, on episode boundaries and every
 // cycle the condition is true again.
-func (s *WindowState) resetClear() {
+func (s *WindowState) ResetClear() {
 	s.clearConsecutive = 0
 	s.clearSince = time.Time{}
 }
@@ -233,7 +233,7 @@ func (s *WindowState) EndEpisode() {
 		return
 	}
 	s.firing = false
-	s.resetClear()
+	s.ResetClear()
 	s.endGrading()
 }
 

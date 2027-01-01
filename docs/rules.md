@@ -4857,6 +4857,11 @@ clear window. If the stored windows cannot be read at startup (database locked),
 Sermo leaves them as they are and reads them again on each cycle, before the rules
 use them. A stored window that is damaged starts over.
 
+Watches also keep their recovery progress across restarts. A healthy first
+observation counts toward `clear:`. If the problem is still present, the quiet
+period starts over on the next healthy reading. A skipped counter baseline
+cannot confirm recovery.
+
 That state belongs to a service the configuration runs. When `sermod` starts
 or reloads without a service (removed, or `enabled: false`), it deletes the
 service's persisted windows, episodes, check readings, cooldown and backoff, and does the same
