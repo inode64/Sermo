@@ -82,8 +82,8 @@ func (c *coredumpCheck) Run(ctx context.Context) Result {
 	}
 	if !c.primed {
 		c.primed, c.lastCount, c.lastAt = true, count, now
-		res := c.result(false, fmt.Sprintf("coredump baseline %d dumps", count), start)
-		res.Data = map[string]any{DataKeyValue: uint64(0), DataKeyDumps: uint64(0), DataKeyTotal: count}
+		res := c.baselineResult(fmt.Sprintf("coredump baseline %d dumps", count), start)
+		res.Data = map[string]any{DataKeyTotal: count}
 		return res
 	}
 	delta := deltaOrZero(count, c.lastCount)

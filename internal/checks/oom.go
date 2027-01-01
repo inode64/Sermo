@@ -40,8 +40,8 @@ func (c *oomCheck) Run(_ context.Context) Result {
 	}
 	if !c.primed {
 		c.primed, c.lastCount = true, count
-		res := c.result(false, fmt.Sprintf("oom baseline %d kills", count), start)
-		res.Data = map[string]any{DataKeyValue: uint64(0), DataKeyKills: uint64(0), DataKeyTotal: count}
+		res := c.baselineResult(fmt.Sprintf("oom baseline %d kills", count), start)
+		res.Data = map[string]any{DataKeyTotal: count}
 		return res
 	}
 	delta := deltaOrZero(count, c.lastCount)

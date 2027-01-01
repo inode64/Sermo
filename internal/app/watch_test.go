@@ -793,12 +793,17 @@ func counterChecks(total *uint64) (checks.Deps, []counterCheck) {
 		},
 		DiskIOSampler:    func(string) (checks.DiskIOSample, error) { return checks.DiskIOSample{SectorsRead: *total}, nil },
 		BlockDeviceSizer: func(string) (uint64, error) { return 1, nil },
+		OomSampler:       func() (uint64, bool) { return *total, true },
+		CoredumpSampler:  func(context.Context) (uint64, error) { return *total, nil },
+		CoredumpLister:   func() ([]string, error) { return nil, nil },
 	}
 	return deps, []counterCheck{
 		{slot: checks.SwapMetricIO, entry: map[string]any{"type": "swap", "metric": "io", "delta": map[string]any{"op": ">", "value": 100}}},
 		{slot: checks.NetMetricErrors, entry: map[string]any{"type": "net", "metric": "errors", "interface": "eth0", "counters": []any{"rx_errors"},
 			"delta": map[string]any{"op": ">", "value": 100}}},
 		{slot: watchStateDefaultSlot, entry: map[string]any{"type": "diskio", "device": "sda", "read_bytes": map[string]any{"op": ">", "value": "1K"}}},
+		{slot: watchStateDefaultSlot, entry: map[string]any{"type": "oom"}},
+		{slot: watchStateDefaultSlot, entry: map[string]any{"type": "coredump"}},
 	}
 }
 
