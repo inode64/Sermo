@@ -2,11 +2,15 @@ package app
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"sermo/internal/checks"
 	"sermo/internal/control"
 	"sermo/internal/execx"
 	"sermo/internal/execx/execxtest"
@@ -220,17 +224,56 @@ func TestBuildServiceRuntimePidfileFallbackFollowsUnitType(t *testing.T) {
 					ExecxRunner: runner, BackendPIDs: func() []int { return []int{4242} },
 				},
 			})
-			fallback := rt.CheckDeps.PidfileFallbackPIDs
-			if (fallback != nil) != tc.wantFallback {
-				t.Fatalf("pidfile fallback present = %v, want %v", fallback != nil, tc.wantFallback)
-			}
-			if fallback == nil {
-				return
-			}
-			if pids, err := fallback(); err != nil || len(pids) != 1 || pids[0] != 4242 {
-				t.Fatalf("fallback() = %v, %v; want [4242]", pids, err)
+			for name, fallback := range map[string]func() ([]int, error){
+				"cached": rt.CheckDeps.PidfileFallbackPIDs, "fresh": rt.CheckDeps.PidfileFreshPIDs,
+			} {
+				if (fallback != nil) != tc.wantFallback {
+					t.Fatalf("%s pidfile fallback present = %v, want %v", name, fallback != nil, tc.wantFallback)
+				}
+				if fallback == nil {
+					continue
+				}
+				if pids, err := fallback(); err != nil || len(pids) != 1 || pids[0] != 4242 {
+					t.Fatalf("%s fallback() = %v, %v; want [4242]", name, pids, err)
+				}
 			}
 		})
+	}
+}
+
+// The pidfile check of a daemon its socket unit has not started yet, run through
+// the built runtime: once woken, its PID must not come from the cached answer
+// taken while it slept.
+func TestBuildServiceRuntimeJudgesNoPidfileOfASleepingService(t *testing.T) {
+	const mainPID = "systemctl show -p MainPID,ControlGroup --all -- acpid.service"
+	runner := &execxtest.Runner{ByLine: map[string]execx.Result{
+		"systemctl show -p PIDFile,Type,ExecStart -- acpid.service": {Stdout: "Type=simple\nPIDFile=\n"},
+		"systemctl show -p TriggeredBy --value -- acpid.service":    {Stdout: "acpid.socket acpid.path\n"},
+		"systemctl is-active -- acpid.socket acpid.path":            {Stdout: "active\nactive\n"},
+		"systemctl is-active -- acpid.service":                      {Stdout: "inactive\n", ExitCode: 3},
+		mainPID:                                                     {Stdout: "MainPID=0\nControlGroup=\n"},
+	}}
+	tree := map[string]any{"checks": map[string]any{
+		"pidfile": map[string]any{"type": "pidfile", "path": filepath.Join(t.TempDir(), "acpid.pid")},
+	}}
+	rt := BuildServiceRuntime(t.Context(), ServiceRuntimeConfig{
+		Service: "acpid", Unit: "acpid.service", Tree: tree,
+		Deps: Deps{
+			Backend: servicemgr.BackendSystemd, Manager: fakeManager{}, Runtime: t.TempDir(), ExecxRunner: runner,
+			Targets: control.NewTargetCache(), SystemFreshness: time.Hour,
+		},
+	})
+	built, warnings := checks.Build(tree["checks"].(map[string]any), rt.CheckDeps)
+	if len(built) != 1 || len(warnings) != 0 {
+		t.Fatalf("built %d checks, warnings %v", len(built), warnings)
+	}
+	if res := built[0].Check.Run(t.Context()); !res.OK || !res.Skipped {
+		t.Fatalf("asleep: %+v, want skipped", res)
+	}
+	runner.ByLine["systemctl is-active -- acpid.service"] = execx.Result{Stdout: "active\n"}
+	runner.ByLine[mainPID] = execx.Result{Stdout: "MainPID=" + strconv.Itoa(os.Getpid()) + "\nControlGroup=\n"}
+	if res := built[0].Check.Run(t.Context()); !res.OK || res.Skipped {
+		t.Fatalf("woken: %+v, want the daemon's fresh PID accepted", res)
 	}
 }
 

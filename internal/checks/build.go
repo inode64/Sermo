@@ -128,6 +128,13 @@ type Deps struct {
 	// intentionally absent pidfile. Its error reports a query that did not
 	// answer, which makes the check unavailable rather than failed.
 	PidfileFallbackPIDs func() ([]int, error)
+	// PidfileFreshPIDs is PidfileFallbackPIDs queried now instead of read from
+	// the cache the service's other readers share.
+	PidfileFreshPIDs func() ([]int, error)
+	// ServiceIdle reports, queried now, whether this service is stopped and only
+	// waits for its socket, path or timer unit: it has no process, so a pidfile
+	// check finds nothing to judge. Nil treats every service as running.
+	ServiceIdle func(context.Context) bool
 	// PidfileClaim reports whether a pidfile's live PID belongs to this service
 	// (its exact-executable selectors or backend process set), so a pidfile
 	// check rejects a PID recycled by an unrelated process. known is false when

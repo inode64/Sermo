@@ -96,6 +96,64 @@ func TestPidfileCheckMissingWithFailedBackendQueryIsUnavailable(t *testing.T) {
 	}
 }
 
+// A daemon its socket, path or timer unit has not started yet has no process,
+// so no pidfile. A probe of the same cycle can wake it between the readings.
+func TestPidfileCheckOfAServiceStartedOnDemand(t *testing.T) {
+	noPIDs := func() ([]int, error) { return nil, nil }
+	for _, tc := range []struct {
+		name  string
+		idle  bool
+		woken func(pidfile string) // what starting the daemon leaves behind
+		fresh func() ([]int, error)
+		want  Result
+	}{
+		{name: "idle", idle: true, fresh: noPIDs, want: Result{OK: true, Skipped: true, ActionBlocked: true}},
+		{name: "woken, pidfile not written yet", fresh: func() ([]int, error) { return []int{4321}, nil }, want: Result{OK: true}},
+		{name: "woken, pidfile written", fresh: noPIDs, want: Result{OK: true}, woken: func(pidfile string) {
+			if err := os.WriteFile(pidfile, []byte("4321\n"), 0o644); err != nil {
+				t.Error(err)
+			}
+		}},
+		{name: "active without a process", fresh: noPIDs},
+		{name: "active, query unanswered", fresh: func() ([]int, error) { return nil, context.DeadlineExceeded }, want: Result{Unavailable: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pidfile := filepath.Join(t.TempDir(), "svc.pid")
+			res := pidfileCheck{
+				base: base{name: "pid", timeout: time.Second}, paths: []string{pidfile},
+				alive:        func(pid int) bool { return pid == 4321 },
+				fallbackPIDs: noPIDs, freshPIDs: tc.fresh,
+				idle: func(context.Context) bool {
+					if tc.woken != nil {
+						tc.woken(pidfile)
+					}
+					return tc.idle
+				},
+			}.Run(t.Context())
+			if res.OK != tc.want.OK || res.Skipped != tc.want.Skipped || res.ActionBlocked != tc.want.ActionBlocked || res.Unavailable != tc.want.Unavailable {
+				t.Fatalf("result = %+v, want %+v", res, tc.want)
+			}
+		})
+	}
+}
+
+// The live queries cost an init-system call each, so a service whose process or
+// pidfile was found pays for none.
+func TestPidfileCheckQueriesTheUnitOnlyWhenNothingWasFound(t *testing.T) {
+	for _, c := range []pidfileCheck{
+		{paths: []string{writePid(t, "4321")}},
+		{paths: []string{filepath.Join(t.TempDir(), "absent.pid")}, fallbackPIDs: func() ([]int, error) { return []int{4321}, nil }},
+	} {
+		c.base = base{name: "pid", timeout: time.Second}
+		c.alive = func(int) bool { return true }
+		c.freshPIDs = func() ([]int, error) { t.Error("backend PIDs queried"); return nil, nil }
+		c.idle = func(context.Context) bool { t.Error("unit state queried"); return false }
+		if res := c.Run(t.Context()); !res.OK || res.Skipped {
+			t.Fatalf("result = %+v, want pass", res)
+		}
+	}
+}
+
 func TestPidfileCheckStaleFails(t *testing.T) {
 	c := pidfileCheck{name: "pid", timeout: time.Second, paths: []string{writePid(t, "4321")}, alive: func(int) bool { return false }}
 	res := c.Run(context.Background())
@@ -141,11 +199,10 @@ func TestBuildPidfileCheckNeedsPath(t *testing.T) {
 }
 
 func TestPidfileLiveFallbackPIDsFiltersNonPositiveAndDupes(t *testing.T) {
-	c := pidfileCheck{fallbackPIDs: func() ([]int, error) { return []int{0, -3, 5, 5, 7}, nil }}
-	got, err := c.liveFallbackPIDs(func(int) bool { return true })
+	got, err := livePIDs(func() ([]int, error) { return []int{0, -3, 5, 5, 7}, nil }, func(int) bool { return true })
 	// pid <= 0 are dropped, duplicates collapsed: [5, 7].
 	if err != nil || len(got) != 2 || got[0] != 5 || got[1] != 7 {
-		t.Fatalf("liveFallbackPIDs = %v, %v, want [5 7]", got, err)
+		t.Fatalf("livePIDs = %v, %v, want [5 7]", got, err)
 	}
 }
 

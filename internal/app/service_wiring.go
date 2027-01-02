@@ -138,7 +138,11 @@ func BuildServiceRuntime(ctx context.Context, cfg ServiceRuntimeConfig) ServiceR
 			return discoverer.CountInTree(selectors, user, exe, exeDir)
 		},
 		PidfileFallbackPIDs: pidfileFallbackPIDs(needPidfileFallback, backend.checked, procInfo),
-		PidfileClaim:        pidfileClaim(discoverer, selectors, backend.checked),
+		PidfileFreshPIDs:    pidfileFallbackPIDs(needPidfileFallback, backend.fresh, procInfo),
+		ServiceIdle: func(ctx context.Context) bool {
+			return servicemgr.UnitIdle(ctx, deps.ExecxRunner, deps.Backend, cfg.Unit)
+		},
+		PidfileClaim: pidfileClaim(discoverer, selectors, backend.checked),
 		StaleBinaries: func() []process.StaleBinary {
 			return markRemovedBinaries(discoverer.StaleBinaries(selectors), hostfs.StatTarget, serviceProgramInstalled(cfg.Tree))
 		},
