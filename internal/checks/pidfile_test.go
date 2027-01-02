@@ -120,7 +120,7 @@ func TestPidfileCheckOfAServiceStartedOnDemand(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			pidfile := filepath.Join(t.TempDir(), "svc.pid")
 			res := pidfileCheck{
-				base: base{name: "pid", timeout: time.Second}, paths: []string{pidfile},
+				name: "pid", timeout: time.Second, paths: []string{pidfile},
 				alive:        func(pid int) bool { return pid == 4321 },
 				fallbackPIDs: noPIDs, freshPIDs: tc.fresh,
 				idle: func(context.Context) bool {
