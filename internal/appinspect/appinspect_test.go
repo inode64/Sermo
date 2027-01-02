@@ -475,16 +475,17 @@ type signalledRunner struct {
 func (r *signalledRunner) Run(context.Context, string, ...string) (execx.Result, error) {
 	r.runs++
 	if r.runs <= r.deaths {
-		return execx.Result{ExitCode: execx.ExitCodeRunFailure}, fmt.Errorf("run irqbalance: %w 1 (hangup)", execx.ErrKilledBySignal)
+		return execx.Result{ExitCode: execx.ExitCodeRunFailure}, fmt.Errorf("run appd: %w 10 (user defined signal 1)", execx.ErrKilledBySignal)
 	}
-	return execx.Result{Stdout: "irqbalance version 1.9.5\n"}, nil
+	return execx.Result{Stdout: "appd version 1.9.5\n"}, nil
 }
 
-// `killall -HUP irqbalance`, which its udev rule runs on every device event,
+// `killall -USR1 appd`, which a log rotation runs to reopen the daemon's logs,
 // also reaches the version probe: it has the name of the daemon. One such death
-// is not evidence about the binary; one that repeats is a crash.
+// is not evidence about the binary; one that repeats is a crash. A probe never
+// dies from SIGHUP, which execx blocks.
 func TestInspectRepeatsAProbeKilledByASignal(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "irqbalance")
+	binary := filepath.Join(t.TempDir(), "appd")
 	if err := os.WriteFile(binary, []byte("x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -494,11 +495,11 @@ func TestInspectRepeatsAProbeKilledByASignal(t *testing.T) {
 	}{{0, 1, true}, {1, 2, true}, {2, 2, false}} {
 		synctest.Test(t, func(t *testing.T) {
 			runner := &signalledRunner{deaths: tc.deaths}
-			report := inspectResolved(t.Context(), runner, "irqbalance", preflightResolved(binary, "10s"), config.CategoryApp)
+			report := inspectResolved(t.Context(), runner, "appd", preflightResolved(binary, "10s"), config.CategoryApp)
 			if report.OK != tc.wantOK || runner.runs != tc.wantRuns {
 				t.Fatalf("%d deaths: ok = %v after %d runs, want %v after %d (%s)", tc.deaths, report.OK, runner.runs, tc.wantOK, tc.wantRuns, report.Status)
 			}
-			if !tc.wantOK && !strings.Contains(report.Status, "killed by signal 1 (hangup)") {
+			if !tc.wantOK && !strings.Contains(report.Status, "killed by signal 10 (user defined signal 1)") {
 				t.Fatalf("status = %q, want the signal that killed the probe", report.Status)
 			}
 		})

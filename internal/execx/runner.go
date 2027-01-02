@@ -104,9 +104,10 @@ func (r CommandRunner) RunUser(ctx context.Context, user, name string, args ...s
 }
 
 // run is the one body behind Run/RunUser and their probe twins: an empty user
-// keeps the daemon's own identity, and reapGroup collects whatever the command
-// leaves running (see reapProcessGroup).
-func (CommandRunner) run(ctx context.Context, user, name string, args, env []string, input string, reapGroup bool) (Result, error) {
+// keeps the daemon's own identity, and probe shields a read-only observation from
+// SIGHUP (see startProbe) and collects whatever it leaves running (see
+// reapProcessGroup).
+func (CommandRunner) run(ctx context.Context, user, name string, args, env []string, input string, probe bool) (Result, error) {
 	start := time.Now()
 	//nolint:gosec // G204: argv comes from operator-configured checks/hooks via execx; no shell
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -122,7 +123,7 @@ func (CommandRunner) run(ctx context.Context, user, name string, args, env []str
 		}
 	}
 	prepareCommandRuntime(cmd)
-	return runPrepared(ctx, cmd, start, name, reapGroup)
+	return runPrepared(ctx, cmd, start, name, probe)
 }
 
 // RunEnv is like Run, but allows providing a completely custom environment
@@ -143,9 +144,10 @@ type InputEnvRunner interface {
 	RunInputEnv(ctx context.Context, input string, env []string, name string, args ...string) (Result, error)
 }
 
-// RunProbe is Run for a read-only observation: after the command exits, the rest
-// of its process group is collected. See reapProcessGroup for why a probe must
-// not be allowed to leave a daemon behind.
+// RunProbe is Run for a read-only observation: the command runs with SIGHUP
+// blocked (see startProbe), and after it exits the rest of its process group is
+// collected. See reapProcessGroup for why a probe must not be allowed to leave a
+// daemon behind.
 func (r CommandRunner) RunProbe(ctx context.Context, name string, args ...string) (Result, error) {
 	return r.run(ctx, "", name, args, nil, "", true)
 }
@@ -190,13 +192,17 @@ func withSessionBusDisabled(env []string) []string {
 // already configured by the caller) and maps the result/error in the standard
 // execx way. It returns after the command context is cancelled even when a child
 // is stuck in uninterruptible kernel sleep and cannot be reaped immediately.
-func runPrepared(ctx context.Context, cmd *exec.Cmd, start time.Time, displayName string, reapGroup bool) (Result, error) {
+func runPrepared(ctx context.Context, cmd *exec.Cmd, start time.Time, displayName string, probe bool) (Result, error) {
 	var stdout lockedBuffer
 	var stderr lockedBuffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	if err := cmd.Start(); err != nil {
+	startCommand := (*exec.Cmd).Start
+	if probe {
+		startCommand = startProbe
+	}
+	if err := startCommand(cmd); err != nil {
 		result := commandResult(&stdout, &stderr, start)
 		result.ExitCode = ExitCodeRunFailure
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -216,7 +222,7 @@ func runPrepared(ctx context.Context, cmd *exec.Cmd, start time.Time, displayNam
 	if ctx.Err() == nil && errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
 		err = nil
 	}
-	if reapGroup {
+	if probe {
 		reapProcessGroup(pgid)
 	}
 	result := commandResult(&stdout, &stderr, start)

@@ -250,6 +250,37 @@ func TestRunProbeCollectsSurvivingProcessGroup(t *testing.T) {
 	t.Fatalf("daemon %d survived the probe", pid)
 }
 
+// `killall -HUP NAME`, meant for the daemon, also reaches the probe of the same
+// name. Every other command keeps the default mask: a daemon an operation starts
+// must see its own reload signal, also when a probe ran just before on its thread.
+func TestOnlyProbesStartWithHangupBlocked(t *testing.T) {
+	res, err := CommandRunner{}.RunProbe(t.Context(), "sh", "-c", "kill -HUP $$; echo version 1.2.3")
+	if err != nil || strings.TrimSpace(res.Stdout) != "version 1.2.3" {
+		t.Fatalf("probe = %+v, %v; want its output despite the hangup", res, err)
+	}
+	const hangupBit = 1
+	for _, tc := range []struct {
+		name string
+		run  func(context.Context, string, ...string) (Result, error)
+		want bool
+	}{
+		{name: "probe", run: CommandRunner{}.RunProbe, want: true},
+		{name: "command", run: CommandRunner{}.Run},
+	} {
+		res, err := tc.run(t.Context(), "sed", "-n", "s/^SigBlk:[[:space:]]*//p", "/proc/self/status")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		blocked, err := strconv.ParseUint(strings.TrimSpace(res.Stdout), 16, 64)
+		if err != nil {
+			t.Fatalf("%s: parse the blocked signals: %v", tc.name, err)
+		}
+		if got := blocked&hangupBit != 0; got != tc.want {
+			t.Errorf("%s: SIGHUP blocked = %v, want %v (mask %x)", tc.name, got, tc.want, blocked)
+		}
+	}
+}
+
 // Run must keep leaving background work alone: an operator hook may detach a
 // process on purpose, so only probes collect their group.
 func TestRunLeavesBackgroundWorkAlone(t *testing.T) {
