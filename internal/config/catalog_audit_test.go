@@ -2943,7 +2943,7 @@ func TestCatalogSlapdBlocksStopAndRestartDuringSlapcat(t *testing.T) {
 // An optional config file is validated only while it exists, by the check
 // itself: no shell stands between Sermo and the validator.
 func TestCatalogOptionalConfigPreflightsSkipAnAbsentFileWithoutAShell(t *testing.T) {
-	for _, service := range []string{"docker", "fetchmail"} {
+	for _, service := range []string{"containerd", "docker", "fetchmail"} {
 		t.Run(service, func(t *testing.T) {
 			doc := catalogDocByName(t, repoRoot(t), "services", service)
 			config := nested(t, doc, "preflight", "config")

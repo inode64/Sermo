@@ -16,12 +16,15 @@ variables:
 preflight:
   config:
     type: command
+    # containerd runs on its built-in defaults without this file, but the dump
+    # fails on a path named with -c that does not exist.
     command:
       - ${containerd_binary}
       - -c
       - ${config}
       - config
       - dump
+    if_exists: ${config}
     timeout: 15s
 config_files:
   - ${config}
