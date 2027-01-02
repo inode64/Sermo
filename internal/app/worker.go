@@ -410,8 +410,22 @@ func (w *Worker) runChecks(ctx context.Context) (checks.Deps, map[string]checks.
 	}
 	cache := w.Checks(ctx, deps)
 	w.applyGates(cache)
+	gradeConfigurationTimeout(cache)
 	w.cycleFailOutput = failingChecksOutput(cache)
 	return deps, cache
+}
+
+// gradeConfigurationTimeout makes a configuration test that did not finish a
+// warning at most. Its error grade says that the preflight refuses the next
+// start; a test that ran out of time found nothing wrong, and on a host whose
+// disks are saturated by a backup it passes again once they are not.
+func gradeConfigurationTimeout(cache map[string]checks.Result) {
+	result, ok := cache[config.ConfigurationCheckName]
+	if !ok || !result.TimedOut || result.Advisory() {
+		return
+	}
+	result.Severity = severity.Warning
+	cache[config.ConfigurationCheckName] = result
 }
 
 func (w *Worker) publishCycle(ctx context.Context, cache map[string]checks.Result, observeOnly bool) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -678,6 +679,75 @@ func TestConfigurationCheckNeverCountsAgainstAvailability(t *testing.T) {
 	cache["service"] = checks.Result{Check: "service", OK: false}
 	if requiredChecksOK(cache) {
 		t.Fatal("a failing service check must still count")
+	}
+}
+
+// A configuration test that ran out of time found nothing wrong, so it must not
+// reach the notifiers that only take errors. A verdict keeps the error grade,
+// also when it follows a timeout, and so does a hung check of another kind.
+func TestConfigurationTestTimeoutIsAWarningAtMost(t *testing.T) {
+	type edge struct {
+		kind  string
+		grade severity.Level
+	}
+	result := func(check string, grade severity.Level, timedOut bool) checks.Result {
+		return checks.Result{Check: check, Severity: grade, Unavailable: timedOut, TimedOut: timedOut, Message: "scripted"}
+	}
+	for _, tc := range []struct {
+		name   string
+		cycles []checks.Result
+		want   []edge
+	}{
+		{
+			name: "timeout",
+			cycles: []checks.Result{
+				result(config.ConfigurationCheckName, severity.Error, true),
+				result(config.ConfigurationCheckName, severity.Error, true),
+				{Check: config.ConfigurationCheckName, OK: true, Severity: severity.Error},
+			},
+			want: []edge{{eventKindFiring, severity.Warning}, {eventKindRecovered, severity.Warning}},
+		},
+		{
+			name: "declared info",
+			cycles: []checks.Result{
+				result(config.ConfigurationCheckName, severity.Info, true),
+				result(config.ConfigurationCheckName, severity.Info, true),
+			},
+			want: []edge{{eventKindFiring, severity.Info}},
+		},
+		{
+			name: "timeout, then a verdict",
+			cycles: []checks.Result{
+				result(config.ConfigurationCheckName, severity.Error, true),
+				result(config.ConfigurationCheckName, severity.Error, true),
+				result(config.ConfigurationCheckName, severity.Error, false),
+			},
+			want: []edge{{eventKindFiring, severity.Warning}, {eventKindFiring, severity.Error}},
+		},
+		{
+			name:   "verdict",
+			cycles: []checks.Result{result(config.ConfigurationCheckName, severity.Error, false)},
+			want:   []edge{{eventKindFiring, severity.Error}},
+		},
+		{
+			name:   "another check",
+			cycles: []checks.Result{result("queue", severity.Error, true), result("queue", severity.Error, true)},
+			want:   []edge{{eventKindFiring, severity.Error}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := runCycles(t, func(cycle int) map[string]checks.Result {
+				r := tc.cycles[cycle-1]
+				return map[string]checks.Result{r.Check: r}
+			}, len(tc.cycles))
+			got := make([]edge, 0, len(events))
+			for _, e := range events {
+				got = append(got, edge{e.Kind, e.Severity})
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("events = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

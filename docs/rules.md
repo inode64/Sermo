@@ -409,11 +409,14 @@ A resolved service that has `preflight.config` automatically receives the
 periodic check `checks.configuration` (default interval `15m`). A failure is an
 `error` incident unless `preflight.config` declares another `severity:`, because
 the required preflight then refuses every operation on the service, automatic
-recovery included. It makes an active service `warning` with `state_reason:
-configuration_invalid` (`configuration_warning` when only an `analyze:` pattern
-graded `warning` matched) rather than `failed`, remains outside SLA, and is visible
-in the Web UI and through `sermoctl status`; `sermoctl preflight SERVICE`
-reruns the required form on demand. The required preflight still blocks an
+recovery included. A test that does not finish within its `timeout` is a
+`warning` at most: it found nothing wrong, and a host whose disks are saturated
+can run it out of time with a valid configuration. A failure makes an active
+service `warning` with `state_reason: configuration_invalid`
+(`configuration_warning` when only an `analyze:` pattern graded `warning`
+matched) rather than `failed`, remains outside SLA, and is visible in the Web UI
+and through `sermoctl status`; `sermoctl preflight SERVICE` reruns the required
+form on demand. The required preflight still blocks an
 operation. The `config.on_change` block below is optional and adds persistent
 change detection plus notifications; it is not required for health visibility.
 

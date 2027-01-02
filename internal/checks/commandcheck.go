@@ -129,6 +129,7 @@ func (c commandCheck) Run(ctx context.Context) Result {
 		r := c.outputFailure(res, msg, start)
 		r.Unavailable = true
 		r.Died = errors.Is(err, execx.ErrKilledBySignal) && !c.condition && !VerdictlessMode(c.reports)
+		r.TimedOut = errors.Is(err, context.DeadlineExceeded)
 		return r
 	}
 	// Whatever expect_exit lists: an interpreter that dies of an import error

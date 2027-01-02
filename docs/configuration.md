@@ -2154,9 +2154,11 @@ not apply), defaults to a `15m` interval, and has
 restart, reload and resume, so Sermo can no longer recover the service by
 itself. The incident therefore reaches notifiers that take `error`; declare
 `severity: warning` on `preflight.config` for a test whose failures a host
-treats as routine. The check never reduces SLA and leaves an active service
-`warning` (`state_reason: configuration_invalid`) rather than `failed`: it
-judges the next start, not the running service. Its message states the cause — the command's first line, with
+treats as routine. A test that does not finish within its `timeout` is a
+`warning` at most, because it says nothing about the configuration. The check
+never reduces SLA and leaves an active service `warning`
+(`state_reason: configuration_invalid`) rather than `failed`: it judges the next
+start, not the running service. Its message states the cause — the command's first line, with
 the next one when it only introduces the reason (Apache's `Syntax error on line
 N of FILE:` and the rejected directive) — and the notification body carries the
 command's full output. An explicit `interval` on `preflight.config` overrides the default. The

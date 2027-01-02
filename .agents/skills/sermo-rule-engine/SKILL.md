@@ -65,6 +65,9 @@ policy state in `internal/rules/state.go`.
   reading in a row (`Worker.unreadUnconfirmed`), or at the first when the
   endpoint failed. `dueChecks` repeats the first unavailable reading on the next
   cycle, so a long check interval does not hold it.
+- A `configuration` check that used up its timeout (`checks.Result.TimedOut`) is
+  a warning at most (`gradeConfigurationTimeout`): only a verdict says that the
+  preflight refuses the next start for the configuration itself.
 - A network health probe whose endpoint failed (`checks.Result.EndpointFailed`:
   refused, silent, hung up, foreign reply) stays unavailable for rules and
   guards, but a watch fires on it from the second consecutive cycle, or as its

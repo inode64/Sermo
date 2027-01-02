@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -131,6 +132,27 @@ func TestCommandCheckDeclaredSeverityNeverRaisesAnAdvisoryPattern(t *testing.T) 
 	c.runner = execxtest.Fixed(execx.Result{ExitCode: 0, Stderr: "[warn] directive X is deprecated\n"}, nil)
 	if res := c.Run(t.Context()); res.Severity != severity.Info {
 		t.Fatalf("a declared info must still lower a warning pattern, got %q", res.Severity)
+	}
+}
+
+// Only a run that used up its timeout is TimedOut: one that never started or was
+// cancelled by a reload says nothing about how long the command takes.
+func TestCommandAndConfigChecksMarkATimeout(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{err: fmt.Errorf("run /usr/sbin/appd: timeout after 15s: %w", context.DeadlineExceeded), want: true},
+		{err: fmt.Errorf("run /usr/sbin/appd: %w", context.Canceled)},
+		{err: errors.New("run /usr/sbin/appd: executable file not found")},
+	} {
+		argv := []string{"/usr/sbin/appd", "--test"}
+		runner := execxtest.Fixed(execx.Result{ExitCode: execx.ExitCodeRunFailure}, tc.err)
+		for _, check := range []Check{commandCheck{name: "app", argv: argv, runner: runner}, configCheck{name: "app", argv: argv, runner: runner}} {
+			if res := check.Run(t.Context()); !res.Unavailable || res.TimedOut != tc.want {
+				t.Errorf("%T, %v: Unavailable=%t TimedOut=%t, want unavailable and %t", check, tc.err, res.Unavailable, res.TimedOut, tc.want)
+			}
+		}
 	}
 }
 

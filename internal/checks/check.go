@@ -128,6 +128,9 @@ type Result struct {
 	// expect_exit, so Observation reads it as failing. Unavailable stays set for
 	// rules and guards, whose comparison got no answer from it.
 	Died bool `json:"-"`
+	// TimedOut marks an unavailable command that did not finish in its timeout:
+	// a slow host or a hung program, never an answer.
+	TimedOut bool `json:"-"`
 	// EndpointFailed marks an unavailable health probe whose endpoint did not
 	// answer, or did not answer as its protocol requires. A watch fires on it;
 	// rules, guards and services keep reading Unavailable.
