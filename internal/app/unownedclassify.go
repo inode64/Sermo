@@ -419,7 +419,8 @@ func (c *unownedClassifier) inittabCommands() map[string]bool {
 // kernel threads and the usermode helpers the kernel spawns itself (bpfilter_umh
 // has an executable, but its parent is kthreadd, which adopts nothing), zombies,
 // processes younger than min_age (or whose age cannot be read), accounts outside
-// users, and ignore rules.
+// users, and ignore rules. A replaced binary is ignored by the path it was started
+// from: that only takes processes off the list, so no kill reaches further.
 func (c *unownedClassifier) excluded(info ProcInfo, now time.Time, uids map[uint32]bool) bool {
 	if process.ProtectedIdentity(info.Identity) || info.PPID == kthreaddPID || info.State == process.ProcStateZombie {
 		return true
@@ -430,8 +431,9 @@ func (c *unownedClassifier) excluded(info ProcInfo, now time.Time, uids map[uint
 	if uids != nil && !uids[info.UID] {
 		return true
 	}
+	judged := policyIdentity(info)
 	for _, rule := range c.ignore {
-		if _, ignored := rule.match(info, c.rt.resolve); ignored {
+		if _, ignored := rule.match(judged, c.rt.resolve); ignored {
 			return true
 		}
 	}

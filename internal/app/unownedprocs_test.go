@@ -522,6 +522,42 @@ func TestUnownedWatcherExclusions(t *testing.T) {
 	}
 }
 
+// Installing a new binary must not turn the sessions that still run the previous
+// one into findings: the ignore entry names the path they were started from.
+func TestUnownedWatcherIgnoresReplacedExecutable(t *testing.T) {
+	const agent = "/opt/acme/bin/agent"
+	held := func(pid int, previous string, cmdline ...string) ProcInfo {
+		info := unownedProc(pid, "", "0::/")
+		info.ExeOK, info.ExePrev = false, previous
+		info.ExeFile = process.ExecutableFile{Device: 65026, Inode: 268157}
+		info.Cmdline = cmdline
+		return info
+	}
+	unidentified := held(63, agent, agent, "--daemon")
+	unidentified.ExeFile = process.ExecutableFile{}
+	infos := []ProcInfo{
+		held(60, agent, agent, "--daemon"),
+		held(61, agent, agent, "--other"),
+		held(62, "/opt/sermo-test/sleep", agent, "--daemon"),
+		unidentified,
+	}
+	check := map[string]any{checks.CheckKeyIgnore: map[string]any{
+		"agent": map[string]any{checks.CheckKeyExe: agent, process.SelectorKeyCmd: "^/opt/acme/bin/agent --daemon$"},
+	}}
+	h := &unownedHarness{}
+	w := h.watcher(t, fixedSampler{infos: infos, ok: true}, check, systemdFixture().runtime())
+
+	w.runCycle(t.Context())
+
+	var pids []int
+	for _, row := range rowsOf(h.snapshot) {
+		pids = append(pids, row.PID)
+	}
+	if want := []int{61, 62, 63}; !slices.Equal(pids, want) {
+		t.Fatalf("listed pids = %v, want %v: another command, another path and a file the kernel cannot identify", pids, want)
+	}
+}
+
 func TestUnownedWatcherReportsUnavailableAttribution(t *testing.T) {
 	h := &unownedHarness{}
 	fixture := systemdFixture()

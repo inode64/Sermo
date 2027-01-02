@@ -5570,6 +5570,8 @@ processes younger than `min_age` or whose start time cannot be read, accounts
 outside `users:`, and processes matching an `ignore` entry. Each `ignore` entry
 uses the `process_policy` allow grammar: a clean absolute resolved `exe` path and
 an optional `cmd` expression anchored with `^` and `$`.
+A process whose binary was replaced on disk, as an upgrade does, keeps matching
+its entry by its previous path while the kernel still holds the file it runs.
 
 Findings are graded `warning` unless the entry declares a `severity:`; they
 fire **once per PID incarnation** (PID plus start time) and re-arm for a new
